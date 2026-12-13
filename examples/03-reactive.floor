@@ -1,0 +1,60 @@
+// Reactive: values that keep themselves up to date.
+//
+// Time moves in ticks. Each tick, messages are handled, facts change,
+// and only the rules whose inputs changed are recomputed. Scrub the
+// timeline and open "Dataflow" to see what was reused and what was redone.
+//
+// A rule is a live view: `total` is never updated by hand, it just
+// follows the cart. A `when` fires once each time its query *becomes* true.
+
+fact price("apple", 0.5), price("bread", 2.5), price("cheese", 6), price("coffee", 9)
+fn budget() = 15
+
+rel in_cart(item, qty)
+
+actor Shopper(name) {
+  private state actions = 0
+
+  on add(item, qty) {
+    let had = sum([q | in_cart(item, q)])
+    retract in_cart(item, _)
+    insert in_cart(item, had + qty)
+    actions := actions + 1
+  }
+  on remove(item) {
+    retract in_cart(item, _)
+    actions := actions + 1
+  }
+}
+spawn @me = Shopper("me")
+
+// Live views over the cart.
+rule line(item, cost) :- in_cart(item, q), price(item, p), cost = q * p
+rule total(t) :- t = sum([c | line(item, c)])
+rule items(n) :- n = sum([q | in_cart(item, q)])
+rule unpriced(item) :- in_cart(item, _), not price(item, _)
+
+// Edge-triggered reactions: they fire when the condition starts to hold,
+// not on every tick while it holds.
+when total(t), t > budget() {
+  emit alert("Over budget: {t} > {budget()}")
+}
+when total(t), t <= budget(), t > 0 {
+  emit print("Total is now {t}")
+}
+warn "Nobody knows what {item} costs" :- unpriced(item)
+
+watch total(t)
+watch items(n)
+watch line(item, cost)
+
+// Simulated user input, one event per tick.
+at 1 { @me <- add("apple", 4) }
+at 2 { @me <- add("bread", 1) }
+at 3 { @me <- add("cheese", 1) }
+at 4 { @me <- add("coffee", 1) }
+at 5 { @me <- remove("coffee") }
+at 6 { @me <- add("apple", 2) }
+at 7 { @me <- add("caviar", 1) }
+
+// Try typing this in the console below:   @me <- remove("cheese")

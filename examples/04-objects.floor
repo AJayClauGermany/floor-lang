@@ -1,0 +1,63 @@
+// Objects: actors with encapsulated state, talking by messages.
+//
+// An actor is a stable identity (@alice) whose state is a series of
+// immutable values over time. Other code can't reach in and change it:
+// it can only send messages. Its public state is visible to rules as
+// read-only facts, e.g. Savings.balance(@alice, b).
+
+// An interface names the messages an actor must understand.
+interface Account {
+  deposit(amount)
+  withdraw(amount)
+}
+
+// Two classes, one interface: polymorphism without inheritance.
+actor Savings(owner) : Account {
+  state balance = 0
+  on deposit(amount) { balance := balance + amount }
+  on withdraw(amount) { balance := balance - amount }
+  on add_interest(rate) {
+    let gained = round(balance * rate)
+    balance := balance + gained
+    emit print("{owner} earns {gained} interest")
+  }
+}
+
+actor Checking(owner) : Account {
+  state balance = 0
+  private state fee = 1          // private: not visible to rules
+  on deposit(amount) { balance := balance + amount }
+  on withdraw(amount) { balance := balance - amount - fee }
+  on transfer(amount, to) {
+    balance := balance - amount
+    to <- deposit(amount)        // delivered on the next tick
+    emit print("{owner} sends {amount} to {to}")
+  }
+}
+
+spawn @alice = Savings("Alice")
+spawn @bob   = Checking("Bob")
+spawn @carol = Checking("Carol")
+
+// Rules see every account through its public state.
+rule balance(who, b) :- Savings.owner(a, who), Savings.balance(a, b)
+rule balance(who, b) :- Checking.owner(a, who), Checking.balance(a, b)
+rule richest(who) :- balance(who, b), b == max([x | balance(_, x)])
+
+// An invariant. If any tick would break it, the whole tick is rolled back,
+// so the world never contains a contradiction.
+never "{who}'s balance would drop to {b}" :- balance(who, b), b < 0
+
+// Interfaces are relations too: Account(a) lists every account.
+rule accounts(n) :- n = len([a | Account(a)])
+
+watch balance(who, b)
+watch richest(who)
+
+at 1 "Pay day" {
+  for Account(a) { a <- deposit(100) }
+}
+at 2 "Bob pays Carol" { @bob <- transfer(30, @carol) }
+at 3 "Interest" { @alice <- add_interest(0.05) }
+at 4 "Carol overdraws" { @carol <- withdraw(500) }      // rejected by `never`
+at 5 "Nobody taught Alice to fly" { @alice <- fly() }   // message not understood

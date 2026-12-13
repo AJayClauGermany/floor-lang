@@ -1,0 +1,700 @@
+// The interpreter: evaluates pure expressions, matches patterns, and solves query
+// bodies (the shared logic core used by rules, comprehensions, for-loops, when-
+// reactions, checks and watches).
+
+import type { Atom, BodyItem, Expr } from "./ast.ts";
+import { BUILTINS } from "./builtins.ts";
+import { FloorError, type Loc } from "./lexer.ts";
+import type { TupleSet } from "./tuples.ts";
+import {
+  Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type Value,
+} from "./values.ts";
+
+/** Read access to relations. Absent in pure functions. */
+export interface DbView {
+  get(rel: string): TupleSet | undefined;
+  /** Only during semi-naive rule evaluation: the newest tuples of a relation. */
+  delta?(rel: string): TupleSet | undefined;
+}
+
+export interface Ctx {
+  db?: DbView;
+  self?: Ref;
+  now?: number;
+}
+
+export type Step =
+  | { k: "atom"; rel: string; args: Expr[]; delta: boolean; loc: Loc }
+  | { k: "not"; rel: string; args: Expr[]; loc: Loc }
+  | { k: "bind"; pat: Expr; e: Expr; loc: Loc }
+  | { k: "in"; pat: Expr; e: Expr; loc: Loc }
+  | { k: "guard"; e: Expr; loc: Loc };
+
+export interface Plan {
+  steps: Step[];
+  /** variables the plan binds that were not bound on entry */
+  locals: string[];
+}
+
+const PURE_MSG =
+  "Functions are pure, so they can't read relations. Pass the data in as an argument, or compute it with a rule.";
+
+// ---------- static helpers over expressions ----------
+
+export function isPattern(e: Expr): boolean {
+  switch (e.k) {
+    case "var": case "wild": case "num": case "bool": case "ref": return true;
+    case "str": return e.parts.every((p) => typeof p === "string");
+    case "ctor": return e.args.every(isPattern);
+    case "list": return e.items.every(isPattern) && (!e.rest || e.rest.k === "var" || e.rest.k === "wild");
+    default: return false;
+  }
+}
+
+export function hasWild(e: Expr): boolean {
+  switch (e.k) {
+    case "wild": return true;
+    case "ctor": return e.args.some(hasWild);
+    case "list": return e.items.some(hasWild) || (!!e.rest && hasWild(e.rest));
+    default: return false;
+  }
+}
+
+/** Variables bound by a pattern. */
+export function patVars(e: Expr, out = new Set<string>()): Set<string> {
+  switch (e.k) {
+    case "var": out.add(e.name); break;
+    case "ctor": e.args.forEach((a) => patVars(a, out)); break;
+    case "list": e.items.forEach((a) => patVars(a, out)); if (e.rest) patVars(e.rest, out); break;
+  }
+  return out;
+}
+
+/** Identifiers an expression refers to (minus names bound inside it by lambdas, let and match). */
+export function refs(e: Expr, out = new Set<string>(), shadow: ReadonlySet<string> = new Set()): Set<string> {
+  const r = (x: Expr, sh = shadow) => refs(x, out, sh);
+  const plus = (names: Iterable<string>) => new Set([...shadow, ...names]);
+  switch (e.k) {
+    case "var": if (!shadow.has(e.name)) out.add(e.name); break;
+    case "str": e.parts.forEach((p) => typeof p !== "string" && r(p)); break;
+    case "ctor": e.args.forEach((a) => r(a)); break;
+    case "list": e.items.forEach((a) => r(a)); if (e.rest) r(e.rest); break;
+    case "record": if (e.spread) r(e.spread); e.fields.forEach((f) => r(f.value)); break;
+    case "field": r(e.obj); break;
+    case "call": r(e.fn); e.args.forEach((a) => r(a)); break;
+    case "qcall": e.args.forEach((a) => r(a)); break;
+    case "unary": r(e.e); break;
+    case "binary": r(e.l); r(e.r); break;
+    case "if": r(e.c); r(e.t); r(e.e); break;
+    case "let": r(e.value); r(e.body, plus(patVars(e.pat))); break;
+    case "match":
+      r(e.e);
+      for (const a of e.arms) {
+        const sh = plus(patVars(a.pat));
+        if (a.guard) r(a.guard, sh);
+        r(a.body, sh);
+      }
+      break;
+    case "lambda": r(e.body, plus(e.params)); break;
+    case "comp": r(e.head); e.body.forEach((it) => itemRefs(it, out, shadow)); break;
+  }
+  return out;
+}
+
+function itemRefs(it: BodyItem, out: Set<string>, shadow: ReadonlySet<string>) {
+  switch (it.k) {
+    case "atom": case "not": it.atom.args.forEach((a) => refs(a, out, shadow)); break;
+    case "bind": case "in": refs(it.pat, out, shadow); refs(it.e, out, shadow); break;
+    case "guard": refs(it.e, out, shadow); break;
+  }
+}
+
+/** Atoms (relation names) mentioned anywhere inside an expression. */
+export function exprRelations(e: Expr, isRel: (n: string) => boolean, out = new Set<string>()): Set<string> {
+  const walk = (x: Expr) => exprRelations(x, isRel, out);
+  switch (e.k) {
+    case "str": e.parts.forEach((p) => typeof p !== "string" && walk(p)); break;
+    case "ctor": if (isRel(e.name)) out.add(e.name); e.args.forEach(walk); break;
+    case "list": e.items.forEach(walk); if (e.rest) walk(e.rest); break;
+    case "record": if (e.spread) walk(e.spread); e.fields.forEach((f) => walk(f.value)); break;
+    case "field": walk(e.obj); break;
+    case "call": if (e.fn.k === "var" && isRel(e.fn.name)) out.add(e.fn.name); walk(e.fn); e.args.forEach(walk); break;
+    case "qcall": out.add(`${e.cls}.${e.name}`); e.args.forEach(walk); break;
+    case "unary": walk(e.e); break;
+    case "binary": walk(e.l); walk(e.r); break;
+    case "if": walk(e.c); walk(e.t); walk(e.e); break;
+    case "let": walk(e.value); walk(e.body); break;
+    case "match": walk(e.e); e.arms.forEach((a) => { if (a.guard) walk(a.guard); walk(a.body); }); break;
+    case "lambda": walk(e.body); break;
+    case "comp":
+      walk(e.head);
+      for (const it of e.body) {
+        if (it.k === "atom" || it.k === "not") { if (isRel(it.atom.rel)) out.add(it.atom.rel); it.atom.args.forEach(walk); }
+        else if (it.k === "guard") walk(it.e);
+        else { walk(it.pat); walk(it.e); }
+      }
+      break;
+  }
+  return out;
+}
+
+// ---------- the interpreter ----------
+
+export class Interp {
+  readonly globals = new Map<string, Value>(BUILTINS);
+  /** constructor name -> field names */
+  readonly ctors = new Map<string, string[]>([["Some", ["value"]], ["None", []]]);
+  /** relation name -> arity */
+  readonly relations = new Map<string, number>();
+  /** actor class and interface names, usable as unary membership relations */
+  readonly kinds = new Set<string>();
+  private depth = 0;
+  private planCache = new WeakMap<BodyItem[], Map<string, Plan>>();
+  private normCache = new WeakMap<BodyItem, BodyItem>();
+  private atomItems = new WeakMap<Atom, BodyItem[]>();
+
+  isRel = (n: string) => this.relations.has(n);
+
+  // ----- expressions -----
+
+  eval(e: Expr, env: Env, ctx: Ctx): Value {
+    switch (e.k) {
+      case "num": return e.v;
+      case "bool": return e.v;
+      case "str": {
+        if (e.parts.length === 1 && typeof e.parts[0] === "string") return e.parts[0];
+        let s = "";
+        for (const p of e.parts) s += typeof p === "string" ? p : display(this.eval(p, env, ctx));
+        return s;
+      }
+      case "ref": return new Ref(e.name);
+      case "self":
+        if (!ctx.self) throw new FloorError("'self' only exists inside an actor's handlers", e.loc);
+        return ctx.self;
+      case "now":
+        if (ctx.now === undefined) {
+          throw new FloorError("'now' is only available in handlers, at-blocks and when-blocks (rules use the now(t) relation)", e.loc);
+        }
+        return ctx.now;
+      case "wild": throw new FloorError("'_' can only be used in patterns", e.loc);
+      case "var": {
+        const v = env.get(e.name) ?? this.globals.get(e.name);
+        if (v === undefined) {
+          if (this.relations.has(e.name)) throw new FloorError(`'${e.name}' is a relation; query it like ${e.name}(...)`, e.loc);
+          throw new FloorError(`Unknown name '${e.name}'`, e.loc);
+        }
+        return v;
+      }
+      case "ctor": {
+        if (this.kinds.has(e.name)) return this.atomTest({ rel: e.name, args: e.args, loc: e.loc }, env, ctx);
+        const fields = this.ctors.get(e.name);
+        if (!fields) throw new FloorError(`Unknown constructor '${e.name}'. Declare it with: type T = ${e.name} | ...`, e.loc);
+        if (fields.length !== e.args.length) {
+          throw new FloorError(`${e.name} takes ${fields.length} argument${fields.length === 1 ? "" : "s"} but got ${e.args.length}`, e.loc);
+        }
+        return new Ctor(e.name, e.args.map((a) => this.eval(a, env, ctx)));
+      }
+      case "list": {
+        const items = e.items.map((a) => this.eval(a, env, ctx));
+        if (e.rest) {
+          const rest = this.eval(e.rest, env, ctx);
+          if (!Array.isArray(rest)) throw new FloorError(`'...' expects a list but got ${show(rest)}`, e.rest.loc);
+          return [...items, ...rest];
+        }
+        return items;
+      }
+      case "record": {
+        let base: Record<string, Value> = {};
+        if (e.spread) {
+          const s = this.eval(e.spread, env, ctx);
+          if (!(s instanceof Rec)) throw new FloorError(`'...' in a record expects a record but got ${show(s)}`, e.spread.loc);
+          base = { ...s.fields };
+        }
+        for (const f of e.fields) base[f.name] = this.eval(f.value, env, ctx);
+        return new Rec(base);
+      }
+      case "field": {
+        const o = this.eval(e.obj, env, ctx);
+        if (o instanceof Rec) {
+          if (!(e.name in o.fields)) throw new FloorError(`Record ${show(o)} has no field '${e.name}'`, e.loc);
+          return o.fields[e.name];
+        }
+        if (o instanceof Ctor) {
+          const names = this.ctors.get(o.name) ?? [];
+          const i = names.indexOf(e.name);
+          if (i < 0) throw new FloorError(`${o.name} has no field '${e.name}' (fields: ${names.join(", ") || "none"})`, e.loc);
+          return o.args[i];
+        }
+        if (o instanceof Ref) {
+          throw new FloorError(
+            `Actors are encapsulated: you can't read ${show(o)}.${e.name} directly. Send it a message, or query its public state, e.g. Class.${e.name}(${show(o)}, x)`,
+            e.loc,
+          );
+        }
+        throw new FloorError(`Can't read field '${e.name}' of ${typeName(o)} ${show(o)}`, e.loc);
+      }
+      case "call": {
+        if (e.fn.k === "var" && !env.has(e.fn.name) && !this.globals.has(e.fn.name)) {
+          if (this.relations.has(e.fn.name)) return this.atomTest({ rel: e.fn.name, args: e.args, loc: e.loc }, env, ctx);
+          throw new FloorError(`Unknown function or relation '${e.fn.name}'`, e.fn.loc);
+        }
+        const f = this.eval(e.fn, env, ctx);
+        return this.call(f, e.args.map((a) => this.eval(a, env, ctx)), e.loc);
+      }
+      case "qcall":
+        return this.atomTest({ rel: `${e.cls}.${e.name}`, args: e.args, loc: e.loc }, env, ctx);
+      case "unary": {
+        const v = this.eval(e.e, env, ctx);
+        if (e.op === "-") {
+          if (typeof v !== "number") throw new FloorError(`Can't negate ${show(v)}`, e.loc);
+          return -v;
+        }
+        return !this.truth(v, e.e.loc, "not");
+      }
+      case "binary": return this.binary(e.op, e.l, e.r, env, ctx, e.loc);
+      case "if": return this.truth(this.eval(e.c, env, ctx), e.c.loc, "if") ? this.eval(e.t, env, ctx) : this.eval(e.e, env, ctx);
+      case "let": {
+        const v = this.eval(e.value, env, ctx);
+        const env2 = this.match(e.pat, v, env, true);
+        if (!env2) throw new FloorError(`Pattern ${this.src(e.pat)} doesn't match ${show(v)}`, e.pat.loc);
+        return this.eval(e.body, env2, ctx);
+      }
+      case "match": {
+        const v = this.eval(e.e, env, ctx);
+        for (const arm of e.arms) {
+          const env2 = this.match(arm.pat, v, env, true);
+          if (!env2) continue;
+          if (arm.guard && !this.truth(this.eval(arm.guard, env2, ctx), arm.guard.loc, "match guard")) continue;
+          return this.eval(arm.body, env2, ctx);
+        }
+        throw new FloorError(`No match arm fits ${show(v)}`, e.loc);
+      }
+      case "lambda": return new Closure("lambda", e.params, e.body, env, ctx.db ? ctx : undefined);
+      case "comp": {
+        const sols = this.solutions(e.body, env, ctx, e.loc);
+        return sols.map((s) => this.eval(e.head, s, ctx));
+      }
+    }
+  }
+
+  private src(e: Expr): string {
+    return `(${e.k})`;
+  }
+
+  truth(v: Value, loc: Loc, what: string): boolean {
+    if (typeof v !== "boolean") throw new FloorError(`${what} needs true or false but got ${typeName(v)} ${show(v)}`, loc);
+    return v;
+  }
+
+  private binary(op: string, l: Expr, r: Expr, env: Env, ctx: Ctx, loc: Loc): Value {
+    if (op === "and") return this.truth(this.eval(l, env, ctx), l.loc, "and") && this.truth(this.eval(r, env, ctx), r.loc, "and");
+    if (op === "or") return this.truth(this.eval(l, env, ctx), l.loc, "or") || this.truth(this.eval(r, env, ctx), r.loc, "or");
+    if (op === "|>") {
+      const x = this.eval(l, env, ctx);
+      if (r.k === "call") return this.call(this.eval(r.fn, env, ctx), [x, ...r.args.map((a) => this.eval(a, env, ctx))], loc);
+      return this.call(this.eval(r, env, ctx), [x], loc);
+    }
+    const a = this.eval(l, env, ctx);
+    const b = this.eval(r, env, ctx);
+    switch (op) {
+      case "==": return equals(a, b);
+      case "!=": return !equals(a, b);
+      case "+":
+        if (typeof a === "number" && typeof b === "number") return a + b;
+        if (typeof a === "string" || typeof b === "string") return display(a) + display(b);
+        throw new FloorError(`Can't add ${typeName(a)} and ${typeName(b)}`, loc);
+      case "++":
+        if (typeof a === "string" && typeof b === "string") return a + b;
+        if (Array.isArray(a) && Array.isArray(b)) return [...a, ...b];
+        throw new FloorError(`'++' joins two strings or two lists, not ${typeName(a)} and ${typeName(b)}`, loc);
+      case "-": case "*": case "/": case "%": {
+        if (typeof a !== "number" || typeof b !== "number") throw new FloorError(`'${op}' needs numbers, not ${typeName(a)} and ${typeName(b)}`, loc);
+        if ((op === "/" || op === "%") && b === 0) throw new FloorError("Division by zero", loc);
+        return op === "-" ? a - b : op === "*" ? a * b : op === "/" ? a / b : a % b;
+      }
+      case "<": case "<=": case ">": case ">=": {
+        if (typeName(a) !== typeName(b)) throw new FloorError(`Can't compare ${typeName(a)} with ${typeName(b)}`, loc);
+        const c = compare(a, b);
+        return op === "<" ? c < 0 : op === "<=" ? c <= 0 : op === ">" ? c > 0 : c >= 0;
+      }
+    }
+    throw new FloorError(`Unknown operator ${op}`, loc);
+  }
+
+  call(f: Value, args: Value[], loc?: Loc): Value {
+    if (f instanceof Builtin) {
+      const [lo, hi] = typeof f.arity === "number" ? [f.arity, f.arity] : f.arity;
+      if (args.length < lo || args.length > hi) {
+        throw new FloorError(`${f.name} takes ${lo === hi ? lo : `${lo} to ${hi}`} argument${hi === 1 ? "" : "s"} but got ${args.length}`, loc);
+      }
+      try {
+        return f.impl(args, (g, a) => this.call(g, a, loc));
+      } catch (err) {
+        if (err instanceof FloorError && !err.loc) err.loc = loc;
+        throw err;
+      }
+    }
+    if (f instanceof Closure) {
+      if (args.length !== f.params.length) {
+        throw new FloorError(`${f.name} takes ${f.params.length} argument${f.params.length === 1 ? "" : "s"} but got ${args.length}`, loc);
+      }
+      if (++this.depth > 3000) {
+        this.depth = 0;
+        throw new FloorError(`Recursion too deep in ${f.name}`, loc);
+      }
+      try {
+        const env = f.env.extend(new Map(f.params.map((p, i) => [p, args[i]])));
+        return this.eval(f.body, env, (f.ctx as Ctx | undefined) ?? {});
+      } finally {
+        this.depth--;
+      }
+    }
+    throw new FloorError(`${show(f)} is not a function`, loc);
+  }
+
+  // ----- patterns -----
+
+  /**
+   * Match a value against a pattern. Variables already bound in `env` must be equal
+   * (unless `fresh`, used by let/match where names shadow).
+   */
+  match(p: Expr, v: Value, env: Env, fresh = false): Env | null {
+    const binds = new Map<string, Value>();
+    const ok = this.matchInto(p, v, env, binds, fresh);
+    if (!ok) return null;
+    return binds.size ? env.extend(binds) : env;
+  }
+
+  private matchInto(p: Expr, v: Value, env: Env, binds: Map<string, Value>, fresh: boolean): boolean {
+    switch (p.k) {
+      case "wild": return true;
+      case "var": {
+        const prev = binds.get(p.name) ?? (fresh ? undefined : env.get(p.name));
+        if (prev !== undefined) return equals(prev, v);
+        binds.set(p.name, v);
+        return true;
+      }
+      case "num": case "bool": return v === p.v;
+      case "str": return typeof p.parts[0] === "string" && p.parts.length <= 1 ? v === (p.parts[0] ?? "") : equals(this.eval(p, env, {}), v);
+      case "ref": return v instanceof Ref && v.id === p.name;
+      case "ctor": {
+        if (!(v instanceof Ctor) || v.name !== p.name) return false;
+        if (v.args.length !== p.args.length) return false;
+        return p.args.every((a, i) => this.matchInto(a, v.args[i], env, binds, fresh));
+      }
+      case "list": {
+        if (!Array.isArray(v)) return false;
+        if (p.rest ? v.length < p.items.length : v.length !== p.items.length) return false;
+        if (!p.items.every((a, i) => this.matchInto(a, v[i], env, binds, fresh))) return false;
+        return p.rest ? this.matchInto(p.rest, v.slice(p.items.length), env, binds, fresh) : true;
+      }
+      default:
+        // a non-pattern expression: compare by value
+        return equals(this.eval(p, env.extend(binds), {}), v);
+    }
+  }
+
+  // ----- queries -----
+
+  /** Resolve the parser's tentative reading of a body item. */
+  normalize(it: BodyItem): BodyItem {
+    const cached = this.normCache.get(it);
+    if (cached) return cached;
+    let out = it;
+    if ((it.k === "atom" || it.k === "not") && !this.relations.has(it.atom.rel)) {
+      const isFnName = this.globals.has(it.atom.rel);
+      if (it.k === "atom" && isFnName) {
+        out = { k: "guard", e: { k: "call", fn: { k: "var", name: it.atom.rel, loc: it.atom.loc }, args: it.atom.args, loc: it.atom.loc }, loc: it.loc };
+      } else if (it.k === "not" && isFnName) {
+        out = {
+          k: "guard",
+          e: { k: "unary", op: "not", e: { k: "call", fn: { k: "var", name: it.atom.rel, loc: it.atom.loc }, args: it.atom.args, loc: it.atom.loc }, loc: it.loc },
+          loc: it.loc,
+        };
+      } else {
+        throw new FloorError(this.unknownRel(it.atom.rel), it.atom.loc);
+      }
+    } else if (it.k === "guard" && it.e.k === "ctor" && this.kinds.has(it.e.name)) {
+      out = { k: "atom", atom: { rel: it.e.name, args: it.e.args, loc: it.e.loc }, loc: it.loc };
+    }
+    if (out.k === "atom" || out.k === "not") {
+      const ar = this.relations.get(out.atom.rel)!;
+      if (ar !== out.atom.args.length) {
+        throw new FloorError(`Relation '${out.atom.rel}' has ${ar} column${ar === 1 ? "" : "s"} but is used with ${out.atom.args.length}`, out.atom.loc);
+      }
+    }
+    this.normCache.set(it, out);
+    return out;
+  }
+
+  unknownRel(name: string): string {
+    const near = [...this.relations.keys()]
+      .map((r) => [r, editDistance(r, name)] as const)
+      .filter(([, d]) => d <= Math.max(1, Math.min(2, Math.floor(name.length / 3))))
+      .sort((a, b) => a[1] - b[1])[0]?.[0];
+    return `Unknown relation '${name}'.${near ? ` Did you mean '${near}'?` : " Declare it with rel, or give it a fact or a rule."}`;
+  }
+
+  /**
+   * Order a body's items so every expression's variables are bound before it runs.
+   * This is what lets body order not matter, as in Datalog.
+   */
+  plan(rawItems: BodyItem[], bound0: ReadonlySet<string>, forced?: number, mustBind: Expr[] = []): Plan {
+    const items = rawItems.map((it) => this.normalize(it));
+    // Variables of this body: pattern variables (outside comprehensions) plus names bound on entry.
+    const vars = new Set<string>(bound0);
+    for (const it of items) {
+      if (it.k === "atom") it.atom.args.forEach((a) => isPattern(a) && patVars(a, vars));
+      if ((it.k === "bind" || it.k === "in") && isPattern(it.pat)) patVars(it.pat, vars);
+      if (it.k === "bind" && !isPattern(it.pat) && isPattern(it.e)) patVars(it.e, vars);
+    }
+    const deps = (e: Expr) => [...refs(e)].filter((n) => vars.has(n));
+    const bound = new Set(bound0);
+    const done = new Set<number>();
+    const steps: Step[] = [];
+    const allBound = (names: Iterable<string>) => [...names].every((n) => bound.has(n));
+
+    // unknown names in expressions (outside comprehensions, which are checked when they run)
+    for (const it of items) {
+      const exprs: Expr[] = it.k === "atom" || it.k === "not" ? it.atom.args.filter((a) => !isPattern(a))
+        : it.k === "guard" ? [it.e] : isPattern(it.pat) ? [it.e] : [it.pat, it.e];
+      for (const e of exprs) for (const n of refs(e)) this.checkName(n, vars, e.loc, e);
+    }
+
+    while (done.size < items.length) {
+      let pick = -1;
+      let step: Step | null = null;
+      let bestScore = -1;
+      for (let i = 0; i < items.length; i++) {
+        if (done.has(i)) continue;
+        const it = items[i];
+        let score = -1;
+        let s: Step | null = null;
+        switch (it.k) {
+          case "guard":
+            if (allBound(deps(it.e))) { score = 100; s = { k: "guard", e: it.e, loc: it.loc }; }
+            break;
+          case "not": {
+            const need = it.atom.args.flatMap((a) => (isPattern(a) ? [...patVars(a)] : deps(a)));
+            if (allBound(need)) { score = 100; s = { k: "not", rel: it.atom.rel, args: it.atom.args, loc: it.loc }; }
+            break;
+          }
+          case "bind": {
+            if (isPattern(it.pat) && allBound(deps(it.e))) {
+              score = allBound(patVars(it.pat)) ? 100 : 90;
+              s = { k: "bind", pat: it.pat, e: it.e, loc: it.loc };
+            } else if (!isPattern(it.pat) && isPattern(it.e) && allBound(deps(it.pat))) {
+              score = allBound(patVars(it.e)) ? 100 : 90;
+              s = { k: "bind", pat: it.e, e: it.pat, loc: it.loc };
+            } else if (!isPattern(it.pat) && allBound(deps(it.pat)) && allBound(deps(it.e))) {
+              score = 100;
+              s = { k: "guard", e: { k: "binary", op: "==", l: it.pat, r: it.e, loc: it.loc }, loc: it.loc };
+            }
+            break;
+          }
+          case "in":
+            if (allBound(deps(it.e))) { score = 50; s = { k: "in", pat: it.pat, e: it.e, loc: it.loc }; }
+            break;
+          case "atom": {
+            const exprArgs = it.atom.args.filter((a) => !isPattern(a));
+            if (!exprArgs.every((a) => allBound(deps(a)))) break;
+            const boundArgs = it.atom.args.filter((a) => !isPattern(a) || (a.k !== "wild" && allBound(patVars(a)))).length;
+            score = i === forced ? 1000 : 60 + boundArgs;
+            s = { k: "atom", rel: it.atom.rel, args: it.atom.args, delta: i === forced, loc: it.loc };
+            break;
+          }
+        }
+        if (s && score > bestScore) { bestScore = score; pick = i; step = s; }
+      }
+      if (pick < 0 || !step) {
+        const rest = items.filter((_, i) => !done.has(i));
+        const unbound = new Set<string>();
+        for (const it of rest) {
+          if (it.k === "not") it.atom.args.forEach((a) => (isPattern(a) ? patVars(a) : new Set(deps(a))).forEach((n) => !bound.has(n) && unbound.add(n)));
+          else itemRefs(it, unbound, new Set());
+        }
+        const names = [...unbound].filter((n) => vars.has(n) && !bound.has(n));
+        const first = rest[0];
+        if (first.k === "not") {
+          throw new FloorError(
+            `Unsafe negation: ${names.map((n) => `'${n}'`).join(", ") || "a variable"} in 'not ${first.atom.rel}(...)' must also appear in a positive part of the query (use _ for "anything")`,
+            first.loc,
+          );
+        }
+        throw new FloorError(
+          `Can't run this query: ${names.map((n) => `'${n}'`).join(", ") || "some variable"} ${names.length === 1 ? "is" : "are"} never bound. Bind ${names.length === 1 ? "it" : "them"} with a relation, 'x = ...' or 'x in list'.`,
+          first.loc,
+        );
+      }
+      done.add(pick);
+      steps.push(step);
+      if (step.k === "atom") step.args.forEach((a) => isPattern(a) && patVars(a, bound));
+      if (step.k === "bind" || step.k === "in") patVars(step.pat, bound);
+    }
+    for (const h of mustBind) {
+      for (const n of refs(h)) {
+        if (!bound.has(n) && !this.globals.has(n)) {
+          throw new FloorError(
+            vars.has(n) || !this.relations.has(n)
+              ? `'${n}' in the head is not bound by the body. Every head variable must appear in the body.`
+              : `Unknown name '${n}'`,
+            h.loc,
+          );
+        }
+      }
+    }
+    const order = new Set<string>();
+    for (const it of items) itemRefs(it, order, new Set());
+    return { steps, locals: [...order, ...bound].filter((n, i, a) => a.indexOf(n) === i && bound.has(n) && !bound0.has(n)) };
+  }
+
+  private checkName(n: string, vars: Set<string>, loc: Loc, e: Expr) {
+    if (vars.has(n) || this.globals.has(n) || this.relations.has(n)) return;
+    // names only used inside comprehensions are local to them
+    if (insideCompOnly(e, n)) return;
+    throw new FloorError(`Unknown name '${n}'. Variables must be bound by a relation, 'x = ...' or 'x in list'.`, loc);
+  }
+
+  cachedPlan(items: BodyItem[], bound0: ReadonlySet<string>): Plan {
+    let m = this.planCache.get(items);
+    if (!m) { m = new Map(); this.planCache.set(items, m); }
+    const k = [...bound0].sort().join(",");
+    let p = m.get(k);
+    if (!p) { p = this.plan(items, bound0); m.set(k, p); }
+    return p;
+  }
+
+  /** Run a planned body, calling `emit` for each solution (may repeat). */
+  run(steps: Step[], i: number, env: Env, ctx: Ctx, emit: (env: Env) => void): void {
+    if (i === steps.length) { emit(env); return; }
+    const s = steps[i];
+    switch (s.k) {
+      case "guard":
+        if (this.truth(this.eval(s.e, env, ctx), s.loc, "A condition")) this.run(steps, i + 1, env, ctx, emit);
+        return;
+      case "bind": {
+        const env2 = this.match(s.pat, this.eval(s.e, env, ctx), env);
+        if (env2) this.run(steps, i + 1, env2, ctx, emit);
+        return;
+      }
+      case "in": {
+        const xs = this.eval(s.e, env, ctx);
+        if (!Array.isArray(xs)) throw new FloorError(`'in' needs a list but got ${typeName(xs)} ${show(xs)}`, s.e.loc);
+        for (const x of xs) {
+          const env2 = this.match(s.pat, x, env);
+          if (env2) this.run(steps, i + 1, env2, ctx, emit);
+        }
+        return;
+      }
+      case "atom": case "not": {
+        if (!ctx.db) throw new FloorError(PURE_MSG, s.loc);
+        const set = s.k === "atom" && s.delta ? ctx.db.delta?.(s.rel) : ctx.db.get(s.rel);
+        const cols: number[] = [];
+        const vals: Value[] = [];
+        const free: number[] = [];
+        s.args.forEach((a, j) => {
+          if (a.k === "wild") return;
+          if (isPattern(a) && (hasWild(a) || ![...patVars(a)].every((n) => env.has(n)))) { free.push(j); return; }
+          cols.push(j);
+          vals.push(this.eval(a, env, ctx));
+        });
+        if (s.k === "not") {
+          let found = false;
+          if (set) {
+            for (const t of set.lookup(cols, vals)) {
+              if (free.every((j) => this.match(s.args[j], t[j], env))) { found = true; break; }
+            }
+          }
+          if (!found) this.run(steps, i + 1, env, ctx, emit);
+          return;
+        }
+        if (!set) return;
+        for (const t of [...set.lookup(cols, vals)]) {
+          let env2: Env | null = env;
+          for (const j of free) {
+            env2 = this.match(s.args[j], t[j], env2);
+            if (!env2) break;
+          }
+          if (env2) this.run(steps, i + 1, env2, ctx, emit);
+        }
+        return;
+      }
+    }
+  }
+
+  /**
+   * All distinct solutions of a query body, in a deterministic order. Names already
+   * bound in `env` act as inputs; every other variable is an output.
+   */
+  solutions(body: BodyItem[], env: Env, ctx: Ctx, loc?: Loc): Env[] {
+    const mentioned = new Set<string>();
+    for (const it of body) itemRefs(it, mentioned, new Set());
+    const envNames = env.names();
+    const bound0 = new Set([...mentioned].filter((n) => envNames.has(n)));
+    let plan: Plan;
+    try {
+      plan = this.cachedPlan(body, bound0);
+    } catch (err) {
+      if (err instanceof FloorError && !err.loc) err.loc = loc;
+      throw err;
+    }
+    const seen = new Map<string, { env: Env; vals: Value[] }>();
+    this.run(plan.steps, 0, env, ctx, (e) => {
+      const vals = plan.locals.map((n) => e.get(n)!);
+      const k = vals.map((v) => key(v)).join("\u0001");
+      if (!seen.has(k)) seen.set(k, { env: e, vals });
+      if (seen.size > 100000) throw new FloorError("Query produced more than 100000 results", loc);
+    });
+    return [...seen.values()].sort((a, b) => compareLists(a.vals, b.vals)).map((x) => x.env);
+  }
+
+  /** `rel(args)` used as a true/false expression: does any matching tuple exist? */
+  atomTest(atom: Atom, env: Env, ctx: Ctx): boolean {
+    if (!ctx.db) throw new FloorError(PURE_MSG, atom.loc);
+    let items = this.atomItems.get(atom);
+    if (!items) { items = [{ k: "atom", atom, loc: atom.loc }]; this.atomItems.set(atom, items); }
+    let found = false;
+    const mentioned = new Set<string>();
+    atom.args.forEach((a) => refs(a, mentioned));
+    const envNames = env.names();
+    const plan = this.cachedPlan(items, new Set([...mentioned].filter((n) => envNames.has(n))));
+    try {
+      this.run(plan.steps, 0, env, ctx, () => { found = true; throw STOP; });
+    } catch (e) {
+      if (e !== STOP) throw e;
+    }
+    return found;
+  }
+}
+
+const STOP = Symbol("stop");
+
+function insideCompOnly(e: Expr, n: string): boolean {
+  // true if every occurrence of n in e is inside a comprehension
+  const outside = new Set<string>();
+  const walk = (x: Expr): void => {
+    if (x.k === "comp") return;
+    if (x.k === "var") { outside.add(x.name); return; }
+    for (const v of Object.values(x)) {
+      if (v && typeof v === "object") {
+        if (Array.isArray(v)) v.forEach((c) => c && typeof c === "object" && "k" in c && walk(c as Expr));
+        else if ("k" in v && "loc" in v) walk(v as Expr);
+      }
+    }
+  };
+  walk(e);
+  return !outside.has(n);
+}
+
+export function editDistance(a: string, b: string): number {
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...new Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+  }
+  return dp[a.length][b.length];
+}
+
+export { isFn };
