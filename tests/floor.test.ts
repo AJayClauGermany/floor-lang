@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compile, CompileErrors, Floor, Runtime, show, type Value } from "../src/lang/index.ts";
-import { evaluate } from "../src/lang/engine.ts";
+import { evaluate } from "../src/lang/semantics/engine.ts";
 
 const run = (src: string) => Floor.run(src);
 const rows = (rt: Runtime, q: string, tick?: number) => rt.query(q, tick).rows.map((r) => r.map(show).join(" "));
@@ -201,7 +201,7 @@ describe("actors and time", () => {
     expect(rt.history[1].messages[0].error).toMatch(/encapsulated/);
   });
   it("checks interfaces", () => {
-    expect(compileError(`interface I { f(x) }\nactor A() : I { on g() { } }`)).toMatch(/no 'on f\(x\)'/);
+    expect(compileError(`interface I { f(x) }\nactor A() : I { on g() { } }`)).toMatch(/no handler for f\(x\)/);
   });
   it("supports a host API: send, step, watch, effects", () => {
     const out: string[] = [];

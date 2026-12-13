@@ -4,10 +4,10 @@
 // body (so body order never matters) and stratifies rules so that negation and
 // aggregation are only applied to relations that are already complete.
 
-import type { Atom, BodyItem, Decl, Expr, Handler, Program, Stmt } from "./ast.ts";
+import type { Atom, BodyItem, Decl, Expr, Handler, Program, Stmt } from "../core/model.ts";
 import { Interp, exprRelations, isPattern, patVars, refs, type Plan } from "./interp.ts";
-import { FloorError, type Loc } from "./lexer.ts";
-import { parse } from "./parser.ts";
+import { FloorError, type Loc } from "../core/errors.ts";
+import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import { Closure, Env, isFn, show, type Value } from "./values.ts";
 
 export type RelKind = "base" | "derived" | "state" | "kind" | "clock";
@@ -58,7 +58,10 @@ export interface ActorClass {
 
 export interface CheckInfo {
   level: "never" | "warn";
-  message: string;
+  /** A string expression, evaluated in each solution. */
+  message: Expr;
+  /** The message as written, for display. */
+  text: string;
   body: BodyItem[];
   plan: Plan;
   loc: Loc;
@@ -78,12 +81,15 @@ export interface WatchInfo {
   id: number;
   body: BodyItem[];
   plan: Plan;
+  /** The query as written in the program's notation, for display. */
   src: string;
   loc: Loc;
 }
 
 export interface CompiledProgram {
   ast: Program;
+  /** The notation the program was written in: parses console input, prints display text, spells messages. */
+  frontend: Frontend | null;
   interp: Interp;
   rels: Map<string, RelInfo>;
   strata: Stratum[];
@@ -107,22 +113,13 @@ export class CompileErrors extends Error {
   }
 }
 
-export function compile(src: string): CompiledProgram {
-  let ast: Program;
-  try {
-    ast = parse(src);
-  } catch (e) {
-    if (e instanceof FloorError) throw new CompileErrors([e]);
-    throw e;
-  }
-  return compileProgram(ast);
-}
-
-function srcOf(ast: Program, loc: Loc) {
-  return ast.src.slice(loc.offset, loc.end).replace(/\s+/g, " ").trim();
-}
-
-export function compileProgram(ast: Program): CompiledProgram {
+/**
+ * Check a semantic model and prepare it to run. `frontend` is optional: it is only
+ * used to spell keywords in messages and to print display text.
+ */
+export function compileProgram(ast: Program, frontend: Frontend | null = null): CompiledProgram {
+  const q = (c: Concept, fallback?: string) => quoteWord(frontend, c, fallback);
+  const header = (d: Decl) => (frontend ? frontend.printHeader(d) : d.k);
   const errors: FloorError[] = [];
   const attempt = (f: () => void) => {
     try { f(); } catch (e) {
@@ -130,6 +127,7 @@ export function compileProgram(ast: Program): CompiledProgram {
     }
   };
   const interp = new Interp();
+  interp.frontend = frontend;
   const rels = new Map<string, RelInfo>();
   const actors = new Map<string, ActorClass>();
   const interfaces = new Map<string, { name: string; msgs: { name: string; params: string[] }[] }>();
@@ -210,7 +208,7 @@ export function compileProgram(ast: Program): CompiledProgram {
         if (!iface) throw new FloorError(`Unknown interface '${i}'`, a.loc);
         for (const m of iface.msgs) {
           const h = a.handlers.get(m.name);
-          if (!h) throw new FloorError(`${a.name} says it implements ${i} but has no 'on ${m.name}(${m.params.join(", ")})' handler`, a.loc);
+          if (!h) throw new FloorError(`${a.name} says it implements ${i} but has no handler for ${m.name}(${m.params.join(", ")})`, a.loc);
           if (h.params.length !== m.params.length) {
             throw new FloorError(`${a.name}.${m.name} takes ${h.params.length} parameters but ${i} says ${m.params.length}`, h.loc);
           }
@@ -226,9 +224,9 @@ export function compileProgram(ast: Program): CompiledProgram {
       throw new FloorError(`'${atom.rel}' is a function, so it can't also be a relation`, atom.loc);
     }
     const info = addRel({ name: atom.rel, arity: atom.args.length, cols: colsFrom(atom), kind, loc: atom.loc });
-    if (info.kind === "state") throw new FloorError(`'${atom.rel}' is actor state; only ${info.owner}'s handlers can change it (with :=)`, atom.loc);
+    if (info.kind === "state") throw new FloorError(`'${atom.rel}' is actor state; only ${info.owner}'s handlers can change it (with ${q("assign")})`, atom.loc);
     if (info.kind === "kind") throw new FloorError(`'${atom.rel}' lists actors of that kind; it changes only when actors are spawned`, atom.loc);
-    if (info.kind === "clock") throw new FloorError("'now' is the clock; it changes only when time advances", atom.loc);
+    if (info.kind === "clock") throw new FloorError(`${q("now")} is the clock; it changes only when time advances`, atom.loc);
     return info;
   };
   const walkStmts = (stmts: Stmt[], f: (s: Stmt) => void) => {
@@ -277,7 +275,7 @@ export function compileProgram(ast: Program): CompiledProgram {
         );
       }
       const bad = findExpr(d.body, (e) => e.k === "now" || e.k === "self");
-      if (bad) throw new FloorError(`Function '${d.name}' uses '${bad.k}', but functions are pure and don't know about time or actors`, bad.loc);
+      if (bad) throw new FloorError(`Function '${d.name}' uses ${q(bad.k as Concept)}, but functions are pure and don't know about time or actors`, bad.loc);
     });
   }
 
@@ -301,7 +299,7 @@ export function compileProgram(ast: Program): CompiledProgram {
       const deltaPlans = new Map<number, Plan>();
       for (const { index } of posAtoms) deltaPlans.set(index, interp.plan(d.body, new Set(), index, d.head.args));
       for (const h of d.head.args) {
-        if (findExpr(h, (e) => e.k === "wild")) throw new FloorError("'_' can't be used in a rule head: every column needs a value", h.loc);
+        if (findExpr(h, (e) => e.k === "wild")) throw new FloorError(`${q("wild")} can't be used in a rule head: every column needs a value`, h.loc);
       }
       let headPlan: Plan | null = null;
       if (d.head.args.every((a) => isPattern(a) && a.k !== "wild")) {
@@ -309,7 +307,7 @@ export function compileProgram(ast: Program): CompiledProgram {
         d.head.args.forEach((a) => patVars(a, hv));
         headPlan = interp.plan(d.body, hv);
       }
-      rules.push({ id: rules.length, decl: d, head: d.head, plan, deltaPlans, posAtoms, nonPos, headPlan, src: srcOf(ast, d.loc) });
+      rules.push({ id: rules.length, decl: d, head: d.head, plan, deltaPlans, posAtoms, nonPos, headPlan, src: header(d) });
     });
   }
 
@@ -325,7 +323,7 @@ export function compileProgram(ast: Program): CompiledProgram {
       attempt(() => {
         if (rels.get(a.rel)?.kind !== "base") return;
         const tuple = a.args.map((x) => {
-          if (x.k === "wild") throw new FloorError("Facts can't contain '_': every column needs a value", x.loc);
+          if (x.k === "wild") throw new FloorError(`Facts can't contain ${q("wild")}: every column needs a value`, x.loc);
           const v = interp.eval(x, globalEnv, {});
           if (isFn(v)) throw new FloorError("Facts can't store functions", x.loc);
           return v;
@@ -341,13 +339,24 @@ export function compileProgram(ast: Program): CompiledProgram {
   const watches: WatchInfo[] = [];
   for (const d of ast.decls) {
     attempt(() => {
-      if (d.k === "check") checks.push({ ...d, plan: interp.plan(d.body, new Set()), id: checks.length });
+      if (d.k === "check") {
+        const plan = interp.plan(d.body, new Set());
+        const known = new Set(plan.locals);
+        for (const n of refs(d.message)) {
+          if (!known.has(n) && !interp.globals.has(n)) {
+            throw new FloorError(`The message uses '${n}', but the query never binds it`, d.message.loc);
+          }
+        }
+        checks.push({ level: d.level, message: d.message, text: frontend ? frontend.printExpr(d.message) : "", body: d.body, loc: d.loc, plan, id: checks.length });
+      }
       if (d.k === "when") {
         const plan = interp.plan(d.body, new Set());
         checkStmts(d.block, { where: "when", vars: new Set(plan.locals) });
-        whens.push({ id: whens.length, body: d.body, plan, block: d.block, loc: d.loc, src: srcOf(ast, { ...d.loc, end: d.body[d.body.length - 1].loc.end }) });
+        whens.push({ id: whens.length, body: d.body, plan, block: d.block, loc: d.loc, src: header(d) });
       }
-      if (d.k === "watch") watches.push({ id: watches.length, body: d.body, plan: interp.plan(d.body, new Set()), src: d.src, loc: d.loc });
+      if (d.k === "watch") {
+        watches.push({ id: watches.length, body: d.body, plan: interp.plan(d.body, new Set()), src: frontend ? frontend.printQuery(d.body) : "", loc: d.loc });
+      }
     });
   }
 
@@ -358,7 +367,7 @@ export function compileProgram(ast: Program): CompiledProgram {
     for (const s of stmts) {
       switch (s.k) {
         case "assign": {
-          if (c.where !== "actor") throw new FloorError(`':=' updates an actor's own state, so it only works inside an actor's handlers`, s.loc);
+          if (c.where !== "actor") throw new FloorError(`${q("assign", "Assignment")} updates an actor's own state, so it only works inside an actor's handlers`, s.loc);
           const field = c.cls!.state.find((f) => f.name === s.name);
           if (!field) {
             if (c.cls!.params.includes(s.name)) throw new FloorError(`'${s.name}' is a constructor parameter of ${c.cls!.name} and can't change. Make it a 'state' field instead.`, s.loc);
@@ -370,14 +379,14 @@ export function compileProgram(ast: Program): CompiledProgram {
         case "insert": case "retract":
           if (c.where === "when") {
             throw new FloorError(
-              `A when-reaction can't ${s.k} facts directly: rules only request actions. Send a message to an actor that owns this change.`,
+              `A ${q("when")} reaction can't ${s.k} facts directly: rules only request actions. Send a message to an actor that owns this change.`,
               s.loc,
             );
           }
-          if (s.k === "insert") s.atom.args.forEach((a) => { if (a.k === "wild") throw new FloorError("insert needs a value for every column; '_' is only allowed in retract", a.loc); });
+          if (s.k === "insert") s.atom.args.forEach((a) => { if (a.k === "wild") throw new FloorError(`An insert needs a value for every column; ${q("wild")} is only allowed when retracting`, a.loc); });
           break;
         case "spawn": {
-          if (c.where === "when") throw new FloorError("A when-reaction can't spawn actors; send a message to an actor that does", s.loc);
+          if (c.where === "when") throw new FloorError(`A ${q("when")} reaction can't create actors; send a message to an actor that does`, s.loc);
           const cls = actors.get(s.cls);
           if (!cls) throw new FloorError(`Unknown actor class '${s.cls}'`, s.loc);
           if (cls.params.length !== s.args.length) throw new FloorError(`${s.cls} takes ${cls.params.length} arguments but got ${s.args.length}`, s.loc);
@@ -396,7 +405,7 @@ export function compileProgram(ast: Program): CompiledProgram {
   function checkExpr(e: Expr, c: SCtx) {
     if (c.where !== "actor") {
       const bad = findExpr(e, (x) => x.k === "self");
-      if (bad) throw new FloorError("'self' only exists inside an actor's handlers", bad.loc);
+      if (bad) throw new FloorError(`${q("self")} only exists inside an actor's handlers`, bad.loc);
     }
   }
   for (const d of ast.decls) {
@@ -433,7 +442,7 @@ export function compileProgram(ast: Program): CompiledProgram {
   }
 
   return {
-    ast, interp, rels, strata, rules, facts, actors, interfaces,
+    ast, frontend, interp, rels, strata, rules, facts, actors, interfaces,
     spawns: ast.decls.filter((d): d is Extract<Decl, { k: "spawn" }> => d.k === "spawn"),
     ats: ast.decls.filter((d): d is Extract<Decl, { k: "at" }> => d.k === "at").sort((a, b) => a.tick - b.tick),
     whens, checks, watches,

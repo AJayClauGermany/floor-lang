@@ -1,0 +1,162 @@
+// The semantic model of a Floor program.
+//
+// This is what a program *means*, independent of how it is written. Every surface
+// syntax (see src/lang/syntax/) parses into this model and prints from it, and the
+// checker, interpreter, engine and runtime (src/lang/semantics/) only ever see this.
+//
+// Rules for what belongs here:
+//   - Only distinctions that change meaning. Notation is desugared by the parser and
+//     re-sugared by the printer: `x |> f(a)` is just f(x, a); `a <= b` is not (a > b);
+//     `a != b` is not (a == b); keywords, operators and block delimiters don't exist.
+//   - Spans (`loc`) and comments (`c`) are metadata: they never change meaning, and
+//     model comparisons ignore them (see compare.ts).
+//
+// Each declaration belongs to one paradigm, which the playground colours accordingly:
+//   functional: type, fn, show
+//   logic:      rel, fact, rule, check (never/warn), watch
+//   objects:    interface, actor, spawn
+//   reactive:   when, at   (plus the tick-by-tick evaluation of everything above)
+
+import type { Loc } from "./errors.ts";
+
+export type { Loc };
+
+/**
+ * Comments and blank lines around a node. Comment text excludes its delimiters,
+ * so it survives a change of comment style. `null` in a list is a blank line.
+ */
+export interface Trivia {
+  /** Own-line comments (and blank lines) before the node. */
+  before?: (string | null)[];
+  /** A comment at the end of the node's last line. */
+  after?: string;
+  /** Own-line comments after the node, before the end of its enclosing block. */
+  trailing?: (string | null)[];
+}
+
+// ---------- expressions ----------
+
+/** Binary operators of the core. `!=`, `<=`, `>=` and `|>` are notation for these. */
+export type BinOp = "or" | "and" | "==" | "<" | ">" | "++" | "+" | "-" | "*" | "/" | "%";
+
+export interface Arm<B> {
+  pat: Expr;
+  guard?: Expr;
+  body: B;
+  c?: Trivia;
+}
+
+export type Expr =
+  | { k: "num"; v: number; loc: Loc }
+  | { k: "str"; parts: (string | Expr)[]; loc: Loc } // "total: {t}"
+  | { k: "bool"; v: boolean; loc: Loc }
+  | { k: "ref"; name: string; loc: Loc } // an actor identity, @ana
+  | { k: "self"; loc: Loc }
+  | { k: "now"; loc: Loc }
+  | { k: "wild"; loc: Loc } // matches anything (patterns only)
+  | { k: "var"; name: string; loc: Loc }
+  | { k: "ctor"; name: string; args: Expr[]; loc: Loc } // Angry(@ben), Calm
+  | { k: "list"; items: Expr[]; rest?: Expr; loc: Loc } // [a, b], [h, ...t]
+  | { k: "record"; spread?: Expr; fields: { name: string; value: Expr }[]; loc: Loc }
+  | { k: "field"; obj: Expr; name: string; loc: Loc }
+  | { k: "call"; fn: Expr; args: Expr[]; loc: Loc }
+  | { k: "qcall"; cls: string; name: string; args: Expr[]; loc: Loc } // Character.mood(c, m): an actor-state query
+  | { k: "unary"; op: "-" | "not"; e: Expr; loc: Loc }
+  | { k: "binary"; op: BinOp; l: Expr; r: Expr; loc: Loc }
+  | { k: "if"; c: Expr; t: Expr; e: Expr; loc: Loc }
+  | { k: "let"; pat: Expr; value: Expr; body: Expr; loc: Loc }
+  | { k: "match"; e: Expr; arms: Arm<Expr>[]; loc: Loc }
+  | { k: "lambda"; params: string[]; body: Expr; loc: Loc }
+  | { k: "comp"; head: Expr; body: BodyItem[]; loc: Loc }; // a list built from a query's solutions
+
+// ---------- queries (rule bodies, comprehensions, for, when, checks, watch) ----------
+
+export interface Atom {
+  rel: string; // relation name, e.g. "knows" or "Character.mood"
+  args: Expr[];
+  loc: Loc;
+}
+
+/**
+ * One item of a query. Items are a set: their order never changes the answer.
+ * The parser reads `name(args)` as an atom; the checker turns it into a function
+ * call if `name` is a function (name resolution is semantic, not syntactic).
+ */
+export type BodyItem =
+  | { k: "atom"; atom: Atom; loc: Loc }
+  | { k: "not"; atom: Atom; loc: Loc }
+  | { k: "bind"; pat: Expr; e: Expr; loc: Loc } // unify a pattern with a value
+  | { k: "in"; pat: Expr; e: Expr; loc: Loc } // one solution per list element
+  | { k: "guard"; e: Expr; loc: Loc }; // a condition
+
+// ---------- statements (actor handlers, `at` blocks, `when` blocks) ----------
+
+export type Stmt = (
+  | { k: "assign"; name: string; e: Expr; loc: Loc } // update the actor's own state
+  | { k: "let"; pat: Expr; e: Expr; loc: Loc }
+  | { k: "spawn"; name: string; cls: string; args: Expr[]; loc: Loc } // create an actor, bind its reference
+  | { k: "insert"; atom: Atom; loc: Loc }
+  | { k: "retract"; atom: Atom; loc: Loc }
+  | { k: "send"; target: Expr; msg: string; args: Expr[]; loc: Loc } // asynchronous: delivered next tick
+  | { k: "emit"; name: string; args: Expr[]; loc: Loc } // an effect for the host
+  | { k: "if"; c: Expr; then: Stmt[]; else?: Stmt[]; loc: Loc }
+  | { k: "for"; body: BodyItem[]; block: Stmt[]; loc: Loc }
+  | { k: "match"; e: Expr; arms: Arm<Stmt[]>[]; loc: Loc }
+) & { c?: Trivia };
+
+// ---------- declarations ----------
+
+export interface Handler {
+  name: string;
+  params: string[];
+  body: Stmt[];
+  loc: Loc;
+  c?: Trivia;
+}
+
+export interface StateField {
+  name: string;
+  init: Expr;
+  priv: boolean;
+  loc: Loc;
+  c?: Trivia;
+}
+
+export interface MessageSig {
+  name: string;
+  params: string[];
+  c?: Trivia;
+}
+
+export type Decl = (
+  | { k: "type"; name: string; ctors: { name: string; fields: string[] }[]; loc: Loc }
+  | { k: "fn"; name: string; params: string[]; body: Expr; loc: Loc }
+  | { k: "rel"; name: string; cols: string[]; loc: Loc }
+  | { k: "fact"; atoms: Atom[]; loc: Loc }
+  | { k: "rule"; head: Atom; body: BodyItem[]; loc: Loc }
+  /** A check. `message` is a string expression evaluated in each solution. */
+  | { k: "check"; level: "never" | "warn"; message: Expr; body: BodyItem[]; loc: Loc }
+  | { k: "when"; body: BodyItem[]; block: Stmt[]; loc: Loc }
+  | { k: "interface"; name: string; msgs: MessageSig[]; loc: Loc }
+  | {
+      k: "actor";
+      name: string;
+      params: string[];
+      implements: string[];
+      state: StateField[];
+      handlers: Handler[];
+      /** Source order of members, for printing: "s" state, "h" handler. */
+      order?: ("s" | "h")[];
+      loc: Loc;
+    }
+  | { k: "spawn"; name: string; cls: string; args: Expr[]; loc: Loc }
+  | { k: "at"; tick: number; label?: string; block: Stmt[]; loc: Loc }
+  | { k: "show"; e: Expr; loc: Loc }
+  | { k: "watch"; body: BodyItem[]; loc: Loc }
+) & { c?: Trivia };
+
+export interface Program {
+  decls: Decl[];
+  /** Comments after the last declaration. */
+  c?: Trivia;
+}

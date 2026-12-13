@@ -5,7 +5,7 @@ import { guideHtml } from "./guide.ts";
 import { compile, CompileErrors, FloorError, Runtime, show, display, key, Ref, Ctor } from "../lang/index.ts";
 import type { CompiledProgram, TickRecord, Value } from "../lang/index.ts";
 import { parseBody } from "../lang/parser.ts";
-import type { Tuple } from "../lang/tuples.ts";
+import type { Tuple } from "../lang/semantics/tuples.ts";
 
 // ---------- examples ----------
 const raw = import.meta.glob("../../examples/*.floor", { query: "?raw", import: "default", eager: true }) as Record<string, string>;

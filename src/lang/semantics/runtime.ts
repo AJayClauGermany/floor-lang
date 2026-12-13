@@ -12,12 +12,12 @@
 //      messages (delivered next tick) and emit effects
 //   7. effects are handed to the host, after the tick is committed
 
-import type { Atom, BodyItem, Stmt } from "./ast.ts";
+import type { Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
 import { evaluate, type StratumStat } from "./engine.ts";
 import type { Ctx, DbView } from "./interp.ts";
-import { FloorError, type Loc } from "./lexer.ts";
-import { parseBody, parseExpr, parseStmts } from "./parser.ts";
-import type { ActorClass, CompiledProgram, RelInfo } from "./program.ts";
+import { FloorError, type Loc } from "../core/errors.ts";
+import type { Frontend } from "../core/frontend.ts";
+import type { ActorClass, CompiledProgram, RelInfo } from "./checker.ts";
 import { TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
 import { Env, Ref, display, isFn, key, show, tupleKey, type Value } from "./values.ts";
 
@@ -421,10 +421,13 @@ export class Runtime {
         const sols = this.interp.solutions(c.body, new Env(new Map()), { db }, c.loc);
         for (const s of sols) {
           const bindings: [string, Value][] = c.plan.locals.map((n) => [n, s.get(n)!]);
-          const message = c.message.replace(/\{(\w+)\}/g, (m, n) => {
-            const v = s.get(n);
-            return v === undefined ? m : display(v);
-          });
+          let message: string;
+          try {
+            message = display(this.interp.eval(c.message, s, { db }));
+          } catch (e) {
+            if (!(e instanceof FloorError)) throw e;
+            message = `${c.text} (${e.message})`;
+          }
           out.push({ level: c.level, message, bindings, loc: c.loc });
         }
       } catch (e) {
@@ -562,7 +565,7 @@ export class Runtime {
     }
     return atom.args.map((a) => {
       if (a.k === "wild") {
-        if (!allowWild) throw new FloorError("'_' is only allowed in retract", a.loc);
+        if (!allowWild) throw new FloorError(`${this.interp.q("wild")} is only allowed when retracting`, a.loc);
         return null;
       }
       return this.interp.eval(a, env, ctx);
@@ -578,9 +581,16 @@ export class Runtime {
     return r;
   }
 
-  /** Run a query body (source text like `knows(a, b), not enemy(a, b)`) against a tick. */
+  /** The program's notation; needed by the methods that take source text. */
+  private get fe(): Frontend {
+    const f = this.prog.frontend;
+    if (!f) throw new FloorError("This program was compiled without a syntax, so it can't read source text");
+    return f;
+  }
+
+  /** Run a query (source text like `knows(a, b), not enemy(a, b)`) against a tick. */
   query(src: string, tick?: number): QueryResult {
-    return this.queryItems(parseBody(src), tick);
+    return this.queryItems(this.fe.parseQuery(src), tick);
   }
 
   queryItems(body: BodyItem[], tick?: number): QueryResult {
@@ -594,17 +604,26 @@ export class Runtime {
 
   /** Evaluate an expression (may read relations) against a tick. */
   evalExpr(src: string, tick?: number): Value {
+    return this.evalItem(this.fe.parseExpr(src), tick);
+  }
+
+  /** Evaluate an expression of the model against a tick. */
+  evalItem(e: Expr, tick?: number): Value {
     const r = this.record(tick);
-    return this.interp.eval(parseExpr(src), new Env(new Map()), { db: this.view(r.base, r.derived), now: r.tick });
+    return this.interp.eval(e, new Env(new Map()), { db: this.view(r.base, r.derived), now: r.tick });
   }
 
   /** Run statements as if from the outside world (e.g. `@ana <- go("cave")`) and advance one tick. */
   perform(src: string): TickRecord {
-    const stmts = parseStmts(src);
+    return this.performStmts(this.fe.parseStmts(src));
+  }
+
+  /** Run statements of the model as input from the outside world, and advance one tick. */
+  performStmts(stmts: Stmt[]): TickRecord {
     const local = newBuffer();
     this.exec(stmts, new Env(new Map()), { db: this.view(), now: this.tick + 1 }, local, "console", null);
     if (local.ops.length || local.spawns.length) {
-      throw new FloorError("The console can only send messages and emit effects; facts change through actors");
+      throw new FloorError("Input from outside can only send messages and emit effects; facts change through actors");
     }
     this.pending.push(...local.sends);
     const rec = this.step();
@@ -614,7 +633,7 @@ export class Runtime {
 
   /** Subscribe to a query: the callback runs after every tick in which its answer changed. */
   watch(src: string, cb: (rows: QueryResult, tick: number) => void): () => void {
-    const w = { body: parseBody(src), cb, last: undefined as string | undefined };
+    const w = { body: this.fe.parseQuery(src), cb, last: undefined as string | undefined };
     this.watchers.push(w);
     if (this.tick >= 0) {
       const rows = this.queryItems(w.body);

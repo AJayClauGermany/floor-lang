@@ -2,9 +2,10 @@
 // bodies (the shared logic core used by rules, comprehensions, for-loops, when-
 // reactions, checks and watches).
 
-import type { Atom, BodyItem, Expr } from "./ast.ts";
+import type { Atom, BinOp, BodyItem, Expr } from "../core/model.ts";
 import { BUILTINS } from "./builtins.ts";
-import { FloorError, type Loc } from "./lexer.ts";
+import { FloorError, type Loc } from "../core/errors.ts";
+import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import type { TupleSet } from "./tuples.ts";
 import {
   Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type Value,
@@ -155,6 +156,10 @@ export class Interp {
 
   isRel = (n: string) => this.relations.has(n);
 
+  /** The notation, for spelling keywords in error messages. */
+  frontend: Frontend | null = null;
+  q = (c: Concept, fallback?: string) => quoteWord(this.frontend, c, fallback);
+
   // ----- expressions -----
 
   eval(e: Expr, env: Env, ctx: Ctx): Value {
@@ -169,14 +174,14 @@ export class Interp {
       }
       case "ref": return new Ref(e.name);
       case "self":
-        if (!ctx.self) throw new FloorError("'self' only exists inside an actor's handlers", e.loc);
+        if (!ctx.self) throw new FloorError(`${this.q("self")} only exists inside an actor's handlers`, e.loc);
         return ctx.self;
       case "now":
         if (ctx.now === undefined) {
-          throw new FloorError("'now' is only available in handlers, at-blocks and when-blocks (rules use the now(t) relation)", e.loc);
+          throw new FloorError(`${this.q("now")} is only available in handlers and in at and when blocks (rules use the ${this.frontend?.word("now") ?? "now"}(t) relation)`, e.loc);
         }
         return ctx.now;
-      case "wild": throw new FloorError("'_' can only be used in patterns", e.loc);
+      case "wild": throw new FloorError(`${this.q("wild")} can only be used in patterns`, e.loc);
       case "var": {
         const v = env.get(e.name) ?? this.globals.get(e.name);
         if (v === undefined) {
@@ -198,7 +203,7 @@ export class Interp {
         const items = e.items.map((a) => this.eval(a, env, ctx));
         if (e.rest) {
           const rest = this.eval(e.rest, env, ctx);
-          if (!Array.isArray(rest)) throw new FloorError(`'...' expects a list but got ${show(rest)}`, e.rest.loc);
+          if (!Array.isArray(rest)) throw new FloorError(`${this.q("spread")} expects a list but got ${show(rest)}`, e.rest.loc);
           return [...items, ...rest];
         }
         return items;
@@ -207,7 +212,7 @@ export class Interp {
         let base: Record<string, Value> = {};
         if (e.spread) {
           const s = this.eval(e.spread, env, ctx);
-          if (!(s instanceof Rec)) throw new FloorError(`'...' in a record expects a record but got ${show(s)}`, e.spread.loc);
+          if (!(s instanceof Rec)) throw new FloorError(`${this.q("spread")} in a record expects a record but got ${show(s)}`, e.spread.loc);
           base = { ...s.fields };
         }
         for (const f of e.fields) base[f.name] = this.eval(f.value, env, ctx);
@@ -286,19 +291,13 @@ export class Interp {
     return v;
   }
 
-  private binary(op: string, l: Expr, r: Expr, env: Env, ctx: Ctx, loc: Loc): Value {
+  private binary(op: BinOp, l: Expr, r: Expr, env: Env, ctx: Ctx, loc: Loc): Value {
     if (op === "and") return this.truth(this.eval(l, env, ctx), l.loc, "and") && this.truth(this.eval(r, env, ctx), r.loc, "and");
     if (op === "or") return this.truth(this.eval(l, env, ctx), l.loc, "or") || this.truth(this.eval(r, env, ctx), r.loc, "or");
-    if (op === "|>") {
-      const x = this.eval(l, env, ctx);
-      if (r.k === "call") return this.call(this.eval(r.fn, env, ctx), [x, ...r.args.map((a) => this.eval(a, env, ctx))], loc);
-      return this.call(this.eval(r, env, ctx), [x], loc);
-    }
     const a = this.eval(l, env, ctx);
     const b = this.eval(r, env, ctx);
     switch (op) {
       case "==": return equals(a, b);
-      case "!=": return !equals(a, b);
       case "+":
         if (typeof a === "number" && typeof b === "number") return a + b;
         if (typeof a === "string" || typeof b === "string") return display(a) + display(b);
@@ -306,16 +305,17 @@ export class Interp {
       case "++":
         if (typeof a === "string" && typeof b === "string") return a + b;
         if (Array.isArray(a) && Array.isArray(b)) return [...a, ...b];
-        throw new FloorError(`'++' joins two strings or two lists, not ${typeName(a)} and ${typeName(b)}`, loc);
+        throw new FloorError(`${this.q("concat")} joins two strings or two lists, not ${typeName(a)} and ${typeName(b)}`, loc);
       case "-": case "*": case "/": case "%": {
         if (typeof a !== "number" || typeof b !== "number") throw new FloorError(`'${op}' needs numbers, not ${typeName(a)} and ${typeName(b)}`, loc);
         if ((op === "/" || op === "%") && b === 0) throw new FloorError("Division by zero", loc);
         return op === "-" ? a - b : op === "*" ? a * b : op === "/" ? a / b : a % b;
       }
-      case "<": case "<=": case ">": case ">=": {
+      case "<": case ">": {
+        // <=, >= and != are notation: the parser writes a <= b as not (a > b).
         if (typeName(a) !== typeName(b)) throw new FloorError(`Can't compare ${typeName(a)} with ${typeName(b)}`, loc);
         const c = compare(a, b);
-        return op === "<" ? c < 0 : op === "<=" ? c <= 0 : op === ">" ? c > 0 : c >= 0;
+        return op === "<" ? c < 0 : c > 0;
       }
     }
     throw new FloorError(`Unknown operator ${op}`, loc);

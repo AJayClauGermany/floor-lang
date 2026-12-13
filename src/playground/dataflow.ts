@@ -1,9 +1,9 @@
 // Dataflow view: relations as nodes, rules as edges, coloured by what happened this tick.
 
-import type { BodyItem } from "../lang/ast.ts";
-import { exprRelations } from "../lang/interp.ts";
-import type { CompiledProgram } from "../lang/program.ts";
-import type { TickRecord } from "../lang/runtime.ts";
+import type { BodyItem } from "../lang/core/model.ts";
+import { exprRelations } from "../lang/semantics/interp.ts";
+import type { CompiledProgram } from "../lang/semantics/checker.ts";
+import type { TickRecord } from "../lang/semantics/runtime.ts";
 
 interface Node {
   id: string;

@@ -7,9 +7,9 @@
 //   recomputed   an input lost facts, or is read under `not` or inside an aggregate,
 //                so the stratum is evaluated from scratch (still semi-naive)
 
-import { FloorError } from "./lexer.ts";
+import { FloorError } from "../core/errors.ts";
 import type { DbView } from "./interp.ts";
-import type { CompiledProgram, Stratum } from "./program.ts";
+import type { CompiledProgram, Stratum } from "./checker.ts";
 import { TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
 import { Env, isFn, show } from "./values.ts";
 
