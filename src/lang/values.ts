@@ -1,0 +1,191 @@
+// Runtime values. All values are immutable.
+
+import type { Expr } from "./ast.ts";
+
+export class Ctor {
+  constructor(public readonly name: string, public readonly args: readonly Value[]) {}
+}
+
+export class Ref {
+  constructor(public readonly id: string) {}
+}
+
+export class Rec {
+  constructor(public readonly fields: Readonly<Record<string, Value>>) {}
+}
+
+export class Closure {
+  constructor(
+    public readonly name: string,
+    public readonly params: string[],
+    public readonly body: Expr,
+    public readonly env: Env,
+    /** Query context captured by lambdas created inside handlers; undefined = pure. */
+    public readonly ctx?: unknown,
+  ) {}
+}
+
+export class Builtin {
+  constructor(
+    public readonly name: string,
+    public readonly arity: number | [number, number],
+    public readonly impl: (args: Value[], call: (f: Value, args: Value[]) => Value) => Value,
+  ) {}
+}
+
+export type Value = number | string | boolean | readonly Value[] | Ctor | Ref | Rec | Closure | Builtin;
+
+/** A lexical environment: immutable, parent-linked. */
+export class Env {
+  constructor(public readonly vars: Map<string, Value>, public readonly parent?: Env) {}
+  get(name: string): Value | undefined {
+    let e: Env | undefined = this;
+    while (e) {
+      const v = e.vars.get(name);
+      if (v !== undefined) return v;
+      e = e.parent;
+    }
+    return undefined;
+  }
+  has(name: string): boolean { return this.get(name) !== undefined; }
+  names(): Set<string> {
+    const out = new Set<string>();
+    for (let e: Env | undefined = this; e; e = e.parent) for (const k of e.vars.keys()) out.add(k);
+    return out;
+  }
+  extend(bindings: Map<string, Value>): Env { return new Env(bindings, this); }
+  with(name: string, v: Value): Env { return new Env(new Map([[name, v]]), this); }
+}
+
+export const isFn = (v: Value): v is Closure | Builtin => v instanceof Closure || v instanceof Builtin;
+
+/** A canonical string key; equal values have equal keys. */
+export function key(v: Value): string {
+  switch (typeof v) {
+    case "number": return "n" + v;
+    case "string": return "s" + JSON.stringify(v);
+    case "boolean": return v ? "T" : "F";
+  }
+  if (Array.isArray(v)) return "[" + v.map(key).join(",") + "]";
+  if (v instanceof Ctor) return v.args.length ? "C" + v.name + "(" + v.args.map(key).join(",") + ")" : "C" + v.name;
+  if (v instanceof Ref) return "@" + v.id;
+  if (v instanceof Rec) {
+    const ks = Object.keys(v.fields).sort();
+    return "{" + ks.map((k) => k + ":" + key(v.fields[k])).join(",") + "}";
+  }
+  if (v instanceof Closure) return "<fn " + v.name + ">";
+  if (v instanceof Builtin) return "<builtin " + v.name + ">";
+  throw new Error("unknown value");
+}
+
+export function tupleKey(t: readonly Value[]): string {
+  let s = "";
+  for (let i = 0; i < t.length; i++) s += (i ? "|" : "") + key(t[i]);
+  return s;
+}
+
+export function equals(a: Value, b: Value): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object") return false;
+  return key(a) === key(b);
+}
+
+const RANK = (v: Value): number => {
+  switch (typeof v) {
+    case "boolean": return 0;
+    case "number": return 1;
+    case "string": return 2;
+  }
+  if (v instanceof Ref) return 3;
+  if (v instanceof Ctor) return 4;
+  if (Array.isArray(v)) return 5;
+  if (v instanceof Rec) return 6;
+  return 7;
+};
+
+/** Total order over values, used for deterministic output and for min/max/sort. */
+export function compare(a: Value, b: Value): number {
+  const ra = RANK(a), rb = RANK(b);
+  if (ra !== rb) return ra - rb;
+  if (typeof a === "number") return a - (b as number);
+  if (typeof a === "string") return a < (b as string) ? -1 : a > (b as string) ? 1 : 0;
+  if (typeof a === "boolean") return Number(a) - Number(b);
+  if (a instanceof Ref) return a.id < (b as Ref).id ? -1 : a.id > (b as Ref).id ? 1 : 0;
+  if (a instanceof Ctor) {
+    const B = b as Ctor;
+    if (a.name !== B.name) return a.name < B.name ? -1 : 1;
+    return compareLists(a.args, B.args);
+  }
+  if (Array.isArray(a)) return compareLists(a, b as Value[]);
+  const ka = key(a), kb = key(b);
+  return ka < kb ? -1 : ka > kb ? 1 : 0;
+}
+
+export function compareLists(a: readonly Value[], b: readonly Value[]): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const c = compare(a[i], b[i]);
+    if (c) return c;
+  }
+  return a.length - b.length;
+}
+
+/** Human-readable rendering, in Floor syntax. */
+export function show(v: Value): string {
+  switch (typeof v) {
+    case "number": return Number.isInteger(v) ? String(v) : String(Math.round(v * 1e6) / 1e6);
+    case "string": return JSON.stringify(v);
+    case "boolean": return String(v);
+  }
+  if (Array.isArray(v)) return "[" + v.map(show).join(", ") + "]";
+  if (v instanceof Ctor) return v.args.length ? `${v.name}(${v.args.map(show).join(", ")})` : v.name;
+  if (v instanceof Ref) return "@" + v.id;
+  if (v instanceof Rec) {
+    const ks = Object.keys(v.fields);
+    return ks.length ? "{" + ks.map((k) => `${k}: ${show(v.fields[k])}`).join(", ") + "}" : "{}";
+  }
+  if (v instanceof Closure) return `<fn ${v.name}>`;
+  if (v instanceof Builtin) return `<fn ${v.name}>`;
+  return String(v);
+}
+
+/** Rendering used inside string interpolation: strings appear without quotes. */
+export function display(v: Value): string {
+  return typeof v === "string" ? v : show(v);
+}
+
+export function typeName(v: Value): string {
+  switch (typeof v) {
+    case "number": return "number";
+    case "string": return "string";
+    case "boolean": return "bool";
+  }
+  if (Array.isArray(v)) return "list";
+  if (v instanceof Ctor) return v.name;
+  if (v instanceof Ref) return "actor";
+  if (v instanceof Rec) return "record";
+  return "function";
+}
+
+/** Convert to a plain JS value (for hosts embedding Floor). */
+export function toJS(v: Value): unknown {
+  if (Array.isArray(v)) return v.map(toJS);
+  if (v instanceof Ctor) return { tag: v.name, args: v.args.map(toJS) };
+  if (v instanceof Ref) return { ref: v.id };
+  if (v instanceof Rec) return Object.fromEntries(Object.entries(v.fields).map(([k, x]) => [k, toJS(x)]));
+  if (v instanceof Closure || v instanceof Builtin) return `<fn ${v.name}>`;
+  return v;
+}
+
+/** Convert a plain JS value to a Floor value (for hosts embedding Floor). */
+export function fromJS(x: unknown): Value {
+  if (typeof x === "number" || typeof x === "string" || typeof x === "boolean") return x;
+  if (Array.isArray(x)) return x.map(fromJS);
+  if (x instanceof Ctor || x instanceof Ref || x instanceof Rec) return x;
+  if (x && typeof x === "object") {
+    const o = x as Record<string, unknown>;
+    if (typeof o.ref === "string" && Object.keys(o).length === 1) return new Ref(o.ref);
+    if (typeof o.tag === "string" && Array.isArray(o.args)) return new Ctor(o.tag, o.args.map(fromJS));
+    return new Rec(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, fromJS(v)])));
+  }
+  throw new Error(`Can't convert ${String(x)} to a Floor value`);
+}

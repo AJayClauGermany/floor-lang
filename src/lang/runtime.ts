@@ -1,0 +1,641 @@
+// The runtime: advances time in discrete ticks.
+//
+// One tick:
+//   1. at-blocks scheduled for this tick run (input from the "outside world")
+//   2. every queued message is delivered to its actor, one at a time.
+//      Handlers read a consistent snapshot of the previous tick; their writes
+//      (state :=, insert, retract, spawn) are buffered, never visible mid-tick.
+//   3. the buffered changes are applied to the base facts
+//   4. the reactive core re-derives only what changed (see engine.ts)
+//   5. `never` checks run; if one fails the whole tick is rolled back
+//   6. `when` reactions fire for bindings that just became true; they may send
+//      messages (delivered next tick) and emit effects
+//   7. effects are handed to the host, after the tick is committed
+
+import type { Atom, BodyItem, Stmt } from "./ast.ts";
+import { evaluate, type StratumStat } from "./engine.ts";
+import type { Ctx, DbView } from "./interp.ts";
+import { FloorError, type Loc } from "./lexer.ts";
+import { parseBody, parseExpr, parseStmts } from "./parser.ts";
+import type { ActorClass, CompiledProgram, RelInfo } from "./program.ts";
+import { TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
+import { Env, Ref, display, isFn, key, show, tupleKey, type Value } from "./values.ts";
+
+export interface Message {
+  to: Ref;
+  name: string;
+  args: Value[];
+  from: string; // "@ana", "at 3", "when #2", "host"
+}
+
+export type MessageStatus = "handled" | "not understood" | "no such actor" | "error";
+
+export interface MessageLog extends Message {
+  status: MessageStatus;
+  error?: string;
+  loc?: Loc;
+}
+
+export interface Effect {
+  name: string;
+  args: Value[];
+  from: string;
+  tick: number;
+}
+
+export interface Violation {
+  level: "never" | "warn";
+  message: string;
+  bindings: [string, Value][];
+  loc: Loc;
+}
+
+export interface ActorSnap {
+  id: string;
+  cls: string;
+  fields: ReadonlyMap<string, Value>;
+}
+
+export interface Reaction {
+  when: number;
+  src: string;
+  bindings: [string, Value][];
+}
+
+export interface TickRecord {
+  tick: number;
+  labels: string[];
+  messages: MessageLog[];
+  effects: Effect[];
+  violations: Violation[];
+  rejected: boolean;
+  errors: { message: string; loc?: Loc; from: string }[];
+  stats: StratumStat[];
+  changes: Map<string, Delta>; // every relation that changed this tick
+  base: Map<string, TupleSet>;
+  derived: Map<string, TupleSet>;
+  actors: Map<string, ActorSnap>;
+  reactions: Reaction[];
+  spawned: string[];
+  sent: number; // messages queued for the next tick
+}
+
+export interface RuntimeOptions {
+  /** Called for every effect after its tick commits. */
+  onEffect?: (e: Effect) => void;
+  /** Per-effect-name handlers (take precedence over onEffect). */
+  effects?: Record<string, (args: Value[], e: Effect) => void>;
+  /** Safety cap for run(). */
+  maxTicks?: number;
+}
+
+type Op =
+  | { op: "insert"; rel: string; tuple: Tuple }
+  | { op: "retract"; rel: string; args: (Value | null)[] }; // null = wildcard
+
+interface Buffer {
+  ops: Op[];
+  sends: Message[];
+  effects: Effect[];
+  spawns: { id: string; cls: string; args: Value[] }[];
+}
+
+const newBuffer = (): Buffer => ({ ops: [], sends: [], effects: [], spawns: [] });
+
+export class Runtime {
+  readonly prog: CompiledProgram;
+  tick = -1;
+  base = new Map<string, TupleSet>();
+  derived = new Map<string, TupleSet>();
+  actors = new Map<string, ActorSnap>();
+  pending: Message[] = [];
+  history: TickRecord[] = [];
+  shows: { loc: Loc; text: string; error?: boolean }[] = [];
+  private whenPrev = new Map<number, Set<string>>();
+  private opts: RuntimeOptions;
+  private spawnCount = 0;
+  private watchers: { body: BodyItem[]; cb: (rows: QueryResult, tick: number) => void; last?: string }[] = [];
+  private maxAt: number;
+
+  constructor(prog: CompiledProgram, opts: RuntimeOptions = {}) {
+    this.prog = prog;
+    this.opts = opts;
+    this.maxAt = prog.ats.reduce((m, a) => Math.max(m, a.tick), 0);
+  }
+
+  get interp() { return this.prog.interp; }
+
+  private view(base = this.base, derived = this.derived): DbView {
+    return { get: (rel) => derived.get(rel) ?? base.get(rel) };
+  }
+
+  // ---------------- tick 0 ----------------
+
+  init(): TickRecord {
+    if (this.tick >= 0) throw new Error("already initialised");
+    const p = this.prog;
+    const env0 = new Env(new Map());
+
+    for (const s of p.shows) {
+      try {
+        this.shows.push({ loc: s.loc, text: show(this.interp.eval(s.e, env0, {})) });
+      } catch (e) {
+        if (!(e instanceof FloorError)) throw e;
+        this.shows.push({ loc: e.loc ?? s.loc, text: e.message, error: true });
+      }
+    }
+
+    for (const r of p.rels.values()) if (r.kind !== "derived") this.base.set(r.name, new TupleSet(r.arity));
+    for (const f of p.facts) this.base.get(f.rel)!.add(f.tuple);
+    this.base.get("now")!.add([0]);
+
+    const errors: TickRecord["errors"] = [];
+    const spawned: string[] = [];
+    for (const s of p.spawns) {
+      try {
+        const args = s.args.map((a) => this.interp.eval(a, env0, {}));
+        const snap = this.makeActor(s.name, p.actors.get(s.cls)!, args);
+        this.actors.set(s.name, snap);
+        this.addActorFacts(this.base, snap);
+        spawned.push(s.name);
+      } catch (e) {
+        if (!(e instanceof FloorError)) throw e;
+        errors.push({ message: e.message, loc: e.loc ?? s.loc, from: `spawn @${s.name}` });
+      }
+    }
+
+    const changes = new Map<string, Delta>();
+    for (const [r, set] of this.base) if (set.size) changes.set(r, { added: set.sorted(), removed: [] });
+
+    let stats: StratumStat[] = [];
+    try {
+      const res = evaluate(p, this.base, null, changes);
+      this.derived = res.derived;
+      stats = res.stats;
+      for (const [r, d] of res.deltas) if (d.added.length) changes.set(r, d);
+    } catch (e) {
+      if (!(e instanceof FloorError)) throw e;
+      errors.push({ message: e.message, loc: e.loc, from: "rules" });
+      for (const r of p.rels.values()) if (r.kind === "derived") this.derived.set(r.name, new TupleSet(r.arity));
+    }
+    this.tick = 0;
+    const violations = this.runChecks(this.view(), errors);
+    const effects: Effect[] = [];
+    const reactions = this.runWhens(0, effects, errors);
+    const rec: TickRecord = {
+      tick: 0, labels: ["initial state"], messages: [], effects, violations, rejected: false, errors, stats, changes,
+      base: this.base, derived: this.derived, actors: this.actors, reactions, spawned, sent: this.pending.length,
+    };
+    this.finish(rec);
+    return rec;
+  }
+
+  private makeActor(id: string, cls: ActorClass, args: Value[]): ActorSnap {
+    const fields = new Map<string, Value>();
+    cls.params.forEach((pn, i) => fields.set(pn, args[i]));
+    const env = new Env(new Map(fields));
+    for (const s of cls.state) {
+      const v = this.interp.eval(s.init, env, {});
+      fields.set(s.name, v);
+      env.vars.set(s.name, v);
+    }
+    return { id, cls: cls.name, fields };
+  }
+
+  private addActorFacts(base: Map<string, TupleSet>, a: ActorSnap) {
+    const cls = this.prog.actors.get(a.cls)!;
+    const ref = new Ref(a.id);
+    base.get(cls.name)!.add([ref]);
+    for (const i of cls.implements) base.get(i)!.add([ref]);
+    for (const pn of cls.params) this.storable(base, `${cls.name}.${pn}`, [ref, a.fields.get(pn)!]);
+    for (const s of cls.state) if (!s.priv) this.storable(base, `${cls.name}.${s.name}`, [ref, a.fields.get(s.name)!]);
+  }
+
+  private storable(base: Map<string, TupleSet>, rel: string, t: Tuple) {
+    if (t.some(isFn)) throw new FloorError(`Can't store a function in '${rel}'`);
+    base.get(rel)!.add(t);
+  }
+
+  // ---------------- ticks ----------------
+
+  /** Is there anything left to do? */
+  get idle(): boolean {
+    return this.pending.length === 0 && this.tick >= this.maxAt;
+  }
+
+  /** Run ticks until nothing is scheduled or pending (or the cap is hit). */
+  run(maxTicks = this.opts.maxTicks ?? 200): TickRecord[] {
+    if (this.tick < 0) this.init();
+    const out: TickRecord[] = [];
+    let n = 0;
+    while (!this.idle) {
+      if (n++ >= maxTicks) {
+        const last = this.history[this.history.length - 1];
+        last.errors.push({ message: `Stopped after ${maxTicks} ticks: messages are still flowing. Is there a message loop?`, from: "runtime" });
+        break;
+      }
+      out.push(this.step());
+    }
+    return out;
+  }
+
+  /** Queue a message from the host; it is delivered on the next tick. */
+  send(to: string | Ref, name: string, args: Value[] = [], from = "host") {
+    this.pending.push({ to: typeof to === "string" ? new Ref(to.replace(/^@/, "")) : to, name, args, from });
+  }
+
+  /** Run one tick. */
+  step(): TickRecord {
+    if (this.tick < 0) return this.init();
+    const t = this.tick + 1;
+    const p = this.prog;
+    const snapshot = this.view();
+    const buf = newBuffer();
+    const errors: TickRecord["errors"] = [];
+    const labels: string[] = [];
+    const inbox = this.pending;
+    this.pending = [];
+
+    // 1. scheduled input
+    const atSends: Message[] = [];
+    for (const a of p.ats) {
+      if (a.tick !== t) continue;
+      if (a.label) labels.push(a.label);
+      const local = newBuffer();
+      try {
+        this.exec(a.block, new Env(new Map()), { db: snapshot, now: t }, local, `at ${t}`, null);
+        buf.ops.push(...local.ops);
+        buf.effects.push(...local.effects);
+        buf.spawns.push(...local.spawns);
+        atSends.push(...local.sends);
+      } catch (e) {
+        if (!(e instanceof FloorError)) throw e;
+        errors.push({ message: e.message, loc: e.loc, from: `at ${t}` });
+      }
+    }
+
+    // 2. deliver messages
+    const working = new Map<string, Map<string, Value>>(); // actor id -> draft fields
+    const messages: MessageLog[] = [];
+    for (const m of [...inbox, ...atSends]) {
+      const actor = this.actors.get(m.to.id);
+      if (!actor) { messages.push({ ...m, status: "no such actor" }); continue; }
+      const cls = p.actors.get(actor.cls)!;
+      const h = cls.handlers.get(m.name);
+      if (!h) { messages.push({ ...m, status: "not understood" }); continue; }
+      if (h.params.length !== m.args.length) {
+        messages.push({ ...m, status: "error", error: `${cls.name}.${m.name} takes ${h.params.length} arguments but got ${m.args.length}`, loc: h.loc });
+        continue;
+      }
+      const draft = new Map(working.get(actor.id) ?? actor.fields);
+      const local = newBuffer();
+      try {
+        const env = new Env(draft).extend(new Map(h.params.map((pn, i) => [pn, m.args[i]])));
+        this.exec(h.body, env, { db: snapshot, now: t, self: m.to }, local, `@${actor.id}`, { cls, draft });
+        working.set(actor.id, draft);
+        buf.ops.push(...local.ops);
+        buf.sends.push(...local.sends);
+        buf.effects.push(...local.effects);
+        buf.spawns.push(...local.spawns);
+        messages.push({ ...m, status: "handled" });
+      } catch (e) {
+        if (!(e instanceof FloorError)) throw e;
+        messages.push({ ...m, status: "error", error: e.message, loc: e.loc });
+        errors.push({ message: `${cls.name} handling ${m.name}: ${e.message}`, loc: e.loc, from: `@${actor.id}` });
+      }
+    }
+
+    // 3-5. commit, derive, check
+    let rejected = false;
+    let violations: Violation[] = [];
+    let attempt = this.commit(t, buf, working, errors);
+    if (attempt) {
+      violations = this.runChecks(this.view(attempt.base, attempt.derived), errors);
+      if (violations.some((v) => v.level === "never")) rejected = true;
+    }
+    if (!attempt || rejected) {
+      // roll back: the tick happens, but none of its changes do
+      buf.ops = []; buf.sends = []; buf.effects = []; buf.spawns = [];
+      const failedViolations = violations;
+      attempt = this.commit(t, buf, new Map(), errors);
+      if (!attempt) throw new Error("rollback failed");
+      violations = [...failedViolations, ...this.runChecks(this.view(attempt.base, attempt.derived), errors).filter((v) => v.level === "warn")];
+      rejected = true;
+    }
+    this.base = attempt.base;
+    this.derived = attempt.derived;
+    this.actors = attempt.actors;
+    this.tick = t;
+    this.pending.push(...buf.sends);
+
+    // 6. reactions
+    const effects = [...buf.effects];
+    const reactions = this.runWhens(t, effects, errors);
+
+    const rec: TickRecord = {
+      tick: t, labels, messages, effects, violations, rejected, errors, stats: attempt.stats, changes: attempt.changes,
+      base: this.base, derived: this.derived, actors: this.actors, reactions, spawned: attempt.spawned, sent: this.pending.length,
+    };
+    this.finish(rec);
+    return rec;
+  }
+
+  private commit(
+    t: number,
+    buf: Buffer,
+    working: Map<string, Map<string, Value>>,
+    errors: TickRecord["errors"],
+  ) {
+    const p = this.prog;
+    const base = new Map(this.base);
+    const touched = new Set<string>();
+    const touch = (rel: string) => {
+      if (!touched.has(rel)) { touched.add(rel); base.set(rel, base.get(rel)!.clone()); }
+      return base.get(rel)!;
+    };
+    try {
+      // facts
+      for (const op of buf.ops) {
+        const set = touch(op.rel);
+        if (op.op === "insert") set.add(op.tuple);
+        else if (op.args.every((a) => a !== null)) set.delete(op.args as Value[]);
+        else {
+          for (const [k, tup] of [...set.rows]) {
+            if (op.args.every((a, i) => a === null || key(a) === key(tup[i]))) set.deleteKey(k);
+          }
+        }
+      }
+      // actor state
+      const actors = new Map(this.actors);
+      for (const [id, draft] of working) {
+        const old = this.actors.get(id)!;
+        const cls = p.actors.get(old.cls)!;
+        let changed = false;
+        for (const s of cls.state) {
+          const before = old.fields.get(s.name)!, after = draft.get(s.name)!;
+          if (key(before) === key(after)) continue;
+          changed = true;
+          if (s.priv) continue;
+          if (isFn(after)) throw new FloorError(`${cls.name}.${s.name} can't hold a function`);
+          const rel = touch(`${cls.name}.${s.name}`);
+          rel.delete([new Ref(id), before]);
+          rel.add([new Ref(id), after]);
+        }
+        if (changed) actors.set(id, { id, cls: old.cls, fields: draft });
+      }
+      // spawns
+      const spawned: string[] = [];
+      for (const s of buf.spawns) {
+        const snap = this.makeActor(s.id, p.actors.get(s.cls)!, s.args);
+        actors.set(s.id, snap);
+        const cls = p.actors.get(s.cls)!;
+        for (const r of [cls.name, ...cls.implements, ...cls.params.map((x) => `${cls.name}.${x}`), ...cls.state.filter((x) => !x.priv).map((x) => `${cls.name}.${x.name}`)]) touch(r);
+        this.addActorFacts(base, snap);
+        spawned.push(s.id);
+      }
+      // clock
+      const clock = touch("now");
+      clock.deleteKey(tupleKey([t - 1]));
+      clock.add([t]);
+
+      const changes = new Map<string, Delta>();
+      for (const r of touched) {
+        const d = diff(this.base.get(r), base.get(r));
+        if (d.added.length || d.removed.length) changes.set(r, d);
+        else base.set(r, this.base.get(r)!); // keep sharing unchanged sets
+      }
+      const res = evaluate(p, base, this.derived, changes, this.base);
+      for (const [r, d] of res.deltas) if (d.added.length || d.removed.length) changes.set(r, d);
+      return { base, derived: res.derived, actors, stats: res.stats, changes, spawned };
+    } catch (e) {
+      if (!(e instanceof FloorError)) throw e;
+      errors.push({ message: `${e.message} (tick rolled back)`, loc: e.loc, from: "commit" });
+      return null;
+    }
+  }
+
+  private runChecks(db: DbView, errors: TickRecord["errors"]): Violation[] {
+    const out: Violation[] = [];
+    for (const c of this.prog.checks) {
+      try {
+        const sols = this.interp.solutions(c.body, new Env(new Map()), { db }, c.loc);
+        for (const s of sols) {
+          const bindings: [string, Value][] = c.plan.locals.map((n) => [n, s.get(n)!]);
+          const message = c.message.replace(/\{(\w+)\}/g, (m, n) => {
+            const v = s.get(n);
+            return v === undefined ? m : display(v);
+          });
+          out.push({ level: c.level, message, bindings, loc: c.loc });
+        }
+      } catch (e) {
+        if (!(e instanceof FloorError)) throw e;
+        errors.push({ message: e.message, loc: e.loc ?? c.loc, from: c.level });
+      }
+    }
+    return out;
+  }
+
+  private runWhens(t: number, effects: Effect[], errors: TickRecord["errors"]): Reaction[] {
+    const db = this.view();
+    const reactions: Reaction[] = [];
+    for (const w of this.prog.whens) {
+      try {
+        const sols = this.interp.solutions(w.body, new Env(new Map()), { db, now: t }, w.loc);
+        const prev = this.whenPrev.get(w.id) ?? new Set<string>();
+        const nowKeys = new Set<string>();
+        for (const s of sols) {
+          const bindings: [string, Value][] = w.plan.locals.map((n) => [n, s.get(n)!]);
+          const k = bindings.map(([, v]) => key(v)).join("|");
+          nowKeys.add(k);
+          if (prev.has(k)) continue; // edge-triggered: only newly true bindings react
+          const local = newBuffer();
+          this.exec(w.block, s, { db, now: t }, local, `when #${w.id + 1}`, null);
+          this.pending.push(...local.sends);
+          effects.push(...local.effects);
+          reactions.push({ when: w.id, src: w.src, bindings });
+        }
+        this.whenPrev.set(w.id, nowKeys);
+      } catch (e) {
+        if (!(e instanceof FloorError)) throw e;
+        errors.push({ message: e.message, loc: e.loc ?? w.loc, from: `when #${w.id + 1}` });
+      }
+    }
+    return reactions;
+  }
+
+  private finish(rec: TickRecord) {
+    this.history.push(rec);
+    for (const e of rec.effects) {
+      const h = this.opts.effects?.[e.name];
+      if (h) h(e.args, e);
+      else this.opts.onEffect?.(e);
+    }
+    for (const w of this.watchers) {
+      const rows = this.queryItems(w.body, rec.tick);
+      const k = JSON.stringify(rows.rows.map((r) => r.map(key)));
+      if (k !== w.last) { w.last = k; w.cb(rows, rec.tick); }
+    }
+  }
+
+  // ---------------- statements ----------------
+
+  private exec(
+    stmts: Stmt[],
+    env: Env,
+    ctx: Ctx,
+    buf: Buffer,
+    from: string,
+    actor: { cls: ActorClass; draft: Map<string, Value> } | null,
+  ): Env {
+    const I = this.interp;
+    for (const s of stmts) {
+      switch (s.k) {
+        case "assign":
+          actor!.draft.set(s.name, I.eval(s.e, env, ctx));
+          break;
+        case "let": {
+          const v = I.eval(s.e, env, ctx);
+          const env2 = I.match(s.pat, v, env, true);
+          if (!env2) throw new FloorError(`Pattern doesn't match ${show(v)}`, s.pat.loc);
+          env = env2;
+          break;
+        }
+        case "spawn": {
+          const cls = this.prog.actors.get(s.cls)!;
+          let id: string;
+          do { id = `${s.cls.toLowerCase()}${++this.spawnCount}`; } while (this.actors.has(id));
+          buf.spawns.push({ id, cls: cls.name, args: s.args.map((a) => I.eval(a, env, ctx)) });
+          env = env.with(s.name, new Ref(id));
+          break;
+        }
+        case "insert": {
+          const tuple = this.evalArgs(s.atom, env, ctx, false) as Value[];
+          if (tuple.some(isFn)) throw new FloorError("Relations can't store functions", s.loc);
+          buf.ops.push({ op: "insert", rel: s.atom.rel, tuple });
+          break;
+        }
+        case "retract":
+          buf.ops.push({ op: "retract", rel: s.atom.rel, args: this.evalArgs(s.atom, env, ctx, true) });
+          break;
+        case "send": {
+          const target = I.eval(s.target, env, ctx);
+          const targets = Array.isArray(target) ? target : [target];
+          for (const tg of targets) {
+            if (!(tg instanceof Ref)) throw new FloorError(`Messages go to actors like @ana, not ${show(tg)}`, s.target.loc);
+            buf.sends.push({ to: tg, name: s.msg, args: s.args.map((a) => I.eval(a, env, ctx)), from });
+          }
+          break;
+        }
+        case "emit":
+          buf.effects.push({ name: s.name, args: s.args.map((a) => I.eval(a, env, ctx)), from, tick: ctx.now ?? 0 });
+          break;
+        case "if":
+          if (I.truth(I.eval(s.c, env, ctx), s.c.loc, "if")) this.exec(s.then, env, ctx, buf, from, actor);
+          else if (s.else) this.exec(s.else, env, ctx, buf, from, actor);
+          break;
+        case "for":
+          for (const sol of I.solutions(s.body, env, ctx, s.loc)) this.exec(s.block, sol, ctx, buf, from, actor);
+          break;
+        case "match": {
+          const v = I.eval(s.e, env, ctx);
+          let matched = false;
+          for (const arm of s.arms) {
+            const env2 = I.match(arm.pat, v, env, true);
+            if (!env2) continue;
+            if (arm.guard && !I.truth(I.eval(arm.guard, env2, ctx), arm.guard.loc, "match guard")) continue;
+            this.exec(arm.body, env2, ctx, buf, from, actor);
+            matched = true;
+            break;
+          }
+          if (!matched) throw new FloorError(`No match arm fits ${show(v)}`, s.loc);
+          break;
+        }
+      }
+    }
+    return env;
+  }
+
+  private evalArgs(atom: Atom, env: Env, ctx: Ctx, allowWild: boolean): (Value | null)[] {
+    const info = this.prog.rels.get(atom.rel);
+    if (info && info.arity !== atom.args.length) {
+      throw new FloorError(`Relation '${atom.rel}' has ${info.arity} columns but got ${atom.args.length}`, atom.loc);
+    }
+    return atom.args.map((a) => {
+      if (a.k === "wild") {
+        if (!allowWild) throw new FloorError("'_' is only allowed in retract", a.loc);
+        return null;
+      }
+      return this.interp.eval(a, env, ctx);
+    });
+  }
+
+  // ---------------- queries for hosts and the playground ----------------
+
+  private record(tick?: number): TickRecord {
+    const t = tick ?? this.tick;
+    const r = this.history[t];
+    if (!r) throw new FloorError(`No tick ${t} (the program is at tick ${this.tick})`);
+    return r;
+  }
+
+  /** Run a query body (source text like `knows(a, b), not enemy(a, b)`) against a tick. */
+  query(src: string, tick?: number): QueryResult {
+    return this.queryItems(parseBody(src), tick);
+  }
+
+  queryItems(body: BodyItem[], tick?: number): QueryResult {
+    const r = this.record(tick);
+    const db = this.view(r.base, r.derived);
+    const sols = this.interp.solutions(body, new Env(new Map()), { db, now: r.tick });
+    const plan = this.interp.cachedPlan(body, new Set());
+    const cols = plan.locals.filter((c) => !c.startsWith("_"));
+    return { cols, rows: sols.map((s) => cols.map((c) => s.get(c)!)) };
+  }
+
+  /** Evaluate an expression (may read relations) against a tick. */
+  evalExpr(src: string, tick?: number): Value {
+    const r = this.record(tick);
+    return this.interp.eval(parseExpr(src), new Env(new Map()), { db: this.view(r.base, r.derived), now: r.tick });
+  }
+
+  /** Run statements as if from the outside world (e.g. `@ana <- go("cave")`) and advance one tick. */
+  perform(src: string): TickRecord {
+    const stmts = parseStmts(src);
+    const local = newBuffer();
+    this.exec(stmts, new Env(new Map()), { db: this.view(), now: this.tick + 1 }, local, "console", null);
+    if (local.ops.length || local.spawns.length) {
+      throw new FloorError("The console can only send messages and emit effects; facts change through actors");
+    }
+    this.pending.push(...local.sends);
+    const rec = this.step();
+    rec.effects.unshift(...local.effects.map((e) => ({ ...e, tick: rec.tick })));
+    return rec;
+  }
+
+  /** Subscribe to a query: the callback runs after every tick in which its answer changed. */
+  watch(src: string, cb: (rows: QueryResult, tick: number) => void): () => void {
+    const w = { body: parseBody(src), cb, last: undefined as string | undefined };
+    this.watchers.push(w);
+    if (this.tick >= 0) {
+      const rows = this.queryItems(w.body);
+      w.last = JSON.stringify(rows.rows.map((r) => r.map(key)));
+      cb(rows, this.tick);
+    }
+    return () => { this.watchers = this.watchers.filter((x) => x !== w); };
+  }
+
+  /** Contents of one relation at a tick, sorted. */
+  relation(name: string, tick?: number): Tuple[] {
+    const r = this.record(tick);
+    const set = r.derived.get(name) ?? r.base.get(name);
+    if (!set) throw new FloorError(this.interp.unknownRel(name));
+    return set.sorted();
+  }
+
+  relInfo(name: string): RelInfo | undefined { return this.prog.rels.get(name); }
+}
+
+export interface QueryResult {
+  cols: string[];
+  rows: Value[][];
+}

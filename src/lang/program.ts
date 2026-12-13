@@ -1,0 +1,528 @@
+// The checker / compiler: turns a parsed Program into a CompiledProgram.
+//
+// It resolves names, infers relations, checks arities and purity, plans every rule
+// body (so body order never matters) and stratifies rules so that negation and
+// aggregation are only applied to relations that are already complete.
+
+import type { Atom, BodyItem, Decl, Expr, Handler, Program, Stmt } from "./ast.ts";
+import { Interp, exprRelations, isPattern, patVars, refs, type Plan } from "./interp.ts";
+import { FloorError, type Loc } from "./lexer.ts";
+import { parse } from "./parser.ts";
+import { Closure, Env, isFn, show, type Value } from "./values.ts";
+
+export type RelKind = "base" | "derived" | "state" | "kind" | "clock";
+
+export interface RelInfo {
+  name: string;
+  arity: number;
+  cols: string[];
+  kind: RelKind;
+  loc?: Loc;
+  /** for state relations: owning class and field */
+  owner?: string;
+}
+
+export interface RuleInfo {
+  id: number;
+  decl: Extract<Decl, { k: "rule" }>;
+  head: Atom;
+  plan: Plan;
+  /** plan variants for semi-naive evaluation: body item index -> plan with that atom reading the delta */
+  deltaPlans: Map<number, Plan>;
+  /** positive atoms: body item index -> relation */
+  posAtoms: { index: number; rel: string }[];
+  /** relations used under negation or inside aggregates / expressions */
+  nonPos: Set<string>;
+  /** plan with the head's variables bound, used to re-derive a tuple; null if the head has expressions */
+  headPlan: Plan | null;
+  src: string;
+}
+
+export interface Stratum {
+  index: number;
+  rels: string[];
+  rules: RuleInfo[];
+  inputs: Set<string>; // every relation read by the stratum's rules
+  nonPosInputs: Set<string>; // inputs read under not / inside aggregates
+  recursive: boolean;
+}
+
+export interface ActorClass {
+  name: string;
+  params: string[];
+  implements: string[];
+  state: { name: string; init: Expr; priv: boolean }[];
+  handlers: Map<string, Handler>;
+  loc: Loc;
+}
+
+export interface CheckInfo {
+  level: "never" | "warn";
+  message: string;
+  body: BodyItem[];
+  plan: Plan;
+  loc: Loc;
+  id: number;
+}
+
+export interface WhenInfo {
+  id: number;
+  body: BodyItem[];
+  plan: Plan;
+  block: Stmt[];
+  loc: Loc;
+  src: string;
+}
+
+export interface WatchInfo {
+  id: number;
+  body: BodyItem[];
+  plan: Plan;
+  src: string;
+  loc: Loc;
+}
+
+export interface CompiledProgram {
+  ast: Program;
+  interp: Interp;
+  rels: Map<string, RelInfo>;
+  strata: Stratum[];
+  rules: RuleInfo[];
+  facts: { rel: string; tuple: Value[]; loc: Loc }[];
+  actors: Map<string, ActorClass>;
+  interfaces: Map<string, { name: string; msgs: { name: string; params: string[] }[] }>;
+  spawns: Extract<Decl, { k: "spawn" }>[];
+  ats: Extract<Decl, { k: "at" }>[];
+  whens: WhenInfo[];
+  checks: CheckInfo[];
+  watches: WatchInfo[];
+  shows: Extract<Decl, { k: "show" }>[];
+  fns: string[];
+  types: Extract<Decl, { k: "type" }>[];
+}
+
+export class CompileErrors extends Error {
+  constructor(public errors: FloorError[]) {
+    super(errors.map((e) => e.describe()).join("\n"));
+  }
+}
+
+export function compile(src: string): CompiledProgram {
+  let ast: Program;
+  try {
+    ast = parse(src);
+  } catch (e) {
+    if (e instanceof FloorError) throw new CompileErrors([e]);
+    throw e;
+  }
+  return compileProgram(ast);
+}
+
+function srcOf(ast: Program, loc: Loc) {
+  return ast.src.slice(loc.offset, loc.end).replace(/\s+/g, " ").trim();
+}
+
+export function compileProgram(ast: Program): CompiledProgram {
+  const errors: FloorError[] = [];
+  const attempt = (f: () => void) => {
+    try { f(); } catch (e) {
+      if (e instanceof FloorError) { e.phase = e.phase === "syntax" ? "syntax" : "check"; errors.push(e); } else throw e;
+    }
+  };
+  const interp = new Interp();
+  const rels = new Map<string, RelInfo>();
+  const actors = new Map<string, ActorClass>();
+  const interfaces = new Map<string, { name: string; msgs: { name: string; params: string[] }[] }>();
+  const fns: string[] = [];
+  const types: Extract<Decl, { k: "type" }>[] = [];
+  const globalEnv = new Env(new Map());
+
+  const addRel = (info: RelInfo) => {
+    const prev = rels.get(info.name);
+    if (prev) {
+      if (prev.arity !== info.arity) {
+        throw new FloorError(`Relation '${info.name}' has ${prev.arity} column${prev.arity === 1 ? "" : "s"} but here it has ${info.arity}`, info.loc);
+      }
+      return prev;
+    }
+    rels.set(info.name, info);
+    interp.relations.set(info.name, info.arity);
+    return info;
+  };
+
+  // ---- pass 1: types, functions, interfaces, actors, declared relations ----
+  addRel({ name: "now", arity: 1, cols: ["tick"], kind: "clock" });
+  for (const d of ast.decls) {
+    attempt(() => {
+      switch (d.k) {
+        case "type":
+          types.push(d);
+          for (const c of d.ctors) {
+            if (interp.ctors.has(c.name)) throw new FloorError(`Constructor '${c.name}' is defined twice`, d.loc);
+            interp.ctors.set(c.name, c.fields);
+          }
+          break;
+        case "fn":
+          if (interp.globals.has(d.name) && fns.includes(d.name)) throw new FloorError(`Function '${d.name}' is defined twice`, d.loc);
+          interp.globals.set(d.name, new Closure(d.name, d.params, d.body, globalEnv));
+          fns.push(d.name);
+          break;
+        case "interface":
+          if (interfaces.has(d.name)) throw new FloorError(`Interface '${d.name}' is defined twice`, d.loc);
+          interfaces.set(d.name, { name: d.name, msgs: d.msgs });
+          interp.kinds.add(d.name);
+          addRel({ name: d.name, arity: 1, cols: ["actor"], kind: "kind", loc: d.loc });
+          break;
+        case "actor": {
+          if (actors.has(d.name)) throw new FloorError(`Actor class '${d.name}' is defined twice`, d.loc);
+          const handlers = new Map<string, Handler>();
+          for (const h of d.handlers) {
+            if (handlers.has(h.name)) throw new FloorError(`${d.name} handles '${h.name}' twice`, h.loc);
+            handlers.set(h.name, h);
+          }
+          const names = new Set<string>();
+          for (const n of [...d.params, ...d.state.map((s) => s.name)]) {
+            if (names.has(n)) throw new FloorError(`${d.name} has two fields called '${n}'`, d.loc);
+            names.add(n);
+          }
+          actors.set(d.name, { name: d.name, params: d.params, implements: d.implements, state: d.state, handlers, loc: d.loc });
+          interp.kinds.add(d.name);
+          addRel({ name: d.name, arity: 1, cols: ["self"], kind: "kind", loc: d.loc });
+          for (const p of d.params) addRel({ name: `${d.name}.${p}`, arity: 2, cols: ["self", p], kind: "state", owner: d.name, loc: d.loc });
+          for (const s of d.state) {
+            if (!s.priv) addRel({ name: `${d.name}.${s.name}`, arity: 2, cols: ["self", s.name], kind: "state", owner: d.name, loc: s.loc });
+          }
+          break;
+        }
+        case "rel":
+          if (rels.has(d.name)) throw new FloorError(`Relation '${d.name}' is declared twice`, d.loc);
+          addRel({ name: d.name, arity: d.cols.length, cols: d.cols, kind: "base", loc: d.loc });
+          break;
+      }
+    });
+  }
+
+  // interfaces implemented
+  for (const a of actors.values()) {
+    attempt(() => {
+      for (const i of a.implements) {
+        const iface = interfaces.get(i);
+        if (!iface) throw new FloorError(`Unknown interface '${i}'`, a.loc);
+        for (const m of iface.msgs) {
+          const h = a.handlers.get(m.name);
+          if (!h) throw new FloorError(`${a.name} says it implements ${i} but has no 'on ${m.name}(${m.params.join(", ")})' handler`, a.loc);
+          if (h.params.length !== m.params.length) {
+            throw new FloorError(`${a.name}.${m.name} takes ${h.params.length} parameters but ${i} says ${m.params.length}`, h.loc);
+          }
+        }
+      }
+    });
+  }
+
+  // ---- pass 2: infer relations from facts, rule heads and inserts ----
+  const colsFrom = (atom: Atom) => atom.args.map((a, i) => (a.k === "var" ? a.name : `c${i + 1}`));
+  const implicit = (atom: Atom, kind: "base" | "derived") => {
+    if (interp.globals.has(atom.rel) && fns.includes(atom.rel)) {
+      throw new FloorError(`'${atom.rel}' is a function, so it can't also be a relation`, atom.loc);
+    }
+    const info = addRel({ name: atom.rel, arity: atom.args.length, cols: colsFrom(atom), kind, loc: atom.loc });
+    if (info.kind === "state") throw new FloorError(`'${atom.rel}' is actor state; only ${info.owner}'s handlers can change it (with :=)`, atom.loc);
+    if (info.kind === "kind") throw new FloorError(`'${atom.rel}' lists actors of that kind; it changes only when actors are spawned`, atom.loc);
+    if (info.kind === "clock") throw new FloorError("'now' is the clock; it changes only when time advances", atom.loc);
+    return info;
+  };
+  const walkStmts = (stmts: Stmt[], f: (s: Stmt) => void) => {
+    for (const s of stmts) {
+      f(s);
+      if (s.k === "if") { walkStmts(s.then, f); if (s.else) walkStmts(s.else, f); }
+      if (s.k === "for") walkStmts(s.block, f);
+      if (s.k === "match") s.arms.forEach((a) => walkStmts(a.body, f));
+    }
+  };
+  for (const d of ast.decls) {
+    attempt(() => {
+      if (d.k === "rule") {
+        const info = implicit(d.head, "derived");
+        if (info.kind === "base") info.kind = "derived"; // declared with rel, computed by rules
+      }
+    });
+  }
+  for (const d of ast.decls) {
+    attempt(() => {
+      if (d.k === "fact") for (const a of d.atoms) baseOnly(implicit(a, "base"), a.loc, "fact");
+      const stmtsOf = d.k === "actor" ? d.handlers.flatMap((h) => h.body) : d.k === "at" ? d.block : [];
+      walkStmts(stmtsOf, (s) => {
+        if (s.k === "insert" || s.k === "retract") baseOnly(implicit(s.atom, "base"), s.atom.loc, s.k);
+      });
+    });
+  }
+  function baseOnly(info: RelInfo, loc: Loc, what: string) {
+    if (info.kind === "derived") {
+      throw new FloorError(
+        `'${info.name}' is computed by rules, so you can't ${what === "fact" ? "state facts about" : what} it directly. Use a separate base relation and a rule that reads it.`,
+        loc,
+      );
+    }
+  }
+
+  // ---- pass 3: purity of functions ----
+  for (const d of ast.decls) {
+    if (d.k !== "fn") continue;
+    attempt(() => {
+      const used = exprRelations(d.body, interp.isRel);
+      if (used.size) {
+        throw new FloorError(
+          `Function '${d.name}' reads relation '${[...used][0]}', but functions are pure. Pass the data in as an argument, or write a rule.`,
+          d.loc,
+        );
+      }
+      const bad = findExpr(d.body, (e) => e.k === "now" || e.k === "self");
+      if (bad) throw new FloorError(`Function '${d.name}' uses '${bad.k}', but functions are pure and don't know about time or actors`, bad.loc);
+    });
+  }
+
+  // ---- pass 4: rules ----
+  const rules: RuleInfo[] = [];
+  for (const d of ast.decls) {
+    if (d.k !== "rule") continue;
+    attempt(() => {
+      if (rels.get(d.head.rel)?.kind !== "derived") return;
+      const plan = interp.plan(d.body, new Set(), undefined, d.head.args);
+      const norm = d.body.map((it) => interp.normalize(it));
+      const posAtoms: { index: number; rel: string }[] = [];
+      const nonPos = new Set<string>();
+      norm.forEach((it, index) => {
+        if (it.k === "atom") posAtoms.push({ index, rel: it.atom.rel });
+        else if (it.k === "not") nonPos.add(it.atom.rel);
+        const exprs = it.k === "atom" ? it.atom.args : it.k === "not" ? it.atom.args : it.k === "guard" ? [it.e] : [it.pat, it.e];
+        for (const e of exprs) exprRelations(e, interp.isRel, nonPos);
+      });
+      for (const h of d.head.args) exprRelations(h, interp.isRel, nonPos);
+      const deltaPlans = new Map<number, Plan>();
+      for (const { index } of posAtoms) deltaPlans.set(index, interp.plan(d.body, new Set(), index, d.head.args));
+      for (const h of d.head.args) {
+        if (findExpr(h, (e) => e.k === "wild")) throw new FloorError("'_' can't be used in a rule head: every column needs a value", h.loc);
+      }
+      let headPlan: Plan | null = null;
+      if (d.head.args.every((a) => isPattern(a) && a.k !== "wild")) {
+        const hv = new Set<string>();
+        d.head.args.forEach((a) => patVars(a, hv));
+        headPlan = interp.plan(d.body, hv);
+      }
+      rules.push({ id: rules.length, decl: d, head: d.head, plan, deltaPlans, posAtoms, nonPos, headPlan, src: srcOf(ast, d.loc) });
+    });
+  }
+
+  // ---- pass 5: stratification ----
+  const strata: Stratum[] = [];
+  attempt(() => strata.push(...stratify(rels, rules)));
+
+  // ---- pass 6: facts ----
+  const facts: { rel: string; tuple: Value[]; loc: Loc }[] = [];
+  for (const d of ast.decls) {
+    if (d.k !== "fact") continue;
+    for (const a of d.atoms) {
+      attempt(() => {
+        if (rels.get(a.rel)?.kind !== "base") return;
+        const tuple = a.args.map((x) => {
+          if (x.k === "wild") throw new FloorError("Facts can't contain '_': every column needs a value", x.loc);
+          const v = interp.eval(x, globalEnv, {});
+          if (isFn(v)) throw new FloorError("Facts can't store functions", x.loc);
+          return v;
+        });
+        facts.push({ rel: a.rel, tuple, loc: a.loc });
+      });
+    }
+  }
+
+  // ---- pass 7: checks, whens, watches ----
+  const checks: CheckInfo[] = [];
+  const whens: WhenInfo[] = [];
+  const watches: WatchInfo[] = [];
+  for (const d of ast.decls) {
+    attempt(() => {
+      if (d.k === "check") checks.push({ ...d, plan: interp.plan(d.body, new Set()), id: checks.length });
+      if (d.k === "when") {
+        const plan = interp.plan(d.body, new Set());
+        checkStmts(d.block, { where: "when", vars: new Set(plan.locals) });
+        whens.push({ id: whens.length, body: d.body, plan, block: d.block, loc: d.loc, src: srcOf(ast, { ...d.loc, end: d.body[d.body.length - 1].loc.end }) });
+      }
+      if (d.k === "watch") watches.push({ id: watches.length, body: d.body, plan: interp.plan(d.body, new Set()), src: d.src, loc: d.loc });
+    });
+  }
+
+  // ---- pass 8: statements in actors and at-blocks; spawns ----
+  type SCtx = { where: "actor" | "at" | "when"; cls?: ActorClass; vars: Set<string> };
+  function checkStmts(stmts: Stmt[], c: SCtx) {
+    const vars = new Set(c.vars);
+    for (const s of stmts) {
+      switch (s.k) {
+        case "assign": {
+          if (c.where !== "actor") throw new FloorError(`':=' updates an actor's own state, so it only works inside an actor's handlers`, s.loc);
+          const field = c.cls!.state.find((f) => f.name === s.name);
+          if (!field) {
+            if (c.cls!.params.includes(s.name)) throw new FloorError(`'${s.name}' is a constructor parameter of ${c.cls!.name} and can't change. Make it a 'state' field instead.`, s.loc);
+            throw new FloorError(`${c.cls!.name} has no state field '${s.name}'`, s.loc);
+          }
+          checkExpr(s.e, c);
+          break;
+        }
+        case "insert": case "retract":
+          if (c.where === "when") {
+            throw new FloorError(
+              `A when-reaction can't ${s.k} facts directly: rules only request actions. Send a message to an actor that owns this change.`,
+              s.loc,
+            );
+          }
+          if (s.k === "insert") s.atom.args.forEach((a) => { if (a.k === "wild") throw new FloorError("insert needs a value for every column; '_' is only allowed in retract", a.loc); });
+          break;
+        case "spawn": {
+          if (c.where === "when") throw new FloorError("A when-reaction can't spawn actors; send a message to an actor that does", s.loc);
+          const cls = actors.get(s.cls);
+          if (!cls) throw new FloorError(`Unknown actor class '${s.cls}'`, s.loc);
+          if (cls.params.length !== s.args.length) throw new FloorError(`${s.cls} takes ${cls.params.length} arguments but got ${s.args.length}`, s.loc);
+          vars.add(s.name);
+          break;
+        }
+        case "let": patVars(s.pat, vars); checkExpr(s.e, c); break;
+        case "send": checkExpr(s.target, c); break;
+        case "if": checkExpr(s.c, c); checkStmts(s.then, { ...c, vars }); if (s.else) checkStmts(s.else, { ...c, vars }); break;
+        case "for": checkStmts(s.block, { ...c, vars: new Set([...vars, ...bodyVars(s.body)]) }); break;
+        case "match": s.arms.forEach((a) => checkStmts(a.body, { ...c, vars: new Set([...vars, ...patVars(a.pat)]) })); break;
+        case "emit": break;
+      }
+    }
+  }
+  function checkExpr(e: Expr, c: SCtx) {
+    if (c.where !== "actor") {
+      const bad = findExpr(e, (x) => x.k === "self");
+      if (bad) throw new FloorError("'self' only exists inside an actor's handlers", bad.loc);
+    }
+  }
+  for (const d of ast.decls) {
+    attempt(() => {
+      if (d.k === "actor") {
+        const cls = actors.get(d.name)!;
+        for (const s of d.state) {
+          const bad = findExpr(s.init, (x) => x.k === "self" || x.k === "now" || x.k === "comp");
+          if (bad) throw new FloorError("A state field's initial value must be a pure expression of the constructor parameters", bad.loc);
+        }
+        for (const h of d.handlers) checkStmts(h.body, { where: "actor", cls, vars: new Set([...h.params, ...d.params, ...d.state.map((s) => s.name)]) });
+      }
+      if (d.k === "at") checkStmts(d.block, { where: "at", vars: new Set() });
+      if (d.k === "spawn") {
+        const cls = actors.get(d.cls);
+        if (!cls) throw new FloorError(`Unknown actor class '${d.cls}'`, d.loc);
+        if (cls.params.length !== d.args.length) throw new FloorError(`${d.cls} takes ${cls.params.length} arguments but got ${d.args.length}`, d.loc);
+      }
+    });
+  }
+  const spawnNames = new Set<string>();
+  for (const d of ast.decls) {
+    if (d.k === "spawn") {
+      attempt(() => {
+        if (spawnNames.has(d.name)) throw new FloorError(`@${d.name} is spawned twice`, d.loc);
+        spawnNames.add(d.name);
+      });
+    }
+  }
+
+  if (errors.length) {
+    errors.sort((a, b) => (a.loc?.offset ?? 0) - (b.loc?.offset ?? 0));
+    throw new CompileErrors(errors);
+  }
+
+  return {
+    ast, interp, rels, strata, rules, facts, actors, interfaces,
+    spawns: ast.decls.filter((d): d is Extract<Decl, { k: "spawn" }> => d.k === "spawn"),
+    ats: ast.decls.filter((d): d is Extract<Decl, { k: "at" }> => d.k === "at").sort((a, b) => a.tick - b.tick),
+    whens, checks, watches,
+    shows: ast.decls.filter((d): d is Extract<Decl, { k: "show" }> => d.k === "show"),
+    fns, types,
+  };
+}
+
+function bodyVars(body: BodyItem[]): Set<string> {
+  const out = new Set<string>();
+  for (const it of body) {
+    if (it.k === "atom") it.atom.args.forEach((a) => isPattern(a) && patVars(a, out));
+    if (it.k === "bind" || it.k === "in") patVars(it.pat, out);
+  }
+  return out;
+}
+
+export function findExpr(e: Expr, pred: (e: Expr) => boolean): Expr | null {
+  if (pred(e)) return e;
+  let found: Expr | null = null;
+  const visit = (x: unknown) => {
+    if (found || !x || typeof x !== "object") return;
+    if (Array.isArray(x)) { x.forEach(visit); return; }
+    const o = x as Record<string, unknown>;
+    if (typeof o.k === "string" && "loc" in o && o.k !== "atom" && o.k !== "not" && o.k !== "bind" && o.k !== "in" && o.k !== "guard") {
+      found = findExpr(o as unknown as Expr, pred);
+      return;
+    }
+    for (const [k, v] of Object.entries(o)) if (k !== "loc") visit(v);
+  };
+  for (const [k, v] of Object.entries(e)) if (k !== "loc") visit(v);
+  return found;
+}
+
+/** Tarjan's SCC over derived relations, ordered so dependencies come first. */
+function stratify(rels: Map<string, RelInfo>, rules: RuleInfo[]): Stratum[] {
+  const derived = [...rels.values()].filter((r) => r.kind === "derived").map((r) => r.name);
+  const edges = new Map<string, { to: string; neg: boolean; rule: RuleInfo }[]>();
+  for (const r of derived) edges.set(r, []);
+  for (const rule of rules) {
+    const h = rule.head.rel;
+    for (const { rel } of rule.posAtoms) if (edges.has(rel)) edges.get(h)!.push({ to: rel, neg: false, rule });
+    for (const rel of rule.nonPos) if (edges.has(rel)) edges.get(h)!.push({ to: rel, neg: true, rule });
+  }
+  let index = 0;
+  const idx = new Map<string, number>();
+  const low = new Map<string, number>();
+  const stack: string[] = [];
+  const onStack = new Set<string>();
+  const sccs: string[][] = [];
+  const strong = (v: string) => {
+    idx.set(v, index); low.set(v, index); index++;
+    stack.push(v); onStack.add(v);
+    for (const { to } of edges.get(v)!) {
+      if (!idx.has(to)) { strong(to); low.set(v, Math.min(low.get(v)!, low.get(to)!)); }
+      else if (onStack.has(to)) low.set(v, Math.min(low.get(v)!, idx.get(to)!));
+    }
+    if (low.get(v) === idx.get(v)) {
+      const scc: string[] = [];
+      let w: string;
+      do { w = stack.pop()!; onStack.delete(w); scc.push(w); } while (w !== v);
+      sccs.push(scc.sort());
+    }
+  };
+  for (const v of derived) if (!idx.has(v)) strong(v);
+
+  return sccs.map((scc, i) => {
+    const members = new Set(scc);
+    for (const v of scc) {
+      for (const e of edges.get(v)!) {
+        if (e.neg && members.has(e.to)) {
+          throw new FloorError(
+            `Rule for '${v}' uses '${e.to}' under 'not' or inside an aggregate, but '${e.to}' depends on '${v}'. ` +
+              `This cycle has no stable answer; restructure so negation and aggregation only look at relations that don't depend on the result.`,
+            e.rule.decl.loc,
+          );
+        }
+      }
+    }
+    const srules = rules.filter((r) => members.has(r.head.rel));
+    const inputs = new Set<string>();
+    const nonPosInputs = new Set<string>();
+    let recursive = false;
+    for (const r of srules) {
+      for (const { rel } of r.posAtoms) { inputs.add(rel); if (members.has(rel)) recursive = true; }
+      for (const rel of r.nonPos) { inputs.add(rel); nonPosInputs.add(rel); }
+    }
+    return { index: i, rels: scc, rules: srules, inputs, nonPosInputs, recursive };
+  });
+}
+
+export function describeValue(v: Value) { return show(v); }
