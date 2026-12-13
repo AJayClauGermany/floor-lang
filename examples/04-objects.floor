@@ -60,4 +60,4 @@ at 1 "Pay day" {
 at 2 "Bob pays Carol" { @bob <- transfer(30, @carol) }
 at 3 "Interest" { @alice <- add_interest(0.05) }
 at 4 "Carol overdraws" { @carol <- withdraw(500) }      // rejected by `never`
-at 5 "Nobody taught Alice to fly" { @alice <- fly() }   // message not understood
+at 5 "Nobody taught Alice to fly" { @alice <- fly() }   // not understood (the checker warns)

@@ -9,6 +9,11 @@ Each proposal says:
 - what it would cost;
 - what it would do for learners.
 
+**Progress.** Steps 1 and 2 of the [suggested order](#suggested-order) are done:
+
+- **Persistent relations** (`semantics/hamt.ts`, `semantics/tuples.ts`). Relations and their indexes are hash array mapped tries. Copying a relation is O(1), deletes keep indexes up to date, and diffing two versions skips the parts they share. An incremental tick that adds one edge to the 400-edge chain went from 27.5 ms to 0.28 ms. The examples run at the same speed as before. Full recomputes and index rebuilds of large relations cost more than with plain maps (the chain benchmark's delete ticks are about 20% slower, and the tick after each one is about twice as slow), so `npm run bench` went from about 1.0 s to 1.6 s. Steps 3 and 7 remove those recomputes.
+- **Type inference** (`semantics/types.ts`), described [below](#step-1-infer-and-report-only-certain-errors). It adds about 1 ms to compiling an example.
+
 Code in proposals uses Floor's default syntax. New notation, like type annotations, would go through the syntax layer like everything else, so other syntaxes can spell it their own way.
 
 ## Contents
@@ -42,6 +47,8 @@ Where the error happens decides what it costs:
 | `match e { Storm => 1 }`, then `f(Calm)` | Runtime error: *No match arm fits Calm*. |
 | `@ben <- lern("x")` (typo) | The message is logged as *not understood* one tick later. |
 | `rule told(n, s) if Character.name(c, n), knows(n, s)`, where `knows` holds actors but `n` is a name | **Nothing.** The join silently finds no rows. |
+
+With type inference (step 2 below), the first and last rows are compile errors, and the other two are compile-time warnings.
 
 The last row is the important one. In a logic language, many type errors produce no error at all, just an empty answer. That is the hardest kind of bug for a learner to find.
 
@@ -136,6 +143,13 @@ Two more things come with this step:
 - **Exhaustiveness warnings** for `match`. Floor's ADTs are closed, so this is the standard algorithm from Rust and Elm.
 - **Inferred types shown in the playground**: as column headers in the State tab, and on hover in the editor. Beginners see types before ever writing one. This is how TypeScript in an editor teaches people JavaScript's types.
 
+**What was built** (`src/lang/semantics/types.ts`). Inference is an abstract interpretation rather than unification: a type is a set of kinds of value (numbers, strings, lists of T, records, constructors, actors of given classes, functions, `any`), and the pass runs over the whole program until the types of relation columns, actor fields and function results stop growing. Recursive data is cut off at depth 4. Differences from the plan above:
+
+- Values from outside are `any`. The host can send any message with any arguments, so handler parameters, and the state and relations they feed, are often `any`. A field updated with `balance + amount` is `number | string`, because `+` with a string joins text.
+- What is reported as an error, only when it is certain to fail if the code runs: a join or pattern that can never match; `+ - * / % < > ++ and or not` on kinds they reject; a condition that is never true or false; a field no value has; calling a non-function; `in` or `...` on a non-list; a builtin given the wrong kind or number of arguments; a call with the wrong number of arguments.
+- What is a warning: a `match` that doesn't handle every case (with an example of a missing value, such as `Some(Calm)` or `[_, _, ..._]`), and a message that no possible receiver handles, or handles with a different number of arguments. Unknown messages are warnings, not errors, because the runtime treats them as logged events rather than failures; the objects example sends one on purpose.
+- The playground shows warnings above every tab and the inferred type under each column heading in the State tab. `npm run floor -- file.floor --types` prints them. Types on hover in the editor are not done yet.
+
 #### Step 2: optional annotations
 
 ```floor
@@ -221,7 +235,7 @@ What a key gives:
 
 ### Proposals, smallest first
 
-**1. Stop paying for unchanged data.**
+**1. Stop paying for unchanged data.** *(Done.)*
 
 - Store relations and their indexes in persistent hash maps (HAMTs). An update costs O(changes · log n) instead of O(n), and every tick's version shares structure with the previous one. History, which the playground's timeline needs, stops costing a copy per tick.
 - Remove deleted rows from index buckets instead of clearing the index.
@@ -363,8 +377,8 @@ Elm, Gleam and Flix modules would let larger programs, or a story split into cha
 
 | # | What | Gives | Cost | Needs |
 |---|---|---|---|---|
-| 1 | Persistent relations; keep indexes on delete | Removes the O(n) cost per tick; history and time travel become cheap | S | — |
-| 2 | Type inference: certain errors only, exhaustiveness, message checks, types shown in the playground | Catches the silent join bug and about 15 kinds of runtime error before running, with no syntax change | M | — |
+| 1 ✓ | Persistent relations; keep indexes on delete | Removes the O(n) cost per tick; history and time travel become cheap | S | — |
+| 2 ✓ | Type inference: certain errors only, exhaustiveness, message checks, types shown in the playground | Catches the silent join bug and about 15 kinds of runtime error before running, with no syntax change | M | — |
 | 3 | Counting and incremental aggregates | Removes all 16 recomputations in the examples; incremental `not` | M | 1 |
 | 4 | Checks, reactions and watches as views; delta callbacks | One mechanism for reactivity; cheaper ticks | S–M | 3 |
 | 5 | Why / why-not in the playground | The biggest debugging aid for learners | M | 3 (witnesses) |
@@ -374,7 +388,7 @@ Elm, Gleam and Flix modules would let larger programs, or a story split into cha
 | 9 | Lattice columns, time travel, `test` blocks | New things programs can express | M each | 1, 3 |
 | 10 | Engine on DBSP | Replaces 3, 4 and 7 with one algebra | L | — |
 
-Steps 1 and 2 are where to start:
+Steps 1 and 2 are done (see [Progress](#floor-design-second-pass-types-incremental-updates-and-more) at the top). They were chosen to go first because:
 
 - They are independent of each other.
 - Neither changes the language anyone writes.

@@ -92,7 +92,7 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 
 ## Known limits
 
-- Dynamically typed. Types (`type`) only declare constructors and their arity.
+- No type annotations. Types (`type`) only declare constructors and their arity. Types are inferred (`semantics/types.ts`), and only errors certain to happen are reported, so most mistakes involving values from outside are still found at run time.
 - Incremental deletion uses delete-and-re-derive only for non-recursive groups; recursive groups that lose facts, and anything aggregated or negated, are recomputed. Counting or differential techniques would do better.
 - Comprehensions have set semantics over their own variables (standard for Datalog, but a common surprise when summing).
 - Arithmetic in rule heads can make a relation infinite; the engine stops at 200,000 facts per relation.
@@ -101,9 +101,9 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 
 ## Open questions and next steps
 
-[design-next.md](design-next.md) works through the first and third of these (types and incremental maintenance) in detail, with measurements and a suggested order of work.
+[design-next.md](design-next.md) works through the first and third of these (types and incremental maintenance) in detail, with measurements and a suggested order of work. Its first two steps, persistent relations and type inference, are done.
 
-- **Static types**: Hindley–Milner for the functional part, typed relation schemas, and message types checked against interfaces.
+- **Static types**: inference that reports certain errors is done; optional annotations, typed relation schemas and message types checked against interfaces are next.
 - **Time-travel queries**: rules over history (`was(rel(...), t)`), letting a story ask "what did Ana know in scene 3?" without logging it by hand.
 - **Better incremental maintenance**: counting for non-recursive rules, DRed or differential dataflow for recursive ones, and incremental aggregates.
 - **Choice and search**: Datalog can't express "find *a* plan"; a bounded answer-set or constraint layer would fit story planning (does any order of scenes satisfy every `never`?).

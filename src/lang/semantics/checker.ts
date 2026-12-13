@@ -9,6 +9,7 @@ import { Interp, exprRelations, isPattern, patVars, refs, type Plan } from "./in
 import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import { Closure, Env, isFn, show, type Value } from "./values.ts";
+import { inferTypes, printType, type TypeInfo } from "./types.ts";
 
 export type RelKind = "base" | "derived" | "state" | "kind" | "clock";
 
@@ -105,6 +106,24 @@ export interface CompiledProgram {
   shows: Extract<Decl, { k: "show" }>[];
   fns: string[];
   types: Extract<Decl, { k: "type" }>[];
+  /** Inferred types of relation columns, actor fields and function results. */
+  typing: TypeInfo;
+  /** Problems that don't stop the program, such as a match that misses a case. */
+  warnings: FloorError[];
+}
+
+/** The inferred type of each column of a relation, printed, e.g. ["string", "number"]. */
+export function columnTypes(prog: CompiledProgram, rel: string): string[] {
+  const info = prog.rels.get(rel);
+  if (!info) return [];
+  let cols = prog.typing.rels.get(rel);
+  if (info.kind === "clock") cols = [{ num: true }];
+  if (info.kind === "kind") {
+    const impl = prog.actors.has(rel) ? [rel] : [...prog.actors.values()].filter((a) => a.implements.includes(rel)).map((a) => a.name);
+    cols = [{ refs: new Set(impl) }];
+  }
+  if (info.kind === "state") cols = [{ refs: new Set([info.owner!]) }, prog.typing.fields.get(info.name) ?? {}];
+  return (cols ?? []).map((t) => printType(t, prog.typing.ctorOwner));
 }
 
 export class CompileErrors extends Error {
@@ -441,14 +460,23 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
     throw new CompileErrors(errors);
   }
 
-  return {
+  const prog: CompiledProgram = {
     ast, frontend, interp, rels, strata, rules, facts, actors, interfaces,
     spawns: ast.decls.filter((d): d is Extract<Decl, { k: "spawn" }> => d.k === "spawn"),
     ats: ast.decls.filter((d): d is Extract<Decl, { k: "at" }> => d.k === "at").sort((a, b) => a.tick - b.tick),
     whens, checks, watches,
     shows: ast.decls.filter((d): d is Extract<Decl, { k: "show" }> => d.k === "show"),
     fns, types,
+    typing: { rels: new Map(), fields: new Map(), fns: new Map(), ctorOwner: new Map() },
+    warnings: [],
   };
+
+  // ---- pass 9: types (reports only errors that will certainly happen) ----
+  const typed = inferTypes(prog);
+  if (typed.errors.length) throw new CompileErrors(typed.errors);
+  prog.typing = typed.info;
+  prog.warnings = typed.warnings;
+  return prog;
 }
 
 function bodyVars(body: BodyItem[]): Set<string> {

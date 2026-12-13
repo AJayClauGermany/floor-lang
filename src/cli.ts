@@ -1,9 +1,10 @@
 // Command-line runner:
-//   node --experimental-transform-types --no-warnings src/cli.ts file.floor [--ticks] [--syntax <preset>] [--convert <preset>]
-// --syntax names the notation the file is written in (default: classic).
+//   node --experimental-transform-types --no-warnings src/cli.ts file.floor [--ticks] [--types] [--syntax <preset>] [--convert <preset>]
+// --syntax names the notation the file is written in (default: recommended).
+// --types prints the inferred type of every relation column.
 // --convert prints the program in another notation instead of running it.
 import { readFileSync } from "node:fs";
-import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, convert, FloorError } from "./lang/index.ts";
+import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, convert, FloorError, columnTypes } from "./lang/index.ts";
 
 const args = process.argv.slice(2);
 const opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
@@ -19,7 +20,7 @@ const presetSyntax = (id: string | undefined) => {
   return new Syntax(p.options);
 };
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--ticks] [--syntax <preset>] [--convert <preset>]");
+  console.error("usage: npm run floor -- <file.floor> [--ticks] [--types] [--syntax <preset>] [--convert <preset>]");
   process.exit(2);
 }
 const src = readFileSync(file, "utf8");
@@ -42,6 +43,13 @@ try {
     process.exit(1);
   }
   throw e;
+}
+for (const w of prog.warnings) console.error(`${file}:${w.describe()} (warning)`);
+if (args.includes("--types")) {
+  for (const [name, info] of prog.rels) {
+    const types = columnTypes(prog, name);
+    console.log(`${name}(${info.cols.map((c, i) => `${c}: ${types[i]}`).join(", ")})`);
+  }
 }
 const rt = new Runtime(prog, {
   onEffect: (e) => console.log(`  [t${e.tick}] ${e.name}: ${e.args.map(display).join(" ")}`),

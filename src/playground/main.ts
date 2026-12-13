@@ -3,7 +3,7 @@ import { createEditor } from "./editor.ts";
 import { renderFlow } from "./dataflow.ts";
 import { guideHtml } from "./guide.ts";
 import {
-  compile, CompileErrors, FloorError, Runtime, show, display, key, Ref, Ctor,
+  compile, CompileErrors, FloorError, Runtime, show, display, key, Ref, Ctor, columnTypes,
   Syntax, CLASSIC, CLASSIC_SYNTAX, DEFAULT_SYNTAX, PRESETS, FEATURES, VOCABULARY, validate, samePrograms, convert,
 } from "../lang/index.ts";
 import type { CompiledProgram, TickRecord, Value, SyntaxOptions, Group } from "../lang/index.ts";
@@ -169,8 +169,9 @@ function renderStatus(ms: number) {
     s.className = "status bad";
     s.textContent = `${errors.length} error${errors.length > 1 ? "s" : ""} — showing the last good run`;
   } else if (rt) {
-    s.className = "status";
-    s.textContent = `${rt.history.length} ticks · ${Math.max(1, Math.round(ms))} ms`;
+    const w = prog?.warnings.length ?? 0;
+    s.className = w ? "status warn" : "status";
+    s.textContent = `${rt.history.length} ticks · ${Math.max(1, Math.round(ms))} ms${w ? ` · ${w} warning${w > 1 ? "s" : ""}` : ""}`;
   }
 }
 
@@ -230,7 +231,10 @@ function renderOutput() {
 }
 
 function errorList(): string {
-  return errors.map((e) => `<div class="errbox">${e.loc ? `<button data-line="${e.loc.line}" data-col="${e.loc.col}">line ${e.loc.line}</button>` : ""}${esc(e.message)}</div>`).join("");
+  const box = (cls: string, e: FloorError) =>
+    `<div class="${cls}">${e.loc ? `<button data-line="${e.loc.line}" data-col="${e.loc.col}">line ${e.loc.line}</button>` : ""}${esc(e.message)}</div>`;
+  if (errors.length) return errors.map((e) => box("errbox", e)).join("");
+  return (prog?.warnings ?? []).map((e) => box("warnbox", e)).join("");
 }
 
 function renderPanel() {
@@ -238,7 +242,7 @@ function renderPanel() {
   const p = $("panel");
   if (tab === "guide") { p.innerHTML = guideHtml(syntax); return; }
   if (tab === "syntax") { p.innerHTML = syntaxView(); return; }
-  const head = errors.length ? errorList() : "";
+  const head = errorList();
   if (!rt || !prog || sel < 0) { p.innerHTML = head || `<p class="muted">Nothing to show yet.</p>`; return; }
   const rec = rt.history[sel];
   const prev = sel > 0 ? rt.history[sel - 1] : null;
@@ -297,6 +301,7 @@ function tickView(rec: TickRecord): string {
 }
 
 function relTable(name: string, rec: TickRecord, prev: TickRecord | null, cols: string[]): string {
+  const types = columnTypes(prog!, name);
   const set = rec.derived.get(name) ?? rec.base.get(name);
   if (!set) return "";
   const d = rec.changes.get(name);
@@ -313,7 +318,7 @@ function relTable(name: string, rec: TickRecord, prev: TickRecord | null, cols: 
   const kind = info.kind === "derived" ? "rule" : info.kind === "state" ? "actor state" : info.kind === "kind" ? "actors of this kind" : info.kind === "clock" ? "clock" : "facts";
   const chg = d && (d.added.length || d.removed.length) ? `<span class="chg"><span class="a">+${d.added.length}</span> <span class="r">−${d.removed.length}</span></span>` : "";
   return `<div class="rel"><div class="rel-h"><span class="name">${esc(name)}</span><span class="kind">${kind} · ${rows.length}</span>${chg}</div>` +
-    `<div class="scroll"><table><thead><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div></div>`;
+    `<div class="scroll"><table><thead><tr>${cols.map((c, i) => `<th>${esc(c)}${types[i] ? `<span class="ty" title="inferred type">${esc(types[i])}</span>` : ""}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div></div>`;
 }
 
 function stateView(rec: TickRecord, prev: TickRecord | null): string {

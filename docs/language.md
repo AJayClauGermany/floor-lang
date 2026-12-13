@@ -159,6 +159,26 @@ watch together(a, b)
 
 Tick 0 is the initial state: facts, top-level spawns, and their consequences. A program runs until no messages are pending and no `at` blocks remain (the playground stops at 200 ticks).
 
+## Types and warnings
+
+Floor has no type annotations, but it infers what every relation column, actor field and function result can hold, and reports an error before running only when the program would certainly fail if that code runs. For example:
+
+```floor
+relation born(who, year)
+fact born("Ada", 1950)
+rule adult(p) if born(p, y), y >= "18"   // error: Can't compare number with string
+watch born(p, "1950")                     // error: column 'year' of born holds numbers, never "1950"
+```
+
+A join that can never match is an error too, such as joining a name with a column that holds actors. Values sent in from outside could be anything, so nothing that depends on them is reported.
+
+Warnings don't stop the program:
+
+- a `match` that doesn't handle every case: `This match doesn't handle Calm`;
+- a message the receiver has no handler for: `Character has no handler for 'lern'. Did you mean 'learn'?`
+
+The playground shows inferred types under the column names in the State tab; `npm run floor -- file.floor --types` prints them.
+
 ## Reserved words
 
 `type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor.

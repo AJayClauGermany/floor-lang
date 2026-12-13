@@ -64,6 +64,7 @@ code, .mono { font-family: var(--mono); font-size: 13px; }
 .out-head h2 { margin: 0; font-size: 14px; }
 .status { font-size: 13px; color: var(--muted); }
 .status.bad { color: var(--err); }
+.status.warn { color: var(--warn); }
 .out-log { flex: 1; overflow: auto; padding: 0 14px 8px; font-size: 14px; }
 .console { display: flex; gap: 8px; padding: 8px 14px 12px; }
 .console input {
@@ -133,6 +134,9 @@ code, .mono { font-family: var(--mono); font-size: 13px; }
 .viol.never { background: var(--del); color: var(--err); }
 .viol.warn { background: var(--panel2); color: var(--warn); }
 .errbox { padding: 8px 10px; border-radius: 8px; margin: 4px 0; background: var(--del); color: var(--err); }
+.warnbox { padding: 8px 10px; border-radius: 8px; margin: 4px 0; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--ink); border-left: 3px solid var(--warn); }
+.warnbox button { min-height: 28px; padding: 0 8px; margin-right: 8px; font-family: var(--mono); font-size: 12px; }
+th .ty { display: block; font-family: var(--mono); font-weight: 400; font-size: 11px; color: var(--logic); opacity: .85; }
 .errbox button { min-height: 28px; padding: 0 8px; margin-right: 8px; font-family: var(--mono); font-size: 12px; }
 
 /* values */
