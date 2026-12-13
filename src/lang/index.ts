@@ -31,7 +31,7 @@ export type { Value } from "./semantics/values.ts";
 export type { StratumStat } from "./semantics/engine.ts";
 export { TupleSet } from "./semantics/tuples.ts";
 export { Syntax, CLASSIC_SYNTAX, convert, PRESETS, FEATURES, VOCABULARY, CLASSIC, preset, validate } from "./syntax/index.ts";
-export type { SyntaxOptions, Preset, Feature, Word } from "./syntax/index.ts";
+export type { SyntaxOptions, Preset, Feature, Word, Group } from "./syntax/index.ts";
 
 export interface CompileOptions {
   /** The notation the source is written in (default: classic Floor). */

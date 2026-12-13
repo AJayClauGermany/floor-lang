@@ -2,9 +2,11 @@ import "./style.css";
 import { createEditor } from "./editor.ts";
 import { renderFlow } from "./dataflow.ts";
 import { guideHtml } from "./guide.ts";
-import { compile, CompileErrors, FloorError, Runtime, show, display, key, Ref, Ctor } from "../lang/index.ts";
-import type { CompiledProgram, TickRecord, Value } from "../lang/index.ts";
-import { parseBody } from "../lang/parser.ts";
+import {
+  compile, CompileErrors, FloorError, Runtime, show, display, key, Ref, Ctor,
+  Syntax, CLASSIC, CLASSIC_SYNTAX, PRESETS, FEATURES, VOCABULARY, validate, samePrograms, convert,
+} from "../lang/index.ts";
+import type { CompiledProgram, TickRecord, Value, SyntaxOptions, Group } from "../lang/index.ts";
 import type { Tuple } from "../lang/semantics/tuples.ts";
 
 // ---------- examples ----------
@@ -49,10 +51,41 @@ let consoleLog: string[] = [];
 let filter = "";
 let playing: number | null = null;
 
+// ---------- syntax ----------
+// Examples are stored in classic Floor; the editor shows them in the chosen syntax.
+function loadSyntax(): Syntax {
+  try {
+    const o = JSON.parse(store.get("floor:syntax") ?? "null") as SyntaxOptions | null;
+    if (o && validate({ ...CLASSIC, ...o }).length === 0) return new Syntax({ ...CLASSIC, ...o, words: { ...CLASSIC.words, ...o.words } });
+  } catch { /* ignore a bad stored value */ }
+  return CLASSIC_SYNTAX;
+}
+let syntax = loadSyntax();
+let syntaxNote: { ok: boolean; text: string } | null = null;
+
+/** The text saved for an example: in the syntax it was written in. */
+function savedSource(id: string): string | null {
+  const raw = store.get(`floor:src:${id}`);
+  if (raw === null) return null;
+  let text = raw, from = CLASSIC_SYNTAX;
+  try {
+    const j = JSON.parse(raw) as { text: string; syntax: SyntaxOptions };
+    if (j && typeof j.text === "string") { text = j.text; from = new Syntax(j.syntax); }
+  } catch { /* an older, plain-text save in classic Floor */ }
+  if (JSON.stringify(from.options) === JSON.stringify(syntax.options)) return text;
+  try { return convert(text, from, syntax); } catch { return text; }
+}
+function saveSource(id: string, text: string) {
+  store.set(`floor:src:${id}`, JSON.stringify({ text, syntax: syntax.options }));
+}
+function exampleSource(classic: string): string {
+  try { return convert(classic, CLASSIC_SYNTAX, syntax); } catch { return classic; }
+}
+
 // ---------- editor ----------
-const editor = createEditor($("editor"), "", (text) => {
+const editor = createEditor($("editor"), "", syntax, (text) => {
   src = text;
-  store.set(`floor:src:${exampleId}`, text);
+  saveSource(exampleId, text);
   schedule();
 });
 let timer: number | undefined;
@@ -77,7 +110,7 @@ function fingerprint(rec: TickRecord): string {
 function runProgram(fresh: boolean) {
   const t0 = performance.now();
   try {
-    prog = compile(src);
+    prog = compile(src, { syntax });
     errors = [];
   } catch (e) {
     if (e instanceof CompileErrors) {
@@ -116,7 +149,7 @@ function loadExample(id: string, fresh = true) {
   const ex = EXAMPLES.find((e) => e.id === id) ?? EXAMPLES.find((e) => e.id === DEFAULT)!;
   exampleId = ex.id;
   ($("example") as HTMLSelectElement).value = ex.id;
-  src = store.get(`floor:src:${ex.id}`) ?? ex.src;
+  src = savedSource(ex.id) ?? exampleSource(ex.src);
   consoleInputs = [];
   consoleLog = [];
   prevPrints = null;
@@ -203,7 +236,8 @@ function errorList(): string {
 function renderPanel() {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", (b as HTMLElement).dataset.tab === tab));
   const p = $("panel");
-  if (tab === "guide") { p.innerHTML = guideHtml; return; }
+  if (tab === "guide") { p.innerHTML = guideHtml(syntax); return; }
+  if (tab === "syntax") { p.innerHTML = syntaxView(); return; }
   const head = errors.length ? errorList() : "";
   if (!rt || !prog || sel < 0) { p.innerHTML = head || `<p class="muted">Nothing to show yet.</p>`; return; }
   const rec = rt.history[sel];
@@ -224,11 +258,11 @@ function tickView(rec: TickRecord): string {
   const title = `Tick ${rec.tick}${rec.labels.length ? ` · ${esc(rec.labels.join(" · "))}` : ""}`;
   let h = `<h2>${title}${rec.rejected ? `<span class="badge bad">rolled back</span>` : ""}</h2>`;
   if (rec.tick === 0) h += `<p class="muted">The initial state: facts, spawned actors and everything the rules derive from them.</p>`;
-  if (rec.rejected) h += `<p>A <code>never</code> check failed, so none of this tick's changes, messages or effects happened. Time still moved on.</p>`;
+  if (rec.rejected) h += `<p>A <code>${esc(syntax.word("never"))}</code> check failed, so none of this tick's changes, messages or effects happened. Time still moved on.</p>`;
 
   if (rec.messages.length) {
     h += `<h3>Messages delivered</h3><ul class="rows">` + rec.messages.map((m) =>
-      `<li><span class="from">${esc(m.from)} →</span><span class="mono"><span class="v-ref">@${esc(m.to.id)}</span> &lt;- ${esc(m.name)}(${m.args.map(val).join(", ")})</span>` +
+      `<li><span class="from">${esc(m.from)} →</span><span class="mono">${sendHtml(m.to.id, m.name, m.args)}</span>` +
       `<span class="st${m.status === "handled" && !rec.rejected ? "" : " bad"}">${esc(rec.rejected && m.status === "handled" ? "rolled back" : m.status)}</span>${m.error ? `<span class="o-err" style="flex-basis:100%">${esc(m.error)}</span>` : ""}</li>`).join("") + `</ul>`;
   } else if (rec.tick > 0) h += `<h3>Messages delivered</h3><p class="muted">None.</p>`;
 
@@ -241,7 +275,7 @@ function tickView(rec: TickRecord): string {
   }
   if (rec.reactions.length) {
     h += `<h3>Reactions (when) that fired</h3><ul class="rows">` + rec.reactions.map((r) =>
-      `<li><span class="mono">when ${esc(r.src.replace(/^when\s*/, ""))}</span><span class="from" style="flex-basis:100%">${r.bindings.map(([k, v]) => `${esc(k)} = ${val(v)}`).join(", ")} · its messages arrive next tick</span></li>`).join("") + `</ul>`;
+      `<li><span class="mono">${esc(r.src)}</span><span class="from" style="flex-basis:100%">${r.bindings.map(([k, v]) => `${esc(k)} = ${val(v)}`).join(", ")} · its messages arrive next tick</span></li>`).join("") + `</ul>`;
   }
   if (rec.errors.length) h += `<h3>Errors</h3>` + rec.errors.map((e) => `<div class="errbox">${e.loc ? `<button data-line="${e.loc.line}" data-col="${e.loc.col}">line ${e.loc.line}</button>` : ""}${esc(e.message)}</div>`).join("");
 
@@ -314,7 +348,7 @@ function stateView(rec: TickRecord, prev: TickRecord | null): string {
 
 function watchView(rec: TickRecord, prev: TickRecord | null): string {
   const p = prog!;
-  if (!p.watches.length) return `<p class="muted">No watches. Add one to your program, e.g. <code>watch together(a, b)</code>: it's a query whose answer you follow over time, a signal.</p>`;
+  if (!p.watches.length) return `<p class="muted">No watches. Add one to your program, e.g. <code>${esc(syntax.word("watch"))} together(a, b)</code>: it's a query whose answer you follow over time, a signal.</p>`;
   let h = `<p class="muted">A watch is a query you keep looking at: a signal. Green rows became true at this tick; struck rows stopped being true.</p>`;
   for (const w of p.watches) {
     let cols: string[] = [], rows: Value[][] = [], before: Value[][] = [], err = "";
@@ -331,7 +365,7 @@ function watchView(rec: TickRecord, prev: TickRecord | null): string {
     body += gone.map((r) => `<tr class="del">${r.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
     if (!rows.length && !gone.length) body = `<tr><td colspan="${Math.max(1, cols.length)}" class="muted">${cols.length ? "no results" : "false"}</td></tr>`;
     if (!cols.length && rows.length) body = `<tr><td class="v-num">true</td></tr>`;
-    h += `<div class="rel"><div class="rel-h"><span class="name">watch ${esc(w.src)}</span><span class="kind">${rows.length} row${rows.length === 1 ? "" : "s"}</span></div>` +
+    h += `<div class="rel"><div class="rel-h"><span class="name">${esc(syntax.word("watch"))} ${esc(w.src)}</span><span class="kind">${rows.length} row${rows.length === 1 ? "" : "s"}</span></div>` +
       (err ? `<div class="errbox">${esc(err)}</div>` : `<div class="scroll"><table><thead><tr>${(cols.length ? cols : ["holds"]).map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`) + `</div>`;
   }
   return h;
@@ -350,6 +384,99 @@ function flowView(rec: TickRecord): string {
   return h;
 }
 
+// ---------- syntax tab ----------
+function sendHtml(to: string, name: string, args: Value[]): string {
+  const ref = `<span class="v-ref">@${esc(to)}</span>`;
+  const call = `${esc(name)}(${args.map(val).join(", ")})`;
+  const o = syntax.options;
+  return o.send === "dot" ? `${ref}.${call}` : `${ref} ${o.send === "bang" ? "!" : "&lt;-"} ${call}`;
+}
+
+function updatePlaceholder() {
+  let send = `@ana <- go("cave")`;
+  try { send = syntax.printStmts(CLASSIC_SYNTAX.parseStmts(send)); } catch { /* keep classic */ }
+  ($("cin") as HTMLInputElement).placeholder = `Query  knows(who, s)   ·   send  ${send}   ·   evaluate  1 + 2`;
+}
+
+/** Switch notation: rewrite the editor's code, and check the program is unchanged. */
+function setSyntax(next: SyntaxOptions) {
+  const problems = validate(next);
+  if (problems.length) {
+    syntaxNote = { ok: false, text: `That combination can't be used: ${problems.join("; ")}.` };
+    renderPanel();
+    return;
+  }
+  const to = new Syntax(next);
+  const from = syntax;
+  let text = src, same = true;
+  try {
+    const before = from.parse(src);
+    const clash = to.clashes(before);
+    if (clash.length) {
+      syntaxNote = { ok: false, text: `Your code uses ${clash.map((n) => `'${n}'`).join(", ")} as a name, which is a keyword in that syntax. Rename it first.` };
+      renderPanel();
+      return;
+    }
+    text = to.print(before);
+    same = samePrograms(before, to.parse(text));
+  } catch (e) {
+    syntaxNote = { ok: false, text: `Fix the errors in your code first: it has to be read before it can be rewritten. (${e instanceof Error ? e.message : e})` };
+    renderPanel();
+    return;
+  }
+  consoleInputs = consoleInputs.flatMap((line) => {
+    try { return [to.printStmts(from.parseStmts(line))]; } catch { return []; }
+  });
+  syntax = to;
+  store.set("floor:syntax", JSON.stringify(next));
+  syntaxNote = same
+    ? { ok: true, text: `Rewritten as ${to.name === "custom" ? "a custom syntax" : PRESETS.find((p) => p.id === to.name)!.label}. Floor checked it is the same program.` }
+    : { ok: false, text: "The rewritten code reads back as a different program. This is a bug in the printer; please report it." };
+  editor.setSyntax(syntax);
+  updatePlaceholder();
+  editor.setDoc(text);
+  clearTimeout(timer);
+  runProgram(false);
+}
+
+const GROUP_TITLES: Record<Group, string> = {
+  general: "General", functional: "Functions and expressions", logic: "Facts and rules", objects: "Actors", reactive: "Reactions",
+};
+
+function syntaxView(): string {
+  const o = syntax.options;
+  const key = JSON.stringify(o);
+  let h = `<h2>How Floor looks</h2><p>A Floor program's meaning is kept apart from how it is written. Pick a notation, or change one feature at a time:
+    the code in the editor is rewritten, and Floor checks it is still the same program. Each choice says which languages it comes from,
+    so you can pick what you already know and spend your time on the ideas.</p>`;
+  if (syntaxNote) h += `<div class="${syntaxNote.ok ? "okbox" : "errbox"}">${esc(syntaxNote.text)}</div>`;
+  h += `<h3>Starting points</h3><div class="presets">` + PRESETS.map((p) =>
+    `<button data-preset="${p.id}" class="${JSON.stringify(p.options) === key ? "on" : ""}" aria-pressed="${JSON.stringify(p.options) === key}"><strong>${esc(p.label)}</strong><small>${esc(p.blurb)}</small></button>`).join("") + `</div>`;
+  for (const g of Object.keys(GROUP_TITLES) as Group[]) {
+    const feats = FEATURES.filter((f) => f.group === g);
+    const vocab = VOCABULARY.filter((v) => v.group === g);
+    if (!feats.length && !vocab.length) continue;
+    h += `<h3>${GROUP_TITLES[g]}</h3>`;
+    for (const f of feats) {
+      const cur = o[f.key];
+      const chosen = f.choices.find((c) => c.value === cur);
+      h += `<div class="feat"><div class="ft"><strong>${esc(f.title)}</strong>${f.help ? ` <span class="muted">${esc(f.help)}</span>` : ""}</div>` +
+        `<div class="seg" role="group" aria-label="${esc(f.title)}">` + f.choices.map((c) =>
+          `<button data-feat="${f.key}" data-val="${esc(JSON.stringify(c.value))}" class="${c.value === cur ? "on" : ""}" aria-pressed="${c.value === cur}" title="Like ${esc(c.like)}">${esc(c.label)}</button>`).join("") +
+        `</div>${chosen ? `<div class="like">Like ${esc(chosen.like)}</div>` : ""}</div>`;
+    }
+    if (vocab.length) {
+      h += `<div class="vocab">` + vocab.map((v) => {
+        const cur = o.words[v.word];
+        const choices = v.choices.some((c) => c.value === cur) ? v.choices : [{ value: cur, label: cur, like: "custom" }, ...v.choices];
+        return `<label><span class="muted">${esc(v.word)}</span><select data-word="${v.word}">` + choices.map((c) =>
+          `<option value="${esc(c.value)}"${c.value === cur ? " selected" : ""}>${esc(c.value || "(no keyword)")} · ${esc(c.like)}</option>`).join("") + `</select></label>`;
+      }).join("") + `</div>`;
+    }
+  }
+  return h;
+}
+
 // ---------- console ----------
 function runConsole(input: string) {
   if (!rt || !prog) return;
@@ -357,15 +484,17 @@ function runConsole(input: string) {
   if (!line) return;
   const srcHtml = `<div class="o-q"><div class="src">${esc(line)}</div>`;
   try {
-    if (line.includes("<-")) {
+    let stmts = null;
+    try { stmts = syntax.parseStmts(line); } catch { /* not a statement: a query or an expression */ }
+    if (stmts && stmts.some((x) => x.k !== "let")) {
       if (sel !== rt.tick) sel = rt.tick;
-      const rec = rt.perform(line);
+      const rec = rt.performStmts(stmts);
       consoleInputs.push(line);
       prevPrints?.push(fingerprint(rec));
       sel = rec.tick;
       consoleLog.push(`${srcHtml}<div class="muted">sent; ran tick ${rec.tick} (it replays after edits)</div></div>`);
     } else {
-      const items = parseBody(line);
+      const items = syntax.parseQuery(line);
       const isQuery = items.some((it) => it.k !== "guard") || items.length > 1;
       if (isQuery) {
         const r = rt.queryItems(items, sel);
@@ -469,7 +598,20 @@ $("console").addEventListener("submit", (e) => {
   input.value = "";
 });
 
+$("panel").addEventListener("click", (e) => {
+  const t = e.target as HTMLElement;
+  const pre = t.closest("[data-preset]") as HTMLElement | null;
+  if (pre) { setSyntax(PRESETS.find((p) => p.id === pre.dataset.preset)!.options); return; }
+  const f = t.closest("[data-feat]") as HTMLElement | null;
+  if (f) setSyntax({ ...syntax.options, [f.dataset.feat!]: JSON.parse(f.dataset.val!) });
+});
+$("panel").addEventListener("change", (e) => {
+  const t = e.target as HTMLSelectElement;
+  if (t.dataset.word) setSyntax({ ...syntax.options, words: { ...syntax.options.words, [t.dataset.word]: t.value } });
+});
+
 tab = store.get("floor:tab") ?? "tick";
+updatePlaceholder();
 const initial = location.hash.slice(1);
 loadExample(EXAMPLES.some((e) => e.id === initial) ? initial : DEFAULT);
 void display;

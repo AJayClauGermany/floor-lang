@@ -43,10 +43,10 @@ export function renderFlow(prog: CompiledProgram, rec: TickRecord): string {
     for (const n of neg) if (!pos.has(n)) edges.push({ from: n, to: id, neg: true });
     sinks.push({ id, label, kind, active });
   };
-  prog.checks.forEach((c, i) => addSink(`check#${i}`, `${c.level} ${c.message}`, c.level, c.body,
+  prog.checks.forEach((c, i) => addSink(`check#${i}`, `${prog.frontend?.word(c.level) ?? c.level} ${c.text}`, c.level, c.body,
     rec.violations.some((v) => v.loc === c.loc)));
-  prog.whens.forEach((w, i) => addSink(`when#${i}`, `when #${i + 1}`, "when", w.body, rec.reactions.some((r) => r.when === w.id)));
-  prog.watches.forEach((w, i) => addSink(`watch#${i}`, `watch ${w.src}`, "watch", w.body, false));
+  prog.whens.forEach((w, i) => addSink(`when#${i}`, `${prog.frontend?.word("when") ?? "when"} #${i + 1}`, "when", w.body, rec.reactions.some((r) => r.when === w.id)));
+  prog.watches.forEach((w, i) => addSink(`watch#${i}`, `${prog.frontend?.word("watch") ?? "watch"} ${w.src}`, "watch", w.body, false));
 
   // dedupe edges
   const seen = new Set<string>();

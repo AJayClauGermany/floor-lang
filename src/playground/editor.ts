@@ -1,65 +1,91 @@
-// CodeMirror setup: Floor syntax highlighting, coloured by paradigm.
+// CodeMirror setup: Floor syntax highlighting, coloured by paradigm, for whichever syntax is chosen.
 
 import { basicSetup } from "codemirror";
 import { EditorView, Decoration, type DecorationSet, keymap } from "@codemirror/view";
-import { EditorState, StateEffect, StateField } from "@codemirror/state";
+import { Compartment, EditorState, StateEffect, StateField } from "@codemirror/state";
 import { HighlightStyle, StreamLanguage, syntaxHighlighting, type StringStream } from "@codemirror/language";
 import { indentWithTab } from "@codemirror/commands";
 import { Tag, tags as t } from "@lezer/highlight";
+import type { Concept } from "../lang/index.ts";
+import type { Syntax } from "../lang/index.ts";
 
 const funTag = Tag.define();
 const logicTag = Tag.define();
 const objTag = Tag.define();
 const reactTag = Tag.define();
 
-const FUN = new Set(["type", "fn", "let", "in", "if", "then", "else", "match", "show", "true", "false"]);
-const LOGIC = new Set(["rel", "fact", "rule", "never", "warn", "watch", "not", "and", "or", "for"]);
-const OBJ = new Set(["actor", "interface", "spawn", "state", "on", "private", "self", "insert", "retract", "emit"]);
-const REACT = new Set(["when", "at", "now"]);
+type Group = "funTag" | "logicTag" | "objTag" | "reactTag";
 
-interface S { str: boolean; depth: number }
+// Which paradigm each concept belongs to, for colouring keywords in any syntax.
+const GROUPS: Record<Group, Concept[]> = {
+  funTag: ["type", "fn", "let", "then", "else", "match", "case", "show", "true", "false"],
+  logicTag: ["rel", "fact", "rule", "never", "warn", "watch", "not", "and", "or", "for"],
+  objTag: ["actor", "interface", "implements", "spawn", "state", "on", "private", "self", "insert", "retract", "emit"],
+  reactTag: ["when", "now"],
+};
 
-const floorLang = StreamLanguage.define<S>({
-  name: "floor",
-  startState: () => ({ str: false, depth: 0 }),
-  token(stream: StringStream, st: S) {
-    if (st.str) {
-      while (!stream.eol()) {
-        const c = stream.next();
-        if (c === "\\") { stream.next(); continue; }
-        if (c === '"') { st.str = false; return "string"; }
+interface S { str: boolean; block: boolean }
+
+function floorLang(syntax: Syntax) {
+  const o = syntax.options;
+  // Words every syntax reserves, plus the ones this syntax's choices add.
+  const words = new Map<string, Group>([["in", "funTag"], ["if", "funTag"], ["at", "reactTag"]]);
+  if (o.match === "haskell") words.set("of", "funTag");
+  if (o.lambda === "python") words.set("lambda", "funTag");
+  if (o.blocks === "end") { words.set("do", "funTag"); words.set("end", "funTag"); }
+  if (o.blocks === "indent") words.set("pass", "funTag");
+  for (const [g, cs] of Object.entries(GROUPS) as [Group, Concept[]][]) {
+    for (const c of cs) {
+      const w = syntax.word(c);
+      if (/^[a-z]+$/.test(w) && !words.has(w)) words.set(w, g);
+    }
+  }
+  const ops: [string, Group][] = [];
+  const op = (c: Concept, g: Group) => { const w = syntax.word(c); if (w && !/^[a-z]/.test(w)) ops.push([w, g]); };
+  op("send", "objTag");
+  if (o.assign === "walrus") ops.push([":=", "objTag"]);
+  if (o.rules === "neck") ops.push([":-", "logicTag"]);
+  ops.push(["|>", "funTag"], ["=>", "funTag"], ["->", "funTag"]);
+  ops.sort((a, b) => b[0].length - a[0].length);
+  const line = o.comments === "slash" ? "//" : o.comments === "hash" ? "#" : "--";
+  return StreamLanguage.define<S>({
+    name: "floor",
+    startState: () => ({ str: false, block: false }),
+    token(stream: StringStream, st: S) {
+      if (st.block) {
+        while (!stream.eol()) { if (stream.match("*/")) { st.block = false; break; } stream.next(); }
+        return "comment";
       }
-      return "string";
-    }
-    if (stream.eatSpace()) return null;
-    if (stream.match("//")) { stream.skipToEnd(); return "comment"; }
-    if (stream.match("/*")) {
-      while (!stream.eol() && !stream.match("*/")) stream.next();
-      return "comment";
-    }
-    if (stream.peek() === '"') { stream.next(); st.str = true; return "string"; }
-    if (stream.match(/^[0-9]+(\.[0-9]+)?/)) return "number";
-    if (stream.match(/^@[A-Za-z0-9_]+/)) return "objTag";
-    if (stream.match("<-") || stream.match(":=")) return "objTag";
-    if (stream.match(":-")) return "logicTag";
-    if (stream.match("|>") || stream.match("=>")) return "funTag";
-    const w = stream.match(/^[A-Za-z_][A-Za-z0-9_]*/) as RegExpMatchArray | null;
-    if (w) {
-      const word = w[0];
-      if (FUN.has(word)) return "funTag";
-      if (LOGIC.has(word)) return "logicTag";
-      if (OBJ.has(word)) return "objTag";
-      if (REACT.has(word)) return "reactTag";
-      if (/^[A-Z]/.test(word)) return "typeName";
-      if (stream.peek() === "(") return "variableName.function";
-      return "variableName";
-    }
-    stream.next();
-    return null;
-  },
-  tokenTable: { funTag, logicTag, objTag, reactTag },
-  languageData: { commentTokens: { line: "//" } },
-});
+      if (st.str) {
+        while (!stream.eol()) {
+          const c = stream.next();
+          if (c === "\\") { stream.next(); continue; }
+          if (c === '"') { st.str = false; return "string"; }
+        }
+        return "string";
+      }
+      if (stream.eatSpace()) return null;
+      if (stream.match(line)) { stream.skipToEnd(); return "comment"; }
+      if (o.comments === "slash" && stream.match("/*")) { st.block = true; return "comment"; }
+      if (stream.peek() === '"') { stream.next(); st.str = true; return "string"; }
+      if (stream.match(/^[0-9]+(\.[0-9]+)?/)) return "number";
+      if (stream.match(/^@[A-Za-z0-9_]+/)) return "objTag";
+      for (const [w, g] of ops) if (w.length > 1 && stream.match(w)) return g;
+      const m = stream.match(/^[A-Za-z_][A-Za-z0-9_]*/) as RegExpMatchArray | null;
+      if (m) {
+        const g = words.get(m[0]);
+        if (g) return g;
+        if (/^[A-Z]/.test(m[0])) return "typeName";
+        if (stream.peek() === "(") return "variableName.function";
+        return "variableName";
+      }
+      stream.next();
+      return null;
+    },
+    tokenTable: { funTag, logicTag, objTag, reactTag },
+    languageData: { commentTokens: { line } },
+  });
+}
 
 const style = HighlightStyle.define([
   { tag: funTag, color: "var(--fun)", fontWeight: "600" },
@@ -100,7 +126,8 @@ const errorField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
-export function createEditor(parent: HTMLElement, doc: string, onChange: (src: string) => void) {
+export function createEditor(parent: HTMLElement, doc: string, syntax: Syntax, onChange: (src: string) => void) {
+  const lang = new Compartment();
   const view = new EditorView({
     parent,
     state: EditorState.create({
@@ -108,7 +135,7 @@ export function createEditor(parent: HTMLElement, doc: string, onChange: (src: s
       extensions: [
         basicSetup,
         keymap.of([indentWithTab]),
-        floorLang,
+        lang.of(floorLang(syntax)),
         syntaxHighlighting(style),
         theme,
         errorField,
@@ -121,6 +148,7 @@ export function createEditor(parent: HTMLElement, doc: string, onChange: (src: s
     setDoc(text: string) {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
     },
+    setSyntax(syntax: Syntax) { view.dispatch({ effects: lang.reconfigure(floorLang(syntax)) }); },
     markErrors(lines: number[]) { view.dispatch({ effects: setErrors.of(lines) }); },
     goto(line: number, col = 1) {
       const l = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines)));

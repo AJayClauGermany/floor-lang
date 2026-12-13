@@ -1,6 +1,55 @@
-// The Guide tab: a one-page tour of Floor.
+// The Guide tab: a one-page tour of Floor, shown in the chosen syntax.
 
-export const guideHtml = /* html */ `
+import { CLASSIC_SYNTAX, convert, type Syntax } from "../lang/index.ts";
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** The guide's code, written in classic Floor and converted to the chosen syntax. */
+export const SNIPPETS: Record<string, string> = {
+  functional: `type Mood = Calm | Angry(at)          // algebraic data type
+fn feel(mood, e) = match e {           // pure: same input, same output
+  Insult(by) => Angry(by),
+  _ => mood,
+}
+show [1, 2, 3] |> map(x => x * 2) |> sum
+show [x * x | x in range(1, 5), x > 2] // comprehension
+show {...person, age: person.age + 1}  // records are immutable`,
+  logic: `fact parent("Ada", "Ben"), parent("Ben", "Cy")
+rule ancestor(a, d) :- parent(a, d)
+rule ancestor(a, d) :- parent(a, m), ancestor(m, d)
+rule leaf(p) :- parent(_, p), not parent(p, _)     // negation
+rule kids(p, n) :- parent(p, _), n = len([c | parent(p, c)])  // aggregate
+watch ancestor(who, "Cy")                           // a live query`,
+  objects: `interface Account { deposit(amount) }
+actor Savings(owner) : Account {
+  state balance = 0                 // public: rules see Savings.balance(a, b)
+  private state notes = []          // hidden from rules
+  on deposit(amount) {
+    balance := balance + amount     // the actor's own state
+    insert ledger(self, amount, now) // a fact, applied at the end of the tick
+    emit print("{owner} +{amount}") // an effect for the outside world
+    @bank <- audit(self)            // a message, delivered next tick
+  }
+}
+spawn @alice = Savings("Alice")`,
+  reactive: `when total(t), t > 100 {            // fires when this *becomes* true
+  emit alert("Over budget: {t}")
+}
+never "{who} is overdrawn" :- balance(who, b), b < 0  // rolls the tick back
+warn "No keeper" :- now(_), not keeper(_)            // only flags it
+at 3 "The storm" { @ana <- go("lighthouse") }       // scheduled input`,
+};
+
+export function guideHtml(syntax: Syntax): string {
+  const code = (id: string) => {
+    let text = SNIPPETS[id];
+    try { text = convert(text, CLASSIC_SYNTAX, syntax); } catch { /* show the classic form */ }
+    return `<pre>${esc(text)}</pre>`;
+  };
+  let send = `@ana <- go("cave")`;
+  try { send = syntax.printStmts(CLASSIC_SYNTAX.parseStmts(send)); } catch { /* keep classic */ }
+  const conv = { expr: "len([c | Character(c)])", send };
+  return /* html */ `
 <div class="guide">
 <h2>Floor in one page</h2>
 <p>Floor gives each paradigm the one job it does best, and they all share one model of state: <strong>immutable facts that change only between ticks</strong>.</p>
@@ -18,47 +67,19 @@ export const guideHtml = /* html */ `
 </div>
 
 <h3 class="p-fun">Functional: values and pure functions</h3>
-<pre>type Mood = Calm | Angry(at)          // algebraic data type
-fn feel(mood, e) = match e {           // pure: same input, same output
-  Insult(by) => Angry(by),
-  _ => mood,
-}
-show [1, 2, 3] |> map(x => x * 2) |> sum
-show [x * x | x in range(1, 5), x > 2] // comprehension
-show {...person, age: person.age + 1}  // records are immutable</pre>
+${code("functional")}
 <p>Functions can't read relations, see the time or touch actors. The checker enforces it.</p>
 
 <h3 class="p-logic">Logic: facts, rules, queries</h3>
-<pre>fact parent("Ada", "Ben"), parent("Ben", "Cy")
-rule ancestor(a, d) :- parent(a, d)
-rule ancestor(a, d) :- parent(a, m), ancestor(m, d)
-rule leaf(p) :- parent(_, p), not parent(p, _)     // negation
-rule kids(p, n) :- parent(p, _), n = len([c | parent(p, c)])  // aggregate
-watch ancestor(who, "Cy")                           // a live query</pre>
+${code("logic")}
 <p>Body order never matters: Floor plans each query. Negation and aggregates are <em>stratified</em>, so a result can't flip back and forth. Rules always terminate unless arithmetic in a head keeps inventing values (Floor stops at a limit).</p>
 
 <h3 class="p-obj">Objects: actors and messages</h3>
-<pre>interface Account { deposit(amount) }
-actor Savings(owner) : Account {
-  state balance = 0                 // public: rules see Savings.balance(a, b)
-  private state notes = []          // hidden from rules
-  on deposit(amount) {
-    balance := balance + amount     // the actor's own state
-    insert ledger(self, amount, now) // a fact, applied at the end of the tick
-    emit print("{owner} +{amount}") // an effect for the outside world
-    @bank &lt;- audit(self)            // a message, delivered next tick
-  }
-}
-spawn @alice = Savings("Alice")</pre>
+${code("objects")}
 <p>An actor is a stable identity whose state is a series of immutable values. No one else can write its state; rules can read the public part. Interfaces give polymorphism without inheritance, and are relations too: <code>Account(a)</code>.</p>
 
 <h3 class="p-react">Reactive: ticks and reactions</h3>
-<pre>when total(t), t > 100 {            // fires when this *becomes* true
-  emit alert("Over budget: {t}")
-}
-never "{who} is overdrawn" :- balance(who, b), b &lt; 0  // rolls the tick back
-warn "No keeper" :- now(_), not keeper(_)            // only flags it
-at 3 "The storm" { @ana &lt;- go("lighthouse") }       // scheduled input</pre>
+${code("reactive")}
 
 <h3>What happens in one tick</h3>
 <ol>
@@ -72,9 +93,10 @@ at 3 "The storm" { @ana &lt;- go("lighthouse") }       // scheduled input</pre>
 </ol>
 
 <h3>Console</h3>
-<p>Type a query (<code>knows(who, s)</code>), an expression (<code>len([c | Character(c)])</code>) or a message (<code>@ana &lt;- go("cave")</code>). Queries and expressions run against the selected tick; a message runs one more tick, and is replayed whenever you edit the code.</p>
+<p>Type a query (<code>knows(who, s)</code>), an expression (<code>${esc(syntax.printExpr(CLASSIC_SYNTAX.parseExpr(conv.expr)))}</code>) or a message (<code>${esc(conv.send)}</code>). Queries and expressions run against the selected tick; a message runs one more tick, and is replayed whenever you edit the code.</p>
 
 <h3>Examples</h3>
 <p><a href="#functions" data-example="functions">Functional</a> · <a href="#logic" data-example="logic">Logic</a> · <a href="#reactive" data-example="reactive">Reactive</a> · <a href="#objects" data-example="objects">Objects</a> · <a href="#story" data-example="story">Story: all four together</a></p>
 </div>
 `;
+}

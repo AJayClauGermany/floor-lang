@@ -1,17 +1,41 @@
-// Command-line runner: node --experimental-transform-types --no-warnings src/cli.ts file.floor [--ticks]
+// Command-line runner:
+//   node --experimental-transform-types --no-warnings src/cli.ts file.floor [--ticks] [--syntax <preset>] [--convert <preset>]
+// --syntax names the notation the file is written in (default: classic).
+// --convert prints the program in another notation instead of running it.
 import { readFileSync } from "node:fs";
-import { compile, CompileErrors, Runtime, show, display } from "./lang/index.ts";
+import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, convert, FloorError } from "./lang/index.ts";
 
-const file = process.argv[2];
-const verbose = process.argv.includes("--ticks");
+const args = process.argv.slice(2);
+const opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert"].includes(args[i - 1]));
+const verbose = args.includes("--ticks");
+const presetSyntax = (id: string | undefined) => {
+  if (id === undefined) return new Syntax();
+  const p = PRESETS.find((x) => x.id === id);
+  if (!p) {
+    console.error(`unknown syntax '${id}'; choose one of ${PRESETS.map((x) => x.id).join(", ")}`);
+    process.exit(2);
+  }
+  return new Syntax(p.options);
+};
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--ticks]");
+  console.error("usage: npm run floor -- <file.floor> [--ticks] [--syntax <preset>] [--convert <preset>]");
   process.exit(2);
 }
 const src = readFileSync(file, "utf8");
+const syntax = presetSyntax(opt("--syntax"));
+if (opt("--convert")) {
+  try {
+    process.stdout.write(convert(src, syntax, presetSyntax(opt("--convert"))));
+  } catch (e) {
+    if (e instanceof FloorError) { console.error(`${file}:${e.describe()}`); process.exit(1); }
+    throw e;
+  }
+  process.exit(0);
+}
 let prog;
 try {
-  prog = compile(src);
+  prog = compile(src, { syntax });
 } catch (e) {
   if (e instanceof CompileErrors) {
     for (const err of e.errors) console.error(`${file}:${err.describe()}`);
@@ -38,7 +62,7 @@ for (const rec of rt.history) {
 }
 for (const w of prog.watches) {
   const r = rt.queryItems(w.body);
-  console.log(`watch ${w.src}`);
+  console.log(`${syntax.word("watch")} ${w.src}`);
   for (const row of r.rows) console.log("  " + r.cols.map((c, i) => `${c}=${show(row[i])}`).join(" "));
   if (!r.rows.length) console.log("  (no results)");
 }

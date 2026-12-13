@@ -164,3 +164,16 @@ describe("conversion", () => {
 });
 
 function compileWith(src: string, syn: Syntax) { return Floor.compile(src, { syntax: syn }); }
+
+describe("the playground guide", async () => {
+  const { SNIPPETS } = await import("../src/playground/guide.ts");
+  for (const p of PRESETS) {
+    it(`its code reads the same in ${p.id}`, () => {
+      const syn = new Syntax(p.options);
+      for (const [name, src] of Object.entries(SNIPPETS)) {
+        const core = CLASSIC_SYNTAX.parse(src);
+        expect(samePrograms(syn.parse(syn.print(core)), core), name).toBe(true);
+      }
+    });
+  }
+});
