@@ -4,7 +4,7 @@ import { renderFlow } from "./dataflow.ts";
 import { guideHtml } from "./guide.ts";
 import {
   compile, CompileErrors, FloorError, Runtime, show, display, key, Ref, Ctor,
-  Syntax, CLASSIC, CLASSIC_SYNTAX, PRESETS, FEATURES, VOCABULARY, validate, samePrograms, convert,
+  Syntax, CLASSIC, CLASSIC_SYNTAX, DEFAULT_SYNTAX, PRESETS, FEATURES, VOCABULARY, validate, samePrograms, convert,
 } from "../lang/index.ts";
 import type { CompiledProgram, TickRecord, Value, SyntaxOptions, Group } from "../lang/index.ts";
 import type { Tuple } from "../lang/semantics/tuples.ts";
@@ -52,13 +52,13 @@ let filter = "";
 let playing: number | null = null;
 
 // ---------- syntax ----------
-// Examples are stored in classic Floor; the editor shows them in the chosen syntax.
+// Examples are stored in the default syntax; the editor shows them in the chosen one.
 function loadSyntax(): Syntax {
   try {
     const o = JSON.parse(store.get("floor:syntax") ?? "null") as SyntaxOptions | null;
     if (o && validate({ ...CLASSIC, ...o }).length === 0) return new Syntax({ ...CLASSIC, ...o, words: { ...CLASSIC.words, ...o.words } });
   } catch { /* ignore a bad stored value */ }
-  return CLASSIC_SYNTAX;
+  return DEFAULT_SYNTAX;
 }
 let syntax = loadSyntax();
 let syntaxNote: { ok: boolean; text: string } | null = null;
@@ -78,8 +78,8 @@ function savedSource(id: string): string | null {
 function saveSource(id: string, text: string) {
   store.set(`floor:src:${id}`, JSON.stringify({ text, syntax: syntax.options }));
 }
-function exampleSource(classic: string): string {
-  try { return convert(classic, CLASSIC_SYNTAX, syntax); } catch { return classic; }
+function exampleSource(text: string): string {
+  try { return convert(text, DEFAULT_SYNTAX, syntax); } catch { return text; }
 }
 
 // ---------- editor ----------
@@ -394,7 +394,7 @@ function sendHtml(to: string, name: string, args: Value[]): string {
 
 function updatePlaceholder() {
   let send = `@ana <- go("cave")`;
-  try { send = syntax.printStmts(CLASSIC_SYNTAX.parseStmts(send)); } catch { /* keep classic */ }
+  try { send = syntax.printStmts(DEFAULT_SYNTAX.parseStmts(send)); } catch { /* keep the default form */ }
   ($("cin") as HTMLInputElement).placeholder = `Query  knows(who, s)   ·   send  ${send}   ·   evaluate  1 + 2`;
 }
 

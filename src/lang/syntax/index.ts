@@ -4,7 +4,7 @@
 import type { Concept, Frontend } from "../core/frontend.ts";
 import { FloorError } from "../core/errors.ts";
 import type { BodyItem, Decl, Expr, Program, Stmt } from "../core/model.ts";
-import { CLASSIC, PRESETS, sameOptions, validate, type SyntaxOptions } from "./options.ts";
+import { CLASSIC, PRESETS, RECOMMENDED, sameOptions, validate, type SyntaxOptions } from "./options.ts";
 import { parseExpr, parseProgram, parseQuery, parseStmts, reservedWords } from "./parser.ts";
 import { Printer } from "./printer.ts";
 
@@ -17,7 +17,7 @@ export class Syntax implements Frontend {
   private printer: Printer;
   private _reserved?: Set<string>;
 
-  constructor(readonly options: SyntaxOptions = CLASSIC, name?: string) {
+  constructor(readonly options: SyntaxOptions = RECOMMENDED, name?: string) {
     this.name = name ?? PRESETS.find((p) => sameOptions(p.options, options))?.id ?? "custom";
     this.printer = new Printer(options);
   }
@@ -64,6 +64,8 @@ export class Syntax implements Frontend {
 }
 
 export const CLASSIC_SYNTAX = new Syntax(CLASSIC, "classic");
+/** The syntax programs are written in unless another is chosen. */
+export const DEFAULT_SYNTAX = new Syntax(RECOMMENDED, "recommended");
 
 /** Rewrite source text from one syntax into another. The program's meaning is unchanged. */
 export function convert(src: string, from: Syntax, to: Syntax): string {

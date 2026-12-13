@@ -15,7 +15,7 @@
 import { CompileErrors, compileProgram, type CompiledProgram } from "./semantics/checker.ts";
 import { Runtime, type RuntimeOptions } from "./semantics/runtime.ts";
 import { FloorError } from "./core/errors.ts";
-import { CLASSIC_SYNTAX, Syntax } from "./syntax/index.ts";
+import { DEFAULT_SYNTAX, Syntax } from "./syntax/index.ts";
 
 export { compileProgram, CompileErrors } from "./semantics/checker.ts";
 export type { CompiledProgram, RelInfo, Stratum, RuleInfo } from "./semantics/checker.ts";
@@ -30,17 +30,17 @@ export { show, display, toJS, fromJS, Ref, Ctor, Rec, key } from "./semantics/va
 export type { Value } from "./semantics/values.ts";
 export type { StratumStat } from "./semantics/engine.ts";
 export { TupleSet } from "./semantics/tuples.ts";
-export { Syntax, CLASSIC_SYNTAX, convert, PRESETS, FEATURES, VOCABULARY, CLASSIC, preset, validate } from "./syntax/index.ts";
+export { Syntax, CLASSIC_SYNTAX, DEFAULT_SYNTAX, convert, PRESETS, FEATURES, VOCABULARY, CLASSIC, RECOMMENDED, preset, validate } from "./syntax/index.ts";
 export type { SyntaxOptions, Preset, Feature, Word, Group } from "./syntax/index.ts";
 
 export interface CompileOptions {
-  /** The notation the source is written in (default: classic Floor). */
+  /** The notation the source is written in (default: the recommended syntax). */
   syntax?: Syntax;
 }
 
 /** Parse source text in a syntax, then check it. Throws CompileErrors. */
 export function compile(src: string, opts: CompileOptions = {}): CompiledProgram {
-  const syntax = opts.syntax ?? CLASSIC_SYNTAX;
+  const syntax = opts.syntax ?? DEFAULT_SYNTAX;
   let ast;
   try {
     ast = syntax.parse(src);
@@ -51,8 +51,8 @@ export function compile(src: string, opts: CompileOptions = {}): CompiledProgram
   return compileProgram(ast, syntax);
 }
 
-/** Parse source text in the classic syntax. */
-export function parse(src: string) { return CLASSIC_SYNTAX.parse(src); }
+/** Parse source text in the default syntax. */
+export function parse(src: string) { return DEFAULT_SYNTAX.parse(src); }
 
 export const Floor = {
   compile,

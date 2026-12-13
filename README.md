@@ -6,7 +6,7 @@ Each paradigm gets the one job it does best, and they all share one model of sta
 
 | Paradigm | Its job in Floor | What Floor takes | What Floor leaves out |
 |---|---|---|---|
-| Functional | The maths, and the glue | Immutable values, pure functions, algebraic data types, pattern matching, pipes, closures | Laziness; functions that read state or time |
+| Functional | The maths, and the glue | Immutable values, pure functions, algebraic data types, pattern matching, method-style call chains, closures | Laziness; functions that read state or time |
 | Logic | State and knowledge | Facts in relations, Datalog-style rules, negation and aggregation (stratified), queries in any direction | Prolog's cut, clause order, assert/retract during search |
 | Object-oriented | Boundaries and side effects | Actors with encapsulated state, message passing, interfaces, polymorphism | Shared mutable fields, inheritance, object graphs as the data model |
 | Reactive | Time | Ticks, incremental re-derivation, edge-triggered `when` reactions, watches as signals | Callbacks and observers that run mid-update |
@@ -48,10 +48,10 @@ actor Character(name) {
 }
 
 // Logic: derived facts. Actor state is visible to rules, read-only.
-rule together(a, b) :- Character.place(a, p), Character.place(b, p), a != b
+rule together(a, b) if Character.place(a, p), Character.place(b, p), a != b
 
 // Logic: the story must not contradict itself (rolls the scene back).
-never "{who} walks after dying" :- died(c, t1), went(c, _, t2), t2 > t1, Character.name(c, who)
+never "{who} walks after dying" if died(c, t1), went(c, _, t2), t2 > t1, Character.name(c, who)
 
 // Reactive: secrets spread whenever people meet, scene after scene.
 when together(a, b), knows(a, s), not knows(b, s), Character.name(a, teller) {
@@ -79,7 +79,7 @@ The playground has an editor coloured by paradigm, a timeline of ticks you can s
 - **State**: every actor and relation at that tick, with additions and removals highlighted.
 - **Watches**: live queries (signals), with rows that became true or stopped being true.
 - **Dataflow**: relations as a graph, coloured by which rule groups were skipped, extended incrementally or recomputed.
-- **Syntax**: how the language looks. Pick a preset (Classic, Recommended, Python-like, JavaScript-like, Ruby/Elixir-like, Haskell/ML-like, Two-letter) or switch single features: blocks, lambdas, pattern matching, rule necks, message sends, keyword spellings and more. The code in the editor is rewritten, and Floor checks it is still the same program. Each choice names the languages it comes from.
+- **Syntax**: how the language looks. Pick a preset (Recommended, which is the default, Classic, Python-like, JavaScript-like, Ruby/Elixir-like, Haskell/ML-like, Two-letter) or switch single features: blocks, lambdas, pattern matching, rule necks, message sends, keyword spellings and more. The code in the editor is rewritten, and Floor checks it is still the same program. Each choice names the languages it comes from.
 - **Guide**: the whole language on one page, in the chosen syntax.
 
 The console under the editor runs queries (`knows(who, s)`) and expressions against the selected tick, or sends a message (`@ana <- go("cave")`) that runs one more tick. When you edit the code, the program re-runs, your console messages are replayed, and ticks whose outcome changed are marked.
@@ -116,11 +116,11 @@ rt.history;                                        // every tick: messages, effe
 Programs can be written in any syntax. Pass one to `Floor.start`, `Floor.run` or `compile`; the runtime then reads queries and messages in it too:
 
 ```ts
-import { Floor, Syntax, preset, convert, CLASSIC_SYNTAX } from "./src/lang/index.ts";
+import { Floor, Syntax, preset, convert, DEFAULT_SYNTAX } from "./src/lang/index.ts";
 
 const python = new Syntax(preset("python"));
 const rt = Floor.start(pythonSource, { syntax: python });
-const text = convert(classicSource, CLASSIC_SYNTAX, python);   // same program, other notation
+const text = convert(source, DEFAULT_SYNTAX, python);   // same program, other notation
 ```
 
 ## Tests

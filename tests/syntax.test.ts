@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  CLASSIC, CLASSIC_SYNTAX, commentsOf, convert, FEATURES, Floor, PRESETS, samePrograms, show, Syntax, validate, VOCABULARY,
+  CLASSIC, CLASSIC_SYNTAX, DEFAULT_SYNTAX, commentsOf, convert, FEATURES, Floor, PRESETS, samePrograms, show, Syntax, validate, VOCABULARY,
   TupleSet, type Runtime, type SyntaxOptions,
 } from "../src/lang/index.ts";
 import { lex } from "../src/lang/syntax/lexer.ts";
@@ -32,7 +32,7 @@ function fingerprint(rt: Runtime): unknown {
 }
 
 function roundTrip(src: string, syn: Syntax) {
-  const core = CLASSIC_SYNTAX.parse(src);
+  const core = DEFAULT_SYNTAX.parse(src);
   const text = syn.print(core);
   const back = syn.parse(text);
   return { core, text, back };
@@ -101,7 +101,7 @@ describe("random combinations of options", () => {
     it(`seed ${seed}`, () => {
       const syn = new Syntax(o);
       for (const ex of examples) {
-        const core = CLASSIC_SYNTAX.parse(ex.src);
+        const core = DEFAULT_SYNTAX.parse(ex.src);
         if (syn.clashes(core).length) continue;
         const text = syn.print(core);
         let back;
@@ -122,7 +122,7 @@ describe("the two-letter syntax", () => {
   const minimal = new Syntax(PRESETS.find((p) => p.id === "minimal")!.options);
   it("uses only two-letter keywords and one-character operators", () => {
     for (const ex of examples) {
-      const text = minimal.print(CLASSIC_SYNTAX.parse(ex.src));
+      const text = minimal.print(DEFAULT_SYNTAX.parse(ex.src));
       const { toks } = lex(text, minimal.options, { reserved: minimal.reserved });
       for (const t of toks) {
         if (t.kind === "kw") expect(t.value, `${ex.name}: keyword ${t.value}`).toMatch(/^[a-z]{2}$/);
@@ -150,9 +150,9 @@ describe("conversion", () => {
   it("converts there and back to the same text", () => {
     const py = new Syntax(PRESETS.find((p) => p.id === "python")!.options);
     for (const ex of examples) {
-      const there = convert(ex.src, CLASSIC_SYNTAX, py);
-      const back = convert(there, py, CLASSIC_SYNTAX);
-      expect(samePrograms(CLASSIC_SYNTAX.parse(back), CLASSIC_SYNTAX.parse(ex.src)), ex.name).toBe(true);
+      const there = convert(ex.src, DEFAULT_SYNTAX, py);
+      const back = convert(there, py, DEFAULT_SYNTAX);
+      expect(samePrograms(DEFAULT_SYNTAX.parse(back), DEFAULT_SYNTAX.parse(ex.src)), ex.name).toBe(true);
     }
   });
   it("runtime queries and errors follow the program's syntax", () => {
@@ -171,9 +171,20 @@ describe("the playground guide", async () => {
     it(`its code reads the same in ${p.id}`, () => {
       const syn = new Syntax(p.options);
       for (const [name, src] of Object.entries(SNIPPETS)) {
-        const core = CLASSIC_SYNTAX.parse(src);
+        const core = DEFAULT_SYNTAX.parse(src);
         expect(samePrograms(syn.parse(syn.print(core)), core), name).toBe(true);
       }
     });
   }
+});
+
+describe("the default syntax", () => {
+  it("is the Recommended preset, and the examples are written in it", () => {
+    expect(DEFAULT_SYNTAX.name).toBe("recommended");
+    for (const ex of examples) {
+      const core = DEFAULT_SYNTAX.parse(ex.src);
+      expect(() => CLASSIC_SYNTAX.parse(ex.src), ex.name).toThrow();
+      expect(samePrograms(CLASSIC_SYNTAX.parse(CLASSIC_SYNTAX.print(core)), core), ex.name).toBe(true);
+    }
+  });
 });

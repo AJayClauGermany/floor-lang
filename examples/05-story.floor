@@ -66,33 +66,33 @@ spawn @cara = Character("Cara")
 spawn @dov  = Character("Dov")
 
 // ── Logic: facts and rules about the world ───────────────────────
-rel role(who, duty)
-rel knows(who, secret)
-rel went(who, place, tick)
-rel died(who, tick)
+relation role(who, duty)
+relation knows(who, secret)
+relation went(who, place, tick)
+relation died(who, tick)
 fact role(@cara, "keeper")
 fact friends(@ana, @cara), friends(@ben, @ana), friends(@ben, @cara)
 
-rule friend(a, b) :- friends(a, b)
-rule friend(a, b) :- friends(b, a)
-rule alive(c) :- Character.alive(c, true)
+rule friend(a, b) if friends(a, b)
+rule friend(a, b) if friends(b, a)
+rule alive(c) if Character.alive(c, true)
 
 // Two living characters in the same place are together.
-rule together(a, b) :- Character.place(a, p), Character.place(b, p), a != b, alive(a), alive(b)
+rule together(a, b) if Character.place(a, p), Character.place(b, p), a != b, alive(a), alive(b)
 
-rule light_is_on() :- role(c, "keeper"), alive(c)
+rule light_is_on() if role(c, "keeper"), alive(c)
 
 // A readable view of everyone, using a pure function inside a rule.
-rule status(name, place, feeling) :-
+rule status(name, place, feeling) if
   Character.name(c, name), alive(c),
   Character.place(c, place), Character.mood(c, m),
   feeling = describe(m)
 
 // ── Consistency: the story must not contradict itself ────────────
 // `never` rejects the whole scene; `warn` only flags it.
-never "{who} walks to the {p} after dying" :-
+never "{who} walks to the {p} after dying" if
   died(c, t1), went(c, p, t2), t2 > t1, Character.name(c, who)
-warn "The light is out: the lighthouse has no living keeper" :- now(_), not light_is_on()
+warn "The light is out: the lighthouse has no living keeper" if now(_), not light_is_on()
 
 // ── Reactive: consequences ripple forward ────────────────────────
 // Secrets spread whenever people meet.

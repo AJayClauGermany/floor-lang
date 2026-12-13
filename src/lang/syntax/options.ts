@@ -64,6 +64,12 @@ export const CLASSIC: SyntaxOptions = {
 
 const w = (over: Partial<Record<Word, string>>) => ({ ...CLASSIC_WORDS, ...over });
 
+/** Floor's default notation: classic Floor with the changes the language survey found most familiar. */
+export const RECOMMENDED: SyntaxOptions = {
+  ...CLASSIC, chains: "method", rules: "if", comprehension: "for",
+  words: w({ rel: "relation", retract: "delete" }),
+};
+
 export interface Preset {
   id: string;
   label: string;
@@ -73,19 +79,16 @@ export interface Preset {
 
 export const PRESETS: Preset[] = [
   {
-    id: "classic",
-    label: "Classic Floor",
-    blurb: "Floor as it was first designed: Prolog-style rules, ML-style functions, arrows for messages.",
-    options: CLASSIC,
-  },
-  {
     id: "recommended",
     label: "Recommended",
-    blurb: "Classic Floor with the changes the language survey found most familiar: rules read 'if', comprehensions read 'for', method-style calls, 'relation' and 'delete'.",
-    options: {
-      ...CLASSIC, chains: "method", rules: "if", comprehension: "for",
-      words: w({ rel: "relation", retract: "delete" }),
-    },
+    blurb: "The default. Classic Floor with the changes the language survey found most familiar: rules read 'if', comprehensions read 'for', method-style calls, 'relation' and 'delete'.",
+    options: RECOMMENDED,
+  },
+  {
+    id: "classic",
+    label: "Classic Floor",
+    blurb: "Floor as it was first designed: Prolog-style rules, ML-style functions, pipes, arrows for messages.",
+    options: CLASSIC,
   },
   {
     id: "python",

@@ -2,14 +2,14 @@
 
 Floor's meaning and its notation are separate (see [design.md](design.md#three-layers)). The parser turns text into a semantic model, and the printer turns the model back into text, so the same program can be written in more than one way. This document looks at how other languages write the ideas Floor has. The goal is to find notations that people coming from those languages already know, so they can spend their effort on the concepts rather than the syntax.
 
-Every finding below became an option you can switch in the playground's **Syntax** tab, or with `--syntax` / `--convert` on the command line. The [last sections](#what-changed-the-recommended-preset) say which options we recommend, and describe a separate challenge: a syntax where every keyword is two letters and every operator is one character.
+Every finding below became an option you can switch in the playground's **Syntax** tab, or with `--syntax` / `--convert` on the command line. The [last sections](#what-changed-the-recommended-preset-the-default) say which options we recommend, and describe a separate challenge: a syntax where every keyword is two letters and every operator is one character.
 
 ## Contents
 
 - [The concepts](#the-concepts)
 - [The languages](#the-languages)
 - [Findings, concept by concept](#findings-concept-by-concept)
-- [What changed: the Recommended preset](#what-changed-the-recommended-preset)
+- [What changed: the Recommended preset](#what-changed-the-recommended-preset-the-default)
 - [The other presets](#the-other-presets)
 - [The two-letter challenge](#the-two-letter-challenge)
 - [Adding an option](#adding-an-option)
@@ -214,9 +214,9 @@ Dedalus and Bloom confirm Floor's model: updates take effect at the next tick, a
 
 **Options** `updates`: words, signs (`+fact`, `-fact`). **Vocabulary**: insert (`insert`, `assert`), retract (`retract`, `delete`), emit (`emit`, `effect`, `output`), when (`when`, `whenever`, `upon`), watch (`watch`, `signal`, `observe`). Relations can be `rel`, `relation` or `table`, and types `type`, `data` or `enum`.
 
-## What changed: the Recommended preset
+## What changed: the Recommended preset (the default)
 
-The **Recommended** preset is classic Floor with only the changes that the survey found make the language more familiar to most learners without hiding a concept:
+The **Recommended** preset, now Floor's default syntax, is classic Floor with only the changes that the survey found make the language more familiar to most learners without hiding a concept:
 
 | Change | Classic | Recommended | Evidence |
 |---|---|---|---|
@@ -235,14 +235,14 @@ What we kept, and why:
 - **`and`/`or`/`not` and `==`**: Python's words, with the equality almost everyone uses. Single `=` for equality (SQL, Prolog) was not adopted, because Python, JavaScript and Java users read `=` as assignment.
 - **`fact`, `rule`, `never`, `warn`, `when`, `watch`, `actor`**: these name Floor's concepts. Respelling them as `class` or `def` helps people with recognition, but hides that an actor is not a class and a handler is not a method. The Python-like and JavaScript-like presets do that respelling for people who want it.
 
-The examples and reference docs still use classic Floor. Making Recommended the default would mean rewriting them (mechanically, with `--convert`), and that's a separate decision.
+Recommended is Floor's default syntax: the examples, the reference, the guide, the command line and the playground all use it. Classic Floor remains available as a preset, and `npm run floor -- file.floor --syntax classic` runs older programs.
 
 ## The other presets
 
 | Preset | For people who know | It reads like |
 |---|---|---|
-| Classic Floor | Prolog, ML | `rule ancestor(a, d) :- parent(a, d)`, `@ana <- go("cave")` |
-| Recommended | most languages | `rule ancestor(a, d) if parent(a, d)`, `[x for x in xs if x > 2]` |
+| Recommended (the default) | most languages | `rule ancestor(a, d) if parent(a, d)`, `[x for x in xs if x > 2]` |
+| Classic Floor (the original) | Prolog, ML | `rule ancestor(a, d) :- parent(a, d)`, `@ana <- go("cave")` |
 | Python-like | Python | indentation, `#`, `def`, `class Savings(owner) implements Account:`, `self.balance = ...`, `@bank.audit(self)`, `lambda x: ...`, `match/case` |
 | JavaScript-like | JavaScript, TypeScript, Java | `function`, `class`, `x => ...`, `c ? a : b`, `&&`, `${}`, `this.x = v`, `@a = new C()` |
 | Ruby/Elixir-like | Ruby, Elixir | `do ... end`, `#{}`, `\|x\| ...`, `case x of P -> ...`, `def`, `attr` |
@@ -327,7 +327,7 @@ The challenge is useful as a stress test. It proves that the semantic model has 
 
 ## Adding an option
 
-1. Add the field to `SyntaxOptions` in `src/lang/syntax/options.ts`, with its classic value in `CLASSIC`, and describe it in `FEATURES` (title, help, and the languages each choice comes from).
+1. Add the field to `SyntaxOptions` in `src/lang/syntax/options.ts`, with its value in `CLASSIC` (which `RECOMMENDED` builds on), and describe it in `FEATURES` (title, help, and the languages each choice comes from).
 2. Teach the lexer its tokens (`punctuation()`), the parser to read it, and the printer to write it. Desugar to the existing model: if you need a new kind of node in `core/model.ts`, it is probably a new concept rather than a new notation.
 3. If some combinations can't work, say so in `validate()`.
 4. Run `npm test`. The round-trip, run-history and random-combination tests will catch most mistakes.

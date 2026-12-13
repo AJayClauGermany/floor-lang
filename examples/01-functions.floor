@@ -15,11 +15,11 @@ fn length(xs) = match xs {
 }
 show length(["a", "b", "c"])
 
-// Pipes pass the value on the left as the first argument on the right.
-show [1, 2, 3, 4, 5] |> filter(x => x % 2 == 1) |> map(square) |> sum
+// Method-style calls: xs.map(f) is just map(xs, f), so calls chain left to right.
+show [1, 2, 3, 4, 5].filter(x => x % 2 == 1).map(square).sum()
 
 // List comprehensions: the same query syntax as logic rules, over lists.
-show [x * y | x in range(1, 4), y in range(1, 4), x < y]
+show [x * y for x in range(1, 4), y in range(1, 4) if x < y]
 
 // Algebraic data types: a shape is one of these.
 type Shape = Circle(r) | Rect(w, h) | Triangle(a, b, c)
@@ -29,7 +29,7 @@ fn area(s) = match s {
   Rect(w, h) => w * h,
   Triangle(a, b, c) => let p = (a + b + c) / 2 in sqrt(p * (p - a) * (p - b) * (p - c)),
 }
-show [Circle(1), Rect(2, 3), Triangle(3, 4, 5)] |> map(area)
+show [Circle(1), Rect(2, 3), Triangle(3, 4, 5)].map(area)
 
 // Constructor fields can be read by name.
 show Rect(2, 3).h

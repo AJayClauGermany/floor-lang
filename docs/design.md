@@ -31,7 +31,7 @@ The model keeps only what a program *means*. Notation is desugared by the parser
 
 Comments are kept as trivia on the nearest node, so a program can be printed in another syntax without losing them. `samePrograms(a, b)` compares two models while ignoring locations, comments and member order. The round-trip tests use it: every example, printed in every preset and read back, must be the same program and must run with the same history.
 
-[syntax-survey.md](syntax-survey.md) describes the options and where they come from.
+Programs are written in the **Recommended** syntax unless another is chosen. [syntax-survey.md](syntax-survey.md) describes the options, where they come from, and why Recommended is the default.
 
 ## How each paradigm fits
 
@@ -39,7 +39,7 @@ Comments are kept as trivia on the nearest node, so a program can be printed in 
 
 **Logic holds state and knowledge.** All shared state lives in relations, never in a web of object fields. Rules are Datalog-style: order-independent, stratified, and (without arithmetic in heads) terminating. Floor leaves out Prolog's procedural machinery: cut, clause order, assert/retract during search.
 
-One query language is used everywhere: rule bodies, checks, reactions, watches, `for` loops and list comprehensions. A comprehension `[x | body]` is where the functional and logic halves meet: a query that returns a list, and so the way to aggregate (`len`, `sum`, `min` over a comprehension).
+One query language is used everywhere: rule bodies, checks, reactions, watches, `for` loops and list comprehensions. A comprehension `[x for body]` is where the functional and logic halves meet: a query that returns a list, and so the way to aggregate (`len`, `sum`, `min` over a comprehension).
 
 **Objects draw the boundaries.** Actors encapsulate state and talk by asynchronous messages, in Alan Kay's sense of objects, close to actors. Interfaces give polymorphism, and are relations too (`Account(a)`), so logic can range over "everything that behaves like an account". There's no inheritance and no shared mutable fields.
 
@@ -55,7 +55,7 @@ at-blocks → deliver messages → apply changes → re-derive → checks → re
 
 Decisions behind it:
 
-- **Snapshot reads.** Handlers read the database as of the start of the tick. Writes (`:=`, `insert`, `retract`, `spawn`) are buffered and applied together. This is what makes the order of messages within a tick mostly irrelevant, and what lets rules see a consistent world.
+- **Snapshot reads.** Handlers read the database as of the start of the tick. Writes (`:=`, `insert`, `delete`, `spawn`) are buffered and applied together. This is what makes the order of messages within a tick mostly irrelevant, and what lets rules see a consistent world.
 - **An actor sees its own updates.** Messages to one actor are processed one at a time, actor-style, so the second message sees the state left by the first. Only *shared* reads go through the snapshot. This keeps `n := n + 1; n := n + 1` meaning what it says.
 - **Messages arrive next tick.** A send is a request about the future, never a synchronous call: you can see cause and effect on the timeline. Inputs from `at` blocks and the host arrive in the tick they're given for.
 - **Side effects run at the edge.** `emit` produces effect values; the host runs them after the tick commits. A recomputation can't repeat them, and a rolled-back tick never produces them.
@@ -78,7 +78,7 @@ Query planning: each body is ordered greedily. Conditions run as soon as their v
 
 ## What the checker catches
 
-Syntax errors, unknown names and relations (with suggestions), arity mismatches, constructors with the wrong number of fields, impure functions, unsafe rules and negation (variables that are never bound), head variables not bound by the body, cycles through negation or aggregation, facts or inserts into derived relations, writes to another actor's state or to constructor parameters, `insert`/`retract`/`spawn` in reactions, `self` outside actors, and classes that don't implement their interfaces. Errors are collected, so the playground shows them all at once.
+Syntax errors, unknown names and relations (with suggestions), arity mismatches, constructors with the wrong number of fields, impure functions, unsafe rules and negation (variables that are never bound), head variables not bound by the body, cycles through negation or aggregation, facts or inserts into derived relations, writes to another actor's state or to constructor parameters, `insert`/`delete`/`spawn` in reactions, `self` outside actors, and classes that don't implement their interfaces. Errors are collected, so the playground shows them all at once.
 
 ## Prior art
 
@@ -97,7 +97,7 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 - Comprehensions have set semantics over their own variables (standard for Datalog, but a common surprise when summing).
 - Arithmetic in rule heads can make a relation infinite; the engine stops at 200,000 facts per relation.
 - Every tick is kept in memory, which is right for a playground and wrong for a long-running service.
-- Message order within a tick is first-in, first-out. It only matters for messages to the same actor, and for the order of `insert`/`retract` of the same fact.
+- Message order within a tick is first-in, first-out. It only matters for messages to the same actor, and for the order of `insert`/`delete` of the same fact.
 
 ## Open questions and next steps
 

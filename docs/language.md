@@ -1,6 +1,6 @@
 # Floor language reference
 
-This reference uses **classic** Floor. Floor's meaning is separate from its notation, so the same programs can also be written in other syntaxes: Python-like, JavaScript-like, Ruby/Elixir-like, Haskell/ML-like, a two-letter-keyword syntax, or any mix of options. Try them in the playground's Syntax tab, convert a file with `npm run floor -- file.floor --convert <preset>`, or see [syntax-survey.md](syntax-survey.md) for the options and where they come from.
+This reference uses Floor's default syntax (the **Recommended** preset). Floor's meaning is separate from its notation, so the same programs can also be written in other syntaxes: classic Floor (the original, with Prolog-style `:-` rules, `[x | query]` comprehensions and `|>` pipes), Python-like, JavaScript-like, Ruby/Elixir-like, Haskell/ML-like, a two-letter-keyword syntax, or any mix of options. Try them in the playground's Syntax tab, run a file written in another syntax with `npm run floor -- file.floor --syntax <preset>`, convert one with `--convert <preset>`, or see [syntax-survey.md](syntax-survey.md) for the options and where they come from.
 
 A Floor program is a list of top-level declarations, in any order. Comments are `// line` and `/* block */`. Statements and declarations need no separators; `;` is allowed.
 
@@ -33,8 +33,9 @@ show area(Rect(2, 3))
 
 - `fn name(params) = expr` declares a pure function. Functions may be recursive and mutually recursive.
 - Expressions: `if c then a else b`, `let pat = e in body`, `match e { pat [if guard] => e, ... }`, lambdas, calls, field access (`r.name`, or a constructor's field `Rect(2, 3).h`).
-- Operators, loosest first: `|>` (pipe: `x |> f(a)` is `f(x, a)`), `or`, `and`, `not`, comparisons `== != < <= > >=` (not chained), `++` (join strings or lists), `+ -` (`+` joins a string with anything), `* / %`, unary `-`.
-- Comprehensions: `[expr | query]` builds a list from every distinct solution of a query (see below). Over lists: `[x * 2 | x in xs, x > 1]`.
+- Method-style calls: `x.f(a)` is the call `f(x, a)`, so calls chain left to right: `xs.filter(odd).map(square).sum()`. Nothing is looked up on `x`; any function works this way.
+- Operators, loosest first: `or`, `and`, `not`, comparisons `== != < <= > >=` (not chained), `++` (join strings or lists), `+ -` (`+` joins a string with anything), `* / %`, unary `-`.
+- Comprehensions: `[expr for query]` builds a list from every distinct solution of a query (see below). Over lists: `[x * 2 for x in xs if x > 1]`. The query's items can be separated by `for`, `,` or `if`, so the Python form reads as you'd expect.
 - `show expr` prints a value when the program loads.
 - Functions are **pure**: the checker rejects a function that reads a relation, uses `now` or uses `self`.
 
@@ -53,16 +54,16 @@ Records: `keys get has`. Options: `getOr`. Other: `typeOf`.
 ## Logic
 
 ```floor
-rel parent(p, child)                         // optional declaration: names the columns
+relation parent(p, child)                    // optional declaration: names the columns
 fact parent("Ada", "Ben"), parent("Ben", "Cy")
-rule ancestor(a, d) :- parent(a, d)
-rule ancestor(a, d) :- parent(a, m), ancestor(m, d)
+rule ancestor(a, d) if parent(a, d)
+rule ancestor(a, d) if parent(a, m), ancestor(m, d)
 watch ancestor(who, "Cy")
 ```
 
-- A **relation** is a set of tuples. Base relations hold facts (from `fact`, `insert` and `retract`). Derived relations are defined by rules. One relation can't be both: write a base relation and a rule that reads it.
-- Relations are declared by `rel`, or implicitly by their first `fact`, rule head or `insert`. A relation used in a query that is never declared or produced is an error ("Did you mean ...?").
-- `rule head(args) :- body` derives `head` for every solution of `body`. Head arguments may be expressions (`rule gen(c, g + 1) :- ...`).
+- A **relation** is a set of tuples. Base relations hold facts (from `fact`, `insert` and `delete`). Derived relations are defined by rules. One relation can't be both: write a base relation and a rule that reads it.
+- Relations are declared by `relation`, or implicitly by their first `fact`, rule head or `insert`. A relation used in a query that is never declared or produced is an error ("Did you mean ...?").
+- `rule head(args) if body` derives `head` for every solution of `body`. Head arguments may be expressions (`rule gen(c, g + 1) if ...`).
 
 ### Queries
 
@@ -81,7 +82,7 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`,
 
 **Order doesn't matter.** Floor plans each query so every variable is bound before an item needs it, and reports a query it can't plan ("'y' is never bound").
 
-**Aggregation** uses comprehensions: `n = len([c | parent(p, c)])`, `t = sum([cost | line(item, cost)])`, `oldest = min([y | born(_, y)])`. A comprehension produces one element per distinct solution of its own variables, so name every variable that tells rows apart (`line(item, cost)`, not `line(_, cost)`, or two items with the same cost count once). Variables that also appear outside the comprehension are inputs: they group the result.
+**Aggregation** uses comprehensions: `n = len([c for parent(p, c)])`, `t = sum([cost for line(item, cost)])`, `oldest = min([y for born(_, y)])`. Read `[c for parent(p, c)]` as "every `c`, for each answer to `parent(p, c)`". A comprehension produces one element per distinct solution of its own variables, so name every variable that tells rows apart (`line(item, cost)`, not `line(_, cost)`, or two items with the same cost count once). Variables that also appear outside the comprehension are inputs: they group the result.
 
 **Stratification.** A rule may use `not` or an aggregate only over relations that don't depend on its own result. The checker rejects cycles through negation or aggregation, so results never flip back and forth.
 
@@ -90,8 +91,8 @@ A relation name can also be used as a boolean expression in handlers and blocks:
 ### Checks
 
 ```floor
-never "{who}'s balance would drop to {b}" :- balance(who, b), b < 0
-warn  "No keeper for the light" :- now(_), not light_is_on()
+never "{who}'s balance would drop to {b}" if balance(who, b), b < 0
+warn  "No keeper for the light" if now(_), not light_is_on()
 ```
 
 Each solution is a violation; `{name}` in the message is replaced by the variable's value. A `never` violation rolls back every change of the tick (state, facts, messages, effects, spawns); time still advances. A `warn` is only reported.
@@ -124,14 +125,14 @@ Used in handlers, `at` blocks and `when` blocks.
 | `field := expr` | Update the actor's own state | handlers |
 | `let pat = expr` | Local name | all |
 | `insert rel(args)` | Add a fact at the end of the tick | handlers, `at` |
-| `retract rel(args)` | Remove matching facts (`_` allowed) at the end of the tick | handlers, `at` |
+| `delete rel(args)` | Remove matching facts (`_` allowed) at the end of the tick | handlers, `at` |
 | `target <- msg(args)` | Send a message (to an actor or a list of actors), delivered next tick | all |
 | `emit name(args)` | Send an effect to the host after the tick commits | all |
 | `let x = spawn Class(args)` | Create an actor | handlers, `at` |
 | `if c { } else { }`, `match e { pat => { } }` | Branching | all |
 | `for query { }` | Run the block once per solution | all |
 
-`when` blocks can't insert, retract or spawn: rules only request actions, and actors make the changes.
+`when` blocks can't insert, delete or spawn: rules only request actions, and actors make the changes.
 
 ## Reactive
 
@@ -150,7 +151,7 @@ watch together(a, b)
 
 1. `at` blocks for this tick run.
 2. Messages are delivered in order: those sent last tick, then those from `at` blocks. Each handler reads the database as it was at the start of the tick. An actor's own state is the exception: messages to the same actor are handled one at a time, and each sees the updates of the last. A handler that fails is skipped as a whole and logged.
-3. All buffered changes are applied together: inserts and retracts in order, actor state, spawns, the clock.
+3. All buffered changes are applied together: inserts and deletes in order, actor state, spawns, the clock.
 4. The reactive core re-derives rules (see [design.md](design.md)).
 5. `never` and `warn` checks run. A `never` violation rolls the tick back.
 6. `when` reactions fire for new solutions.
@@ -160,6 +161,6 @@ Tick 0 is the initial state: facts, top-level spawns, and their consequences. A 
 
 ## Reserved words
 
-`type fn rel fact rule never warn when actor interface spawn let in if then else match not and or true false self insert retract emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor.
+`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor.
 
-These are the classic syntax's reserved words. Other syntaxes reserve their own spellings (for example `def` and `class` in the Python-like preset), and converting a program into a syntax where one of its names is a keyword is refused with a message naming it.
+These are the default syntax's reserved words. Other syntaxes reserve their own spellings (`rel` and `retract` in classic Floor, `def` and `class` in the Python-like preset), and converting a program into a syntax where one of its names is a keyword is refused with a message naming it.

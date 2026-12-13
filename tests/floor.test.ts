@@ -1,13 +1,16 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { compile, CompileErrors, Floor, Runtime, show, type Value } from "../src/lang/index.ts";
+import { CLASSIC_SYNTAX, compile, CompileErrors, Floor, Runtime, show, type Value } from "../src/lang/index.ts";
 import { evaluate } from "../src/lang/semantics/engine.ts";
 
-const run = (src: string) => Floor.run(src);
+// These tests are about meaning, so they are written in one fixed notation: classic Floor.
+// The examples (below) are in the default syntax; tests/syntax.test.ts covers the others.
+const classic = { syntax: CLASSIC_SYNTAX };
+const run = (src: string) => Floor.run(src, classic);
 const rows = (rt: Runtime, q: string, tick?: number) => rt.query(q, tick).rows.map((r) => r.map(show).join(" "));
 const compileError = (src: string): string => {
   try {
-    compile(src);
+    compile(src, classic);
   } catch (e) {
     if (e instanceof CompileErrors) return e.errors.map((x) => x.message).join("\n");
     throw e;
@@ -16,7 +19,7 @@ const compileError = (src: string): string => {
 };
 
 describe("functional core", () => {
-  const shows = (src: string) => Floor.start(src).shows.map((s) => s.text);
+  const shows = (src: string) => Floor.start(src, classic).shows.map((s) => s.text);
   it("evaluates pure expressions", () => {
     expect(shows(`
       fn sq(x) = x * x
@@ -47,7 +50,7 @@ describe("functional core", () => {
     `)).toEqual(["42", "3628800", '"nested strings 2"']);
   });
   it("reports runtime errors in show without failing the program", () => {
-    const rt = Floor.start(`show 1 / 0`);
+    const rt = Floor.start(`show 1 / 0`, classic);
     expect(rt.shows[0]).toMatchObject({ error: true, text: "Division by zero" });
   });
   it("keeps functions pure", () => {
@@ -130,7 +133,7 @@ describe("actors and time", () => {
       spawn @p = Probe()
       at 1 { @c <- twice()  @p <- look() }
       at 2 { @p <- look() }
-    `));
+    `, classic));
     const seen: string[] = [];
     rt.run();
     for (const r of rt.history) for (const e of r.effects) seen.push(`${r.tick}:${show(e.args[0])}`);
@@ -138,7 +141,7 @@ describe("actors and time", () => {
     expect(rows(rt, `Counter.n(@c, v)`)).toEqual(["2"]);
   });
   it("delivers sends on the next tick", () => {
-    const rt = new Runtime(compile(counter + `at 1 { @c <- inc() }\nat 2 { @c <- ask(@l) }`));
+    const rt = new Runtime(compile(counter + `at 1 { @c <- inc() }\nat 2 { @c <- ask(@l) }`, classic));
     rt.run();
     expect(rt.history[2].messages.map((m) => m.name)).toEqual(["ask"]);
     expect(rt.history[3].messages.map((m) => `${m.from}:${m.name}`)).toEqual(["@c:told"]);
@@ -206,6 +209,7 @@ describe("actors and time", () => {
   it("supports a host API: send, step, watch, effects", () => {
     const out: string[] = [];
     const rt = Floor.start(counter + `rule total(v) :- Counter.n(@c, v)`, {
+      ...classic,
       effects: { log: ([m]) => out.push(String(m)) },
     });
     const seen: Value[][] = [];
@@ -249,10 +253,10 @@ describe("examples", () => {
   }
   it("the story ripples: Dov learns the secret only because Ben came to the lighthouse", () => {
     const src = readFileSync(new URL("05-story.floor", dir), "utf8");
-    const rt = run(src);
+    const rt = Floor.run(src);
     expect(rows(rt, `knows(@dov, s)`)).toHaveLength(1);
     expect(rt.history[8].rejected).toBe(true);
-    const edited = run(src.replace(/at 3 "Ben comes to help" \{[^}]*\}/, ""));
+    const edited = Floor.run(src.replace(/at 3 "Ben comes to help" \{[^}]*\}/, ""));
     expect(rows(edited, `knows(@dov, s)`)).toHaveLength(0);
     expect(rows(edited, `knows(@ben, s)`)).toHaveLength(0);
   });

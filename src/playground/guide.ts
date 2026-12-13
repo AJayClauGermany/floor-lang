@@ -1,24 +1,24 @@
 // The Guide tab: a one-page tour of Floor, shown in the chosen syntax.
 
-import { CLASSIC_SYNTAX, convert, type Syntax } from "../lang/index.ts";
+import { DEFAULT_SYNTAX, convert, type Syntax } from "../lang/index.ts";
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** The guide's code, written in classic Floor and converted to the chosen syntax. */
+/** The guide's code, written in the default syntax and converted to the chosen one. */
 export const SNIPPETS: Record<string, string> = {
   functional: `type Mood = Calm | Angry(at)          // algebraic data type
 fn feel(mood, e) = match e {           // pure: same input, same output
   Insult(by) => Angry(by),
   _ => mood,
 }
-show [1, 2, 3] |> map(x => x * 2) |> sum
-show [x * x | x in range(1, 5), x > 2] // comprehension
+show [1, 2, 3].map(x => x * 2).sum()
+show [x * x for x in range(1, 5) if x > 2]  // comprehension
 show {...person, age: person.age + 1}  // records are immutable`,
   logic: `fact parent("Ada", "Ben"), parent("Ben", "Cy")
-rule ancestor(a, d) :- parent(a, d)
-rule ancestor(a, d) :- parent(a, m), ancestor(m, d)
-rule leaf(p) :- parent(_, p), not parent(p, _)     // negation
-rule kids(p, n) :- parent(p, _), n = len([c | parent(p, c)])  // aggregate
+rule ancestor(a, d) if parent(a, d)
+rule ancestor(a, d) if parent(a, m), ancestor(m, d)
+rule leaf(p) if parent(_, p), not parent(p, _)     // negation
+rule kids(p, n) if parent(p, _), n = len([c for parent(p, c)])  // aggregate
 watch ancestor(who, "Cy")                           // a live query`,
   objects: `interface Account { deposit(amount) }
 actor Savings(owner) : Account {
@@ -35,20 +35,20 @@ spawn @alice = Savings("Alice")`,
   reactive: `when total(t), t > 100 {            // fires when this *becomes* true
   emit alert("Over budget: {t}")
 }
-never "{who} is overdrawn" :- balance(who, b), b < 0  // rolls the tick back
-warn "No keeper" :- now(_), not keeper(_)            // only flags it
+never "{who} is overdrawn" if balance(who, b), b < 0  // rolls the tick back
+warn "No keeper" if now(_), not keeper(_)            // only flags it
 at 3 "The storm" { @ana <- go("lighthouse") }       // scheduled input`,
 };
 
 export function guideHtml(syntax: Syntax): string {
   const code = (id: string) => {
     let text = SNIPPETS[id];
-    try { text = convert(text, CLASSIC_SYNTAX, syntax); } catch { /* show the classic form */ }
+    try { text = convert(text, DEFAULT_SYNTAX, syntax); } catch { /* show the default form */ }
     return `<pre>${esc(text)}</pre>`;
   };
   let send = `@ana <- go("cave")`;
-  try { send = syntax.printStmts(CLASSIC_SYNTAX.parseStmts(send)); } catch { /* keep classic */ }
-  const conv = { expr: "len([c | Character(c)])", send };
+  try { send = syntax.printStmts(DEFAULT_SYNTAX.parseStmts(send)); } catch { /* keep the default form */ }
+  const conv = { expr: "len([c for Character(c)])", send };
   return /* html */ `
 <div class="guide">
 <h2>Floor in one page</h2>
@@ -93,7 +93,7 @@ ${code("reactive")}
 </ol>
 
 <h3>Console</h3>
-<p>Type a query (<code>knows(who, s)</code>), an expression (<code>${esc(syntax.printExpr(CLASSIC_SYNTAX.parseExpr(conv.expr)))}</code>) or a message (<code>${esc(conv.send)}</code>). Queries and expressions run against the selected tick; a message runs one more tick, and is replayed whenever you edit the code.</p>
+<p>Type a query (<code>knows(who, s)</code>), an expression (<code>${esc(syntax.printExpr(DEFAULT_SYNTAX.parseExpr(conv.expr)))}</code>) or a message (<code>${esc(conv.send)}</code>). Queries and expressions run against the selected tick; a message runs one more tick, and is replayed whenever you edit the code.</p>
 
 <h3>Examples</h3>
 <p><a href="#functions" data-example="functions">Functional</a> · <a href="#logic" data-example="logic">Logic</a> · <a href="#reactive" data-example="reactive">Reactive</a> · <a href="#objects" data-example="objects">Objects</a> · <a href="#story" data-example="story">Story: all four together</a></p>
