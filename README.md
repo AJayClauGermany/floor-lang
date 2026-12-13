@@ -129,6 +129,8 @@ const text = convert(source, DEFAULT_SYNTAX, python);   // same program, other n
 npm test
 ```
 
+`npm run bench` reports how much work the reactive core does on the examples and on a larger synthetic program.
+
 The suite covers each paradigm, the tick semantics (snapshot reads, next-tick delivery, rollback, edge-triggered reactions) and the checker's errors. For every example it also checks, at every tick, that incremental evaluation gives exactly the same result as evaluating from scratch. `tests/syntax.test.ts` checks that the semantic layers never import the syntax layer, and that every example, written in every preset and in random combinations of options, reads back as the same program, keeps its comments, prints stably and runs with the same history.
 
 ## Layout
@@ -146,6 +148,7 @@ The suite covers each paradigm, the tick semantics (snapshot reads, next-tick de
 | `examples/` | Five tutorial programs, one per paradigm, then all four together |
 | `docs/language.md` | Language reference |
 | `docs/design.md` | Design notes: semantics, trade-offs, prior art, open questions |
+| `docs/design-next.md` | Second design pass: gradual types, incremental updates, and other ideas, with measurements and a suggested order |
 | `docs/syntax-survey.md` | How 40 other languages write Floor's concepts, what Floor took from them, and the two-letter challenge |
 
 ## Status

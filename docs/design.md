@@ -101,6 +101,8 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 
 ## Open questions and next steps
 
+[design-next.md](design-next.md) works through the first and third of these (types and incremental maintenance) in detail, with measurements and a suggested order of work.
+
 - **Static types**: Hindley–Milner for the functional part, typed relation schemas, and message types checked against interfaces.
 - **Time-travel queries**: rules over history (`was(rel(...), t)`), letting a story ask "what did Ana know in scene 3?" without logging it by hand.
 - **Better incremental maintenance**: counting for non-recursive rules, DRed or differential dataflow for recursive ones, and incremental aggregates.
