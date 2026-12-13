@@ -1,0 +1,161 @@
+# Floor language reference
+
+A Floor program is a list of top-level declarations, in any order. Comments are `// line` and `/* block */`. Statements and declarations need no separators; `;` is allowed.
+
+## Values
+
+| Value | Examples | Notes |
+|---|---|---|
+| Number | `3`, `2.5` | 64-bit floats |
+| String | `"hi"`, `"total: {a + b}"` | `{expr}` interpolates; `\{` for a literal brace |
+| Boolean | `true`, `false` | Conditions must be booleans: there is no truthiness |
+| List | `[1, 2, 3]`, `[x, ...rest]` | |
+| Record | `{name: "Ana", age: 3}`, `{...r, age: 4}`, `{name}` | Copy-with-changes via `...` |
+| Constructor | `Calm`, `Angry(@ben)`, `Some(3)`, `None` | Declared with `type`; `Some`/`None` are built in |
+| Actor reference | `@ana`, `self` | Identity of an actor |
+| Function | `fn` declarations, `x => x + 1`, `(a, b) => a * b` | Can't be stored in relations |
+
+All values are immutable. Equality (`==`) is structural.
+
+## Functional
+
+```floor
+type Shape = Circle(r) | Rect(w, h)
+fn area(s) = match s {
+  Circle(r) => 3.14159 * r * r,
+  Rect(w, h) if w == h => w * w,
+  Rect(w, h) => w * h,
+}
+show area(Rect(2, 3))
+```
+
+- `fn name(params) = expr` declares a pure function. Functions may be recursive and mutually recursive.
+- Expressions: `if c then a else b`, `let pat = e in body`, `match e { pat [if guard] => e, ... }`, lambdas, calls, field access (`r.name`, or a constructor's field `Rect(2, 3).h`).
+- Operators, loosest first: `|>` (pipe: `x |> f(a)` is `f(x, a)`), `or`, `and`, `not`, comparisons `== != < <= > >=` (not chained), `++` (join strings or lists), `+ -` (`+` joins a string with anything), `* / %`, unary `-`.
+- Comprehensions: `[expr | query]` builds a list from every distinct solution of a query (see below). Over lists: `[x * 2 | x in xs, x > 1]`.
+- `show expr` prints a value when the program loads.
+- Functions are **pure**: the checker rejects a function that reads a relation, uses `now` or uses `self`.
+
+### Patterns
+
+Used by `match`, `let`, `in`, `=` in queries, and the arguments of relation atoms: `_`, a name (binds it, or compares if already bound), a literal, `@ref`, `Ctor(p, ...)`, `[p, ...]`, `[p, ...rest]`.
+
+### Built-in functions
+
+Numbers: `abs floor ceil round sqrt pow clamp min max sum avg number`.
+Strings: `str` (display), `show` (source form), `upper lower trim split join startsWith`.
+Lists: `len count empty contains map filter fold any all find first last nth rest take drop reverse sort sortBy unique range flatten zip`.
+Records: `keys get has`. Options: `getOr`. Other: `typeOf`.
+`min` and `max` take a list or several arguments. `first`, `last`, `nth` and `find` return `Some(x)` or `None`.
+
+## Logic
+
+```floor
+rel parent(p, child)                         // optional declaration: names the columns
+fact parent("Ada", "Ben"), parent("Ben", "Cy")
+rule ancestor(a, d) :- parent(a, d)
+rule ancestor(a, d) :- parent(a, m), ancestor(m, d)
+watch ancestor(who, "Cy")
+```
+
+- A **relation** is a set of tuples. Base relations hold facts (from `fact`, `insert` and `retract`). Derived relations are defined by rules. One relation can't be both: write a base relation and a rule that reads it.
+- Relations are declared by `rel`, or implicitly by their first `fact`, rule head or `insert`. A relation used in a query that is never declared or produced is an error ("Did you mean ...?").
+- `rule head(args) :- body` derives `head` for every solution of `body`. Head arguments may be expressions (`rule gen(c, g + 1) :- ...`).
+
+### Queries
+
+The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`, `for` and comprehensions. A query is a comma-separated list of items:
+
+| Item | Meaning |
+|---|---|
+| `rel(a, b)` | Match tuples of `rel`. Unbound names are variables; `_` matches anything; any argument may be a pattern or an expression |
+| `not rel(a, _)` | No matching tuple exists. Its variables must be bound elsewhere |
+| `x = expr` | Bind `x` (or any pattern) to a value, or compare if already bound |
+| `x in list` | One solution per element |
+| any boolean expression | A condition, e.g. `a != b`, `age(y) >= 18` |
+| `Class(x)`, `Interface(x)` | `x` is an actor of that class, or implementing that interface |
+| `Class.field(x, v)` | Actor `x` has public state `field` equal to `v` |
+| `now(t)` | The current tick |
+
+**Order doesn't matter.** Floor plans each query so every variable is bound before an item needs it, and reports a query it can't plan ("'y' is never bound").
+
+**Aggregation** uses comprehensions: `n = len([c | parent(p, c)])`, `t = sum([cost | line(item, cost)])`, `oldest = min([y | born(_, y)])`. A comprehension produces one element per distinct solution of its own variables, so name every variable that tells rows apart (`line(item, cost)`, not `line(_, cost)`, or two items with the same cost count once). Variables that also appear outside the comprehension are inputs: they group the result.
+
+**Stratification.** A rule may use `not` or an aggregate only over relations that don't depend on its own result. The checker rejects cycles through negation or aggregation, so results never flip back and forth.
+
+A relation name can also be used as a boolean expression in handlers and blocks: `if knows(self, other) { ... }`.
+
+### Checks
+
+```floor
+never "{who}'s balance would drop to {b}" :- balance(who, b), b < 0
+warn  "No keeper for the light" :- now(_), not light_is_on()
+```
+
+Each solution is a violation; `{name}` in the message is replaced by the variable's value. A `never` violation rolls back every change of the tick (state, facts, messages, effects, spawns); time still advances. A `warn` is only reported.
+
+## Objects
+
+```floor
+interface Account { deposit(amount)  withdraw(amount) }
+
+actor Checking(owner) : Account {
+  state balance = 0
+  private state fee = 1
+  on deposit(amount) { balance := balance + amount }
+  on withdraw(amount) { balance := balance - amount - fee }
+}
+spawn @bob = Checking("Bob")
+```
+
+- `actor Name(params) [: Interface, ...] { members }`. Members are `state field = expr` (initial value, a pure expression of the parameters), `private state ...`, and `on message(params) { statements }`.
+- Constructor parameters are immutable. Public state and parameters are visible to queries as `Name.field(actor, value)`; private state is not. No other code can write an actor's state, and `@ana.mood` is an error: send a message or query its public state.
+- `spawn @name = Class(args)` creates an actor at tick 0. Inside handlers, `let x = spawn Class(args)` creates one at the end of the tick.
+- An interface lists messages; the checker verifies implementing classes handle them with the right arity. Different classes can handle the same message differently. A message an actor doesn't handle is logged as *not understood*.
+
+### Statements
+
+Used in handlers, `at` blocks and `when` blocks.
+
+| Statement | Meaning | Where |
+|---|---|---|
+| `field := expr` | Update the actor's own state | handlers |
+| `let pat = expr` | Local name | all |
+| `insert rel(args)` | Add a fact at the end of the tick | handlers, `at` |
+| `retract rel(args)` | Remove matching facts (`_` allowed) at the end of the tick | handlers, `at` |
+| `target <- msg(args)` | Send a message (to an actor or a list of actors), delivered next tick | all |
+| `emit name(args)` | Send an effect to the host after the tick commits | all |
+| `let x = spawn Class(args)` | Create an actor | handlers, `at` |
+| `if c { } else { }`, `match e { pat => { } }` | Branching | all |
+| `for query { }` | Run the block once per solution | all |
+
+`when` blocks can't insert, retract or spawn: rules only request actions, and actors make the changes.
+
+## Reactive
+
+```floor
+when total(t), t > budget() { emit alert("Over budget: {t}") }
+at 3 "The storm" { for Character(c) { c <- experience(Storm) } }
+watch together(a, b)
+```
+
+- `when query { statements }` runs once for each solution that **became** true this tick (edge-triggered). Messages it sends arrive next tick.
+- `at N ["label"] { statements }` runs at the start of tick N (N ≥ 1), as input from the outside world. Its messages are delivered in the same tick.
+- `watch query` names a live query, shown in the playground and available to hosts through `Runtime.watch`.
+- `now` is the current tick number in statements; rules read it through the `now(t)` relation.
+
+### One tick
+
+1. `at` blocks for this tick run.
+2. Messages are delivered in order: those sent last tick, then those from `at` blocks. Each handler reads the database as it was at the start of the tick. An actor's own state is the exception: messages to the same actor are handled one at a time, and each sees the updates of the last. A handler that fails is skipped as a whole and logged.
+3. All buffered changes are applied together: inserts and retracts in order, actor state, spawns, the clock.
+4. The reactive core re-derives rules (see [design.md](design.md)).
+5. `never` and `warn` checks run. A `never` violation rolls the tick back.
+6. `when` reactions fire for new solutions.
+7. Effects go to the host.
+
+Tick 0 is the initial state: facts, top-level spawns, and their consequences. A program runs until no messages are pending and no `at` blocks remain (the playground stops at 200 ticks).
+
+## Reserved words
+
+`type fn rel fact rule never warn when actor interface spawn let in if then else match not and or true false self insert retract emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor.

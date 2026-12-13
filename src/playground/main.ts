@@ -1,0 +1,476 @@
+import "./style.css";
+import { createEditor } from "./editor.ts";
+import { renderFlow } from "./dataflow.ts";
+import { guideHtml } from "./guide.ts";
+import { compile, CompileErrors, FloorError, Runtime, show, display, key, Ref, Ctor } from "../lang/index.ts";
+import type { CompiledProgram, TickRecord, Value } from "../lang/index.ts";
+import { parseBody } from "../lang/parser.ts";
+import type { Tuple } from "../lang/tuples.ts";
+
+// ---------- examples ----------
+const raw = import.meta.glob("../../examples/*.floor", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const EXAMPLES = Object.entries(raw)
+  .map(([path, src]) => {
+    const file = path.split("/").pop()!.replace(".floor", "");
+    const id = file.replace(/^\d+-/, "");
+    const title = src.split("\n")[0].replace(/^\/\/\s*/, "").replace(/[.:].*$/, "");
+    return { id, file, title, src };
+  })
+  .sort((a, b) => a.file.localeCompare(b.file));
+const DEFAULT = "story";
+
+// ---------- helpers ----------
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const store = {
+  get(k: string) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k: string, v: string) { try { localStorage.setItem(k, v); } catch { /* storage unavailable */ } },
+  del(k: string) { try { localStorage.removeItem(k); } catch { /* storage unavailable */ } },
+};
+
+function val(v: Value): string {
+  const cls = v instanceof Ref ? "v-ref" : typeof v === "string" ? "v-str" : typeof v === "number" ? "v-num" : v instanceof Ctor ? "v-ctor" : "v-other";
+  return `<span class="${cls}">${esc(show(v))}</span>`;
+}
+const tupleText = (t: Tuple) => t.map((v) => key(v)).join("|");
+
+// ---------- state ----------
+let exampleId = DEFAULT;
+let src = "";
+let prog: CompiledProgram | null = null;
+let rt: Runtime | null = null;
+let errors: FloorError[] = [];
+let sel = -1;
+let tab = "tick";
+let prevPrints: string[] | null = null;
+let rippled = new Set<number>();
+let consoleInputs: string[] = []; // sends typed into the console, replayed after edits
+let consoleLog: string[] = [];
+let filter = "";
+let playing: number | null = null;
+
+// ---------- editor ----------
+const editor = createEditor($("editor"), "", (text) => {
+  src = text;
+  store.set(`floor:src:${exampleId}`, text);
+  schedule();
+});
+let timer: number | undefined;
+function schedule() {
+  clearTimeout(timer);
+  timer = window.setTimeout(() => runProgram(false), 350);
+}
+
+// ---------- running ----------
+function fingerprint(rec: TickRecord): string {
+  const parts: string[] = [];
+  for (const m of [rec.base, rec.derived]) {
+    for (const [name, set] of [...m].sort((a, b) => a[0].localeCompare(b[0]))) {
+      if (name === "now") continue;
+      parts.push(name + ":" + [...set.rows.keys()].sort().join(","));
+    }
+  }
+  parts.push(rec.effects.map((e) => e.name + e.args.map(key).join(",")).join(";"));
+  return parts.join("\n");
+}
+
+function runProgram(fresh: boolean) {
+  const t0 = performance.now();
+  try {
+    prog = compile(src);
+    errors = [];
+  } catch (e) {
+    if (e instanceof CompileErrors) {
+      errors = e.errors;
+      editor.markErrors(errors.map((x) => x.loc?.line ?? 0));
+      renderStatus(0);
+      renderPanel();
+      return;
+    }
+    throw e;
+  }
+  editor.markErrors([]);
+  rt = new Runtime(prog);
+  try {
+    rt.run(200);
+    for (const input of consoleInputs) {
+      try { rt.perform(input); } catch { /* the edited program may no longer accept it */ }
+    }
+  } catch (e) {
+    if (!(e instanceof FloorError)) throw e;
+    errors = [e];
+  }
+  const prints = rt.history.map(fingerprint);
+  rippled = new Set();
+  if (prevPrints && !fresh) {
+    prints.forEach((p, i) => { if (prevPrints![i] !== p) rippled.add(i); });
+  }
+  prevPrints = prints;
+  const last = rt.history.length - 1;
+  if (sel < 0 || fresh || sel > last) sel = last;
+  renderStatus(performance.now() - t0);
+  renderAll();
+}
+
+function loadExample(id: string, fresh = true) {
+  const ex = EXAMPLES.find((e) => e.id === id) ?? EXAMPLES.find((e) => e.id === DEFAULT)!;
+  exampleId = ex.id;
+  ($("example") as HTMLSelectElement).value = ex.id;
+  src = store.get(`floor:src:${ex.id}`) ?? ex.src;
+  consoleInputs = [];
+  consoleLog = [];
+  prevPrints = null;
+  sel = -1;
+  editor.setDoc(src);
+  clearTimeout(timer);
+  runProgram(fresh);
+}
+
+// ---------- rendering ----------
+function renderStatus(ms: number) {
+  const s = $("status");
+  if (errors.length && !rt?.history.length) {
+    s.className = "status bad";
+    s.textContent = `${errors.length} error${errors.length > 1 ? "s" : ""}`;
+  } else if (errors.length) {
+    s.className = "status bad";
+    s.textContent = `${errors.length} error${errors.length > 1 ? "s" : ""} — showing the last good run`;
+  } else if (rt) {
+    s.className = "status";
+    s.textContent = `${rt.history.length} ticks · ${Math.max(1, Math.round(ms))} ms`;
+  }
+}
+
+function renderAll() {
+  renderTimeline();
+  renderOutput();
+  renderPanel();
+}
+
+function renderTimeline() {
+  const el = $("timeline");
+  if (!rt) { el.innerHTML = ""; return; }
+  el.innerHTML = rt.history.map((r) => {
+    const marks: string[] = [];
+    if (r.effects.length) marks.push(`<span class="m eff">${r.effects.length} out</span>`);
+    if (r.rejected) marks.push(`<span class="m bad">rejected</span>`);
+    else if (r.violations.length) marks.push(`<span class="m warn">${r.violations.length} warn</span>`);
+    if (r.errors.length) marks.push(`<span class="m bad">error</span>`);
+    if (r.reactions.length) marks.push(`<span class="m">${r.reactions.length} when</span>`);
+    const label = r.labels.join(" · ") || (r.messages.length ? `${r.messages.length} message${r.messages.length > 1 ? "s" : ""}` : "quiet");
+    const cls = ["tk", r.tick === sel ? "sel" : "", r.rejected ? "rejected" : "", rippled.has(r.tick) ? "ripple" : ""].join(" ");
+    return `<button class="${cls}" data-t="${r.tick}" role="option" aria-selected="${r.tick === sel}" title="${esc(label)}${rippled.has(r.tick) ? " — changed by your edit" : ""}">` +
+      `<span class="n">tick ${r.tick}</span><span class="l">${esc(label)}</span><span class="marks">${marks.join("")}</span></button>`;
+  }).join("");
+  const selEl = el.querySelector(".tk.sel") as HTMLElement | null;
+  if (selEl) {
+    const left = selEl.offsetLeft - el.offsetLeft;
+    if (left < el.scrollLeft || left + selEl.offsetWidth > el.scrollLeft + el.clientWidth) {
+      el.scrollLeft = left - el.clientWidth + selEl.offsetWidth + 8;
+    }
+  }
+  const info = $("tl-info");
+  info.textContent = rippled.size ? `Your edit changed ${rippled.size} tick${rippled.size > 1 ? "s" : ""} (dots)` : "";
+}
+
+function renderOutput() {
+  const out = $("out");
+  if (!rt) { out.innerHTML = ""; return; }
+  let html = "";
+  for (const s of rt.shows) {
+    html += `<p class="o-line ${s.error ? "o-err" : "o-show"}"><span class="k">show:${s.loc.line}</span>${esc(s.text)}</p>`;
+  }
+  for (const r of rt.history) {
+    const lines: string[] = [];
+    for (const e of r.effects) {
+      const text = e.args.length === 1 && typeof e.args[0] === "string" ? esc(e.args[0]) : e.args.map(val).join(" ");
+      lines.push(`<p class="o-line"><span class="k">${esc(e.name)}</span>${text}</p>`);
+    }
+    if (r.rejected) for (const v of r.violations.filter((x) => x.level === "never")) lines.push(`<p class="o-line o-err"><span class="k">rejected</span>${esc(v.message)}</p>`);
+    for (const e of r.errors) lines.push(`<p class="o-line o-err"><span class="k">error</span>${esc(e.message)}</p>`);
+    if (!lines.length) continue;
+    const cls = ["o-tick", r.tick > sel ? "later" : "", r.tick === sel ? "sel" : ""].join(" ");
+    html += `<div class="${cls}"><span class="t" data-t="${r.tick}">t${r.tick}</span><div class="o-lines">${lines.join("")}</div></div>`;
+  }
+  html += consoleLog.join("");
+  out.innerHTML = html || `<p class="muted">Effects (emit), show results and console answers appear here.</p>`;
+}
+
+function errorList(): string {
+  return errors.map((e) => `<div class="errbox">${e.loc ? `<button data-line="${e.loc.line}" data-col="${e.loc.col}">line ${e.loc.line}</button>` : ""}${esc(e.message)}</div>`).join("");
+}
+
+function renderPanel() {
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", (b as HTMLElement).dataset.tab === tab));
+  const p = $("panel");
+  if (tab === "guide") { p.innerHTML = guideHtml; return; }
+  const head = errors.length ? errorList() : "";
+  if (!rt || !prog || sel < 0) { p.innerHTML = head || `<p class="muted">Nothing to show yet.</p>`; return; }
+  const rec = rt.history[sel];
+  const prev = sel > 0 ? rt.history[sel - 1] : null;
+  let body = "";
+  if (tab === "tick") body = tickView(rec);
+  if (tab === "state") body = stateView(rec, prev);
+  if (tab === "watches") body = watchView(rec, prev);
+  if (tab === "flow") body = flowView(rec);
+  p.innerHTML = head + body;
+  if (tab === "state") {
+    const f = document.getElementById("relfilter") as HTMLInputElement | null;
+    if (f) f.value = filter;
+  }
+}
+
+function tickView(rec: TickRecord): string {
+  const title = `Tick ${rec.tick}${rec.labels.length ? ` · ${esc(rec.labels.join(" · "))}` : ""}`;
+  let h = `<h2>${title}${rec.rejected ? `<span class="badge bad">rolled back</span>` : ""}</h2>`;
+  if (rec.tick === 0) h += `<p class="muted">The initial state: facts, spawned actors and everything the rules derive from them.</p>`;
+  if (rec.rejected) h += `<p>A <code>never</code> check failed, so none of this tick's changes, messages or effects happened. Time still moved on.</p>`;
+
+  if (rec.messages.length) {
+    h += `<h3>Messages delivered</h3><ul class="rows">` + rec.messages.map((m) =>
+      `<li><span class="from">${esc(m.from)} →</span><span class="mono"><span class="v-ref">@${esc(m.to.id)}</span> &lt;- ${esc(m.name)}(${m.args.map(val).join(", ")})</span>` +
+      `<span class="st${m.status === "handled" && !rec.rejected ? "" : " bad"}">${esc(rec.rejected && m.status === "handled" ? "rolled back" : m.status)}</span>${m.error ? `<span class="o-err" style="flex-basis:100%">${esc(m.error)}</span>` : ""}</li>`).join("") + `</ul>`;
+  } else if (rec.tick > 0) h += `<h3>Messages delivered</h3><p class="muted">None.</p>`;
+
+  if (rec.effects.length) {
+    h += `<h3>Effects sent to the outside world</h3><ul class="rows">` + rec.effects.map((e) =>
+      `<li><span class="mono" style="color:var(--obj)">${esc(e.name)}</span><span>${e.args.length === 1 && typeof e.args[0] === "string" ? esc(e.args[0]) : e.args.map(val).join(", ")}</span><span class="st">${esc(e.from)}</span></li>`).join("") + `</ul>`;
+  }
+  if (rec.violations.length) {
+    h += `<h3>Checks</h3>` + rec.violations.map((v) => `<div class="viol ${v.level}"><strong>${v.level}</strong> · ${esc(v.message)}</div>`).join("");
+  }
+  if (rec.reactions.length) {
+    h += `<h3>Reactions (when) that fired</h3><ul class="rows">` + rec.reactions.map((r) =>
+      `<li><span class="mono">when ${esc(r.src.replace(/^when\s*/, ""))}</span><span class="from" style="flex-basis:100%">${r.bindings.map(([k, v]) => `${esc(k)} = ${val(v)}`).join(", ")} · its messages arrive next tick</span></li>`).join("") + `</ul>`;
+  }
+  if (rec.errors.length) h += `<h3>Errors</h3>` + rec.errors.map((e) => `<div class="errbox">${e.loc ? `<button data-line="${e.loc.line}" data-col="${e.loc.col}">line ${e.loc.line}</button>` : ""}${esc(e.message)}</div>`).join("");
+
+  const changed = [...rec.changes].filter(([n]) => n !== "now");
+  if (changed.length) {
+    h += `<h3>What changed</h3><ul class="rows">` + changed.map(([n, d]) =>
+      `<li><span class="mono">${esc(n)}</span>${d.added.map((t) => `<span class="mono" style="color:var(--fun)">+(${t.map(val).join(", ")})</span>`).slice(0, 6).join(" ")}` +
+      `${d.removed.map((t) => `<span class="mono" style="color:var(--err)">−(${t.map(val).join(", ")})</span>`).slice(0, 6).join(" ")}` +
+      `${d.added.length + d.removed.length > 12 ? `<span class="muted">…</span>` : ""}</li>`).join("") + `</ul>`;
+  }
+  const counts = { skipped: 0, incremental: 0, recomputed: 0 };
+  for (const s of rec.stats) counts[s.mode]++;
+  if (rec.stats.length) {
+    h += `<h3>Reactive core</h3><p>${rec.stats.length} rule group${rec.stats.length > 1 ? "s" : ""}: ` +
+      `<span class="mode skipped">${counts.skipped} skipped</span> <span class="mode incremental">${counts.incremental} incremental</span> <span class="mode recomputed">${counts.recomputed} recomputed</span>. ` +
+      `<a href="#" data-tab-link="flow">See the dataflow</a>.</p>`;
+  }
+  return h;
+}
+
+function relTable(name: string, rec: TickRecord, prev: TickRecord | null, cols: string[]): string {
+  const set = rec.derived.get(name) ?? rec.base.get(name);
+  if (!set) return "";
+  const d = rec.changes.get(name);
+  const added = new Set((d?.added ?? []).map(tupleText));
+  const rows = set.sorted();
+  const removed = d?.removed ?? [];
+  void prev;
+  const limit = 60;
+  let body = rows.slice(0, limit).map((t) => `<tr class="${added.has(tupleText(t)) ? "add" : ""}">${t.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
+  body += removed.slice(0, 20).map((t) => `<tr class="del">${t.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
+  if (rows.length > limit) body += `<tr><td colspan="${cols.length}" class="muted">… ${rows.length - limit} more</td></tr>`;
+  if (!rows.length && !removed.length) body = `<tr><td colspan="${Math.max(1, cols.length)}" class="muted">empty</td></tr>`;
+  const info = prog!.rels.get(name)!;
+  const kind = info.kind === "derived" ? "rule" : info.kind === "state" ? "actor state" : info.kind === "kind" ? "actors of this kind" : info.kind === "clock" ? "clock" : "facts";
+  const chg = d && (d.added.length || d.removed.length) ? `<span class="chg"><span class="a">+${d.added.length}</span> <span class="r">−${d.removed.length}</span></span>` : "";
+  return `<div class="rel"><div class="rel-h"><span class="name">${esc(name)}</span><span class="kind">${kind} · ${rows.length}</span>${chg}</div>` +
+    `<div class="scroll"><table><thead><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div></div>`;
+}
+
+function stateView(rec: TickRecord, prev: TickRecord | null): string {
+  const p = prog!;
+  let h = `<input id="relfilter" class="filter" placeholder="Filter relations" aria-label="Filter relations">`;
+  // actors
+  if (rec.actors.size) {
+    h += `<h3>Actors</h3><div class="actors">`;
+    for (const a of [...rec.actors.values()].sort((x, y) => x.id.localeCompare(y.id))) {
+      if (filter && !(`@${a.id} ${a.cls}`).toLowerCase().includes(filter)) continue;
+      const cls = p.actors.get(a.cls)!;
+      const before = prev?.actors.get(a.id);
+      h += `<div class="actor"><div class="hd"><span class="id">@${esc(a.id)}</span><span class="cls">${esc(a.cls)}${rec.spawned.includes(a.id) && rec.tick > 0 ? " · new" : ""}</span></div><dl>`;
+      for (const [k, v] of a.fields) {
+        const priv = cls.state.find((s) => s.name === k)?.priv;
+        const changed = before && key(before.fields.get(k)!) !== key(v);
+        h += `<dt class="${priv ? "priv" : ""}">${esc(k)}${priv ? " (private)" : ""}</dt><dd class="${changed ? "changed" : ""}">${val(v)}</dd>`;
+      }
+      h += `</dl></div>`;
+    }
+    h += `</div>`;
+  }
+  const rels = [...p.rels.values()].filter((r) => !filter || r.name.toLowerCase().includes(filter));
+  const derived = rels.filter((r) => r.kind === "derived");
+  const base = rels.filter((r) => r.kind === "base");
+  const other = rels.filter((r) => r.kind === "state" || r.kind === "kind" || r.kind === "clock");
+  if (derived.length) h += `<h3>Derived by rules</h3>` + derived.map((r) => relTable(r.name, rec, prev, r.cols)).join("");
+  if (base.length) h += `<h3>Facts</h3>` + base.map((r) => relTable(r.name, rec, prev, r.cols)).join("");
+  if (other.length) h += `<h3>Actor state and the clock, as relations rules can read</h3>` + other.map((r) => relTable(r.name, rec, prev, r.cols)).join("");
+  return h;
+}
+
+function watchView(rec: TickRecord, prev: TickRecord | null): string {
+  const p = prog!;
+  if (!p.watches.length) return `<p class="muted">No watches. Add one to your program, e.g. <code>watch together(a, b)</code>: it's a query whose answer you follow over time, a signal.</p>`;
+  let h = `<p class="muted">A watch is a query you keep looking at: a signal. Green rows became true at this tick; struck rows stopped being true.</p>`;
+  for (const w of p.watches) {
+    let cols: string[] = [], rows: Value[][] = [], before: Value[][] = [], err = "";
+    try {
+      const r = rt!.queryItems(w.body, rec.tick);
+      cols = r.cols; rows = r.rows;
+      if (prev) before = rt!.queryItems(w.body, prev.tick).rows;
+    } catch (e) { err = e instanceof Error ? e.message : String(e); }
+    const k = (r: Value[]) => r.map(key).join("|");
+    const now = new Set(rows.map(k));
+    const was = new Set(before.map(k));
+    const gone = prev ? before.filter((r) => !now.has(k(r))) : [];
+    let body = rows.map((r) => `<tr class="${prev && !was.has(k(r)) ? "add" : ""}">${r.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
+    body += gone.map((r) => `<tr class="del">${r.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
+    if (!rows.length && !gone.length) body = `<tr><td colspan="${Math.max(1, cols.length)}" class="muted">${cols.length ? "no results" : "false"}</td></tr>`;
+    if (!cols.length && rows.length) body = `<tr><td class="v-num">true</td></tr>`;
+    h += `<div class="rel"><div class="rel-h"><span class="name">watch ${esc(w.src)}</span><span class="kind">${rows.length} row${rows.length === 1 ? "" : "s"}</span></div>` +
+      (err ? `<div class="errbox">${esc(err)}</div>` : `<div class="scroll"><table><thead><tr>${(cols.length ? cols : ["holds"]).map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`) + `</div>`;
+  }
+  return h;
+}
+
+function flowView(rec: TickRecord): string {
+  let h = `<p class="muted">Facts flow left to right through rules into checks, reactions and watches. At each tick only the rule groups whose inputs changed are evaluated again.</p>`;
+  h += `<div class="flow-legend"><span><span class="sw" style="background:var(--obj-bg)"></span>actor state</span><span><span class="sw" style="background:var(--panel2)"></span>facts</span>` +
+    `<span><span class="sw" style="background:var(--pure-bg)"></span>derived</span><span><span class="sw" style="border:2px solid var(--fun)"></span>incremental</span>` +
+    `<span><span class="sw" style="border:2px solid var(--react)"></span>recomputed</span><span>dashed edge: read under not or in an aggregate</span></div>`;
+  h += `<div class="flow">${renderFlow(prog!, rec)}</div>`;
+  if (rec.stats.length) {
+    h += `<h3>Rule groups at tick ${rec.tick}, in evaluation order</h3><ul class="rows stats">` + rec.stats.map((s) =>
+      `<li><span class="mode ${s.mode}">${s.mode}</span><span class="mono">${esc(s.rels.join(", "))}</span><span class="muted">${esc(s.reason)}${s.derivations ? ` · ${s.derivations} derived` : ""}</span></li>`).join("") + `</ul>`;
+  }
+  return h;
+}
+
+// ---------- console ----------
+function runConsole(input: string) {
+  if (!rt || !prog) return;
+  const line = input.trim();
+  if (!line) return;
+  const srcHtml = `<div class="o-q"><div class="src">${esc(line)}</div>`;
+  try {
+    if (line.includes("<-")) {
+      if (sel !== rt.tick) sel = rt.tick;
+      const rec = rt.perform(line);
+      consoleInputs.push(line);
+      prevPrints?.push(fingerprint(rec));
+      sel = rec.tick;
+      consoleLog.push(`${srcHtml}<div class="muted">sent; ran tick ${rec.tick} (it replays after edits)</div></div>`);
+    } else {
+      const items = parseBody(line);
+      const isQuery = items.some((it) => it.k !== "guard") || items.length > 1;
+      if (isQuery) {
+        const r = rt.queryItems(items, sel);
+        const table = r.cols.length
+          ? `<div class="scroll"><table><thead><tr>${r.cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${r.rows.map((row) => `<tr>${row.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${r.cols.length}" class="muted">no results</td></tr>`}</tbody></table></div>`
+          : `<div>${r.rows.length ? val(true) : val(false)}</div>`;
+        consoleLog.push(`${srcHtml}<div class="muted">at tick ${sel}</div>${table}</div>`);
+      } else {
+        const v = rt.evalExpr(line, sel);
+        consoleLog.push(`${srcHtml}<div>${typeof v === "string" ? `${val(v)}` : val(v)}</div></div>`);
+      }
+    }
+  } catch (e) {
+    const msg = e instanceof FloorError ? e.message : String(e);
+    consoleLog.push(`${srcHtml}<div class="o-err">${esc(msg)}</div></div>`);
+  }
+  renderAll();
+  const out = $("out");
+  out.scrollTop = out.scrollHeight;
+}
+
+// ---------- wiring ----------
+const exSel = $("example") as HTMLSelectElement;
+exSel.innerHTML = EXAMPLES.map((e) => `<option value="${e.id}">${esc(e.title)}</option>`).join("");
+exSel.addEventListener("change", () => {
+  location.hash = exSel.value;
+});
+window.addEventListener("hashchange", () => {
+  const id = location.hash.slice(1);
+  if (id && id !== exampleId && EXAMPLES.some((e) => e.id === id)) loadExample(id);
+});
+$("reset").addEventListener("click", () => {
+  store.del(`floor:src:${exampleId}`);
+  loadExample(exampleId);
+});
+$("timeline").addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest("[data-t]") as HTMLElement | null;
+  if (b) { sel = Number(b.dataset.t); renderAll(); }
+});
+$("out").addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest("[data-t]") as HTMLElement | null;
+  if (b) { sel = Number(b.dataset.t); renderAll(); }
+});
+const step = (d: number) => {
+  if (!rt) return;
+  sel = Math.max(0, Math.min(rt.history.length - 1, sel + d));
+  renderAll();
+};
+$("prev").addEventListener("click", () => step(-1));
+$("next").addEventListener("click", () => step(1));
+$("play").addEventListener("click", () => {
+  if (playing !== null) { stopPlay(); return; }
+  if (!rt) return;
+  if (sel >= rt.history.length - 1) sel = 0;
+  $("play").textContent = "Pause";
+  renderAll();
+  playing = window.setInterval(() => {
+    if (!rt || sel >= rt.history.length - 1) { stopPlay(); return; }
+    step(1);
+  }, 900);
+});
+function stopPlay() {
+  if (playing !== null) clearInterval(playing);
+  playing = null;
+  $("play").textContent = "Play";
+}
+document.addEventListener("keydown", (e) => {
+  const tgt = e.target as HTMLElement;
+  if (tgt.closest(".cm-editor") || tgt.tagName === "INPUT" || tgt.tagName === "SELECT") return;
+  if (e.key === "ArrowLeft") { step(-1); e.preventDefault(); }
+  if (e.key === "ArrowRight") { step(1); e.preventDefault(); }
+});
+$("tabs").addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest("button") as HTMLElement | null;
+  if (b?.dataset.tab) { tab = b.dataset.tab; store.set("floor:tab", tab); renderPanel(); }
+});
+$("panel").addEventListener("click", (e) => {
+  const t = e.target as HTMLElement;
+  const line = t.closest("[data-line]") as HTMLElement | null;
+  if (line) { editor.goto(Number(line.dataset.line), Number(line.dataset.col)); return; }
+  const link = t.closest("[data-tab-link]") as HTMLElement | null;
+  if (link) { e.preventDefault(); tab = link.dataset.tabLink!; renderPanel(); return; }
+  const ex = t.closest("[data-example]") as HTMLElement | null;
+  if (ex) { e.preventDefault(); location.hash = ex.dataset.example!; }
+});
+$("panel").addEventListener("input", (e) => {
+  const t = e.target as HTMLInputElement;
+  if (t.id === "relfilter") {
+    filter = t.value.toLowerCase();
+    const pos = t.selectionStart;
+    renderPanel();
+    const f = document.getElementById("relfilter") as HTMLInputElement;
+    f.focus();
+    if (pos !== null) f.setSelectionRange(pos, pos);
+  }
+});
+$("console").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = $("cin") as HTMLInputElement;
+  runConsole(input.value);
+  input.value = "";
+});
+
+tab = store.get("floor:tab") ?? "tick";
+const initial = location.hash.slice(1);
+loadExample(EXAMPLES.some((e) => e.id === initial) ? initial : DEFAULT);
+void display;
+(window as unknown as { floorEditor: unknown }).floorEditor = editor.view;

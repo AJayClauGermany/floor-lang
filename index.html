@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Floor playground</title>
+<meta name="claude:search" content="An online playground for Floor, a small programming language that mixes functional, logic, object-oriented and reactive programming. Write code in the editor, then scrub a timeline of ticks to see facts, derived rules, actor state, messages and effects change over time. It looks like a code editor beside an inspector with a timeline, tables and a dataflow graph, similar to a language REPL or a Datalog explorer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1>Floor</h1>
+    <p class="legend">
+      <span class="chip fun">functional</span><span class="chip logic">logic</span><span class="chip obj">objects</span><span class="chip react">reactive</span>
+    </p>
+  </div>
+  <div class="controls">
+    <label for="example" class="sr">Example</label>
+    <select id="example"></select>
+    <button id="reset" title="Restore the example's original code">Reset</button>
+  </div>
+</header>
+<main class="app">
+  <section class="left">
+    <div id="editor" class="editor"></div>
+    <div class="output">
+      <div class="out-head"><h2>Output</h2><span id="status" class="status"></span></div>
+      <div id="out" class="out-log"></div>
+      <form id="console" class="console" autocomplete="off">
+        <label for="cin" class="sr">Console</label>
+        <input id="cin" placeholder="Query  knows(who, s)   ·   send  @ana <- go(&quot;cave&quot;)   ·   evaluate  1 + 2" spellcheck="false">
+        <button type="submit">Run</button>
+      </form>
+    </div>
+  </section>
+  <section class="right">
+    <div class="timeline-wrap">
+      <div class="tl-controls">
+        <button id="prev" aria-label="Previous tick">◀</button>
+        <button id="play" aria-label="Play">Play</button>
+        <button id="next" aria-label="Next tick">▶</button>
+        <span id="tl-info" class="tl-info"></span>
+      </div>
+      <div id="timeline" class="timeline scroll" role="listbox" aria-label="Ticks"></div>
+    </div>
+    <nav class="tabs" id="tabs">
+      <button data-tab="tick" class="on">Tick</button>
+      <button data-tab="state">State</button>
+      <button data-tab="watches">Watches</button>
+      <button data-tab="flow">Dataflow</button>
+      <button data-tab="guide">Guide</button>
+    </nav>
+    <div id="panel" class="panel"></div>
+  </section>
+</main>
+<script type="module" src="./src/playground/main.ts"></script>
+</body>
+</html>

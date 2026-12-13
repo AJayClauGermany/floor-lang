@@ -430,7 +430,7 @@ export class Interp {
   unknownRel(name: string): string {
     const near = [...this.relations.keys()]
       .map((r) => [r, editDistance(r, name)] as const)
-      .filter(([, d]) => d <= 2)
+      .filter(([, d]) => d <= Math.max(1, Math.min(2, Math.floor(name.length / 3))))
       .sort((a, b) => a[1] - b[1])[0]?.[0];
     return `Unknown relation '${name}'.${near ? ` Did you mean '${near}'?` : " Declare it with rel, or give it a fact or a rule."}`;
   }
