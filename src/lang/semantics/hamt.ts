@@ -12,14 +12,23 @@ const BITS = 5;
 const WIDTH = 1 << BITS;
 const MASK = WIDTH - 1;
 
-interface Leaf<V> { readonly k: string; v: V; readonly h: number }
-interface Branch<V> { bitmap: number; slots: Slot<V>[]; owner: Owner }
-interface Bucket<V> { readonly h: number; leaves: Leaf<V>[]; owner: Owner } // same hash, different keys
+// Every node starts with a numeric tag `t`, which is much faster to test than a property's presence.
+interface Leaf<V> { readonly t: 0; readonly k: string; v: V; readonly h: number }
+interface Branch<V> { readonly t: 1; bitmap: number; slots: Slot<V>[]; owner: Owner }
+interface Bucket<V> { readonly t: 2; readonly h: number; leaves: Leaf<V>[]; owner: Owner } // same hash, different keys
 type Slot<V> = Leaf<V> | Branch<V> | Bucket<V>;
 export type Root<V> = Branch<V> | null;
 
-const isBranch = <V>(s: Slot<V>): s is Branch<V> => "bitmap" in s;
-const isBucket = <V>(s: Slot<V>): s is Bucket<V> => "leaves" in s;
+const isBranch = <V>(s: Slot<V>): s is Branch<V> => s.t === 1;
+const isBucket = <V>(s: Slot<V>): s is Bucket<V> => s.t === 2;
+const branch = <V>(bitmap: number, slots: Slot<V>[], owner: Owner): Branch<V> => ({ t: 1, bitmap, slots, owner });
+const bucket = <V>(h: number, leaves: Leaf<V>[], owner: Owner): Bucket<V> => ({ t: 2, h, leaves, owner });
+
+/** Insert into an array at i, in place (faster than splice for small arrays). */
+function insertAt<T>(a: T[], i: number, x: T) {
+  for (let j = a.length; j > i; j--) a[j] = a[j - 1];
+  a[i] = x;
+}
 
 export function hash(s: string): number {
   let h = 0x811c9dc5;
@@ -64,7 +73,7 @@ export const lastChanged = () => changed;
 /** Set k to v, returning the new root. lastChanged() tells whether k was new. */
 export function set<V>(root: Root<V>, k: string, v: V, owner: Owner, h = hash(k)): Branch<V> {
   changed = false;
-  return setIn(root ?? { bitmap: 0, slots: [], owner }, 0, { k, v, h }, owner) as Branch<V>;
+  return setIn(root ?? branch<V>(0, [], owner), 0, { t: 0, k, v, h }, owner) as Branch<V>;
 }
 
 function setIn<V>(node: Slot<V>, shift: number, leaf: Leaf<V>, owner: Owner): Slot<V> {
@@ -74,7 +83,7 @@ function setIn<V>(node: Slot<V>, shift: number, leaf: Leaf<V>, owner: Owner): Sl
     if (!(node.bitmap & bit)) {
       changed = true;
       const b = editable(node, owner);
-      b.slots.splice(i, 0, leaf);
+      insertAt(b.slots, i, leaf);
       b.bitmap |= bit;
       return b;
     }
@@ -89,7 +98,7 @@ function setIn<V>(node: Slot<V>, shift: number, leaf: Leaf<V>, owner: Owner): Sl
     if (node.h === leaf.h) {
       const j = node.leaves.findIndex((l) => l.k === leaf.k);
       if (j >= 0 && node.leaves[j].v === leaf.v) return node;
-      const b = node.owner === owner ? node : { h: node.h, leaves: [...node.leaves], owner };
+      const b = node.owner === owner ? node : bucket(node.h, [...node.leaves], owner);
       if (j >= 0) b.leaves[j] = leaf; else { b.leaves.push(leaf); changed = true; }
       return b;
     }
@@ -105,14 +114,14 @@ function split<V>(old: Slot<V>, oldHash: number, leaf: Leaf<V>, shift: number, o
   if (oldHash === leaf.h) {
     // a full 32-bit hash collision: keep both in a bucket (different hashes always part by shift 30)
     const leaves = isBucket(old) ? [...old.leaves, leaf] : [old as Leaf<V>, leaf];
-    return { h: leaf.h, leaves, owner };
+    return bucket(leaf.h, leaves, owner);
   }
-  const b: Branch<V> = { bitmap: 1 << frag(oldHash, shift), slots: [old], owner };
+  const b: Branch<V> = branch(1 << frag(oldHash, shift), [old], owner);
   return setIn(b, shift, leaf, owner);
 }
 
 function editable<V>(node: Branch<V>, owner: Owner): Branch<V> {
-  return node.owner === owner ? node : { bitmap: node.bitmap, slots: [...node.slots], owner };
+  return node.owner === owner ? node : branch(node.bitmap, node.slots.slice(), owner);
 }
 
 /** Remove k, returning the new root. lastChanged() tells whether k was present. */
@@ -122,7 +131,7 @@ export function remove<V>(root: Root<V>, k: string, owner: Owner, h = hash(k)): 
   const next = removeIn(root, 0, k, h, owner);
   if (!changed) return root;
   if (next === null || isBranch(next)) return next;
-  return { bitmap: 1 << frag(h, 0), slots: [next], owner }; // keep a branch at the root
+  return branch(1 << frag(h, 0), [next], owner); // keep a branch at the root
 }
 
 function removeIn<V>(node: Slot<V>, shift: number, k: string, h: number, owner: Owner): Slot<V> | null {
@@ -153,7 +162,7 @@ function removeIn<V>(node: Slot<V>, shift: number, k: string, h: number, owner: 
     if (j < 0) return node;
     changed = true;
     if (node.leaves.length === 2) return node.leaves[1 - j];
-    const b = node.owner === owner ? node : { h: node.h, leaves: [...node.leaves], owner };
+    const b = node.owner === owner ? node : bucket(node.h, [...node.leaves], owner);
     b.leaves.splice(j, 1);
     return b;
   }
