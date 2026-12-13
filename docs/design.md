@@ -11,6 +11,28 @@ Floor resolves that conflict by giving every paradigm one job, and making them s
 - the identity is an object;
 - the state at any moment is a set of facts that logic can query.
 
+## Three layers
+
+The language is split so that its meaning doesn't depend on how it's written:
+
+| Layer | Path | Contains | May import |
+|---|---|---|---|
+| core | `src/lang/core/` | The semantic model (`model.ts`), source locations and errors, the `Frontend` interface, structural comparison | nothing else |
+| semantics | `src/lang/semantics/` | Checker, interpreter, incremental engine, runtime, values | core |
+| syntax | `src/lang/syntax/` | Options and presets, lexer, parser, printer | core |
+
+The semantics never parses or prints text itself. When it needs to (the runtime reads a query typed into the console, or the checker quotes a keyword in an error message), it goes through the `Frontend` interface, which the `Syntax` class implements. A test enforces that `core/` and `semantics/` never import `syntax/`.
+
+The model keeps only what a program *means*. Notation is desugared by the parser and re-sugared by the printer:
+
+- `x |> f(a)` and `x.f(a)` are both the call `f(x, a)`;
+- `a != b`, `a <= b` and `a >= b` are `not (a == b)`, `not (a > b)` and `not (a < b)` (comparison is total, NaN included, so these always agree);
+- `self.balance` inside an actor is the state field `balance`.
+
+Comments are kept as trivia on the nearest node, so a program can be printed in another syntax without losing them. `samePrograms(a, b)` compares two models while ignoring locations, comments and member order. The round-trip tests use it: every example, printed in every preset and read back, must be the same program and must run with the same history.
+
+[syntax-survey.md](syntax-survey.md) describes the options and where they come from.
+
 ## How each paradigm fits
 
 **Functional is the glue.** Values are immutable; functions are pure and checked to be so (no relations, no `now`, no `self`). So a function behaves the same whether it's called from a rule, a handler, a reaction or the console. Floor is strict, not lazy: laziness makes timing hard to predict once time matters.

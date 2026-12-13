@@ -1,5 +1,7 @@
 # Floor language reference
 
+This reference uses **classic** Floor. Floor's meaning is separate from its notation, so the same programs can also be written in other syntaxes: Python-like, JavaScript-like, Ruby/Elixir-like, Haskell/ML-like, a two-letter-keyword syntax, or any mix of options. Try them in the playground's Syntax tab, convert a file with `npm run floor -- file.floor --convert <preset>`, or see [syntax-survey.md](syntax-survey.md) for the options and where they come from.
+
 A Floor program is a list of top-level declarations, in any order. Comments are `// line` and `/* block */`. Statements and declarations need no separators; `;` is allowed.
 
 ## Values
@@ -159,3 +161,5 @@ Tick 0 is the initial state: facts, top-level spawns, and their consequences. A 
 ## Reserved words
 
 `type fn rel fact rule never warn when actor interface spawn let in if then else match not and or true false self insert retract emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor.
+
+These are the classic syntax's reserved words. Other syntaxes reserve their own spellings (for example `def` and `class` in the Python-like preset), and converting a program into a syntax where one of its names is a keyword is refused with a message naming it.

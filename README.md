@@ -79,7 +79,8 @@ The playground has an editor coloured by paradigm, a timeline of ticks you can s
 - **State**: every actor and relation at that tick, with additions and removals highlighted.
 - **Watches**: live queries (signals), with rows that became true or stopped being true.
 - **Dataflow**: relations as a graph, coloured by which rule groups were skipped, extended incrementally or recomputed.
-- **Guide**: the whole language on one page.
+- **Syntax**: how the language looks. Pick a preset (Classic, Recommended, Python-like, JavaScript-like, Ruby/Elixir-like, Haskell/ML-like, Two-letter) or switch single features: blocks, lambdas, pattern matching, rule necks, message sends, keyword spellings and more. The code in the editor is rewritten, and Floor checks it is still the same program. Each choice names the languages it comes from.
+- **Guide**: the whole language on one page, in the chosen syntax.
 
 The console under the editor runs queries (`knows(who, s)`) and expressions against the selected tick, or sends a message (`@ana <- go("cave")`) that runs one more tick. When you edit the code, the program re-runs, your console messages are replayed, and ticks whose outcome changed are marked.
 
@@ -89,6 +90,12 @@ To build a static site run `npm run build` (output in `dist/`). For one self-con
 
 ```bash
 npm run floor -- examples/05-story.floor --ticks
+```
+
+Read a file written in another syntax with `--syntax <preset>`, or print a program in another syntax with `--convert <preset>`:
+
+```bash
+npm run floor -- examples/05-story.floor --convert python
 ```
 
 ## Embedding
@@ -106,28 +113,40 @@ rt.query("line(item, cost)");                      // query any tick: rt.query(q
 rt.history;                                        // every tick: messages, effects, changes, state
 ```
 
+Programs can be written in any syntax. Pass one to `Floor.start`, `Floor.run` or `compile`; the runtime then reads queries and messages in it too:
+
+```ts
+import { Floor, Syntax, preset, convert, CLASSIC_SYNTAX } from "./src/lang/index.ts";
+
+const python = new Syntax(preset("python"));
+const rt = Floor.start(pythonSource, { syntax: python });
+const text = convert(classicSource, CLASSIC_SYNTAX, python);   // same program, other notation
+```
+
 ## Tests
 
 ```bash
 npm test
 ```
 
-The suite covers each paradigm, the tick semantics (snapshot reads, next-tick delivery, rollback, edge-triggered reactions) and the checker's errors. For every example it also checks, at every tick, that incremental evaluation gives exactly the same result as evaluating from scratch.
+The suite covers each paradigm, the tick semantics (snapshot reads, next-tick delivery, rollback, edge-triggered reactions) and the checker's errors. For every example it also checks, at every tick, that incremental evaluation gives exactly the same result as evaluating from scratch. `tests/syntax.test.ts` checks that the semantic layers never import the syntax layer, and that every example, written in every preset and in random combinations of options, reads back as the same program, keeps its comments, prints stably and runs with the same history.
 
 ## Layout
 
 | Path | What it is |
 |---|---|
-| `src/lang/lexer.ts`, `parser.ts`, `ast.ts` | Syntax |
-| `src/lang/values.ts`, `builtins.ts` | Immutable values and the pure standard library |
-| `src/lang/interp.ts` | Expressions, patterns, and the query planner/solver shared by every part of the language |
-| `src/lang/program.ts` | Checker: names, arities, purity, safety, stratification |
-| `src/lang/engine.ts` | Reactive core: semi-naive, incremental Datalog evaluation |
-| `src/lang/runtime.ts` | Ticks, actors, messages, checks, reactions, effects, history |
+| `src/lang/core/` | The semantic model (`model.ts`), errors, the `Frontend` interface the semantics uses to read and print code, and structural comparison |
+| `src/lang/semantics/values.ts`, `builtins.ts` | Immutable values and the pure standard library |
+| `src/lang/semantics/interp.ts` | Expressions, patterns, and the query planner/solver shared by every part of the language |
+| `src/lang/semantics/checker.ts` | Checker: names, arities, purity, safety, stratification |
+| `src/lang/semantics/engine.ts` | Reactive core: semi-naive, incremental Datalog evaluation |
+| `src/lang/semantics/runtime.ts` | Ticks, actors, messages, checks, reactions, effects, history |
+| `src/lang/syntax/` | Notations: options and presets, lexer, parser (desugars), printer (re-sugars, keeps comments) |
 | `src/playground/` | The web playground |
 | `examples/` | Five tutorial programs, one per paradigm, then all four together |
 | `docs/language.md` | Language reference |
 | `docs/design.md` | Design notes: semantics, trade-offs, prior art, open questions |
+| `docs/syntax-survey.md` | How 40 other languages write Floor's concepts, what Floor took from them, and the two-letter challenge |
 
 ## Status
 
