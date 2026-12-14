@@ -870,9 +870,9 @@ class Typer {
       }
       case "binary": return this.binary(e, c);
       case "if": {
-        const t = this.expr(e.c, c);
+        const t = this.expr(e.cond, c);
         if (isEmpty(t)) return BOT;
-        this.truth(t, e.c.loc, "if");
+        this.truth(t, e.cond.loc, "if");
         return join(this.expr(e.t, c), this.expr(e.e, c));
       }
       case "let": {
@@ -1086,9 +1086,9 @@ class Typer {
       case "send": this.send(s, c); return;
       case "emit": for (const a of s.args) this.expr(a, c); return;
       case "if": {
-        const t = this.expr(s.c, c);
+        const t = this.expr(s.cond, c);
         if (isEmpty(t)) return;
-        this.truth(t, s.c.loc, "if");
+        this.truth(t, s.cond.loc, "if");
         this.stmts(s.then, c);
         if (s.else) this.stmts(s.else, c);
         return;

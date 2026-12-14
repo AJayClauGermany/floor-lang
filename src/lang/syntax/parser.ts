@@ -731,7 +731,7 @@ class Parser {
         this.next();
         els = this.isFixed("if") ? [this.stmt()] : this.stmtBlock();
       }
-      return { k: "if", c, then, else: els, loc: this.span(start) };
+      return { k: "if", cond: c, then, else: els, loc: this.span(start) };
     }
     if (this.isWord("for")) {
       this.next();
@@ -865,7 +865,7 @@ class Parser {
       this.expectWord("then");
       const th = this.expr();
       this.expectWord("else");
-      return { k: "if", c, t: th, e: this.expr(), loc: this.span(start) };
+      return { k: "if", cond: c, t: th, e: this.expr(), loc: this.span(start) };
     }
     if (this.isWord("let")) {
       this.next();
@@ -896,13 +896,13 @@ class Parser {
       const th = this.expr();
       this.nest--;
       this.expectP(":");
-      return { k: "if", c: e, t: th, e: this.expr(), loc: this.span(start) };
+      return { k: "if", cond: e, t: th, e: this.expr(), loc: this.span(start) };
     }
     if (o.conditional === "python" && this.isFixed("if") && this.nest !== this.noCondAt) {
       this.next();
       const c = this.binary(0);
       this.expectWord("else");
-      return { k: "if", c, t: e, e: this.expr(), loc: this.span(start) };
+      return { k: "if", cond: c, t: e, e: this.expr(), loc: this.span(start) };
     }
     return e;
   }

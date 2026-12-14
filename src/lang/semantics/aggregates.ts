@@ -181,7 +181,7 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
       case "field": walk(e.obj, shadow); return;
       case "unary": walk(e.e, shadow); return;
       case "binary": walk(e.l, shadow); walk(e.r, shadow); return;
-      case "if": walk(e.c, shadow); walk(e.t, shadow); walk(e.e, shadow); return;
+      case "if": walk(e.cond, shadow); walk(e.t, shadow); walk(e.e, shadow); return;
       case "let": walk(e.value, shadow); walk(e.body, plus(patVars(e.pat))); return;
       case "match":
         walk(e.e, shadow);

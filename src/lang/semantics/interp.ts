@@ -93,7 +93,7 @@ export function refs(e: Expr, out = new Set<string>(), shadow: ReadonlySet<strin
     case "qcall": e.args.forEach((a) => r(a)); break;
     case "unary": r(e.e); break;
     case "binary": r(e.l); r(e.r); break;
-    case "if": r(e.c); r(e.t); r(e.e); break;
+    case "if": r(e.cond); r(e.t); r(e.e); break;
     case "let": r(e.value); r(e.body, plus(patVars(e.pat))); break;
     case "match":
       r(e.e);
@@ -131,7 +131,7 @@ export function exprRelations(e: Expr, isRel: (n: string) => boolean, out = new 
     case "qcall": out.add(`${e.cls}.${e.name}`); e.args.forEach(walk); break;
     case "unary": walk(e.e); break;
     case "binary": walk(e.l); walk(e.r); break;
-    case "if": walk(e.c); walk(e.t); walk(e.e); break;
+    case "if": walk(e.cond); walk(e.t); walk(e.e); break;
     case "let": walk(e.value); walk(e.body); break;
     case "match": walk(e.e); e.arms.forEach((a) => { if (a.guard) walk(a.guard); walk(a.body); }); break;
     case "lambda": walk(e.body); break;
@@ -272,7 +272,7 @@ export class Interp {
         return !this.truth(v, e.e.loc, "not");
       }
       case "binary": return this.binary(e.op, e.l, e.r, env, ctx, e.loc);
-      case "if": return this.truth(this.eval(e.c, env, ctx), e.c.loc, "if") ? this.eval(e.t, env, ctx) : this.eval(e.e, env, ctx);
+      case "if": return this.truth(this.eval(e.cond, env, ctx), e.cond.loc, "if") ? this.eval(e.t, env, ctx) : this.eval(e.e, env, ctx);
       case "let": {
         const v = this.eval(e.value, env, ctx);
         const env2 = this.match(e.pat, v, env, true);

@@ -147,7 +147,10 @@ export function evaluate(
           reason = dr.reason;
         }
       } else {
-        for (const site of sites) aggs.set(site.id, build(site, newDb, runner(prog), headOf(prog, site)));
+        for (const site of sites) {
+          const t = tryState(() => build(site, newDb, runner(prog), headOf(prog, site)));
+          if (t !== FAILED) aggs.set(site.id, t);
+        }
         const seed = mode === "incremental"
           ? new Map(changedInputs.map((r) => [r, TupleSet.from(prog.rels.get(r)!.arity, allChanges.get(r)!.added)]))
           : null;
@@ -211,6 +214,18 @@ function solutionExists(prog: CompiledProgram, site: AggSite) {
   };
 }
 
+const FAILED = Symbol("failed");
+
+/**
+ * Build or update an aggregate's state. That runs the comprehension for every group,
+ * including groups no rule asks about, so a row that fails there (a division by zero in
+ * one group) must not fail the program: the site is left without state, and the
+ * aggregate is evaluated per group, as if there were no state, where it is used.
+ */
+function tryState<T>(f: () => T): T | typeof FAILED {
+  try { return f(); } catch (e) { if (e instanceof FloorError) return FAILED; throw e; }
+}
+
 /** The interpreter hook that reads aggregates from their state. */
 function aggHook(sites: AggSite[], state: AggState | null): Ctx["agg"] {
   if (!sites.length || !state) return undefined;
@@ -258,14 +273,17 @@ function incremental(
     const prevTable = prevAggs?.get(site.id);
     const touches = [...site.rels].some((r) => changed.has(r));
     if (!touches && prevTable !== undefined) { aggs.set(site.id, prevTable); continue; }
+    const all = new Map([["*", []]]); // unknown: treat every group as changed
     if (prevTable === undefined) {
-      aggs.set(site.id, build(site, newDb, run, headOf(prog, site)));
-      groupsChanged.set(site, new Map([["*", []]])); // unknown: treat every group as changed
+      const t = tryState(() => build(site, newDb, run, headOf(prog, site)));
+      if (t !== FAILED) aggs.set(site.id, t);
+      groupsChanged.set(site, all);
       continue;
     }
     const oldDelta: DbView = { get: oldDb.get, delta: (r) => removedSets.get(r) };
     const newDelta: DbView = { get: newDb.get, delta: (r) => addedSets.get(r) };
-    const res = update(site, prevTable, oldDelta, newDelta, removedSets, addedSets, (plan, db, emit) => run(plan, db, emit), solutionExists(prog, site), headOf(prog, site));
+    const res = tryState(() => update(site, prevTable, oldDelta, newDelta, removedSets, addedSets, (plan, db, emit) => run(plan, db, emit), solutionExists(prog, site), headOf(prog, site)));
+    if (res === FAILED) { groupsChanged.set(site, all); continue; }
     aggs.set(site.id, res.table);
     if (res.changed.size) groupsChanged.set(site, res.changed);
   }

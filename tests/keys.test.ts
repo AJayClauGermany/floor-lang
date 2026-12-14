@@ -125,6 +125,8 @@ describe("keys", () => {
     expect(errors(`relation r(a key, b)\nfact r(1, 2), r(1, 3)`)).toEqual([
       "'r' has one row per a, but this fact repeats the key of the fact on line 2",
     ]);
+    // the same row twice is one row
+    expect(errors(`relation r(a key, b)\nfact r(1, 2)\nfact r(1, 2)`)).toEqual([]);
   });
 
   it("replaces the row with the same key on insert", () => {

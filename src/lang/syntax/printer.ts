@@ -263,7 +263,7 @@ export class Printer {
       case "emit":
         return [`${p}${w.emit} ${s.name}(${args(s.args)})`];
       case "if": {
-        const lines = this.block(`if ${this.ex(s.c, { ...c, min: 1, tail: false })}`, this.stmts(s.then, lvl + 1), lvl, this.simpleStmts(s.then));
+        const lines = this.block(`if ${this.ex(s.cond, { ...c, min: 1, tail: false })}`, this.stmts(s.then, lvl + 1), lvl, this.simpleStmts(s.then));
         if (!s.else) return lines;
         let els: string[];
         if (s.else.length === 1 && s.else[0].k === "if" && !this.hasTrivia(s.else[0])) {
@@ -386,7 +386,7 @@ export class Printer {
     const sub = (x: Expr, min: number, tail = false) => this.ex(x, { ...c, min, tail: tail && c.tail });
     const inner = (x: Expr) => this.ex(x, { ...c, min: 0, tail: false });
     switch (e.k) {
-      case "num": return [e.v < 0 ? `(${String(e.v)})` : String(e.v), 10];
+      case "num": return [e.v < 0 ? `(${numText(e.v)})` : numText(e.v), 10];
       case "str": {
         const [open, close] = o.interpolation === "brace" ? ["{", "}"] : o.interpolation === "dollar" ? ["${", "}"] : ["#{", "}"];
         const parts = e.parts.map((p) => (typeof p === "string" ? this.str(p) : open + this.ex(p, { lvl: 0, min: 0, tail: false, oneLine: true }) + close));
@@ -419,7 +419,9 @@ export class Printer {
         if (e.fn.k === "var") {
           const name = e.fn.name;
           if (o.chains === "method" && METHOD_NAMES.has(name) && e.args.length >= 1) {
-            return [`${sub(e.args[0], 10)}.${name}(${e.args.slice(1).map(inner).join(", ")})`, 10];
+            // `None.getOr(1)` would read as a query on a class called None
+            const recv = e.args[0].k === "ctor" && !e.args[0].args.length ? `(${inner(e.args[0])})` : sub(e.args[0], 10);
+            return [`${recv}.${name}(${e.args.slice(1).map(inner).join(", ")})`, 10];
           }
           if (o.chains === "pipe") {
             const ch = this.chain(e);
@@ -435,7 +437,11 @@ export class Printer {
         return [`${callee}(${e.args.map(inner).join(", ")})`, 10];
       }
       case "unary": {
-        if (e.op === "-") return [`-${sub(e.e, 9)}`, 9];
+        if (e.op === "-") {
+          // `- -x` must not print as `--x`, which is a comment in some syntaxes
+          const operand = sub(e.e, 9);
+          return [operand.startsWith("-") ? `-(${operand})` : `-${operand}`, 9];
+        }
         // Derived comparisons: not (a == b) is a != b, not (a > b) is a <= b, not (a < b) is a >= b.
         if (o.comparisons === "full" && e.e.k === "binary" && (e.e.op === "==" || e.e.op === ">" || e.e.op === "<")) {
           const op = e.e.op === "==" ? "!=" : e.e.op === ">" ? "<=" : ">=";
@@ -457,9 +463,9 @@ export class Printer {
         return [`${sub(e.l, lmin)} ${sym} ${sub(e.r, prec + 1, true)}`, prec];
       }
       case "if": {
-        if (o.conditional === "then") return [`if ${inner(e.c)} ${w.then} ${inner(e.t)} ${w.else} ${sub(e.e, 0, true)}`, 0];
-        if (o.conditional === "ternary") return [`${sub(e.c, 1)} ? ${inner(e.t)} : ${sub(e.e, 0, true)}`, 0];
-        return [`${sub(e.t, 1)} if ${sub(e.c, 1)} ${w.else} ${sub(e.e, 0, true)}`, 0];
+        if (o.conditional === "then") return [`if ${inner(e.cond)} ${w.then} ${inner(e.t)} ${w.else} ${sub(e.e, 0, true)}`, 0];
+        if (o.conditional === "ternary") return [`${sub(e.cond, 1)} ? ${inner(e.t)} : ${sub(e.e, 0, true)}`, 0];
+        return [`${sub(e.t, 1)} if ${sub(e.cond, 1)} ${w.else} ${sub(e.e, 0, true)}`, 0];
       }
       case "let":
         return [`${w.let} ${this.ex(e.pat, { ...c, min: CMP + 1, tail: false })} = ${inner(e.value)} in ${sub(e.body, 0, true)}`, 0];
@@ -515,4 +521,17 @@ export class Printer {
     if (o.blocks === "end") return `${head}${of ? " of" : " do"} ${arms} end`;
     return `(${head}${of ? " of" : ":"} ${arms})`;
   }
+}
+
+/** A number as the lexer reads it: digits and an optional fraction, never `1e-7`. */
+export function numText(v: number): string {
+  const s = String(v);
+  const m = /^(-?)(\d+)(?:\.(\d+))?e([+-]\d+)$/.exec(s);
+  if (!m) return s;
+  const [, sign, int, frac = "", exp] = m;
+  const digits = int + frac;
+  const point = int.length + Number(exp); // where the decimal point goes in `digits`
+  if (point <= 0) return `${sign}0.${"0".repeat(-point)}${digits}`.replace(/0+$/, "");
+  if (point >= digits.length) return sign + digits + "0".repeat(point - digits.length);
+  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
 }

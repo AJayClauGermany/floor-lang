@@ -8,7 +8,7 @@ import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program
 import { Interp, exprRelations, isPattern, patVars, prevRel, refs, type Plan } from "./interp.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
-import { Closure, Env, isFn, key, show, type Value } from "./values.ts";
+import { Closure, Env, isFn, key, show, tupleKey, type Value } from "./values.ts";
 import { inferTypes, printType, type TypeInfo } from "./types.ts";
 
 /** prev: a hidden input holding another relation as it was at the end of the previous tick */
@@ -472,6 +472,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
 
   // ---- pass 6: facts ----
   const facts: { rel: string; tuple: Value[]; loc: Loc }[] = [];
+  const byKey = new Map<string, { tuple: Value[]; loc: Loc }>(); // keyed relations: rel and key -> its fact
   for (const d of ast.decls) {
     if (d.k !== "fact") continue;
     for (const a of d.atoms) {
@@ -485,11 +486,13 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
         });
         const keys = rels.get(a.rel)!.keys;
         if (keys) {
-          const k = keys.map((i) => key(tuple[i])).join("|");
-          const other = facts.find((f) => f.rel === a.rel && keys.map((i) => key(f.tuple[i])).join("|") === k);
+          const k = a.rel + "\u0001" + keys.map((i) => key(tuple[i])).join("\u0001");
+          const other = byKey.get(k);
           if (other) {
+            if (tupleKey(other.tuple) === tupleKey(tuple)) return; // the same row twice: a set holds it once
             throw new FloorError(`'${a.rel}' has one row per ${keys.map((i) => rels.get(a.rel)!.cols[i]).join(" and ")}, but this fact repeats the key of the fact on line ${other.loc.line}`, a.loc);
           }
+          byKey.set(k, { tuple, loc: a.loc });
         }
         facts.push({ rel: a.rel, tuple, loc: a.loc });
       });
@@ -600,7 +603,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
         }
         case "let": patVars(s.pat, vars); checkExpr(s.e, c); break;
         case "send": checkExpr(s.target, c); break;
-        case "if": checkExpr(s.c, c); checkStmts(s.then, { ...c, vars }); if (s.else) checkStmts(s.else, { ...c, vars }); break;
+        case "if": checkExpr(s.cond, c); checkStmts(s.then, { ...c, vars }); if (s.else) checkStmts(s.else, { ...c, vars }); break;
         case "for": checkStmts(s.block, { ...c, vars: new Set([...vars, ...bodyVars(s.body)]) }); break;
         case "match": s.arms.forEach((a) => checkStmts(a.body, { ...c, vars: new Set([...vars, ...patVars(a.pat)]) })); break;
         case "emit": break;

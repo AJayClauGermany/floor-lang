@@ -289,3 +289,20 @@ describe("checks, reactions and watches as views", () => {
     expect(seen).toEqual([`0: 0 rows, + -`, `1: 1 rows, +"hall" -`, `2: 2 rows, +"den" -`, `3: 1 rows, + -"hall"`]);
   });
 });
+
+describe("aggregate state", () => {
+  it("doesn't fail because of a group no rule asks about", () => {
+    const rt = Floor.run(`
+      fact item(1, 2), item(1, 5), item(2, 0)
+      fact sel(1)
+      rule n(x, k) if sel(x), k = len([y for item(x, y), 10 / y > 1])
+      at 1 { insert item(1, 4) }
+      at 2 { delete item(2, 0) }
+      at 3 { insert sel(2) }
+    `);
+    expect(rt.history.flatMap((r) => r.errors)).toEqual([]);
+    expect([0, 1, 2, 3].map((t) => rt.relation("n", t).map((r) => r.map(show).join(",")))).toEqual([["1,2"], ["1,3"], ["1,3"], ["1,3", "2,0"]]);
+    // where the rule does ask, it fails as before
+    expect(Floor.start(`fact item(1, 0), sel(1)\nrule n(x, k) if sel(x), k = len([y for item(x, y), 10 / y > 1])`).history[0].errors[0].message).toMatch(/[Dd]ivision by zero/);
+  });
+});

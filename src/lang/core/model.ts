@@ -63,7 +63,7 @@ export type Expr =
   | { k: "qcall"; cls: string; name: string; args: Expr[]; loc: Loc } // Character.mood(c, m): an actor-state query
   | { k: "unary"; op: "-" | "not"; e: Expr; loc: Loc }
   | { k: "binary"; op: BinOp; l: Expr; r: Expr; loc: Loc }
-  | { k: "if"; c: Expr; t: Expr; e: Expr; loc: Loc }
+  | { k: "if"; cond: Expr; t: Expr; e: Expr; loc: Loc }
   | { k: "let"; pat: Expr; value: Expr; body: Expr; loc: Loc }
   | { k: "match"; e: Expr; arms: Arm<Expr>[]; loc: Loc }
   | { k: "lambda"; params: string[]; body: Expr; loc: Loc }
@@ -116,7 +116,7 @@ export type Stmt = (
   | { k: "retract"; atom: Atom; loc: Loc }
   | { k: "send"; target: Expr; msg: string; args: Expr[]; loc: Loc } // asynchronous: delivered next tick
   | { k: "emit"; name: string; args: Expr[]; loc: Loc } // an effect for the host
-  | { k: "if"; c: Expr; then: Stmt[]; else?: Stmt[]; loc: Loc }
+  | { k: "if"; cond: Expr; then: Stmt[]; else?: Stmt[]; loc: Loc }
   | { k: "for"; body: BodyItem[]; block: Stmt[]; loc: Loc }
   | { k: "match"; e: Expr; arms: Arm<Stmt[]>[]; loc: Loc }
 ) & { c?: Trivia };

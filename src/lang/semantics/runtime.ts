@@ -653,7 +653,7 @@ export class Runtime {
           buf.effects.push({ name: s.name, args: s.args.map((a) => I.eval(a, env, ctx)), from, tick: ctx.now ?? 0 });
           break;
         case "if":
-          if (I.truth(I.eval(s.c, env, ctx), s.c.loc, "if")) this.exec(s.then, env, ctx, buf, from, actor);
+          if (I.truth(I.eval(s.cond, env, ctx), s.cond.loc, "if")) this.exec(s.then, env, ctx, buf, from, actor);
           else if (s.else) this.exec(s.else, env, ctx, buf, from, actor);
           break;
         case "for":

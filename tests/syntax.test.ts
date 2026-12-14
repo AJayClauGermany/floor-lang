@@ -188,3 +188,27 @@ describe("the default syntax", () => {
     }
   });
 });
+
+describe("printing edge cases", () => {
+  it("compares if conditions, and keeps the condition of a commented if", () => {
+    const a = DEFAULT_SYNTAX.parse("fn f(x) = if x > 1 then 1 else 2");
+    const b = DEFAULT_SYNTAX.parse("fn f(x) = if x < 100 then 1 else 2");
+    expect(samePrograms(a, b)).toBe(false);
+    const src = `actor A {\n  state n = 0\n  on go(x) {\n    // only big ones\n    if x > 3 { n := x }\n  }\n}\n`;
+    const core = DEFAULT_SYNTAX.parse(src);
+    expect(DEFAULT_SYNTAX.print(core)).toContain("if x > 3");
+    expect(commentsOf(core)).toEqual(["only big ones"]);
+  });
+
+  it("round-trips constructors as method receivers, tiny and huge numbers, and double minus in every preset", () => {
+    for (const src of ["fn f(x) = getOr(None, 1)", "fn f(x) = x + 0.0000001 + 0.00000000015", "fn f(x) = x + 1000000000000000000000", "fn f(x) = - -x", "fn f(x) = -(-1)"]) {
+      const core = DEFAULT_SYNTAX.parse(src);
+      for (const p of PRESETS) {
+        const syn = new Syntax(p.options);
+        expect(samePrograms(core, syn.parse(syn.print(core))), `${p.id}: ${src}`).toBe(true);
+      }
+    }
+    expect(DEFAULT_SYNTAX.print(DEFAULT_SYNTAX.parse("fn f(x) = getOr(None, 1)"))).toContain("(None).getOr(1)");
+    expect(DEFAULT_SYNTAX.print(DEFAULT_SYNTAX.parse("fn f(x) = x + 0.0000001"))).toContain("x + 0.0000001");
+  });
+});

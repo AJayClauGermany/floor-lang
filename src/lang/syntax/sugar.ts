@@ -39,7 +39,7 @@ export function rewriteStmts(stmts: Stmt[], shadow0: ReadonlySet<string>, f: Rew
       case "insert": case "retract": return { ...s, atom: { ...s.atom, args: s.atom.args.map(ex) } };
       case "send": return { ...s, target: ex(s.target), args: s.args.map(ex) };
       case "emit": return { ...s, args: s.args.map(ex) };
-      case "if": return { ...s, c: ex(s.c), then: rewriteStmts(s.then, shadow, f), else: s.else && rewriteStmts(s.else, shadow, f) };
+      case "if": return { ...s, cond: ex(s.cond), then: rewriteStmts(s.then, shadow, f), else: s.else && rewriteStmts(s.else, shadow, f) };
       case "for": return { ...s, body: rewriteBody(s.body, shadow, f), block: rewriteStmts(s.block, shadow, f) };
       case "match": return {
         ...s,
@@ -80,7 +80,7 @@ export function rewriteExpr(e: Expr, shadow: ReadonlySet<string>, f: Rewrite): E
     case "qcall": return { ...e, args: e.args.map(ex) };
     case "unary": return { ...e, e: ex(e.e) };
     case "binary": return { ...e, l: ex(e.l), r: ex(e.r) };
-    case "if": return { ...e, c: ex(e.c), t: ex(e.t), e: ex(e.e) };
+    case "if": return { ...e, cond: ex(e.cond), t: ex(e.t), e: ex(e.e) };
     case "let": {
       const inner = new Set(shadow);
       patNames(e.pat, inner);
