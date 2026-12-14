@@ -75,6 +75,8 @@ function floorLang(syntax: Syntax) {
       if (m) {
         const g = words.get(m[0]);
         if (g) return g;
+        // the contextual key word: after a column (name or type), before ',' or ')'
+        if (m[0] === o.words.key && /[A-Za-z0-9_\])]\s*$/.test(stream.string.slice(0, stream.start)) && /^\s*[,)]/.test(stream.string.slice(stream.pos))) return "logicTag";
         if (/^[A-Z]/.test(m[0])) return "typeName";
         if (stream.peek() === "(") return "variableName.function";
         return "variableName";

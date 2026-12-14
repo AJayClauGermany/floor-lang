@@ -70,7 +70,7 @@ Rules are grouped into strata: strongly connected components of the dependency g
 |---|---|---|
 | skipped | No input relation changed | The previous result is reused as is (same object, no copying) |
 | incremental | Always, for a non-recursive group. For a recursive group, when its inputs only gained facts and are read positively | Non-recursive: re-derive only the affected solutions (below). Recursive: semi-naive evaluation seeded with only the new tuples |
-| recomputed | A recursive group lost facts, or an input it reads under `not` or inside an aggregate changed | The group is evaluated from scratch, still semi-naive |
+| recomputed | A recursive group lost facts, or an input it reads under `not`, inside an aggregate or through a lookup changed | The group is evaluated from scratch, still semi-naive |
 
 For a non-recursive group, the engine finds, rule by rule, the solutions a change can affect, in the database before the change and after it:
 
@@ -95,7 +95,7 @@ A view can fail where a rule can't stop the tick: if evaluating a check's query 
 
 The test suite checks, for every example at every tick, that the incremental result is identical to evaluating everything from scratch. `tests/incremental.test.ts` does the same for 40 random programs that use `not`, grouped and global aggregates, recursion, checks, reactions and watches, under random inserts and deletes.
 
-Query planning: each body is ordered greedily. Conditions run as soon as their variables are bound, then bindings, then the relation atom with the most bound arguments. Atoms are looked up through hash indexes built lazily on the bound columns. Semi-naive evaluation needs one plan per positive atom (the "delta" atom goes first), precomputed by the checker.
+Query planning: each body is ordered greedily. Conditions run as soon as their variables are bound, then bindings, then an atom of a keyed relation whose key is bound (it gives at most one row), then the relation atom with the most bound arguments. Atoms are looked up through hash indexes built lazily on the bound columns. Semi-naive evaluation needs one plan per positive atom (the "delta" atom goes first), precomputed by the checker.
 
 ## Explanations
 
@@ -105,6 +105,13 @@ Query planning: each body is ordered greedily. Conditions run as soon as their v
 - **Recursive rules.** "`reach(1, 1)` because `reach(1, 2)` and `reach(2, 1)`, and `reach(2, 1)` because `reach(2, 1)`…" must not happen. The engine evaluates the group once more from scratch, recording the order its facts are first derived in, and the explanation only accepts solutions whose facts of the group came earlier. A fact's first derivation is such a solution, so one always exists, and following them always ends.
 - **Why not.** For each rule that could give the fact, run the body with the head's values bound, one item at a time in evaluation order, keeping every candidate binding. The first item that leaves none is the answer, with its reason: which row is missing (and whether the value is anywhere in that column, or could be, from the inferred types), which fact blocks a `not`, which condition is false for which values, what a computed value came to instead. From there the learner can ask the next question: why that blocking fact holds, or why that missing derived fact doesn't. A whole query works the same way, which answers "why didn't my `when` fire?".
 - **Views.** Checks, reactions and watches are views (above), so their answers are explained like any derived fact.
+- **Keys.** A row of a keyed relation that an insert replaced is explained as replaced, naming the row that took its key and who inserted it.
+
+## Keys and annotations
+
+A relation's key columns (`relation in_cart(item key, qty)`) give at most one row per key. For base relations the runtime keeps this true: committing an insert first removes the row with the same key, so a replacement is one delta with one row out and one in, which the incremental engine handles like any other change. Facts are checked when the program compiles. A derived keyed relation can break the rule, so after each tick the runtime looks up the key of every row its delta added; two rows for one key is a violation at level `never`, and the tick is rolled back. `rel[k]` is an expression that reads the relation through the index on its key columns; like an aggregate, it makes the rule that uses it depend on the whole relation (in the stratification sense), so changes to it are handled the way changes under `not` are.
+
+Annotations are declared types for the type pass. A declared place starts with its declared type instead of nothing and keeps it, and every value that flows in (a fact, an insert, a rule head, a state update, a call or send argument, a constructor field, a function result) must be *within* it. In unannotated code an error needs the two types to have nothing in common; in annotated code it is enough that the value *could* be something else. "Could be anything" counts, which is what makes the check strict, and the variables bound by unannotated parameters remember which parameter they came from, so the error can say which one to annotate.
 
 ## What the checker catches
 
@@ -122,7 +129,7 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 
 ## Known limits
 
-- No type annotations. Types (`type`) only declare constructors and their arity. Types are inferred (`semantics/types.ts`), and only errors certain to happen are reported, so most mistakes involving values from outside are still found at run time.
+- Annotations are optional, and messages from the host aren't checked against them yet. Unannotated code is inferred (`semantics/types.ts`), and there only errors certain to happen are reported, so most mistakes involving values from outside are still found at run time.
 - Recursive groups that lose facts, or whose `not` or aggregate inputs change, are recomputed. DRed or Backward/Forward would do better ([design-next.md](design-next.md), step 7).
 - Comprehensions have set semantics over their own variables (standard for Datalog, but a common surprise when summing).
 - Arithmetic in rule heads can make a relation infinite; the engine stops at 200,000 facts per relation.
@@ -134,7 +141,7 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 
 [design-next.md](design-next.md) works through the first and third of these (types and incremental maintenance) in detail, with measurements and a suggested order of work. Its first three steps, persistent relations, type inference and incremental aggregates, are done.
 
-- **Static types**: inference that reports certain errors is done; optional annotations, typed relation schemas and message types checked against interfaces are next.
+- **Static types**: inference that reports certain errors, and optional annotations checked strictly, are done; checking messages from the host against them, with blame, is next.
 - **Time-travel queries**: rules over history (`was(rel(...), t)`), letting a story ask "what did Ana know in scene 3?" without logging it by hand.
 - **Better incremental maintenance**: non-recursive rules, `not` and aggregates are incremental; recursive deletions (DRed, Backward/Forward or differential dataflow) are next.
 - **Choice and search**: Datalog can't express "find *a* plan"; a bounded answer-set or constraint layer would fit story planning (does any order of scenes satisfy every `never`?).

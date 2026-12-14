@@ -101,6 +101,7 @@ export function rewriteExpr(e: Expr, shadow: ReadonlySet<string>, f: Rewrite): E
       return { ...e, body: rewriteExpr(e.body, inner, f) };
     }
     case "comp": return { ...e, head: ex(e.head), body: rewriteBody(e.body, shadow, f) };
+    case "lookup": return { ...e, keys: e.keys.map(ex) };
     default: return e;
   }
 }

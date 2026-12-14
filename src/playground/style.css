@@ -137,6 +137,8 @@ code, .mono { font-family: var(--mono); font-size: 13px; }
 .warnbox { padding: 8px 10px; border-radius: 8px; margin: 4px 0; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--ink); border-left: 3px solid var(--warn); }
 .warnbox button { min-height: 28px; padding: 0 8px; margin-right: 8px; font-family: var(--mono); font-size: 12px; }
 th .ty { display: block; font-family: var(--mono); font-weight: 400; font-size: 11px; color: var(--logic); opacity: .85; }
+th .ty.declared { font-weight: 600; opacity: 1; }
+th .keycol { font-family: var(--mono); font-weight: 400; font-size: 10px; padding: 0 4px; border-radius: 3px; border: 1px solid currentColor; opacity: .7; }
 .errbox button { min-height: 28px; padding: 0 8px; margin-right: 8px; font-family: var(--mono); font-size: 12px; }
 
 /* values */

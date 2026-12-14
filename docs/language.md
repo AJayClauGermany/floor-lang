@@ -65,6 +65,22 @@ watch ancestor(who, "Cy")
 - Relations are declared by `relation`, or implicitly by their first `fact`, rule head or `insert`. A relation used in a query that is never declared or produced is an error ("Did you mean ...?").
 - `rule head(args) if body` derives `head` for every solution of `body`. Head arguments may be expressions (`rule gen(c, g + 1) if ...`).
 
+### Keys
+
+```floor
+relation in_cart(item: String key, qty: Number)
+
+on add(item, qty) {
+  insert in_cart(item, in_cart[item].getOr(0) + qty)   // replaces the item's row
+}
+```
+
+- `key` after a column makes it part of the relation's key: the relation has at most one row per key. `key` is only a keyword there, so it can still be a name.
+- Inserting a row whose key is already there replaces the old row (an *upsert*). If one tick inserts the same key twice, the last insert wins. `delete` works as before.
+- `rel[k]` (with one value per key column, `rel[k1, k2]`) looks a row up: `Some(v)` if there is one, else `None`. `v` is the other column's value, or a record of the other columns when there are several (`Some({qty: 3, price: 1.5})`). It can be used in rules, handlers and reactions, but not in functions, which are pure.
+- Two facts in the program with the same key are an error. If rules give a keyed relation two rows with one key, that is a violation like a `never` check, and the tick is rolled back.
+- "Why not" says when a row was replaced, and by which row.
+
 ### Queries
 
 The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`, `for` and comprehensions. A query is a comma-separated list of items:
@@ -124,7 +140,7 @@ Used in handlers, `at` blocks and `when` blocks.
 |---|---|---|
 | `field := expr` | Update the actor's own state | handlers |
 | `let pat = expr` | Local name | all |
-| `insert rel(args)` | Add a fact at the end of the tick | handlers, `at` |
+| `insert rel(args)` | Add a fact at the end of the tick; in a keyed relation it replaces the row with its key | handlers, `at` |
 | `delete rel(args)` | Remove matching facts (`_` allowed) at the end of the tick | handlers, `at` |
 | `target <- msg(args)` | Send a message (to an actor or a list of actors), delivered next tick | all |
 | `emit name(args)` | Send an effect to the host after the tick commits | all |
@@ -161,7 +177,7 @@ Tick 0 is the initial state: facts, top-level spawns, and their consequences. A 
 
 ## Types and warnings
 
-Floor has no type annotations, but it infers what every relation column, actor field and function result can hold, and reports an error before running only when the program would certainly fail if that code runs. For example:
+Floor infers what every relation column, actor field and function result can hold, and reports an error before running only when the program would certainly fail if that code runs. Annotations are optional (see [below](#annotations)). For example:
 
 ```floor
 relation born(who, year)
@@ -177,7 +193,40 @@ Warnings don't stop the program:
 - a `match` that doesn't handle every case: `This match doesn't handle Calm`;
 - a message the receiver has no handler for: `Character has no handler for 'lern'. Did you mean 'learn'?`
 
-The playground shows inferred types under the column names in the State tab; `npm run floor -- file.floor --types` prints them.
+The playground shows types under the column names in the State tab (declared ones in bold, key columns marked); `npm run floor -- file.floor --types` prints them.
+
+### Annotations
+
+```floor
+type Shape = Circle(r: Number) | Rect(w: Number, h: Number)
+fn area(s: Shape): Number = match s { ... }
+relation born(who: String, year: Number)
+
+interface Account { deposit(amount: Number) }
+actor Savings(owner: String) : Account {
+  state balance: Number = 0
+  on deposit(amount) { balance := balance + amount }   // amount: Number, from the interface
+}
+```
+
+`name: Type` can follow a relation column, a function parameter (and `): Type` its result), an actor parameter, a state field, a handler or interface parameter, and a constructor field. Every annotation is optional.
+
+| Type | Holds |
+|---|---|
+| `Number`, `String`, `Bool` | numbers, strings, booleans |
+| `Any` | anything (the same as no annotation) |
+| `Fn` | functions |
+| `Option(T)` | `Some(x)` with `x: T`, or `None` |
+| `[T]` | lists of `T` |
+| `{x: T, y: U}` | records with these fields |
+| `A \| B` | either |
+| a `type`, actor class or interface name | its constructors, its actors |
+
+An annotated place is checked strictly: what flows into it must be known to fit, not just possibly fit. So a value that could be anything, like an unannotated message argument, is an error there, and the message names where it came from:
+
+> Column 'qty' of in_cart is declared Number, but the message argument 'n' could be anything: annotate it, like n: Number
+
+A handler without annotations takes its parameter types from the interface it implements; one that has its own must agree with the interface. Unannotated code is inferred as before, so a program can be annotated a piece at a time. Messages sent in from outside (`rt.send`, the console) are not checked against annotations yet.
 
 ## Why and why not
 
@@ -190,6 +239,6 @@ Any fact can be explained at any tick: in the playground's Why tab, with `why fa
 
 ## Reserved words
 
-`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor.
+`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor; `key` only after a relation column. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`) can't be used for your own types.
 
 These are the default syntax's reserved words. Other syntaxes reserve their own spellings (`rel` and `retract` in classic Floor, `def` and `class` in the Python-like preset), and converting a program into a syntax where one of its names is a keyword is refused with a message naming it.

@@ -196,7 +196,7 @@ export class Runtime {
       for (const r of p.rels.values()) if (r.kind === "derived") this.derived.set(r.name, new TupleSet(r.arity));
     }
     this.tick = 0;
-    const violations = this.runChecks(this.view(), this.derived, this.viewErrors, errors);
+    const violations = [...this.keyViolations(this.derived, changes), ...this.runChecks(this.view(), this.derived, this.viewErrors, errors)];
     const effects: Effect[] = [];
     const reactions = this.runWhens(0, effects, errors, changes);
     const rec: TickRecord = {
@@ -329,7 +329,7 @@ export class Runtime {
     let violations: Violation[] = [];
     let attempt = this.commit(t, buf, working, errors);
     if (attempt) {
-      violations = this.runChecks(this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, errors);
+      violations = [...this.keyViolations(attempt.derived, attempt.changes), ...this.runChecks(this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, errors)];
       if (violations.some((v) => v.level === "never")) rejected = true;
     }
     if (!attempt || rejected) {
@@ -385,7 +385,17 @@ export class Runtime {
       };
       for (const op of buf.ops) {
         const set = touch(op.rel);
-        if (op.op === "insert") { if (set.add(op.tuple)) by(op.rel, tupleKey(op.tuple), op.by); }
+        if (op.op === "insert") {
+          const keys = p.rels.get(op.rel)?.keys;
+          if (keys) {
+            // upsert: the new row replaces the row that has its key
+            for (const old of set.lookup(keys, keys.map((i) => op.tuple[i]))) {
+              const k = tupleKey(old);
+              if (k !== tupleKey(op.tuple) && set.deleteKey(k)) by(op.rel, k, op.by);
+            }
+          }
+          if (set.add(op.tuple)) by(op.rel, tupleKey(op.tuple), op.by);
+        }
         else if (op.args.every((a) => a !== null)) { if (set.delete(op.args as Value[])) by(op.rel, tupleKey(op.args as Value[]), op.by); }
         else {
           for (const [k, tup] of [...set.rows]) {
@@ -455,6 +465,36 @@ export class Runtime {
 
   private envOf(names: string[], t: Tuple): Env {
     return new Env(new Map(names.map((n, i) => [n, t[i]])));
+  }
+
+  /**
+   * A keyed relation that rules compute has at most one row per key, like a `never`
+   * check: only rows added this tick can break that.
+   */
+  private keyViolations(derived: ReadonlyMap<string, TupleSet>, changes: ReadonlyMap<string, Delta>): Violation[] {
+    const out: Violation[] = [];
+    for (const [rel, d] of changes) {
+      const info = this.prog.rels.get(rel);
+      if (!info?.keys || info.kind !== "derived" || !d.added.length) continue;
+      const set = derived.get(rel)!;
+      const seen = new Set<string>();
+      for (const row of d.added) {
+        const vals = info.keys.map((i) => row[i]);
+        const k = vals.map(key).join("|");
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const rows = set.lookup(info.keys, vals);
+        if (rows.length < 2) continue;
+        const names = info.keys.map((i) => info.cols[i]);
+        out.push({
+          level: "never",
+          message: `'${rel}' has one row per ${names.join(" and ")}, but ${names.map((n, i) => `${n} = ${show(vals[i])}`).join(", ")} has ${rows.length}: ${rows.map((r) => `${rel}(${r.map(show).join(", ")})`).join(", ")}`,
+          bindings: info.keys.map((i, j) => [info.cols[i], vals[j]]),
+          loc: info.loc!,
+        });
+      }
+    }
+    return out;
   }
 
   private runChecks(db: DbView, derived: ReadonlyMap<string, TupleSet>, viewErrors: ReadonlyMap<string, FloorError>, errors: TickRecord["errors"]): Violation[] {

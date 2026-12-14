@@ -4,7 +4,7 @@
 // operators exist, how blocks are delimited, and how sugar (pipes, method calls,
 // `<=`, `!=`, `self.field`) becomes plain model nodes.
 
-import type { Arm, Atom, BinOp, BodyItem, Decl, Expr, Handler, MessageSig, Program, StateField, Stmt, Trivia } from "../core/model.ts";
+import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, Expr, Handler, MessageSig, Program, StateField, Stmt, Trivia, TypeExpr } from "../core/model.ts";
 import { lex, FloorError, type Lexed, type Loc, type Token } from "./lexer.ts";
 import { activeWords, type SyntaxOptions, type Word } from "./options.ts";
 import { desugarSelf } from "./sugar.ts";
@@ -164,6 +164,65 @@ class Parser {
   params(): string[] {
     this.expectP("(");
     return this.commaList(")", () => this.expectIdent("a parameter name").value);
+  }
+
+  /** `(a: T, b)`: names, and their annotations if any is annotated. `keys`: allow the key modifier. */
+  typedParams(what = "a parameter name", keys = false): { names: string[]; types?: Annotations; keys?: number[] } {
+    this.expectP("(");
+    const types: Annotations = [];
+    const keyCols: number[] = [];
+    const names = this.commaList(")", () => {
+      const n = this.expectIdent(what).value;
+      let ty: TypeExpr | null = null;
+      if (this.isP(":")) { this.next(); ty = this.typeExpr(); }
+      if (keys && this.t.kind !== "punct" && this.t.value === this.o.words.key) { this.next(); keyCols.push(types.length); }
+      types.push(ty);
+      return n;
+    });
+    return { names, ...(types.some((t) => t) ? { types } : {}), ...(keyCols.length ? { keys: keyCols } : {}) };
+  }
+
+  /** A type: `Number`, `[String]`, `{name: String}`, `Option(Number)`, `Shape | Number`. */
+  typeExpr(): TypeExpr {
+    const start = this.t.loc;
+    const first = this.typeAtom();
+    if (!this.isP("|")) return first;
+    const alts = [first];
+    while (this.isP("|")) { this.next(); alts.push(this.typeAtom()); }
+    return { k: "tunion", alts, loc: this.span(start) };
+  }
+
+  typeAtom(): TypeExpr {
+    const start = this.t.loc;
+    if (this.isP("[")) {
+      this.next();
+      this.nest++;
+      const elem = this.typeExpr();
+      this.nest--;
+      this.expectP("]");
+      return { k: "tlist", elem, loc: this.span(start) };
+    }
+    if (this.isP("{")) {
+      this.next();
+      const fields = this.commaList("}", () => {
+        const name = this.expectIdent("a field name").value;
+        this.expectP(":");
+        return { name, ty: this.typeExpr() };
+      });
+      return { k: "trec", fields, open: false, loc: this.span(start) };
+    }
+    if (this.isP("(")) {
+      this.next();
+      this.nest++;
+      const t = this.typeExpr();
+      this.nest--;
+      this.expectP(")");
+      return t;
+    }
+    if (this.t.kind !== "upper") this.err(`Expected a type, like Number, String, [Number] or a type's name, but found ${this.describe(this.t)}`);
+    const name = this.next().value;
+    const args = this.isP("(") ? (this.next(), this.commaList(")", () => this.typeExpr())) : [];
+    return { k: "tname", name, args, loc: this.span(start) };
   }
 
   // ----- comments -----
@@ -344,12 +403,12 @@ class Parser {
       this.next();
       const name = this.expectUpper("a type name").value;
       this.expectP("=");
-      const ctors: { name: string; fields: string[] }[] = [];
+      const ctors: { name: string; fields: string[]; types?: Annotations }[] = [];
       if (this.isP("|")) this.next();
       do {
         const c = this.expectUpper("a constructor name").value;
-        const fields = this.isP("(") ? this.params() : [];
-        ctors.push({ name: c, fields });
+        const f = this.isP("(") ? this.typedParams("a field name") : { names: [] };
+        ctors.push({ name: c, fields: f.names, ...(f.types ? { types: f.types } : {}) });
       } while (this.isP("|") && this.next());
       return { k: "type", name, ctors, loc: this.span(start) };
     }
@@ -360,7 +419,8 @@ class Parser {
     if (this.isWord("rel")) {
       this.next();
       const name = this.expectIdent("a relation name").value;
-      return { k: "rel", name, cols: this.params(), loc: this.span(start) };
+      const cols = this.typedParams("a column name", true);
+      return { k: "rel", name, cols: cols.names, ...(cols.types ? { types: cols.types } : {}), ...(cols.keys ? { keys: cols.keys } : {}), loc: this.span(start) };
     }
     if (o.clauseKeywords && this.isWord("fact")) { this.next(); return this.factRest(start); }
     if (o.clauseKeywords && this.isWord("rule")) { this.next(); return this.ruleRest(start); }
@@ -382,7 +442,8 @@ class Parser {
       const name = this.expectUpper("an interface name").value;
       const msgs = this.block<MessageSig>(() => {
         const m = this.expectIdent("a message name").value;
-        return { name: m, params: this.params() };
+        const ps = this.typedParams();
+        return { name: m, params: ps.names, ...(ps.types ? { types: ps.types } : {}) };
       });
       return { k: "interface", name, msgs, loc: this.span(start) };
     }
@@ -413,7 +474,7 @@ class Parser {
     if (ctxWord("watch")) { this.next(); return { k: "watch", body: this.body(), loc: this.span(start) }; }
     if (bare && (t.kind === "ident" || this.isWord("now")) && this.isP("(", this.peek())) {
       const after = this.afterParens();
-      if (o.words.fn === "" && this.isP("=", after)) return this.fnRest(start);
+      if (o.words.fn === "" && (this.isP("=", after) || this.isP(":", after))) return this.fnRest(start);
       if (!o.clauseKeywords) return this.isNeck(after) ? this.ruleRest(start) : this.factRest(start);
     }
     const kinds = [o.words.fn, o.words.type, o.words.rel, o.clauseKeywords ? o.words.fact : "", o.clauseKeywords ? o.words.rule : "",
@@ -423,9 +484,11 @@ class Parser {
 
   fnRest(start: Loc): Decl {
     const name = this.expectIdent("a function name").value;
-    const params = this.params();
+    const ps = this.typedParams();
+    let ret: TypeExpr | undefined;
+    if (this.isP(":")) { this.next(); ret = this.typeExpr(); }
     this.expectP("=", "before the function body");
-    return { k: "fn", name, params, body: this.expr(), loc: this.span(start) };
+    return { k: "fn", name, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(ret ? { ret } : {}), body: this.expr(), loc: this.span(start) };
   }
   factRest(start: Loc): Decl {
     const atoms: Atom[] = [this.atom()];
@@ -447,7 +510,8 @@ class Parser {
     const start = this.next().loc;
     const o = this.o;
     const name = this.expectUpper("an actor class name").value;
-    const params = this.isP("(") ? this.params() : [];
+    const ps = this.isP("(") ? this.typedParams() : { names: [] as string[], types: undefined };
+    const params = ps.names;
     const impls: string[] = [];
     const hasImpl = o.implements === "colon" ? this.isP(":") && this.peek().kind === "upper" : this.isWord("implements");
     if (hasImpl) {
@@ -463,22 +527,24 @@ class Parser {
       const mstart = this.t.loc;
       let priv = false;
       if (this.isWord("private")) { this.next(); priv = true; }
-      const stateKw = o.words.state ? this.isWord("state") : this.t.kind === "ident" && this.isP("=", this.peek());
+      const stateKw = o.words.state ? this.isWord("state") : this.t.kind === "ident" && (this.isP("=", this.peek()) || this.isP(":", this.peek()));
       if (stateKw) {
         if (o.words.state) this.next();
         const f = this.expectIdent("a state field name").value;
+        let ty: TypeExpr | undefined;
+        if (this.isP(":")) { this.next(); ty = this.typeExpr(); }
         this.expectP("=", "(state fields need an initial value)");
         const init = this.expr();
-        return { kind: "s", m: { name: f, init, priv, loc: this.span(mstart) } };
+        return { kind: "s", m: { name: f, ...(ty ? { ty } : {}), init, priv, loc: this.span(mstart) } };
       }
       if (priv) this.err(`Only state fields can be ${o.words.private}`);
       const onKw = o.words.on ? this.isWord("on") : this.t.kind === "ident";
       if (onKw) {
         if (o.words.on) this.next();
         const m = this.expectIdent("a message name").value;
-        const ps = this.isP("(") ? this.params() : [];
+        const ps = this.isP("(") ? this.typedParams() : { names: [] as string[], types: undefined };
         const body = this.stmtBlock();
-        return { kind: "h", m: { name: m, params: ps, body, loc: this.span(mstart) } };
+        return { kind: "h", m: { name: m, params: ps.names, ...(ps.types ? { types: ps.types } : {}), body, loc: this.span(mstart) } };
       }
       const st = o.words.state ? `'${o.words.state}'` : "a field";
       const on = o.words.on ? `'${o.words.on}'` : "a handler";
@@ -494,7 +560,7 @@ class Parser {
       const fields = new Set([...params, ...state.map((s) => s.name)]);
       for (const h of handlers) h.body = desugarSelf(h.body, fields, h.params);
     }
-    return { k: "actor", name, params, implements: impls, state, handlers, order, loc: this.span(start) };
+    return { k: "actor", name, params, ...(ps.types ? { types: ps.types } : {}), implements: impls, state, handlers, order, loc: this.span(start) };
   }
 
   // ----- atoms & queries -----
@@ -917,6 +983,12 @@ class Parser {
         return { k: "ref", name: t.value, loc: t.loc };
       case "ident":
         this.next();
+        if (this.isP("[") && this.t.loc.offset === t.loc.end) {
+          // rel[key]: a lookup in a relation with key columns (the bracket touches the name)
+          this.next();
+          const keys = this.commaList("]", () => this.expr());
+          return { k: "lookup", rel: t.value, keys, loc: this.span(start) };
+        }
         return { k: "var", name: t.value, loc: t.loc };
       case "upper": {
         this.next();

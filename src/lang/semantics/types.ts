@@ -17,7 +17,7 @@
 //
 // It also warns about `match` expressions that don't handle every case.
 
-import type { BodyItem, Expr, Stmt } from "../core/model.ts";
+import type { BodyItem, Expr, Stmt, TypeExpr } from "../core/model.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept } from "../core/frontend.ts";
 import type { ActorClass, CompiledProgram } from "./checker.ts";
@@ -115,6 +115,27 @@ export function meet(a: Ty, b: Ty): Ty {
   return out;
 }
 
+/** Is every value of `a` also a value of `b`? */
+export function within(a: Ty, b: Ty): boolean {
+  if (isEmpty(a) || b.any) return true;
+  if (a.any) return false;
+  if ((a.num && !b.num) || (a.str && !b.str) || (a.bool && !b.bool) || (a.fn && !b.fn)) return false;
+  if (a.list && !(b.list && within(a.list, b.list))) return false;
+  if (a.rec) {
+    if (!b.rec || (a.rec.open && !b.rec.open)) return false;
+    for (const [k, v] of a.rec.fields) {
+      const f = b.rec.fields.get(k);
+      if (f ? !within(v, f) : !b.rec.open) return false;
+    }
+  }
+  for (const [k, args] of a.ctors ?? []) {
+    const other = b.ctors?.get(k);
+    if (!other || !args.every((x, i) => within(x, other[i] ?? ANY))) return false;
+  }
+  for (const c of a.refs ?? []) if (!b.refs?.has(c) && !(c !== "*" && b.refs?.has("*"))) return false;
+  return true;
+}
+
 /** Limit nesting, so the types of recursive data stop growing. */
 function cap(t: Ty, depth: number): Ty {
   if (t.any) return t;
@@ -179,17 +200,17 @@ function typeNames(ctorOwner: Map<string, string>, ctors: Map<string, Ty[]>, sho
 
 export function printType(t: Ty, ctorOwner: Map<string, string> = new Map()): string {
   const show = (x: Ty): string => printType(x, ctorOwner);
-  if (t.any) return "any";
+  if (t.any) return "Any";
   const p: string[] = [];
-  if (t.num) p.push("number");
-  if (t.str) p.push("string");
-  if (t.bool) p.push("bool");
+  if (t.num) p.push("Number");
+  if (t.str) p.push("String");
+  if (t.bool) p.push("Bool");
   if (t.list) p.push(`[${isEmpty(t.list) ? "" : show(t.list)}]`);
   if (t.rec) p.push(`{${[...t.rec.fields].map(([k, v]) => `${k}: ${show(v)}`).join(", ")}${t.rec.open ? (t.rec.fields.size ? ", ..." : "...") : ""}}`);
   if (t.ctors) p.push(...typeNames(ctorOwner, t.ctors, show));
-  if (t.refs?.size) p.push(...[...t.refs].map((c) => (c === "*" ? "actor" : c)));
-  if (t.fn) p.push("function");
-  return p.length ? p.join(" | ") : "nothing";
+  if (t.refs?.size) p.push(...[...t.refs].map((c) => (c === "*" ? "Actor" : c)));
+  if (t.fn) p.push("Fn");
+  return p.length ? p.join(" | ") : "Nothing";
 }
 
 /** "numbers", "strings or lists", "Character actors" ... for error messages. */
@@ -373,6 +394,13 @@ class Typer {
   private spawned = new Map<string, string>();
   private fnParams = new Map<string, number>();
   private q: (c: Concept, fallback?: string) => string;
+  // declared types: annotated places keep their type, and what flows in is checked against it
+  private declRels = new Map<string, (Ty | null)[]>();
+  private declFields = new Map<string, Ty>();
+  private declFnParams = new Map<string, (Ty | null)[]>();
+  private declFnRet = new Map<string, Ty>();
+  private declHandlers = new Map<string, (Ty | null)[]>();
+  private declCtors = new Map<string, (Ty | null)[]>();
 
   constructor(private p: CompiledProgram) {
     this.q = (c, fb) => quoteWord(p.frontend, c, fb);
@@ -389,7 +417,87 @@ class Typer {
     this.families.set("[]", lists).set("::", lists);
     for (const s of p.spawns) this.spawned.set(s.name, s.cls);
     for (const d of p.ast.decls) if (d.k === "fn") this.fnParams.set(d.name, d.params.length);
+    this.declare();
   }
+
+  /** The type an annotation stands for. Recursive types are cut off at DEPTH, as inferred ones are. */
+  private tyOf(t: TypeExpr, depth = DEPTH): Ty {
+    const sub = (x: TypeExpr) => (depth > 0 ? this.tyOf(x, depth - 1) : ANY);
+    switch (t.k) {
+      case "tlist": return listOf(sub(t.elem));
+      case "trec": return { rec: { fields: new Map(t.fields.map((f) => [f.name, sub(f.ty)])), open: false } };
+      case "tunion": return t.alts.reduce((a, x) => join(a, this.tyOf(x, depth)), BOT);
+      case "tname":
+        switch (t.name) {
+          case "Number": return NUM;
+          case "String": return STR;
+          case "Bool": return BOOL;
+          case "Any": return ANY;
+          case "Fn": return FN;
+          case "Option": return option(t.args[0] ? sub(t.args[0]) : ANY);
+        }
+        {
+          const adt = this.p.types.find((x) => x.name === t.name);
+          if (adt) return { ctors: new Map(adt.ctors.map((c) => [c.name, c.fields.map((_, i) => (c.types?.[i] ? sub(c.types[i]!) : ANY))])) };
+          if (this.p.actors.has(t.name)) return refsOf(t.name);
+          const impl = [...this.p.actors.values()].filter((a) => a.implements.includes(t.name)).map((a) => a.name);
+          if (this.p.interfaces.has(t.name)) return impl.length ? refsOf(...impl) : BOT;
+          return ANY;
+        }
+    }
+  }
+
+  private declare() {
+    const p = this.p;
+    const tys = (a: (TypeExpr | null)[] | undefined) => a?.map((t) => (t ? this.tyOf(t) : null));
+    const ifaceTypes = new Map<string, (TypeExpr | null)[]>();
+    for (const d of p.ast.decls) {
+      if (d.k === "rel" && d.types) {
+        const cols = tys(d.types)!;
+        this.declRels.set(d.name, cols);
+        this.rels.set(d.name, cols.map((c) => c ?? BOT));
+      }
+      if (d.k === "fn") {
+        if (d.types) this.declFnParams.set(d.name, tys(d.types)!);
+        if (d.ret) { const r = this.tyOf(d.ret); this.declFnRet.set(d.name, r); this.fns.set(d.name, r); }
+      }
+      if (d.k === "type") for (const c of d.ctors) if (c.types) this.declCtors.set(c.name, tys(c.types)!);
+      if (d.k === "interface") for (const m of d.msgs) if (m.types) ifaceTypes.set(`${d.name}.${m.name}`, m.types);
+    }
+    for (const d of p.ast.decls) {
+      if (d.k !== "actor") continue;
+      d.params.forEach((pn, i) => {
+        const t = d.types?.[i];
+        if (t) { const ty = this.tyOf(t); this.declFields.set(`${d.name}.${pn}`, ty); this.fields.set(`${d.name}.${pn}`, ty); }
+      });
+      for (const f of d.state) if (f.ty) { const ty = this.tyOf(f.ty); this.declFields.set(`${d.name}.${f.name}`, ty); this.fields.set(`${d.name}.${f.name}`, ty); }
+      for (const h of d.handlers) {
+        const fromIface = d.implements.map((i) => ifaceTypes.get(`${i}.${h.name}`)).find(Boolean);
+        const merged = h.params.map((_, i) => h.types?.[i] ?? fromIface?.[i] ?? null);
+        if (merged.some(Boolean)) this.declHandlers.set(`${d.name}.${h.name}`, merged.map((t) => (t ? this.tyOf(t) : null)));
+      }
+    }
+  }
+
+  /**
+   * Check a value flowing into an annotated place. Annotated places are checked
+   * strictly: a value that only *might* not fit is an error too.
+   */
+  private fit(t: Ty, decl: Ty, what: string, e: Expr | undefined, c: Ctx | undefined, loc: Loc | undefined) {
+    if (!this.final || within(t, decl)) return;
+    let shown = e ? `${this.print(e)} ` : "this ";
+    const never = !t.any && isEmpty(meet(t, decl));
+    let tail = "";
+    if (t.any && e?.k === "var" && c) {
+      // blame the unannotated parameter the value came from
+      const from = c.env.get(e.name)?.from ?? "";
+      if (from.startsWith("the ")) { shown = `${from} `; tail = `: annotate it, like ${e.name}: ${this.show(decl)}`; }
+    }
+    const what2 = t.any ? "could be anything" : `${never ? "is" : "could be"} ${this.show(t)}`;
+    this.err(`${what} is declared ${this.show(decl)}, but ${shown}${what2}${tail}`, loc);
+  }
+
+  private show = (t: Ty) => printType(t, this.ctorOwner);
 
   run(): TypeReport {
     let converged = false;
@@ -442,13 +550,18 @@ class Typer {
     const top: Ctx = { env: new Map(), now: false };
 
     for (const d of p.ast.decls) {
-      if (d.k === "fact") for (const a of d.atoms) this.produce(a.rel, a.args.map((x) => this.expr(x, top)));
+      if (d.k === "fact") for (const a of d.atoms) this.produce(a.rel, a.args.map((x) => this.expr(x, top)), a.args, top);
     }
     for (const s of p.spawns) this.spawnArgs(s.cls, s.args, top);
     for (const d of p.ast.decls) {
       if (d.k === "fn") {
-        const env: Env = new Map(d.params.map((n) => [n, { ty: ANY, from: "" }]));
-        this.growFn(d.name, this.expr(d.body, { env, now: false }));
+        const decl = this.declFnParams.get(d.name);
+        const env: Env = new Map(d.params.map((n, i) => [n, { ty: decl?.[i] ?? ANY, from: decl?.[i] ? "" : `the argument '${n}'` }]));
+        const c: Ctx = { env, now: false };
+        const r = this.expr(d.body, c);
+        const ret = this.declFnRet.get(d.name);
+        if (ret) this.fit(r, ret, `The result of ${d.name}`, d.body.k === "var" ? d.body : undefined, c, d.body.loc);
+        this.growFn(d.name, r);
       }
       if (d.k === "show") this.expr(d.e, top);
       if (d.k === "at") this.stmts(d.block, { env: new Map(), now: true });
@@ -457,18 +570,20 @@ class Typer {
       const env: Env = new Map();
       for (const pn of cls.params) env.set(pn, { ty: this.field(cls.name, pn), from: "" });
       for (const s of cls.state) {
-        this.growField(cls.name, s.name, this.expr(s.init, { env, cls, now: false }));
+        const c: Ctx = { env, cls, now: false };
+        this.growField(cls.name, s.name, this.expr(s.init, c), s.init, c);
         env.set(s.name, { ty: this.field(cls.name, s.name), from: "" });
       }
       for (const h of cls.handlers.values()) {
         const henv = new Map(env);
-        for (const pn of h.params) henv.set(pn, { ty: ANY, from: "" });
+        const decl = this.declHandlers.get(`${cls.name}.${h.name}`);
+        h.params.forEach((pn, i) => henv.set(pn, { ty: decl?.[i] ?? ANY, from: decl?.[i] ? "" : `the message argument '${pn}'` }));
         this.stmts(h.body, { env: henv, cls, now: true });
       }
     }
     for (const r of p.rules) {
       const env = this.plan(r.plan, { env: new Map(), now: false });
-      if (env) this.produce(r.head.rel, r.head.args.map((a) => this.expr(a, { env, now: false })));
+      if (env) this.produce(r.head.rel, r.head.args.map((a) => this.expr(a, { env, now: false })), r.head.args, { env, now: false });
     }
     for (const c of p.checks) {
       const env = this.plan(c.plan, { env: new Map(), now: false });
@@ -489,22 +604,27 @@ class Typer {
     };
     for (const [r, cols] of this.nextRels) {
       const prev = this.rels.get(r) ?? cols.map(() => BOT);
-      const next = cols.map((c, i) => cap(join(prev[i], c), DEPTH));
+      const decl = this.declRels.get(r);
+      const next = cols.map((c, i) => decl?.[i] ?? cap(join(prev[i], c), DEPTH));
       if (next.some((c, i) => tkey(c) !== tkey(prev[i])) || !this.rels.has(r)) { same = false; this.rels.set(r, next); }
     }
-    for (const [k, t] of this.nextFields) grow(this.fields, k, t);
-    for (const [k, t] of this.nextFns) grow(this.fns, k, t);
+    for (const [k, t] of this.nextFields) if (!this.declFields.has(k)) grow(this.fields, k, t);
+    for (const [k, t] of this.nextFns) if (!this.declFnRet.has(k)) grow(this.fns, k, t);
     return same;
   }
 
-  private produce(rel: string, cols: Ty[]) {
+  private produce(rel: string, cols: Ty[], args?: Expr[], c?: Ctx) {
     const cur = this.nextRels.get(rel);
-    if (cur) cols.forEach((c, i) => { if (i < cur.length) cur[i] = join(cur[i], c); });
+    if (cur) cols.forEach((t, i) => { if (i < cur.length) cur[i] = join(cur[i], t); });
+    const decl = this.declRels.get(rel);
+    if (decl && args) decl.forEach((d, i) => { if (d && cols[i]) this.fit(cols[i], d, `${this.colName(rel, i).replace(/^c/, "C")}`, args[i], c, args[i]?.loc); });
   }
 
-  private growField(cls: string, name: string, t: Ty) {
+  private growField(cls: string, name: string, t: Ty, e?: Expr, c?: Ctx) {
     const k = `${cls}.${name}`;
     this.nextFields.set(k, join(this.nextFields.get(k) ?? BOT, t));
+    const decl = this.declFields.get(k);
+    if (decl && e) this.fit(t, decl, `${k}`, e, c, e.loc);
   }
 
   private growFn(name: string, t: Ty) {
@@ -518,7 +638,7 @@ class Typer {
   private spawnArgs(clsName: string, args: Expr[], c: Ctx) {
     const cls = this.p.actors.get(clsName);
     const tys = args.map((a) => this.expr(a, c));
-    if (cls) cls.params.forEach((pn, i) => this.growField(cls.name, pn, tys[i] ?? ANY));
+    if (cls) cls.params.forEach((pn, i) => this.growField(cls.name, pn, tys[i] ?? ANY, args[i], c));
   }
 
   /** The column types of a relation, as far as they are known. */
@@ -642,7 +762,8 @@ class Typer {
       }
       case "ctor": {
         if (this.p.interp.kinds.has(p.name)) return env;
-        const args = t.any ? p.args.map(() => ANY) : t.ctors?.get(p.name);
+        const decl = this.declCtors.get(p.name);
+        const args = t.any ? p.args.map((_, i) => decl?.[i] ?? ANY) : t.ctors?.get(p.name);
         if (!args) return `${holds()}, never ${p.name}`;
         let out: Env = env;
         for (let i = 0; i < p.args.length; i++) {
@@ -707,6 +828,9 @@ class Typer {
         const args = e.args.map((a) => this.expr(a, c));
         if (this.p.interp.kinds.has(e.name)) return BOOL;
         if (args.some(isEmpty)) return BOT;
+        const decl = this.declCtors.get(e.name);
+        const names = this.p.interp.ctors.get(e.name) ?? [];
+        decl?.forEach((t, i) => { if (t && args[i]) this.fit(args[i], t, `Field '${names[i]}' of ${e.name}`, e.args[i], c, e.args[i].loc); });
         return { ctors: new Map([[e.name, args]]) };
       }
       case "list": {
@@ -780,6 +904,20 @@ class Typer {
         this.expr(e.body, { ...c, env });
         return FN;
       }
+      case "lookup": {
+        const info = this.p.rels.get(e.rel);
+        const keyTys = e.keys.map((k) => this.expr(k, c));
+        if (!info?.keys) return ANY;
+        const cols = this.columns(e.rel);
+        info.keys.forEach((ki, i) => {
+          if (keyTys[i] && !isEmpty(keyTys[i]) && isEmpty(meet(keyTys[i], cols[ki] ?? ANY)) && !isEmpty(cols[ki] ?? ANY)) {
+            this.err(`${this.colName(e.rel, ki).replace(/^c/, "C")} holds ${this.plural(cols[ki])}, never ${this.plural(keyTys[i])}`, e.keys[i].loc);
+          }
+        });
+        const rest = info.cols.map((_, i) => i).filter((i) => !info.keys!.includes(i));
+        const value: Ty = rest.length === 1 ? (cols[rest[0]] ?? ANY) : { rec: { fields: new Map(rest.map((i) => [info.cols[i], cols[i] ?? ANY])), open: false } };
+        return option(value);
+      }
       case "comp": {
         let plan: Plan;
         const bound = new Set([...c.env.keys()].filter((n) => bodyMentions(e.body, n)));
@@ -837,6 +975,9 @@ class Typer {
     if (name && this.fnParams.has(name)) {
       const n = this.fnParams.get(name)!;
       if (n !== args.length) { this.err(`${name} takes ${n} argument${n === 1 ? "" : "s"} but got ${args.length}`, e.loc); return BOT; }
+      const decl = this.declFnParams.get(name);
+      const d = this.p.ast.decls.find((x) => x.k === "fn" && x.name === name) as Extract<typeof this.p.ast.decls[number], { k: "fn" }> | undefined;
+      decl?.forEach((t, i) => { if (t) this.fit(args[i], t, `Argument '${d?.params[i] ?? i + 1}' of ${name}`, e.args[i], c, e.args[i].loc); });
       return this.fns.get(name) ?? BOT;
     }
     if (name && BUILTINS.has(name)) {
@@ -926,7 +1067,7 @@ class Typer {
   private stmt(s: Stmt, c: Ctx): Env | undefined {
     switch (s.k) {
       case "assign":
-        if (c.cls) this.growField(c.cls.name, s.name, this.expr(s.e, c));
+        if (c.cls) this.growField(c.cls.name, s.name, this.expr(s.e, c), s.e, c);
         return;
       case "let": {
         const v = this.expr(s.e, c);
@@ -941,7 +1082,7 @@ class Typer {
         return env;
       }
       case "insert":
-        this.produce(s.atom.rel, s.atom.args.map((a) => this.expr(a, c)));
+        this.produce(s.atom.rel, s.atom.args.map((a) => this.expr(a, c)), s.atom.args, c);
         return;
       case "retract":
         for (const a of s.atom.args) if (a.k !== "wild") this.expr(a, c);
@@ -979,7 +1120,7 @@ class Typer {
 
   private send(s: Extract<Stmt, { k: "send" }>, c: Ctx) {
     const t = this.expr(s.target, c);
-    for (const a of s.args) this.expr(a, c);
+    const argTys = s.args.map((a) => this.expr(a, c));
     if (isEmpty(t) || t.any) return;
     const el = t.list;
     const actors = join(t.refs?.size ? { refs: t.refs } : BOT, el && (el.refs?.size || el.any) ? el : BOT);
@@ -991,7 +1132,15 @@ class Typer {
     if (nonActors || actors.any || !actors.refs || actors.refs.has("*")) return;
     const classes = [...actors.refs].map((n) => this.p.actors.get(n)).filter((x): x is ActorClass => !!x);
     if (!classes.length) return;
-    if (classes.some((k) => k.handlers.get(s.msg)?.params.length === s.args.length)) return;
+    if (classes.some((k) => k.handlers.get(s.msg)?.params.length === s.args.length)) {
+      for (const k of classes) {
+        const h = k.handlers.get(s.msg);
+        const decl = this.declHandlers.get(`${k.name}.${s.msg}`);
+        if (!h || !decl || h.params.length !== s.args.length) continue;
+        decl.forEach((d, i) => { if (d) this.fit(argTys[i], d, `Argument '${h.params[i]}' of ${k.name}.${s.msg}`, s.args[i], c, s.args[i].loc); });
+      }
+      return;
+    }
     const handling = classes.filter((k) => k.handlers.has(s.msg));
     const who = classes.map((k) => k.name).join(" or ");
     if (handling.length) {

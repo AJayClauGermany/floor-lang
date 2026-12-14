@@ -4,11 +4,11 @@
 // body (so body order never matters) and stratifies rules so that negation and
 // aggregation are only applied to relations that are already complete.
 
-import type { Atom, BodyItem, Decl, Expr, Handler, Program, Stmt } from "../core/model.ts";
+import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Program, Stmt, TypeExpr } from "../core/model.ts";
 import { Interp, exprRelations, isPattern, patVars, refs, type Plan } from "./interp.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
-import { Closure, Env, isFn, show, type Value } from "./values.ts";
+import { Closure, Env, isFn, key, show, type Value } from "./values.ts";
 import { inferTypes, printType, type TypeInfo } from "./types.ts";
 
 export type RelKind = "base" | "derived" | "state" | "kind" | "clock";
@@ -23,7 +23,14 @@ export interface RelInfo {
   owner?: string;
   /** a hidden relation the engine maintains for a check, reaction or watch (its answers) */
   view?: { of: "check" | "when" | "watch"; id: number };
+  /** declared column types */
+  types?: Annotations;
+  /** key columns: at most one row per key; inserting a row replaces the row with its key */
+  keys?: number[];
 }
+
+/** Type names every program has. A declared type, class or interface can't reuse them. */
+export const BUILTIN_TYPES = new Map<string, number>([["Number", 0], ["String", 0], ["Bool", 0], ["Any", 0], ["Fn", 0], ["Option", 1]]);
 
 export interface RuleInfo {
   id: number;
@@ -228,10 +235,20 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
           }
           break;
         }
-        case "rel":
+        case "rel": {
           if (rels.has(d.name)) throw new FloorError(`Relation '${d.name}' is declared twice`, d.loc);
-          addRel({ name: d.name, arity: d.cols.length, cols: d.cols, kind: "base", loc: d.loc });
+          const seen = new Set<string>();
+          for (const c of d.cols) {
+            if (seen.has(c)) throw new FloorError(`Relation '${d.name}' has two columns called '${c}'`, d.loc);
+            seen.add(c);
+          }
+          if (d.keys && d.keys.length === d.cols.length) {
+            throw new FloorError(`Every column of '${d.name}' is a key, so a key says nothing. Leave at least one column out of the key.`, d.loc);
+          }
+          addRel({ name: d.name, arity: d.cols.length, cols: d.cols, kind: "base", loc: d.loc, ...(d.types ? { types: d.types } : {}), ...(d.keys ? { keys: d.keys } : {}) });
+          if (d.keys) interp.keyed.set(d.name, { keys: d.keys, cols: d.cols });
           break;
+        }
       }
     });
   }
@@ -251,6 +268,64 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
         }
       }
     });
+  }
+
+  // annotations: every type name must exist, with the right number of arguments
+  for (const d of ast.decls) {
+    if ((d.k === "type" || d.k === "actor" || d.k === "interface") && BUILTIN_TYPES.has(d.name)) {
+      errors.push(new FloorError(`'${d.name}' is a built-in type; give your ${d.k === "type" ? "type" : d.k === "actor" ? "actor class" : "interface"} another name`, d.loc, "check"));
+    }
+  }
+  const typeNames = new Set([...types.map((t) => t.name), ...actors.keys(), ...interfaces.keys()]);
+  const checkType = (t: TypeExpr | null | undefined) => {
+    if (!t) return;
+    attempt(() => {
+      switch (t.k) {
+        case "tname": {
+          const n = BUILTIN_TYPES.get(t.name);
+          if (n === undefined && !typeNames.has(t.name)) {
+            throw new FloorError(`Unknown type '${t.name}'. Types are Number, String, Bool, Any, Fn, Option(T), [T], {field: T}, and the names of your types, actor classes and interfaces.`, t.loc);
+          }
+          if ((n ?? 0) !== t.args.length) {
+            throw new FloorError(n ? `${t.name} needs ${n} type argument${n === 1 ? "" : "s"}, like ${t.name}(Number)` : `'${t.name}' takes no type arguments`, t.loc);
+          }
+          break;
+        }
+        case "tlist": checkType(t.elem); break;
+        case "trec": t.fields.forEach((f) => checkType(f.ty)); break;
+        case "tunion": t.alts.forEach(checkType); break;
+      }
+      if (t.k !== "tname") return;
+      t.args.forEach(checkType);
+    });
+  };
+  for (const d of ast.decls) {
+    if (d.k === "type") d.ctors.forEach((c) => c.types?.forEach(checkType));
+    if (d.k === "fn") { d.types?.forEach(checkType); checkType(d.ret); }
+    if (d.k === "rel") d.types?.forEach(checkType);
+    if (d.k === "interface") d.msgs.forEach((m) => m.types?.forEach(checkType));
+    if (d.k === "actor") {
+      d.types?.forEach(checkType);
+      d.state.forEach((f) => checkType(f.ty));
+      d.handlers.forEach((h) => h.types?.forEach(checkType));
+    }
+  }
+  // a handler and the interface it implements must not disagree about a parameter's type
+  for (const d of ast.decls) {
+    if (d.k !== "actor" || !frontend) continue;
+    for (const i of d.implements) {
+      for (const m of interfaces.get(i)?.msgs ?? []) {
+        const h = d.handlers.find((x) => x.name === m.name);
+        const mt = (m as { types?: Annotations }).types;
+        if (!h?.types || !mt) continue;
+        h.types.forEach((t, j) => {
+          const it = mt[j];
+          if (t && it && frontend.printType(t) !== frontend.printType(it)) {
+            errors.push(new FloorError(`${d.name}.${m.name} says ${h.params[j]} is ${frontend.printType(t)}, but ${i} says ${frontend.printType(it)}`, h.loc, "check"));
+          }
+        });
+      }
+    }
   }
 
   // ---- pass 2: infer relations from facts, rule heads and inserts ----
@@ -296,6 +371,24 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
         `'${info.name}' is computed by rules, so you can't ${what === "fact" ? "state facts about" : what} it directly. Use a separate base relation and a rule that reads it.`,
         loc,
       );
+    }
+  }
+
+  // lookups rel[k] need a relation with that many key columns
+  for (const d of ast.decls) {
+    for (const e of findAll(d, (x) => x.k === "lookup") as Extract<Expr, { k: "lookup" }>[]) {
+      attempt(() => {
+        const info = rels.get(e.rel);
+        if (!info) {
+          if (interp.globals.has(e.rel) || !interp.relations.has(e.rel)) {
+            throw new FloorError(`'${e.rel}[…]' looks up a row by its key, but there is no relation '${e.rel}'. For the n-th element of a list, use nth(list, n).`, e.loc);
+          }
+        }
+        if (!info?.keys) throw new FloorError(`'${e.rel}' has no key columns, so it can't be looked up with ${e.rel}[…]. Mark its key columns with ${q("key")}, like ${e.rel}(${info?.cols[0] ?? "id"} ${frontend ? frontend.word("key") : "key"}, …)`, e.loc);
+        if (info.keys.length !== e.keys.length) {
+          throw new FloorError(`'${e.rel}' is keyed by ${info.keys.map((i) => info.cols[i]).join(" and ")}, so ${e.rel}[…] needs ${info.keys.length} value${info.keys.length === 1 ? "" : "s"}`, e.loc);
+        }
+      });
     }
   }
 
@@ -357,6 +450,14 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
           if (isFn(v)) throw new FloorError("Facts can't store functions", x.loc);
           return v;
         });
+        const keys = rels.get(a.rel)!.keys;
+        if (keys) {
+          const k = keys.map((i) => key(tuple[i])).join("|");
+          const other = facts.find((f) => f.rel === a.rel && keys.map((i) => key(f.tuple[i])).join("|") === k);
+          if (other) {
+            throw new FloorError(`'${a.rel}' has one row per ${keys.map((i) => rels.get(a.rel)!.cols[i]).join(" and ")}, but this fact repeats the key of the fact on line ${other.loc.line}`, a.loc);
+          }
+        }
         facts.push({ rel: a.rel, tuple, loc: a.loc });
       });
     }
@@ -524,6 +625,20 @@ function bodyVars(body: BodyItem[]): Set<string> {
   return out;
 }
 
+/** Every expression node anywhere inside a declaration that satisfies pred. */
+function findAll(root: unknown, pred: (e: Expr) => boolean): Expr[] {
+  const out: Expr[] = [];
+  const visit = (x: unknown) => {
+    if (!x || typeof x !== "object") return;
+    if (Array.isArray(x)) { x.forEach(visit); return; }
+    const o = x as Record<string, unknown>;
+    if (typeof o.k === "string" && "loc" in o && pred(o as unknown as Expr)) out.push(o as unknown as Expr);
+    for (const [k, v] of Object.entries(o)) if (k !== "loc" && k !== "c") visit(v);
+  };
+  visit(root);
+  return out;
+}
+
 export function findExpr(e: Expr, pred: (e: Expr) => boolean): Expr | null {
   if (pred(e)) return e;
   let found: Expr | null = null;
@@ -579,7 +694,7 @@ function stratify(rels: Map<string, RelInfo>, rules: RuleInfo[]): Stratum[] {
       for (const e of edges.get(v)!) {
         if (e.neg && members.has(e.to)) {
           throw new FloorError(
-            `Rule for '${v}' uses '${e.to}' under 'not' or inside an aggregate, but '${e.to}' depends on '${v}'. ` +
+            `Rule for '${v}' uses '${e.to}' under 'not', inside an aggregate or in a lookup, but '${e.to}' depends on '${v}'. ` +
               `This cycle has no stable answer; restructure so negation and aggregation only look at relations that don't depend on the result.`,
             e.rule.decl.loc,
           );

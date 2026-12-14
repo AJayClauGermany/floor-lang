@@ -100,6 +100,7 @@ export function refs(e: Expr, out = new Set<string>(), shadow: ReadonlySet<strin
       break;
     case "lambda": r(e.body, plus(e.params)); break;
     case "comp": r(e.head); e.body.forEach((it) => itemRefs(it, out, shadow)); break;
+    case "lookup": e.keys.forEach((a) => r(a)); break;
   }
   return out;
 }
@@ -129,6 +130,7 @@ export function exprRelations(e: Expr, isRel: (n: string) => boolean, out = new 
     case "let": walk(e.value); walk(e.body); break;
     case "match": walk(e.e); e.arms.forEach((a) => { if (a.guard) walk(a.guard); walk(a.body); }); break;
     case "lambda": walk(e.body); break;
+    case "lookup": if (isRel(e.rel)) out.add(e.rel); e.keys.forEach(walk); break;
     case "comp":
       walk(e.head);
       for (const it of e.body) {
@@ -149,6 +151,8 @@ export class Interp {
   readonly ctors = new Map<string, string[]>([["Some", ["value"]], ["None", []]]);
   /** relation name -> arity */
   readonly relations = new Map<string, number>();
+  /** relations with key columns: which columns, and every column's name */
+  readonly keyed = new Map<string, { keys: number[]; cols: string[] }>();
   /** actor class and interface names, usable as unary membership relations */
   readonly kinds = new Set<string>();
   private depth = 0;
@@ -284,6 +288,16 @@ export class Interp {
       case "comp": {
         const sols = this.solutions(e.body, env, ctx, e.loc);
         return sols.map((s) => this.eval(e.head, s, ctx));
+      }
+      case "lookup": {
+        if (!ctx.db) throw new FloorError(PURE_MSG, e.loc);
+        const k = this.keyed.get(e.rel);
+        if (!k) throw new FloorError(`'${e.rel}' has no key columns`, e.loc);
+        const vals = e.keys.map((x) => this.eval(x, env, ctx));
+        const rows = ctx.db.get(e.rel)?.lookup(k.keys, vals) ?? [];
+        if (!rows.length) return new Ctor("None", []);
+        if (rows.length > 1) throw new FloorError(`'${e.rel}' has ${rows.length} rows for the key ${vals.map(show).join(", ")}`, e.loc);
+        return new Ctor("Some", [keyedValue(rows[0], k)]);
       }
     }
   }
@@ -505,8 +519,12 @@ export class Interp {
           case "atom": {
             const exprArgs = it.atom.args.filter((a) => !isPattern(a));
             if (!exprArgs.every((a) => allBound(deps(a)))) break;
-            const boundArgs = it.atom.args.filter((a) => !isPattern(a) || (a.k !== "wild" && allBound(patVars(a)))).length;
-            score = i === forced ? 1000 : 60 + boundArgs;
+            const isBound = (a: Expr) => !isPattern(a) || (a.k !== "wild" && allBound(patVars(a)));
+            const boundArgs = it.atom.args.filter(isBound).length;
+            // a keyed atom with its whole key bound gives at most one row: run it early
+            const keys = this.keyed.get(it.atom.rel)?.keys;
+            const oneRow = keys !== undefined && keys.every((c) => it.atom.args[c] !== undefined && isBound(it.atom.args[c]));
+            score = i === forced ? 1000 : oneRow ? 89 : 60 + boundArgs;
             s = { k: "atom", rel: it.atom.rel, args: it.atom.args, delta: i === forced, loc: it.loc };
             break;
           }
@@ -675,6 +693,13 @@ export class Interp {
 }
 
 const STOP = Symbol("stop");
+
+/** What rel[key] gives for a row: its one other column, or a record of the other columns. */
+export function keyedValue(row: readonly Value[], k: { keys: number[]; cols: string[] }): Value {
+  const rest = k.cols.map((_, i) => i).filter((i) => !k.keys.includes(i));
+  if (rest.length === 1) return row[rest[0]];
+  return new Rec(Object.fromEntries(rest.map((i) => [k.cols[i], row[i]])));
+}
 
 function insideCompOnly(e: Expr, n: string): boolean {
   // true if every occurrence of n in e is inside a comprehension

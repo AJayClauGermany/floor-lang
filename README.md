@@ -161,4 +161,4 @@ The suite covers each paradigm, the tick semantics (snapshot reads, next-tick de
 
 ## Status
 
-Floor is a prototype for exploring the design, not a production language. It's interpreted and keeps every tick in memory. There are no type annotations, but types are inferred, and mistakes that will certainly fail (or joins that can never match) are reported before the program runs. See [docs/design.md](docs/design.md) for the known limits and what could come next.
+Floor is a prototype for exploring the design, not a production language. It's interpreted and keeps every tick in memory. Type annotations are optional: types are inferred, mistakes that will certainly fail (or joins that can never match) are reported before the program runs, and annotated code is checked strictly. See [docs/design.md](docs/design.md) for the known limits and what could come next.

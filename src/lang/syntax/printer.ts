@@ -4,7 +4,7 @@
 // same model. Sugar is chosen here (pipes or method chains, <= and !=, self.field),
 // and comments and blank lines are put back where they were.
 
-import type { Arm, Atom, BodyItem, Decl, Expr, Handler, Program, StateField, Stmt, Trivia } from "../core/model.ts";
+import type { Annotations, Arm, Atom, BodyItem, Decl, Expr, Handler, Program, StateField, Stmt, Trivia, TypeExpr } from "../core/model.ts";
 import type { SyntaxOptions } from "./options.ts";
 import { sugarSelf } from "./sugar.ts";
 
@@ -104,6 +104,23 @@ export class Printer {
     return [`${p}${h}`, ...inner];
   }
 
+  // ---------- types ----------
+
+  /** A type annotation, in the one notation every syntax shares. */
+  type(t: TypeExpr): string {
+    switch (t.k) {
+      case "tname": return t.args.length ? `${t.name}(${t.args.map((a) => this.type(a)).join(", ")})` : t.name;
+      case "tlist": return `[${this.type(t.elem)}]`;
+      case "trec": return `{${t.fields.map((f) => `${f.name}: ${this.type(f.ty)}`).join(", ")}}`;
+      case "tunion": return t.alts.map((a) => (a.k === "tunion" ? `(${this.type(a)})` : this.type(a))).join(" | ");
+    }
+  }
+
+  /** `(a: T, b)`, with the key modifier on key columns. */
+  private params(names: string[], types?: Annotations, keys?: number[]): string {
+    return `(${names.map((n, i) => `${n}${types?.[i] ? `: ${this.type(types[i]!)}` : ""}${keys?.includes(i) ? ` ${this.w.key}` : ""}`).join(", ")})`;
+  }
+
   // ---------- declarations ----------
 
   decl(d: Decl, lvl: number): string[] {
@@ -112,11 +129,11 @@ export class Printer {
     const w = this.w;
     switch (d.k) {
       case "type":
-        return [`${p}${w.type} ${d.name} = ${d.ctors.map((c) => c.name + (c.fields.length ? `(${c.fields.join(", ")})` : "")).join(" | ")}`];
+        return [`${p}${w.type} ${d.name} = ${d.ctors.map((c) => c.name + (c.fields.length ? this.params(c.fields, c.types) : "")).join(" | ")}`];
       case "fn":
-        return [`${p}${this.kw(w.fn, `${d.name}(${d.params.join(", ")})`)} = ${this.ex(d.body, { lvl, min: 0, tail: true, oneLine: false })}`];
+        return [`${p}${this.kw(w.fn, `${d.name}${this.params(d.params, d.types)}`)}${d.ret ? `: ${this.type(d.ret)}` : ""} = ${this.ex(d.body, { lvl, min: 0, tail: true, oneLine: false })}`];
       case "rel":
-        return [`${p}${w.rel} ${d.name}(${d.cols.join(", ")})`];
+        return [`${p}${w.rel} ${d.name}${this.params(d.cols, d.types, d.keys)}`];
       case "fact": {
         const atoms = d.atoms.map((a) => this.atom(a, lvl)).join(", ");
         return [`${p}${o.clauseKeywords ? `${w.fact} ` : ""}${atoms}`];
@@ -128,7 +145,7 @@ export class Printer {
       case "when":
         return this.block(`${w.when} ${this.query(d.body, lvl)}`, this.stmts(d.block, lvl + 1), lvl, this.simpleStmts(d.block));
       case "interface":
-        return this.block(`${w.interface} ${d.name}`, this.nodes(d.msgs, lvl + 1, (m) => [`${this.pad(lvl + 1)}${m.name}(${m.params.join(", ")})`]),
+        return this.block(`${w.interface} ${d.name}`, this.nodes(d.msgs, lvl + 1, (m) => [`${this.pad(lvl + 1)}${m.name}${this.params(m.params, m.types)}`]),
           lvl, d.msgs.length === 1 && !this.hasTrivia(d.msgs[0]));
       case "actor": return this.actor(d, lvl);
       case "spawn": {
@@ -161,7 +178,7 @@ export class Printer {
   private actor(d: Extract<Decl, { k: "actor" }>, lvl: number): string[] {
     const o = this.o;
     const w = this.w;
-    let header = `${w.actor} ${d.name}${d.params.length ? `(${d.params.join(", ")})` : ""}`;
+    let header = `${w.actor} ${d.name}${d.params.length ? this.params(d.params, d.types) : ""}`;
     if (d.implements.length) header += o.implements === "colon" ? ` : ${d.implements.join(", ")}` : ` ${w.implements} ${d.implements.join(", ")}`;
     const fields = new Set([...d.params, ...d.state.map((s) => s.name)]);
     type M = { c?: Trivia; s?: StateField; h?: Handler };
@@ -177,11 +194,11 @@ export class Printer {
       if (m.s) {
         const s = m.s;
         const kw = [s.priv ? w.private : "", w.state].filter(Boolean).join(" ");
-        return [`${p}${kw ? kw + " " : ""}${s.name} = ${this.ex(s.init, { lvl: lvl + 1, min: 0, tail: true, oneLine: false })}`];
+        return [`${p}${kw ? kw + " " : ""}${s.name}${s.ty ? `: ${this.type(s.ty)}` : ""} = ${this.ex(s.init, { lvl: lvl + 1, min: 0, tail: true, oneLine: false })}`];
       }
       const h = m.h!;
       const body = o.assign === "self" ? sugarSelf(h.body, fields, h.params) : h.body;
-      return this.block(this.kw(w.on, `${h.name}(${h.params.join(", ")})`), this.stmts(body, lvl + 2), lvl + 1, this.simpleStmts(body));
+      return this.block(this.kw(w.on, `${h.name}${this.params(h.params, h.types)}`), this.stmts(body, lvl + 2), lvl + 1, this.simpleStmts(body));
     });
     return this.block(header, inner, lvl, members.length === 1 && !!members[0].s && !this.hasTrivia(members[0]));
   }
@@ -368,6 +385,7 @@ export class Printer {
       case "now": return [w.now, 10];
       case "wild": return ["_", 10];
       case "var": return [e.name === "now" ? w.now : e.name, 10];
+      case "lookup": return [`${e.rel}[${e.keys.map(inner).join(", ")}]`, 10];
       case "ctor": return [e.name + (e.args.length ? `(${e.args.map(inner).join(", ")})` : ""), 10];
       case "list": {
         const items = e.items.map(inner);

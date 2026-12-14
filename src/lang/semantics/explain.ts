@@ -55,7 +55,8 @@ export interface WhyNot {
   /** Rows that do match: then there is nothing to explain. */
   present: Tuple[];
   /** For an input relation: the last time a matching fact was there. */
-  removed?: { tick: number; tuple: Tuple; by?: Origin; kind: "deleted" | "clock" | "state"; messages?: number[] };
+  /** how a missing input fact went away; `replaced` is an insert into a keyed relation, `with` the row that took its key */
+  removed?: { tick: number; tuple: Tuple; by?: Origin; kind: "deleted" | "replaced" | "clock" | "state"; messages?: number[]; with?: Tuple };
   input: boolean;
   rules: Miss[];
 }
@@ -293,7 +294,14 @@ export class Explainer {
           const actor = (gone[0] as Ref).id;
           const messages = at.messages.flatMap((m, i) => (m.to.id === actor && m.status === "handled" ? [i] : []));
           out.removed = { tick: t + 1, tuple: gone, kind: "state", messages };
-        } else out.removed = { tick: t + 1, tuple: gone, kind: "deleted", by: at.origins.get(rel)?.get(tupleKey(gone)) };
+        } else {
+          const by = at.origins.get(rel)?.get(tupleKey(gone));
+          const keys = info.keys;
+          const successor = keys && at.base.get(rel)?.lookup(keys, keys.map((i) => gone[i]))[0];
+          out.removed = successor
+            ? { tick: t + 1, tuple: gone, kind: "replaced", by, with: successor }
+            : { tick: t + 1, tuple: gone, kind: "deleted", by };
+        }
         break;
       }
       return out;
@@ -481,6 +489,7 @@ export function formatWhyNot(w: WhyNot): string {
     const r = w.removed;
     if (r?.kind === "clock") return `${w.text} is not there: the clock moved on at tick ${r.tick}`;
     if (r?.kind === "state") return `${w.text} is not there: the actor's state changed at tick ${r.tick}`;
+    if (r?.kind === "replaced") return `${w.text} is not there: ${w.rel}(${r.with!.map(show).join(", ")}) replaced it at tick ${r.tick}${r.by ? `, inserted by ${r.by.from}` : ""}`;
     if (r) return `${w.text} is not there: it was deleted at tick ${r.tick}${r.by ? ` by ${r.by.from}` : ""}`;
     return `${w.text} is not there: it is not a fact, and nothing has inserted it`;
   }

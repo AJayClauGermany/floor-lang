@@ -80,7 +80,7 @@ describe("certain errors", () => {
       rule path(a, [a, b]) if edge(a, b)
       rule path(a, [a, ...p]) if edge(a, b), path(b, p)
     `);
-    expect(columnTypes(p, "path")).toEqual(["number", "[number]"]);
+    expect(columnTypes(p, "path")).toEqual(["Number", "[Number]"]);
   });
 });
 
@@ -113,12 +113,12 @@ describe("warnings", () => {
 describe("inferred types", () => {
   it("are known for every relation column", () => {
     const p = compile(story + `rule told(c, s) if knows(c, s)`);
-    expect(columnTypes(p, "born")).toEqual(["string", "number"]);
-    expect(columnTypes(p, "knows")).toEqual(["Character", "any"]);
+    expect(columnTypes(p, "born")).toEqual(["String", "Number"]);
+    expect(columnTypes(p, "knows")).toEqual(["Character", "Any"]);
     // go(to) can be sent anything by the host
-    expect(columnTypes(p, "Character.place")).toEqual(["Character", "any"]);
-    expect(columnTypes(p, "Character.name")).toEqual(["Character", "string"]);
-    expect(columnTypes(p, "now")).toEqual(["number"]);
+    expect(columnTypes(p, "Character.place")).toEqual(["Character", "Any"]);
+    expect(columnTypes(p, "Character.name")).toEqual(["Character", "String"]);
+    expect(columnTypes(p, "now")).toEqual(["Number"]);
   });
 
   it("raise no errors in the examples", () => {

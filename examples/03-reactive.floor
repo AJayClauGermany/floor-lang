@@ -6,22 +6,26 @@
 //
 // A rule is a live view: `total` is never updated by hand, it just
 // follows the cart. A `when` fires once each time its query *becomes* true.
+//
+// `item: String key` declares a column's type and makes it the key: a
+// relation has at most one row per key, so inserting a row whose key is
+// already there replaces the old row, and `in_cart[item]` looks the row up
+// (giving Some(qty) or None). Annotations are optional and checked strictly.
 
+relation price(item: String key, cost: Number)
 fact price("apple", 0.5), price("bread", 2.5), price("cheese", 6), price("coffee", 9)
-fn budget() = 15
+fn budget(): Number = 15
 
-relation in_cart(item, qty)
+relation in_cart(item: String key, qty: Number)
 
-actor Shopper(name) {
-  private state actions = 0
+actor Shopper(name: String) {
+  private state actions: Number = 0
 
-  on add(item, qty) {
-    let had = sum([q for in_cart(item, q)])
-    delete in_cart(item, _)
-    insert in_cart(item, had + qty)
+  on add(item: String, qty: Number) {
+    insert in_cart(item, in_cart[item].getOr(0) + qty)
     actions := actions + 1
   }
-  on remove(item) {
+  on remove(item: String) {
     delete in_cart(item, _)
     actions := actions + 1
   }

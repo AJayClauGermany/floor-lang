@@ -155,6 +155,16 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
       }
       case "ctor": if (interp.kinds.has(e.name)) key(e.args, e.name); e.args.forEach((a) => walk(a, shadow)); return;
       case "qcall": key(e.args, `${e.cls}.${e.name}`); e.args.forEach((a) => walk(a, shadow)); return;
+      case "lookup": {
+        // keyed by the first key that is a rule variable, at that key column
+        const info = prog.rels.get(e.rel);
+        const cols = info?.keys ?? [];
+        const args: Expr[] = new Array(info?.arity ?? 0).fill(null).map(() => ({ k: "wild", loc: e.loc }) as Expr);
+        e.keys.forEach((k, i) => { if (cols[i] !== undefined) args[cols[i]] = k; });
+        key(args, e.rel);
+        e.keys.forEach((a) => walk(a, shadow));
+        return;
+      }
       case "comp":
         for (const it of e.body) {
           if (it.k === "atom" || it.k === "not") {

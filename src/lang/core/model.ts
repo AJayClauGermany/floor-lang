@@ -67,7 +67,23 @@ export type Expr =
   | { k: "let"; pat: Expr; value: Expr; body: Expr; loc: Loc }
   | { k: "match"; e: Expr; arms: Arm<Expr>[]; loc: Loc }
   | { k: "lambda"; params: string[]; body: Expr; loc: Loc }
-  | { k: "comp"; head: Expr; body: BodyItem[]; loc: Loc }; // a list built from a query's solutions
+  | { k: "comp"; head: Expr; body: BodyItem[]; loc: Loc } // a list built from a query's solutions
+  | { k: "lookup"; rel: string; keys: Expr[]; loc: Loc }; // in_cart[item]: Some(the other columns) or None, for a relation with key columns
+
+// ---------- type annotations ----------
+
+/**
+ * A type written in the program. Annotations are optional and never change what a
+ * program means: the checker uses them to check more strictly, nothing dispatches on them.
+ */
+export type TypeExpr =
+  | { k: "tname"; name: string; args: TypeExpr[]; loc: Loc } // Number, String, Bool, Any, Fn, Option(T), a type, class or interface name
+  | { k: "tlist"; elem: TypeExpr; loc: Loc } // [T]
+  | { k: "trec"; fields: { name: string; ty: TypeExpr }[]; open: boolean; loc: Loc } // {name: String, ...}
+  | { k: "tunion"; alts: TypeExpr[]; loc: Loc }; // A | B
+
+/** Annotations of a parameter list, by position; absent when nothing is annotated. */
+export type Annotations = (TypeExpr | null)[];
 
 // ---------- queries (rule bodies, comprehensions, for, when, checks, watch) ----------
 
@@ -109,6 +125,7 @@ export type Stmt = (
 export interface Handler {
   name: string;
   params: string[];
+  types?: Annotations;
   body: Stmt[];
   loc: Loc;
   c?: Trivia;
@@ -116,6 +133,7 @@ export interface Handler {
 
 export interface StateField {
   name: string;
+  ty?: TypeExpr;
   init: Expr;
   priv: boolean;
   loc: Loc;
@@ -125,13 +143,15 @@ export interface StateField {
 export interface MessageSig {
   name: string;
   params: string[];
+  types?: Annotations;
   c?: Trivia;
 }
 
 export type Decl = (
-  | { k: "type"; name: string; ctors: { name: string; fields: string[] }[]; loc: Loc }
-  | { k: "fn"; name: string; params: string[]; body: Expr; loc: Loc }
-  | { k: "rel"; name: string; cols: string[]; loc: Loc }
+  | { k: "type"; name: string; ctors: { name: string; fields: string[]; types?: Annotations }[]; loc: Loc }
+  | { k: "fn"; name: string; params: string[]; types?: Annotations; ret?: TypeExpr; body: Expr; loc: Loc }
+  /** `keys`: the indexes of the key columns: at most one row per key, and inserting replaces. */
+  | { k: "rel"; name: string; cols: string[]; types?: Annotations; keys?: number[]; loc: Loc }
   | { k: "fact"; atoms: Atom[]; loc: Loc }
   | { k: "rule"; head: Atom; body: BodyItem[]; loc: Loc }
   /** A check. `message` is a string expression evaluated in each solution. */
@@ -142,6 +162,7 @@ export type Decl = (
       k: "actor";
       name: string;
       params: string[];
+      types?: Annotations;
       implements: string[];
       state: StateField[];
       handlers: Handler[];

@@ -69,7 +69,8 @@ let playing: number | null = null;
 function loadSyntax(): Syntax {
   try {
     const o = JSON.parse(store.get("floor:syntax") ?? "null") as SyntaxOptions | null;
-    if (o && validate({ ...CLASSIC, ...o }).length === 0) return new Syntax({ ...CLASSIC, ...o, words: { ...CLASSIC.words, ...o.words } });
+    const merged = o && { ...CLASSIC, ...o, words: { ...CLASSIC.words, ...o.words } };
+    if (merged && validate(merged).length === 0) return new Syntax(merged);
   } catch { /* ignore a bad stored value */ }
   return DEFAULT_SYNTAX;
 }
@@ -344,7 +345,12 @@ function relTable(name: string, rec: TickRecord, prev: TickRecord | null, cols: 
   const kind = info.kind === "derived" ? "rule" : info.kind === "state" ? "actor state" : info.kind === "kind" ? "actors of this kind" : info.kind === "clock" ? "clock" : "facts";
   const chg = d && (d.added.length || d.removed.length) ? `<span class="chg"><span class="a">+${d.added.length}</span> <span class="r">−${d.removed.length}</span></span>` : "";
   return `<div class="rel"><div class="rel-h"><span class="name">${esc(name)}</span><span class="kind">${kind} · ${rows.length}</span>${chg}</div>` +
-    `<div class="scroll"><table><thead><tr>${cols.map((c, i) => `<th>${esc(c)}${types[i] ? `<span class="ty" title="inferred type">${esc(types[i])}</span>` : ""}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div></div>`;
+    `<div class="scroll"><table><thead><tr>${cols.map((c, i) => {
+      const isKey = info.keys?.includes(i) ? ` <span class="keycol" title="key column: one row per key, and inserting a row replaces the row with its key">${esc(syntax.options.words.key)}</span>` : "";
+      const declared = !!info.types?.[i];
+      const ty = types[i] ? `<span class="ty${declared ? " declared" : ""}" title="${declared ? "declared type" : "inferred type"}">${esc(types[i])}</span>` : "";
+      return `<th>${esc(c)}${isKey}${ty}</th>`;
+    }).join("")}</tr></thead><tbody>${body}</tbody></table></div></div>`;
 }
 
 function stateView(rec: TickRecord, prev: TickRecord | null): string {

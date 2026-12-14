@@ -118,6 +118,8 @@ function renderWhyNot(rt: Runtime, w: WhyNot, tick: number, h: WhyHelpers): stri
     else if (r?.kind === "state") {
       const ms = (r.messages ?? []).map((i) => rt.history[r.tick].messages[i]).map((m) => `<span class="mono">${h.sendHtml(m.to.id, m.name, m.args)}</span>`);
       out += `<p>The actor's state changed at ${tickLink(r.tick)}${ms.length ? `, handling ${ms.join(", ")}` : ""}.</p>`;
+    } else if (r?.kind === "replaced") {
+      out += `<p><span class="mono">${factHtml(w.rel, r.with!, h)}</span> replaced it at ${tickLink(r.tick)}${origin(rt, r.tick, r.by, h)}: <code>${esc(w.rel)}</code> has one row per key.</p>`;
     } else if (r) out += `<p>It was deleted at ${tickLink(r.tick)}${origin(rt, r.tick, r.by, h)}.</p>`;
     else out += `<p>It is not a fact of the program, and nothing has inserted it.</p>`;
     return out + `</div>`;

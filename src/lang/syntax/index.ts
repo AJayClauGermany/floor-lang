@@ -3,7 +3,7 @@
 
 import type { Concept, Frontend } from "../core/frontend.ts";
 import { FloorError } from "../core/errors.ts";
-import type { BodyItem, Decl, Expr, Program, Stmt } from "../core/model.ts";
+import type { BodyItem, Decl, Expr, Program, Stmt, TypeExpr } from "../core/model.ts";
 import { CLASSIC, PRESETS, RECOMMENDED, sameOptions, validate, type SyntaxOptions } from "./options.ts";
 import { parseExpr, parseProgram, parseQuery, parseStmts, reservedWords } from "./parser.ts";
 import { Printer } from "./printer.ts";
@@ -53,6 +53,7 @@ export class Syntax implements Frontend {
   parseStmts(src: string): Stmt[] { return parseStmts(src, this.options); }
   printQuery(q: BodyItem[]): string { return this.printer.query(q, 0, true); }
   printExpr(e: Expr): string { return this.printer.ex(e, { lvl: 0, min: 0, tail: false, oneLine: true }); }
+  printType(t: TypeExpr): string { return this.printer.type(t); }
   printStmts(ss: Stmt[]): string { return this.printer.stmts(ss, 0).join("\n"); }
   printHeader(d: Decl): string { return this.printer.header(d); }
 

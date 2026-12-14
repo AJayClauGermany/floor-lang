@@ -1,7 +1,7 @@
 // Command-line runner:
 //   node --experimental-transform-types --no-warnings src/cli.ts file.floor [--ticks] [--types] [--why <fact or query>] [--syntax <preset>] [--convert <preset>]
 // --syntax names the notation the file is written in (default: recommended).
-// --types prints the inferred type of every relation column.
+// --types prints the type of every relation column (declared or inferred), and marks key columns.
 // --why explains, at the last tick, why a fact holds or why nothing matches it.
 // --convert prints the program in another notation instead of running it.
 import { readFileSync } from "node:fs";
@@ -50,7 +50,7 @@ if (args.includes("--types")) {
   for (const [name, info] of prog.rels) {
     if (info.view) continue;
     const types = columnTypes(prog, name);
-    console.log(`${name}(${info.cols.map((c, i) => `${c}: ${types[i]}`).join(", ")})`);
+    console.log(`${name}(${info.cols.map((c, i) => `${c}: ${types[i]}${info.keys?.includes(i) ? " key" : ""}`).join(", ")})`);
   }
 }
 const rt = new Runtime(prog, {
