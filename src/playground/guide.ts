@@ -95,6 +95,9 @@ ${code("reactive")}
 <h3>Console</h3>
 <p>Type a query (<code>knows(who, s)</code>), an expression (<code>${esc(syntax.printExpr(DEFAULT_SYNTAX.parseExpr(conv.expr)))}</code>) or a message (<code>${esc(conv.send)}</code>). Queries and expressions run against the selected tick; a message runs one more tick, and is replayed whenever you edit the code.</p>
 
+<h3>Why and why not</h3>
+<p>Click any row in the State, Watches or Tick tab, or type <code>why knows(@ana, s)</code> in the console, to see why it holds at the selected tick: the rule, its bindings and the facts it used, down to the facts the program started with and the messages that changed them. If nothing matches, the Why tab shows, for each rule, the first part of its body that ruled it out.</p>
+
 <h3>Examples</h3>
 <p><a href="#functions" data-example="functions">Functional</a> · <a href="#logic" data-example="logic">Logic</a> · <a href="#reactive" data-example="reactive">Reactive</a> · <a href="#objects" data-example="objects">Objects</a> · <a href="#story" data-example="story">Story: all four together</a></p>
 </div>

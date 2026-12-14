@@ -73,16 +73,17 @@ npm install
 npm run dev
 ```
 
-The playground has an editor coloured by paradigm, a timeline of ticks you can scrub or play, and an inspector with five tabs:
+The playground has an editor coloured by paradigm, a timeline of ticks you can scrub or play, and an inspector with six tabs:
 
 - **Tick**: messages delivered, effects emitted, checks, reactions that fired, what changed, and how much of the reactive core ran.
 - **State**: every actor and relation at that tick, with additions and removals highlighted.
 - **Watches**: live queries (signals), with rows that became true or stopped being true.
+- **Why**: why a fact holds at the selected tick, as a tree: the rule, its bindings, and the facts it used, down to the facts the program declared and the messages that inserted or changed them. If the fact doesn't hold, each rule that could give it shows the first part of its body that ruled it out, and why. Click any row in State, Watches or Tick to open it here, or type a fact or a query.
 - **Dataflow**: relations as a graph, coloured by which rule groups were skipped, extended incrementally or recomputed.
 - **Syntax**: how the language looks. Pick a preset (Recommended, which is the default, Classic, Python-like, JavaScript-like, Ruby/Elixir-like, Haskell/ML-like, Two-letter) or switch single features: blocks, lambdas, pattern matching, rule necks, message sends, keyword spellings and more. The code in the editor is rewritten, and Floor checks it is still the same program. Each choice names the languages it comes from.
 - **Guide**: the whole language on one page, in the chosen syntax.
 
-The console under the editor runs queries (`knows(who, s)`) and expressions against the selected tick, or sends a message (`@ana <- go("cave")`) that runs one more tick. When you edit the code, the program re-runs, your console messages are replayed, and ticks whose outcome changed are marked.
+The console under the editor runs queries (`knows(who, s)`) and expressions against the selected tick, explains them (`why knows(@ana, s)`), or sends a message (`@ana <- go("cave")`) that runs one more tick. When you edit the code, the program re-runs, your console messages are replayed, and ticks whose outcome changed are marked.
 
 To build a static site run `npm run build` (output in `dist/`). For one self-contained HTML file run `npm run build:single` (output in `dist-single/index.html`). `.github/workflows/pages.yml` deploys `dist/` to GitHub Pages.
 
@@ -98,6 +99,12 @@ Read a file written in another syntax with `--syntax <preset>`, or print a progr
 npm run floor -- examples/05-story.floor --convert python
 ```
 
+Ask why a fact holds, or why nothing matches it, at the last tick:
+
+```bash
+npm run floor -- examples/02-logic.floor --why 'generation("Finn", g)'
+```
+
 ## Embedding
 
 ```ts
@@ -110,6 +117,7 @@ rt.watch("total(t)", ({ rows }, tick, { added, removed }) => render(rows)); // c
 rt.send("@me", "add", ["apple", 3]);              // an event from the outside world
 rt.step();                                         // advance one tick
 rt.query("line(item, cost)");                      // query any tick: rt.query(q, tick)
+rt.why("line(item, cost)");                        // why each answer holds; rt.whyNot(q) when there is none
 rt.history;                                        // every tick: messages, effects, changes, state
 ```
 

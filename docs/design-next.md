@@ -9,12 +9,13 @@ Each proposal says:
 - what it would cost;
 - what it would do for learners.
 
-**Progress.** Steps 1 to 4 of the [suggested order](#suggested-order) are done:
+**Progress.** Steps 1 to 5 of the [suggested order](#suggested-order) are done:
 
 - **Persistent relations** (`semantics/hamt.ts`, `semantics/tuples.ts`). Relations and their indexes are hash array mapped tries. Copying a relation is O(1), deletes keep indexes up to date, and diffing two versions skips the parts they share. An incremental tick that adds one edge to the 400-edge chain went from 27.5 ms to 0.28 ms. The examples run at the same speed as before. Full recomputes and index rebuilds of large relations cost more than with plain maps (the chain benchmark's delete ticks are about 20% slower, and the tick after each one is about twice as slow), so `npm run bench` went from about 1.0 s to 1.6 s. Steps 3 and 7 remove those recomputes.
 - **Type inference** (`semantics/types.ts`), described [below](#step-1-infer-and-report-only-certain-errors). It adds about 1 ms to compiling an example.
 - **Incremental `not` and aggregates** (`semantics/aggregates.ts`, `semantics/engine.ts`, described in [design.md](design.md#the-reactive-core)). Non-recursive rule groups are never recomputed: the examples' 16 recomputations after tick 0 are now 0. With 2,000 rows feeding a global sum, per-group sums, a global max and a `not`, a tick that changes one row went from 1,152 ms to 4.8 ms, and tick 0 from 1,204 ms to 101 ms (each aggregate used to be evaluated once per row that used it). At 20,000 rows a tick takes 37 ms: when a global `max` changes, the rule that reads it re-runs over all its rows. The delete-heavy chain benchmark went from 1.6 s to 1.5 s; its recursive deletions are step 7.
 - **Checks, reactions and watches as views** (`semantics/checker.ts`, `semantics/runtime.ts`, described in [design.md](design.md#checks-reactions-and-watches-are-views)). Each `never`, `warn`, `when` and `watch` is a hidden derived relation, maintained like any rule, so a check whose inputs didn't change costs nothing. A `when` fires on the additions to its view's delta: `whenPrev` and the string comparison of answers are gone for every reaction that doesn't read `now`. `rt.watch` hands its callback `{added, removed}` as well as the full answer. In the story example, 7 of the 13 rule groups at tick 2 are skipped and the rest are incremental.
+- **Why and why not** (`semantics/explain.ts`, the playground's Why tab, described in [design.md](design.md#explanations)). Explanations are computed on demand from the tick's state rather than from stored witnesses, so evaluation does no extra work. For a recursive group the engine re-runs the group once to record the order facts were first derived in, and only uses earlier facts; on the 400-edge chain that takes 380 ms for the first question at a tick and about 4 ms after it. Every derived fact of every example, at every tick, has an explanation (a test checks this).
 
 Code in proposals uses Floor's default syntax. New notation, like type annotations, would go through the syntax layer like everything else, so other syntaxes can spell it their own way.
 
@@ -335,6 +336,8 @@ Proposal:
 
 Counting (proposal 2) makes this cheap: keep one witness derivation per fact. For a language meant to teach logic programming, this may be the single most useful debugging feature.
 
+As built (step 5), no witnesses are kept: step 3 used re-derivation rather than counting, and the same re-derivation answers "why" when it is asked. See [design.md](design.md#explanations).
+
 ### Tests and scenarios in the program
 
 Inspirations: Pyret's `check:` blocks (a teaching language), Python doctests, Rust's `#[test]`, and Gherkin's *given / when / then*.
@@ -385,14 +388,14 @@ Elm, Gleam and Flix modules would let larger programs, or a story split into cha
 | 2 ✓ | Type inference: certain errors only, exhaustiveness, message checks, types shown in the playground | Catches the silent join bug and about 15 kinds of runtime error before running, with no syntax change | M | — |
 | 3 ✓ | Counting and incremental aggregates | Removes all 16 recomputations in the examples; incremental `not` | M | 1 |
 | 4 ✓ | Checks, reactions and watches as views; delta callbacks | One mechanism for reactivity; cheaper ticks | S–M | 3 |
-| 5 | Why / why-not in the playground | The biggest debugging aid for learners | M | 3 (witnesses) |
+| 5 ✓ | Why / why-not in the playground | The biggest debugging aid for learners | M | 3 (witnesses) |
 | 6 | Optional annotations, keys and upsert | Typed relations and messages; simpler state-as-facts code | M | 2; syntax layer |
 | 7 | Recursive deletions (DRed, or Backward/Forward) | About 60 times less work on the chain benchmark | M | 3 |
 | 8 | Message checks with blame at the host boundary | Sound gradual typing where untyped data enters | S | 6 |
 | 9 | Lattice columns, time travel, `test` blocks | New things programs can express | M each | 1, 3 |
 | 10 | Engine on DBSP | Replaces 3, 4 and 7 with one algebra | L | — |
 
-Steps 1 to 4 are done (see [Progress](#floor-design-second-pass-types-incremental-updates-and-more) at the top). Steps 1 and 2 were chosen to go first because:
+Steps 1 to 5 are done (see [Progress](#floor-design-second-pass-types-incremental-updates-and-more) at the top). Steps 1 and 2 were chosen to go first because:
 
 - They are independent of each other.
 - Neither changes the language anyone writes.

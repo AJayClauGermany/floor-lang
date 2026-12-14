@@ -15,7 +15,8 @@
 import type { Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
 import { evaluate, type StratumStat } from "./engine.ts";
 import type { AggState } from "./aggregates.ts";
-import type { Ctx, DbView } from "./interp.ts";
+import { isPattern, patVars, type Ctx, type DbView } from "./interp.ts";
+import { Explainer, type ExplainLimits, type Why, type WhyNot } from "./explain.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import type { Frontend } from "../core/frontend.ts";
 import type { ActorClass, CompiledProgram, RelInfo } from "./checker.ts";
@@ -63,6 +64,12 @@ export interface Reaction {
   bindings: [string, Value][];
 }
 
+/** Who changed an input fact: an `at` block, or an actor handling a message (an index into the tick's messages). */
+export interface Origin {
+  from: string;
+  message?: number;
+}
+
 export interface TickRecord {
   tick: number;
   labels: string[];
@@ -73,6 +80,8 @@ export interface TickRecord {
   errors: { message: string; loc?: Loc; from: string }[];
   stats: StratumStat[];
   changes: Map<string, Delta>; // every relation that changed this tick
+  /** Who inserted or deleted each input fact that changed: relation -> tuple key -> origin. */
+  origins: Map<string, Map<string, Origin>>;
   base: Map<string, TupleSet>;
   derived: Map<string, TupleSet>;
   actors: Map<string, ActorSnap>;
@@ -91,8 +100,8 @@ export interface RuntimeOptions {
 }
 
 type Op =
-  | { op: "insert"; rel: string; tuple: Tuple }
-  | { op: "retract"; rel: string; args: (Value | null)[] }; // null = wildcard
+  | { op: "insert"; rel: string; tuple: Tuple; by?: Origin }
+  | { op: "retract"; rel: string; args: (Value | null)[]; by?: Origin }; // null = wildcard
 
 interface Buffer {
   ops: Op[];
@@ -191,7 +200,7 @@ export class Runtime {
     const effects: Effect[] = [];
     const reactions = this.runWhens(0, effects, errors, changes);
     const rec: TickRecord = {
-      tick: 0, labels: ["initial state"], messages: [], effects, violations, rejected: false, errors, stats, changes,
+      tick: 0, labels: ["initial state"], messages: [], effects, violations, rejected: false, errors, stats, changes, origins: new Map(),
       base: this.base, derived: this.derived, actors: this.actors, reactions, spawned, sent: this.pending.length,
     };
     this.finish(rec);
@@ -272,6 +281,7 @@ export class Runtime {
       const local = newBuffer();
       try {
         this.exec(a.block, new Env(new Map()), { db: snapshot, now: t }, local, `at ${t}`, null);
+        for (const op of local.ops) op.by = { from: `at ${t}` };
         buf.ops.push(...local.ops);
         buf.effects.push(...local.effects);
         buf.spawns.push(...local.spawns);
@@ -301,6 +311,7 @@ export class Runtime {
         const env = new Env(draft).extend(new Map(h.params.map((pn, i) => [pn, m.args[i]])));
         this.exec(h.body, env, { db: snapshot, now: t, self: m.to }, local, `@${actor.id}`, { cls, draft });
         working.set(actor.id, draft);
+        for (const op of local.ops) op.by = { from: `@${actor.id}`, message: messages.length };
         buf.ops.push(...local.ops);
         buf.sends.push(...local.sends);
         buf.effects.push(...local.effects);
@@ -343,7 +354,7 @@ export class Runtime {
     const reactions = this.runWhens(t, effects, errors, attempt.changes);
 
     const rec: TickRecord = {
-      tick: t, labels, messages, effects, violations, rejected, errors, stats: attempt.stats, changes: attempt.changes,
+      tick: t, labels, messages, effects, violations, rejected, errors, stats: attempt.stats, changes: attempt.changes, origins: attempt.origins,
       base: this.base, derived: this.derived, actors: this.actors, reactions, spawned: attempt.spawned, sent: this.pending.length,
     };
     this.finish(rec);
@@ -365,13 +376,20 @@ export class Runtime {
     };
     try {
       // facts
+      const origins = new Map<string, Map<string, Origin>>();
+      const by = (rel: string, k: string, o?: Origin) => {
+        if (!o) return;
+        let m = origins.get(rel);
+        if (!m) { m = new Map(); origins.set(rel, m); }
+        m.set(k, o);
+      };
       for (const op of buf.ops) {
         const set = touch(op.rel);
-        if (op.op === "insert") set.add(op.tuple);
-        else if (op.args.every((a) => a !== null)) set.delete(op.args as Value[]);
+        if (op.op === "insert") { if (set.add(op.tuple)) by(op.rel, tupleKey(op.tuple), op.by); }
+        else if (op.args.every((a) => a !== null)) { if (set.delete(op.args as Value[])) by(op.rel, tupleKey(op.args as Value[]), op.by); }
         else {
           for (const [k, tup] of [...set.rows]) {
-            if (op.args.every((a, i) => a === null || key(a) === key(tup[i]))) set.deleteKey(k);
+            if (op.args.every((a, i) => a === null || key(a) === key(tup[i]))) { set.deleteKey(k); by(op.rel, k, op.by); }
           }
         }
       }
@@ -416,7 +434,7 @@ export class Runtime {
       }
       const res = evaluate(p, base, this.derived, changes, this.base, this.aggs, this.viewErrors);
       for (const [r, d] of res.deltas) if (d.added.length || d.removed.length) changes.set(r, d);
-      return { base, derived: res.derived, aggs: res.aggs, viewErrors: res.viewErrors, actors, stats: res.stats, changes, spawned };
+      return { base, derived: res.derived, aggs: res.aggs, viewErrors: res.viewErrors, actors, stats: res.stats, changes, spawned, origins };
     } catch (e) {
       if (!(e instanceof FloorError)) throw e;
       errors.push({ message: `${e.message} (tick rolled back)`, loc: e.loc, from: "commit" });
@@ -671,6 +689,51 @@ export class Runtime {
     const rec = this.step();
     rec.effects.unshift(...local.effects.map((e) => ({ ...e, tick: rec.tick })));
     return rec;
+  }
+
+  // ---------------- why and why not ----------------
+
+  private explainerCache: Explainer | null = null;
+  private get explainer(): Explainer {
+    return (this.explainerCache ??= new Explainer(this.prog, this.history));
+  }
+
+  /** Why each fact matching `rel(args)` holds at a tick (at most `max` of them). Open arguments (`_`, variables) match anything. */
+  why(src: string, tick?: number, limits?: ExplainLimits, max = 5): Why[] {
+    const { rel, pattern } = this.factPattern(src);
+    const r = this.record(tick);
+    const w = this.explainer.whyNot(rel, pattern, r.tick);
+    return w.present.slice(0, max).map((t) => this.explainer.why(rel, t, r.tick, limits));
+  }
+
+  /** Why a fact holds at a tick. */
+  whyFact(rel: string, tuple: Tuple, tick?: number, limits?: ExplainLimits): Why {
+    return this.explainer.why(rel, tuple, this.record(tick).tick, limits);
+  }
+
+  /** Why nothing matches a fact pattern (`told(@ana, _)`) or a whole query at a tick. */
+  whyNot(src: string, tick?: number): WhyNot {
+    const t = this.record(tick).tick;
+    const body = this.fe.parseQuery(src);
+    const single = body.length === 1 ? this.interp.normalize(body[0]) : null;
+    if (single?.k === "atom") return this.explainer.whyNot(single.atom.rel, this.argsPattern(single.atom.args), t);
+    return this.explainer.whyNotQuery(body, src, t);
+  }
+
+  /** Why nothing matches a fact pattern (null = any value) at a tick. */
+  whyNotFact(rel: string, pattern: readonly (Value | null)[], tick?: number): WhyNot {
+    return this.explainer.whyNot(rel, pattern, this.record(tick).tick);
+  }
+
+  private factPattern(src: string): { rel: string; pattern: (Value | null)[] } {
+    const body = this.fe.parseQuery(src);
+    const it = body.length === 1 ? this.interp.normalize(body[0]) : null;
+    if (it?.k !== "atom") throw new FloorError("Ask why about one fact, like knows(@ana, s)");
+    return { rel: it.atom.rel, pattern: this.argsPattern(it.atom.args) };
+  }
+
+  private argsPattern(args: Expr[]): (Value | null)[] {
+    return args.map((a) => (a.k === "wild" || (isPattern(a) && patVars(a).size) ? null : this.interp.eval(a, new Env(new Map()), {})));
   }
 
   /**

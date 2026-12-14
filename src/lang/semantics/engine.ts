@@ -23,7 +23,7 @@ import { FloorError } from "../core/errors.ts";
 import { isPattern, type Ctx, type DbView, type Plan } from "./interp.ts";
 import type { CompiledProgram, RuleInfo, Stratum } from "./checker.ts";
 import { TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
-import { Env, isFn, show, type Value } from "./values.ts";
+import { Env, isFn, show, tupleKey, type Value } from "./values.ts";
 import { build, groupKey, ruleReads, update, valueOf, type AggSite, type AggState } from "./aggregates.ts";
 import * as H from "./hamt.ts";
 
@@ -366,6 +366,7 @@ function runStratum(
   prev: Map<string, TupleSet> | null,
   seed: Map<string, TupleSet> | null,
   agg: Ctx["agg"],
+  onNew?: (rel: string, t: Tuple) => void,
 ): { cur: Map<string, TupleSet>; derivations: number; rounds: number } {
   const interp = prog.interp;
   const heads = new Set(s.rels);
@@ -394,6 +395,7 @@ function runStratum(
       const set = cur.get(rule.head.rel)!;
       if (set.add(t)) {
         derivations++;
+        onNew?.(rule.head.rel, t);
         if (set.size > MAX_TUPLES) {
           throw new FloorError(`Relation '${rule.head.rel}' grew past ${MAX_TUPLES} facts. Does a recursive rule keep inventing new values?`, rule.decl.loc);
         }
@@ -433,6 +435,21 @@ function runStratum(
     }
   }
   return { cur, derivations, rounds };
+}
+
+/**
+ * The order in which a stratum's facts are first derived when it is evaluated from
+ * scratch: fact -> sequence number. A fact's first derivation only uses facts of the
+ * stratum with smaller numbers, so following those gives a finite explanation even
+ * for recursive rules.
+ */
+export function derivationOrder(
+  prog: CompiledProgram, s: Stratum, base: Map<string, TupleSet>, derived: Map<string, TupleSet>,
+): Map<string, Map<string, number>> {
+  const order = new Map<string, Map<string, number>>(s.rels.map((r) => [r, new Map()]));
+  let n = 0;
+  runStratum(prog, s, base, derived, null, null, undefined, (rel, t) => { order.get(rel)!.set(tupleKey(t), n++); });
+  return order;
 }
 
 export function showTuple(rel: string, t: Tuple): string {

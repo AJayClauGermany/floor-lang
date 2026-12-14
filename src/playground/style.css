@@ -229,3 +229,23 @@ tr.del td { background: var(--del); text-decoration: line-through; opacity: 0.8;
 /* editor highlighting */
 .cm-editor .cm-content { caret-color: var(--ink); }
 .cm-errline { background: var(--del); }
+
+/* Why tab */
+.whyform { display: flex; gap: 8px; margin: 0 0 12px; }
+.whyform input { flex: 1; font-family: var(--mono); font-size: 13px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); min-height: 36px; }
+.whyback { margin: 0 0 10px; }
+.why { margin: 6px 0 16px; }
+.why ul { list-style: none; margin: 2px 0 4px; padding-left: 18px; border-left: 1px solid var(--line); }
+.why li { margin: 3px 0; }
+.why details > summary { cursor: pointer; }
+.whyline { padding: 2px 0; }
+.whyline.leaf { padding-left: 14px; }
+.whyline .how, .why .how { color: var(--muted); font-size: 13px; }
+.why .small { font-size: 13px; padding-left: 14px; }
+.why .ok { color: var(--fun); }
+.why .bad { color: var(--err); }
+.miss { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; display: grid; gap: 4px; }
+.linkish { background: none; border: 0; padding: 0; min-height: 0; color: var(--logic); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; font: inherit; }
+.linkish.mono { font-family: var(--mono); font-size: 13px; }
+tr[data-why] { cursor: pointer; }
+tr[data-why]:hover td { background: var(--panel2); }

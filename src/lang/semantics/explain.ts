@@ -1,0 +1,490 @@
+// Why and why not: explanations of a tick's facts, computed on demand.
+//
+// Why: a fact is either input (declared, inserted by an actor or an `at` block, actor
+// state, the clock) or derived by a rule. For a derived fact we re-run one of its rules
+// with the head's values already bound, and report the solution's bindings and the
+// facts, absences and conditions it used. Those facts can be explained in turn. In a
+// recursive rule group a fact could be "explained" by itself, so there we evaluate the
+// group once more from scratch and only accept solutions whose facts of the group were
+// derived before this one: the explanation then always ends.
+//
+// Why not: for each rule that could give the fact, run its body with the head's values
+// bound, one step at a time in the order evaluation uses, and report the first step
+// that leaves no candidates, with the reason: no matching row, a `not` whose fact holds,
+// a condition that is false, an error.
+
+import { FloorError, type Loc } from "../core/errors.ts";
+import type { BodyItem, Expr } from "../core/model.ts";
+import { columnTypes, relLabel, type CompiledProgram, type RuleInfo, type Stratum } from "./checker.ts";
+import { derivationOrder } from "./engine.ts";
+import { hasWild, isPattern, patVars, refs, type Ctx, type DbView, type Step } from "./interp.ts";
+import type { Tuple, TupleSet } from "./tuples.ts";
+import { Ctor, Env, Rec, Ref, show, tupleKey, typeName, type Value } from "./values.ts";
+import { isEmpty, type Ty } from "./types.ts";
+import type { Origin, TickRecord } from "./runtime.ts";
+
+/** A fact with some columns left open: null matches any value. */
+export type Pattern = readonly (Value | null)[];
+
+export interface Why {
+  rel: string;
+  tuple: Tuple;
+  /** `knows(@ana, "x")`, or a check's, reaction's or watch's own description */
+  text: string;
+  how: How;
+}
+
+export type How =
+  | { k: "fact"; loc: Loc } // declared in the program
+  | { k: "input"; since: number; by?: Origin } // inserted at tick `since`
+  | { k: "state"; since: number; actor: string; messages: number[] } // actor state, as set by these messages of tick `since`
+  | { k: "spawned"; since: number } // an actor's kind or constructor argument
+  | { k: "clock" }
+  | { k: "rule"; rule: number; src: string; loc: Loc; bindings: [string, Value][]; premises: Premise[]; view: boolean } // view: a check's, reaction's or watch's query
+  | { k: "unknown"; reason: string };
+
+export type Premise =
+  | { k: "fact"; rel: string; tuple: Tuple; text: string; derived: boolean; why?: Why }
+  | { k: "absent"; item: string; rel: string; pattern: Pattern; text: string } // a `not` that held
+  | { k: "test"; item: string; values: [string, Value][] }; // a condition or binding that held
+
+export interface WhyNot {
+  rel: string;
+  pattern: Pattern;
+  text: string;
+  /** Rows that do match: then there is nothing to explain. */
+  present: Tuple[];
+  /** For an input relation: the last time a matching fact was there. */
+  removed?: { tick: number; tuple: Tuple; by?: Origin; kind: "deleted" | "clock" | "state"; messages?: number[] };
+  input: boolean;
+  rules: Miss[];
+}
+
+export interface Miss {
+  rule: number;
+  src: string;
+  loc: Loc;
+  /** The body item that ruled out every candidate, in the program's notation. */
+  item?: string;
+  itemLoc?: Loc;
+  reason: string;
+  /** Up to three of the bindings that reached that item. */
+  tried: [string, Value][][];
+  /** Something to ask next: why a blocking fact holds, or why a needed one doesn't. */
+  next?: { k: "why"; rel: string; tuple: Tuple; text: string } | { k: "whyNot"; rel: string; pattern: Pattern; text: string };
+}
+
+export interface ExplainLimits {
+  /** How deep to explain the facts a rule used. */
+  depth?: number;
+  /** How many facts to explain in all. */
+  nodes?: number;
+}
+
+const env0 = new Env(new Map());
+const STOP = Symbol("stop");
+const MAX_FRONTIER = 5000;
+const MAX_SOLUTIONS = 20000;
+
+export class Explainer {
+  private orders = new Map<string, Map<string, Map<string, number>>>();
+
+  constructor(private readonly prog: CompiledProgram, private readonly history: readonly TickRecord[]) {}
+
+  private db(r: TickRecord): DbView {
+    return { get: (rel) => r.derived.get(rel) ?? r.base.get(rel) };
+  }
+
+  private set(r: TickRecord, rel: string): TupleSet | undefined {
+    return r.derived.get(rel) ?? r.base.get(rel);
+  }
+
+  /** A fact as text: a view is shown as its check, reaction or watch. */
+  factText(rel: string, t: Pattern): string {
+    if (this.prog.rels.get(rel)?.view) return relLabel(this.prog, rel);
+    return `${rel}(${t.map((v) => (v === null ? "_" : show(v))).join(", ")})`;
+  }
+
+  private itemText(s: Step): string {
+    const fe = this.prog.frontend;
+    const item: BodyItem = s.k === "atom" || s.k === "not" ? { k: s.k, atom: { rel: s.rel, args: s.args, loc: s.loc }, loc: s.loc } : s;
+    if (!fe) return s.k;
+    try { return fe.printQuery([item]); } catch { return s.k; }
+  }
+
+  // ------------------------------------------------------------------ why
+
+  /** Why a fact holds at a tick. */
+  why(rel: string, tuple: Tuple, tick: number, limits: ExplainLimits = {}): Why {
+    const budget = { nodes: limits.nodes ?? 60 };
+    return this.explain(rel, tuple, this.record(tick), limits.depth ?? 8, budget);
+  }
+
+  private record(tick: number): TickRecord {
+    const r = this.history[tick];
+    if (!r) throw new FloorError(`No tick ${tick}`);
+    return r;
+  }
+
+  private explain(rel: string, tuple: Tuple, r: TickRecord, depth: number, budget: { nodes: number }): Why {
+    budget.nodes--;
+    const text = this.factText(rel, tuple);
+    const info = this.prog.rels.get(rel);
+    const set = this.set(r, rel);
+    if (!info || !set?.has(tuple)) return { rel, tuple, text, how: { k: "unknown", reason: `${text} does not hold at tick ${r.tick}` } };
+    if (info.kind !== "derived") return { rel, tuple, text, how: this.inputHow(rel, tuple, r) };
+
+    const stratum = this.prog.strata.find((s) => s.rels.includes(rel))!;
+    const order = stratum.recursive ? this.order(stratum, r) : null;
+    const limit = order ? order.get(rel)!.get(tupleKey(tuple)) ?? Infinity : Infinity;
+    const db = this.db(r);
+    for (const rule of stratum.rules) {
+      if (rule.head.rel !== rel) continue;
+      const found = this.solution(rule, tuple, db, order, stratum, limit);
+      if (!found) continue;
+      const premises = this.premises(rule, found, db, r, depth, budget);
+      const bindings = [...found.names()].filter((n) => !n.startsWith("_")).sort().map((n) => [n, found.get(n)!] as [string, Value]);
+      return { rel, tuple, text, how: { k: "rule", rule: rule.id, src: rule.src, loc: rule.decl.loc, bindings, premises, view: !!info.view } };
+    }
+    return { rel, tuple, text, how: { k: "unknown", reason: "No rule gives it now (it may have been derived from an error's fallback)" } };
+  }
+
+  /** Where an input fact came from: walk back through the ticks it has been there. */
+  private inputHow(rel: string, tuple: Tuple, r: TickRecord): How {
+    const info = this.prog.rels.get(rel)!;
+    if (info.kind === "clock") return { k: "clock" };
+    const k = tupleKey(tuple);
+    let since = r.tick;
+    while (since > 0 && this.history[since - 1].base.get(rel)?.hasKey(k)) since--;
+    const at = this.history[since];
+    if (info.kind === "state") {
+      const actor = (tuple[0] as { id: string }).id;
+      if (since === 0 || at.spawned.includes(actor)) return { k: "spawned", since };
+      const messages = at.messages.flatMap((m, i) => (m.to.id === actor && m.status === "handled" ? [i] : []));
+      return { k: "state", since, actor, messages };
+    }
+    if (info.kind === "kind" || info.owner) return { k: "spawned", since };
+    if (since === 0) {
+      const f = this.prog.facts.find((f) => f.rel === rel && tupleKey(f.tuple) === k);
+      if (f) return { k: "fact", loc: f.loc };
+    }
+    return { k: "input", since, by: at.origins.get(rel)?.get(k) };
+  }
+
+  /** The order a recursive group's facts are first derived in, at a tick (computed once). */
+  private order(s: Stratum, r: TickRecord): Map<string, Map<string, number>> {
+    const id = `${r.tick}:${s.index}`;
+    let o = this.orders.get(id);
+    if (!o) {
+      o = derivationOrder(this.prog, s, r.base as Map<string, TupleSet>, r.derived as Map<string, TupleSet>);
+      this.orders.set(id, o);
+    }
+    return o;
+  }
+
+  /** A solution of the rule that gives the tuple; in a recursive group, one that uses only earlier facts of the group. */
+  private solution(rule: RuleInfo, tuple: Tuple, db: DbView, order: Map<string, Map<string, number>> | null, s: Stratum, limit: number): Env | null {
+    const interp = this.prog.interp;
+    let env: Env | null = env0;
+    for (let i = 0; i < tuple.length && env; i++) {
+      const p = rule.head.args[i];
+      if (isPattern(p)) env = interp.match(p, tuple[i], env);
+    }
+    if (!env) return null;
+    const ctx: Ctx = { db };
+    const want = tupleKey(tuple);
+    let best: Env | null = null;
+    let bestRank = Infinity;
+    let n = 0;
+    try {
+      interp.run(rule.plan.steps, 0, env, ctx, (e) => {
+        if (tupleKey(rule.head.args.map((a) => interp.eval(a, e, ctx))) !== want) return;
+        if (!order) { best = e; throw STOP; }
+        let rank = -1;
+        for (const step of rule.plan.steps) {
+          if (step.k !== "atom" || !s.rels.includes(step.rel)) continue;
+          const t = this.matched(step, e, db);
+          rank = Math.max(rank, t ? order.get(step.rel)!.get(tupleKey(t)) ?? Infinity : Infinity);
+        }
+        if (rank < limit && rank < bestRank) { best = e; bestRank = rank; }
+        if (++n > MAX_SOLUTIONS) throw STOP;
+      });
+    } catch (err) {
+      if (err !== STOP) {
+        if (err instanceof FloorError) return best;
+        throw err;
+      }
+    }
+    return best;
+  }
+
+  /** The row a positive atom matched in a solution. */
+  private matched(step: Extract<Step, { k: "atom" | "not" }>, env: Env, db: DbView): Tuple | null {
+    const interp = this.prog.interp;
+    const set = db.get(step.rel);
+    if (!set) return null;
+    const cols: number[] = [], vals: Value[] = [], open: number[] = [];
+    step.args.forEach((a, j) => {
+      if (a.k === "wild") return;
+      if (isPattern(a) && (hasWild(a) || ![...patVars(a)].every((n) => env.has(n)))) { open.push(j); return; }
+      cols.push(j);
+      vals.push(interp.eval(a, env, { db }));
+    });
+    for (const t of set.lookup(cols, vals)) {
+      if (open.every((j) => interp.match(step.args[j], t[j], env))) return t;
+    }
+    return null;
+  }
+
+  private premises(rule: RuleInfo, e: Env, db: DbView, r: TickRecord, depth: number, budget: { nodes: number }): Premise[] {
+    const steps = [...rule.plan.steps].sort((a, b) => a.loc.offset - b.loc.offset);
+    const out: Premise[] = [];
+    for (const s of steps) {
+      if (s.k === "atom") {
+        const t = this.matched(s, e, db);
+        if (!t) continue;
+        const derived = this.prog.rels.get(s.rel)?.kind === "derived";
+        const p: Premise = { k: "fact", rel: s.rel, tuple: t, text: this.factText(s.rel, t), derived };
+        if (depth > 0 && budget.nodes > 0) p.why = this.explain(s.rel, t, r, depth - 1, budget);
+        out.push(p);
+      } else if (s.k === "not") {
+        const pattern = this.pattern(s.args, e, db);
+        out.push({ k: "absent", item: this.itemText(s), rel: s.rel, pattern, text: this.factText(s.rel, pattern) });
+      } else {
+        const names = refs(s.e);
+        if (s.k !== "guard") patVars(s.pat, names);
+        const values = [...names].filter((n) => e.has(n) && !n.startsWith("_")).sort().map((n) => [n, e.get(n)!] as [string, Value]);
+        out.push({ k: "test", item: this.itemText(s), values });
+      }
+    }
+    return out;
+  }
+
+  /** An atom's arguments as a pattern: bound values, null where still open. */
+  private pattern(args: Expr[], env: Env, db: DbView): Pattern {
+    const interp = this.prog.interp;
+    return args.map((a) => {
+      if (a.k === "wild") return null;
+      if (isPattern(a) && (hasWild(a) || ![...patVars(a)].every((n) => env.has(n)))) return null;
+      try { return interp.eval(a, env, { db }); } catch { return null; }
+    });
+  }
+
+  // ------------------------------------------------------------------ why not
+
+  /** Why no fact matches the pattern at a tick. */
+  whyNot(rel: string, pattern: Pattern, tick: number): WhyNot {
+    const r = this.record(tick);
+    const info = this.prog.rels.get(rel);
+    if (!info) throw new FloorError(this.prog.interp.unknownRel(rel));
+    if (pattern.length !== info.arity) throw new FloorError(`Relation '${rel}' has ${info.arity} column${info.arity === 1 ? "" : "s"}`);
+    const text = this.factText(rel, pattern);
+    const present = this.matching(this.set(r, rel), pattern);
+    const out: WhyNot = { rel, pattern, text, present, input: info.kind !== "derived", rules: [] };
+    if (present.length) return out;
+    if (info.kind !== "derived") {
+      for (let t = r.tick - 1; t >= 0; t--) {
+        const before = this.matching(this.history[t].base.get(rel), pattern);
+        if (!before.length) continue;
+        const gone = before[0];
+        const at = this.history[t + 1];
+        if (info.kind === "clock") out.removed = { tick: t + 1, tuple: gone, kind: "clock" };
+        else if (info.kind === "state") {
+          const actor = (gone[0] as Ref).id;
+          const messages = at.messages.flatMap((m, i) => (m.to.id === actor && m.status === "handled" ? [i] : []));
+          out.removed = { tick: t + 1, tuple: gone, kind: "state", messages };
+        } else out.removed = { tick: t + 1, tuple: gone, kind: "deleted", by: at.origins.get(rel)?.get(tupleKey(gone)) };
+        break;
+      }
+      return out;
+    }
+    const db = this.db(r);
+    for (const rule of this.prog.rules) if (rule.head.rel === rel) out.rules.push(this.miss(rule, pattern, db, r.tick));
+    return out;
+  }
+
+  private matching(set: TupleSet | undefined, pattern: Pattern): Tuple[] {
+    if (!set) return [];
+    const cols: number[] = [], vals: Value[] = [];
+    pattern.forEach((v, i) => { if (v !== null) { cols.push(i); vals.push(v); } });
+    return [...set.lookup(cols, vals)].slice(0, 20);
+  }
+
+  /** Why a query has no answers at a tick: the first of its items that rules out every candidate. */
+  whyNotQuery(body: BodyItem[], src: string, tick: number): WhyNot {
+    const r = this.record(tick);
+    const plan = this.prog.interp.cachedPlan(body, new Set());
+    const loc = body[0]?.loc ?? { line: 1, col: 1, offset: 0, end: 0 };
+    const rule = { id: -1, src, plan, head: { rel: "", args: [], loc }, decl: { loc } } as unknown as RuleInfo;
+    const db = this.db(r);
+    const present: Tuple[] = [];
+    try {
+      this.prog.interp.run(plan.steps, 0, env0, { db, now: r.tick }, (e) => {
+        present.push(plan.locals.map((n) => e.get(n)!));
+        if (present.length >= 20) throw STOP;
+      });
+    } catch (err) {
+      if (err !== STOP && !(err instanceof FloorError)) throw err;
+    }
+    const out: WhyNot = { rel: "", pattern: [], text: src, present, input: false, rules: [] };
+    if (!present.length) out.rules.push(this.miss(rule, [], db, r.tick));
+    return out;
+  }
+
+  private miss(rule: RuleInfo, pattern: Pattern, db: DbView, now?: number): Miss {
+    const interp = this.prog.interp;
+    const base = { rule: rule.id, src: rule.src, loc: rule.decl.loc, tried: [] as [string, Value][][] };
+    let env: Env | null = env0;
+    for (let i = 0; i < pattern.length; i++) {
+      const p = rule.head.args[i], v = pattern[i];
+      if (v === null || !isPattern(p)) continue;
+      const next: Env | null = interp.match(p, v, env!);
+      if (!next) {
+        const col = this.prog.rels.get(rule.head.rel)!.cols[i] ?? `column ${i + 1}`;
+        return { ...base, reason: `This rule's ${col} is ${this.prog.frontend?.printExpr(p) ?? "fixed"}, never ${show(v)}` };
+      }
+      env = next;
+    }
+    const ctx: Ctx = { db, now };
+    let frontier: Env[] = [env!];
+    const steps = rule.plan.steps;
+    for (let i = 0; i < steps.length; i++) {
+      const s = steps[i];
+      const next: Env[] = [];
+      let error: FloorError | null = null;
+      for (const e of frontier) {
+        try {
+          interp.run([s], 0, e, ctx, (e2) => { if (next.length < MAX_FRONTIER) next.push(e2); });
+        } catch (err) {
+          if (!(err instanceof FloorError)) throw err;
+          error ??= err;
+        }
+      }
+      if (next.length) { frontier = next; continue; }
+      const tried = frontier.slice(0, 3).map((e) => this.bindings(e));
+      const at = { ...base, item: this.itemText(s), itemLoc: s.loc, tried };
+      if (error) return { ...at, reason: `It fails with an error: ${error.message}` };
+      return { ...at, ...this.blocked(s, frontier, db) };
+    }
+    // every step had solutions: the head gives other facts
+    const produced = new Map<string, Tuple>();
+    for (const e of frontier) {
+      try {
+        const t = rule.head.args.map((a) => interp.eval(a, e, ctx));
+        produced.set(tupleKey(t), t);
+      } catch (err) { if (!(err instanceof FloorError)) throw err; }
+    }
+    const some = [...produced.values()].slice(0, 3).map((t) => this.factText(rule.head.rel, t));
+    return { ...base, reason: some.length ? `The rule's body holds, but it gives ${some.join(", ")}${produced.size > 3 ? ", …" : ""} instead` : "The rule's head can't be evaluated" };
+  }
+
+  private bindings(e: Env): [string, Value][] {
+    return [...e.names()].filter((n) => !n.startsWith("_")).sort().map((n) => [n, e.get(n)!]);
+  }
+
+  /** Why a step left no candidates. */
+  private blocked(s: Step, frontier: Env[], db: DbView): Pick<Miss, "reason" | "next"> {
+    const interp = this.prog.interp;
+    const e = frontier[0];
+    const many = frontier.length > 1 ? ` (for any of the ${frontier.length} candidates; the first is shown)` : "";
+    if (s.k === "atom") {
+      const pattern = this.pattern(s.args, e, db);
+      const text = this.factText(s.rel, pattern);
+      const hints = this.columnHints(s.rel, pattern, db);
+      const derived = this.prog.rels.get(s.rel)?.kind === "derived";
+      return {
+        reason: `No ${s.rel} row matches ${text}${many}${hints.length ? `: ${hints.join("; ")}` : ""}`,
+        next: derived ? { k: "whyNot", rel: s.rel, pattern, text } : undefined,
+      };
+    }
+    if (s.k === "not") {
+      const pattern = this.pattern(s.args, e, db);
+      const row = this.matched(s, e, db);
+      return {
+        reason: `${row ? this.factText(s.rel, row) : this.factText(s.rel, pattern)} holds${many}`,
+        next: row && this.prog.rels.get(s.rel)?.kind === "derived" ? { k: "why", rel: s.rel, tuple: row, text: this.factText(s.rel, row) } : undefined,
+      };
+    }
+    const names = new Set<string>();
+    refs(s.e, names);
+    const vals = [...names].filter((n) => e.has(n) && !n.startsWith("_")).map((n) => `${n} = ${show(e.get(n)!)}`).join(", ");
+    if (s.k === "guard") return { reason: `It is false${vals ? ` for ${vals}` : ""}${many}` };
+    let v: Value | undefined;
+    try { v = interp.eval(s.e, e, { db }); } catch { /* reported as an error above */ }
+    if (s.k === "in") return { reason: Array.isArray(v) && !v.length ? `The list is empty${many}` : `No element matches${many}` };
+    const held = [...patVars(s.pat)].filter((n) => e.has(n) && !n.startsWith("_")).map((n) => `${n} = ${show(e.get(n)!)}`).join(", ");
+    if (v === undefined) return { reason: `It can't be evaluated${many}` };
+    return { reason: `It gives ${show(v)}${held ? `, but ${held}` : ", which doesn't match"}${many}` };
+  }
+
+  /** For columns a row would need: is the value anywhere in that column at all? */
+  private columnHints(rel: string, pattern: Pattern, db: DbView): string[] {
+    const set = db.get(rel);
+    const info = this.prog.rels.get(rel)!;
+    if (!set || !set.size) return [`${rel} is empty`];
+    const printed = columnTypes(this.prog, rel);
+    const tys = info.kind === "state" ? [{ refs: new Set([info.owner!]) }, this.prog.typing.fields.get(rel)] : this.prog.typing.rels.get(rel);
+    const out: string[] = [];
+    pattern.forEach((v, i) => {
+      if (v === null || set.lookup([i], [v]).length) return;
+      const col = !info.cols[i] || /^c\d+$/.test(info.cols[i]) ? `column ${i + 1}` : `'${info.cols[i]}'`;
+      const ty = tys?.[i];
+      const clash = ty && !isEmpty(ty) && !fits(v, ty) ? ` (${article(typeName(v))}; the column holds ${printed[i]})` : "";
+      out.push(`no row has ${show(v)} in ${col}${clash}`);
+    });
+    return out;
+  }
+}
+
+/** Could a value be of this type? Only the kind of value is compared. */
+function fits(v: Value, t: Ty): boolean {
+  if (t.any) return true;
+  if (typeof v === "number") return !!t.num;
+  if (typeof v === "string") return !!t.str;
+  if (typeof v === "boolean") return !!t.bool;
+  if (Array.isArray(v)) return !!t.list;
+  if (v instanceof Ref) return !!t.refs?.size;
+  if (v instanceof Ctor) return !!t.ctors?.has(v.name);
+  if (v instanceof Rec) return !!t.rec;
+  return !!t.fn;
+}
+
+const article = (w: string) => `${/^[aeiou]/i.test(w) ? "an" : "a"} ${w}`;
+
+/** An explanation as indented text, for the command line and tests. */
+export function formatWhy(w: Why, indent = ""): string {
+  const lines: string[] = [];
+  const how = w.how;
+  const head = `${indent}${w.text}`;
+  switch (how.k) {
+    case "fact": lines.push(`${head}  — a fact (line ${how.loc.line})`); break;
+    case "clock": lines.push(`${head}  — the clock`); break;
+    case "spawned": lines.push(`${head}  — set when the actor was spawned (tick ${how.since})`); break;
+    case "state": lines.push(`${head}  — actor state since tick ${how.since}${how.messages.length ? `, set handling ${how.messages.length} message${how.messages.length > 1 ? "s" : ""}` : ""}`); break;
+    case "input": lines.push(`${head}  — inserted at tick ${how.since}${how.by ? ` by ${how.by.from}` : ""}`); break;
+    case "unknown": lines.push(`${head}  — ${how.reason}`); break;
+    case "rule": {
+      lines.push(`${head}  — ${how.view ? "its query holds" : "by the rule"} at line ${how.loc.line}${how.bindings.length ? `, with ${how.bindings.map(([n, v]) => `${n} = ${show(v)}`).join(", ")}` : ""}`);
+      for (const p of how.premises) {
+        if (p.k === "fact") lines.push(p.why ? formatWhy(p.why, indent + "  ") : `${indent}  ${p.text}`);
+        else if (p.k === "absent") lines.push(`${indent}  ${p.item}: no ${p.text}`);
+        else lines.push(`${indent}  ${p.item}${p.values.length ? `  (${p.values.map(([n, v]) => `${n} = ${show(v)}`).join(", ")})` : ""}`);
+      }
+    }
+  }
+  return lines.join("\n");
+}
+
+export function formatWhyNot(w: WhyNot): string {
+  if (w.present.length) return `${w.text} holds: ${w.present.slice(0, 3).map((t) => `(${t.map(show).join(", ")})`).join(", ")}`;
+  if (w.input) {
+    const r = w.removed;
+    if (r?.kind === "clock") return `${w.text} is not there: the clock moved on at tick ${r.tick}`;
+    if (r?.kind === "state") return `${w.text} is not there: the actor's state changed at tick ${r.tick}`;
+    if (r) return `${w.text} is not there: it was deleted at tick ${r.tick}${r.by ? ` by ${r.by.from}` : ""}`;
+    return `${w.text} is not there: it is not a fact, and nothing has inserted it`;
+  }
+  if (!w.rules.length) return `${w.text}: no rule gives ${w.rel}`;
+  const where = (m: Miss) => (m.rule < 0 ? "" : `rule at line ${m.loc.line}: `);
+  return [`${w.text} does not hold:`, ...w.rules.map((m) => `  ${where(m)}${m.item ? `${m.item} — ` : ""}${m.reason}`)].join("\n");
+}

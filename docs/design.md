@@ -97,6 +97,15 @@ The test suite checks, for every example at every tick, that the incremental res
 
 Query planning: each body is ordered greedily. Conditions run as soon as their variables are bound, then bindings, then the relation atom with the most bound arguments. Atoms are looked up through hash indexes built lazily on the bound columns. Semi-naive evaluation needs one plan per positive atom (the "delta" atom goes first), precomputed by the checker.
 
+## Explanations
+
+`semantics/explain.ts` answers "why does this fact hold?" and "why doesn't it?" at any tick, in the spirit of the Whyline and of Soufflé's provenance. Nothing is recorded during evaluation for it; each question re-runs a little of the work.
+
+- **Why.** For a derived fact, run one of its rules with the head's values already bound, keep a solution that gives the fact, and report its bindings and what its body used: facts (each explained in turn), absences under `not`, and conditions with their variables' values. Input facts are explained by where they came from: a fact in the program, the message whose handler inserted it (each tick records who inserted or deleted each input fact), an actor's state and the messages that set it, a spawn, the clock.
+- **Recursive rules.** "`reach(1, 1)` because `reach(1, 2)` and `reach(2, 1)`, and `reach(2, 1)` because `reach(2, 1)`…" must not happen. The engine evaluates the group once more from scratch, recording the order its facts are first derived in, and the explanation only accepts solutions whose facts of the group came earlier. A fact's first derivation is such a solution, so one always exists, and following them always ends.
+- **Why not.** For each rule that could give the fact, run the body with the head's values bound, one item at a time in evaluation order, keeping every candidate binding. The first item that leaves none is the answer, with its reason: which row is missing (and whether the value is anywhere in that column, or could be, from the inferred types), which fact blocks a `not`, which condition is false for which values, what a computed value came to instead. From there the learner can ask the next question: why that blocking fact holds, or why that missing derived fact doesn't. A whole query works the same way, which answers "why didn't my `when` fire?".
+- **Views.** Checks, reactions and watches are views (above), so their answers are explained like any derived fact.
+
 ## What the checker catches
 
 Syntax errors, unknown names and relations (with suggestions), arity mismatches, constructors with the wrong number of fields, impure functions, unsafe rules and negation (variables that are never bound), head variables not bound by the body, cycles through negation or aggregation, facts or inserts into derived relations, writes to another actor's state or to constructor parameters, `insert`/`delete`/`spawn` in reactions, `self` outside actors, and classes that don't implement their interfaces. Errors are collected, so the playground shows them all at once.

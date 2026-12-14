@@ -1,14 +1,15 @@
 // Command-line runner:
-//   node --experimental-transform-types --no-warnings src/cli.ts file.floor [--ticks] [--types] [--syntax <preset>] [--convert <preset>]
+//   node --experimental-transform-types --no-warnings src/cli.ts file.floor [--ticks] [--types] [--why <fact or query>] [--syntax <preset>] [--convert <preset>]
 // --syntax names the notation the file is written in (default: recommended).
 // --types prints the inferred type of every relation column.
+// --why explains, at the last tick, why a fact holds or why nothing matches it.
 // --convert prints the program in another notation instead of running it.
 import { readFileSync } from "node:fs";
-import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, convert, FloorError, columnTypes, relLabel } from "./lang/index.ts";
+import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, convert, FloorError, columnTypes, relLabel, formatWhy, formatWhyNot } from "./lang/index.ts";
 
 const args = process.argv.slice(2);
 const opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert"].includes(args[i - 1]));
+const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--why"].includes(args[i - 1]));
 const verbose = args.includes("--ticks");
 const presetSyntax = (id: string | undefined) => {
   if (id === undefined) return new Syntax();
@@ -20,7 +21,7 @@ const presetSyntax = (id: string | undefined) => {
   return new Syntax(p.options);
 };
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--ticks] [--types] [--syntax <preset>] [--convert <preset>]");
+  console.error("usage: npm run floor -- <file.floor> [--ticks] [--types] [--why <fact or query>] [--syntax <preset>] [--convert <preset>]");
   process.exit(2);
 }
 const src = readFileSync(file, "utf8");
@@ -74,4 +75,15 @@ for (const w of prog.watches) {
   console.log(`${syntax.word("watch")} ${w.src}`);
   for (const row of r.rows) console.log("  " + r.cols.map((c, i) => `${c}=${show(row[i])}`).join(" "));
   if (!r.rows.length) console.log("  (no results)");
+}
+const ask = opt("--why");
+if (ask) {
+  try {
+    const w = rt.whyNot(ask);
+    console.log(`why ${ask}, at tick ${rt.tick}:`);
+    console.log(w.present.length && w.rel ? rt.why(ask).map((x) => formatWhy(x, "  ")).join("\n") : formatWhyNot(w));
+  } catch (e) {
+    if (e instanceof FloorError) { console.error(e.message); process.exit(1); }
+    throw e;
+  }
 }
