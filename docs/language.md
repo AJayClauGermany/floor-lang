@@ -130,7 +130,7 @@ spawn @bob = Checking("Bob")
 - `actor Name(params) [: Interface, ...] { members }`. Members are `state field = expr` (initial value, a pure expression of the parameters), `private state ...`, and `on message(params) { statements }`.
 - Constructor parameters are immutable. Public state and parameters are visible to queries as `Name.field(actor, value)`; private state is not. No other code can write an actor's state, and `@ana.mood` is an error: send a message or query its public state.
 - `spawn @name = Class(args)` creates an actor at tick 0. Inside handlers, `let x = spawn Class(args)` creates one at the end of the tick.
-- An interface lists messages; the checker verifies implementing classes handle them with the right arity. Different classes can handle the same message differently. A message an actor doesn't handle is logged as *not understood*.
+- An interface lists messages; the checker verifies implementing classes handle them with the right arity. Different classes can handle the same message differently. A message an actor doesn't handle is logged as *not understood*; one whose arguments don't fit the handler's annotations is *refused* (see [Annotations](#annotations)).
 
 ### Statements
 
@@ -226,7 +226,13 @@ An annotated place is checked strictly: what flows into it must be known to fit,
 
 > Column 'qty' of in_cart is declared Number, but the message argument 'n' could be anything: annotate it, like n: Number
 
-A handler without annotations takes its parameter types from the interface it implements; one that has its own must agree with the interface. Unannotated code is inferred as before, so a program can be annotated a piece at a time. Messages sent in from outside (`rt.send`, the console) are not checked against annotations yet.
+A handler without annotations takes its parameter types from the interface it implements; one that has its own must agree with the interface. Unannotated code is inferred as before, so a program can be annotated a piece at a time.
+
+Where the checker can't see what a value will be, the runtime checks it: every message is checked against its handler's declared parameter types when it is delivered, whether it comes from the host (`rt.send`), the console, or code whose target is only known when it runs. A message that doesn't fit is *refused*: the handler doesn't run, and the tick's errors blame the sender, at the line that sent it if there is one:
+
+> deposit("lots") to @acct from @f was refused: Savings.deposit expects a Number for amount, but got "lots"
+
+Values are checked all the way in: list elements, record fields (a record must have exactly the declared fields), `Some`'s value, constructor fields with declared types, and the class of an actor reference (an interface accepts any class that implements it).
 
 ## Why and why not
 

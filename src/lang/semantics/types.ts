@@ -23,6 +23,7 @@ import { quoteWord, type Concept } from "../core/frontend.ts";
 import type { ActorClass, CompiledProgram } from "./checker.ts";
 import { editDistance, isPattern, patVars, refs, type Plan, type Step } from "./interp.ts";
 import { BUILTINS } from "./builtins.ts";
+import { messageTypes } from "./contracts.ts";
 
 // ---------------------------------------------------------------- types
 
@@ -450,7 +451,6 @@ class Typer {
   private declare() {
     const p = this.p;
     const tys = (a: (TypeExpr | null)[] | undefined) => a?.map((t) => (t ? this.tyOf(t) : null));
-    const ifaceTypes = new Map<string, (TypeExpr | null)[]>();
     for (const d of p.ast.decls) {
       if (d.k === "rel" && d.types) {
         const cols = tys(d.types)!;
@@ -462,7 +462,6 @@ class Typer {
         if (d.ret) { const r = this.tyOf(d.ret); this.declFnRet.set(d.name, r); this.fns.set(d.name, r); }
       }
       if (d.k === "type") for (const c of d.ctors) if (c.types) this.declCtors.set(c.name, tys(c.types)!);
-      if (d.k === "interface") for (const m of d.msgs) if (m.types) ifaceTypes.set(`${d.name}.${m.name}`, m.types);
     }
     for (const d of p.ast.decls) {
       if (d.k !== "actor") continue;
@@ -471,12 +470,8 @@ class Typer {
         if (t) { const ty = this.tyOf(t); this.declFields.set(`${d.name}.${pn}`, ty); this.fields.set(`${d.name}.${pn}`, ty); }
       });
       for (const f of d.state) if (f.ty) { const ty = this.tyOf(f.ty); this.declFields.set(`${d.name}.${f.name}`, ty); this.fields.set(`${d.name}.${f.name}`, ty); }
-      for (const h of d.handlers) {
-        const fromIface = d.implements.map((i) => ifaceTypes.get(`${i}.${h.name}`)).find(Boolean);
-        const merged = h.params.map((_, i) => h.types?.[i] ?? fromIface?.[i] ?? null);
-        if (merged.some(Boolean)) this.declHandlers.set(`${d.name}.${h.name}`, merged.map((t) => (t ? this.tyOf(t) : null)));
-      }
     }
+    for (const [k, merged] of messageTypes(p.ast)) this.declHandlers.set(k, merged.map((t) => (t ? this.tyOf(t) : null)));
   }
 
   /**

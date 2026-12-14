@@ -57,6 +57,7 @@ Decisions behind it:
 
 - **Snapshot reads.** Handlers read the database as of the start of the tick. Writes (`:=`, `insert`, `delete`, `spawn`) are buffered and applied together. This is what makes the order of messages within a tick mostly irrelevant, and what lets rules see a consistent world.
 - **An actor sees its own updates.** Messages to one actor are processed one at a time, actor-style, so the second message sees the state left by the first. Only *shared* reads go through the snapshot. This keeps `n := n + 1; n := n + 1` meaning what it says.
+- **Messages are the boundary.** Values from outside (the host, the console) can only enter as messages, so that is where annotations are enforced at run time (`semantics/contracts.ts`): a message whose arguments don't fit its handler's declared types is refused before the handler runs, and the error names the sender and the line it was sent from, like Typed Racket's contracts with blame. Inside the program, annotated code is checked statically, so the check costs one test per message and none per operation.
 - **Messages arrive next tick.** A send is a request about the future, never a synchronous call: you can see cause and effect on the timeline. Inputs from `at` blocks and the host arrive in the tick they're given for.
 - **Side effects run at the edge.** `emit` produces effect values; the host runs them after the tick commits. A recomputation can't repeat them, and a rolled-back tick never produces them.
 - **Ticks are transactions.** A `never` check that fails rolls back all of the tick's changes, messages and effects; the clock still advances. A failing handler is skipped as a whole. A rule error rolls back the tick too.
@@ -137,7 +138,7 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 
 ## Known limits
 
-- Annotations are optional, and messages from the host aren't checked against them yet. Unannotated code is inferred (`semantics/types.ts`), and there only errors certain to happen are reported, so most mistakes involving values from outside are still found at run time.
+- Annotations are optional. Annotated code is checked strictly before running and messages at delivery, but unannotated code is inferred (`semantics/types.ts`), and there only errors certain to happen are reported, so most mistakes involving values from outside are still found at run time.
 - A recursive group is recomputed when an input it reads under `not`, in an aggregate or through a lookup changes. When it loses facts and most of it depended on them, as in a dense graph, it is recomputed too; Backward/Forward would do less work there.
 - Comprehensions have set semantics over their own variables (standard for Datalog, but a common surprise when summing).
 - Arithmetic in rule heads can make a relation infinite; the engine stops at 200,000 facts per relation.

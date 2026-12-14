@@ -16,6 +16,7 @@ import type { Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
 import { evaluate, type StratumStat } from "./engine.ts";
 import type { AggState } from "./aggregates.ts";
 import { isPattern, patVars, type Ctx, type DbView } from "./interp.ts";
+import { Contracts, printTypeExpr, senderName } from "./contracts.ts";
 import { Explainer, type ExplainLimits, type Why, type WhyNot } from "./explain.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import type { Frontend } from "../core/frontend.ts";
@@ -28,9 +29,11 @@ export interface Message {
   name: string;
   args: Value[];
   from: string; // "@ana", "at 3", "when #2", "host"
+  /** where in the program it was sent, if it was */
+  at?: Loc;
 }
 
-export type MessageStatus = "handled" | "not understood" | "no such actor" | "error";
+export type MessageStatus = "handled" | "not understood" | "no such actor" | "refused" | "error";
 
 export interface MessageLog extends Message {
   status: MessageStatus;
@@ -132,9 +135,12 @@ export class Runtime {
   private watchers: { body: BodyItem[]; cb: WatchCallback; last?: Map<string, Value[]> }[] = [];
   private maxAt: number;
 
+  private readonly contracts: Contracts;
+
   constructor(prog: CompiledProgram, opts: RuntimeOptions = {}) {
     this.prog = prog;
     this.opts = opts;
+    this.contracts = new Contracts(prog.ast, prog.frontend ? (t) => prog.frontend!.printType(t) : printTypeExpr);
     this.maxAt = prog.ats.reduce((m, a) => Math.max(m, a.tick), 0);
   }
 
@@ -303,6 +309,14 @@ export class Runtime {
       if (!h) { messages.push({ ...m, status: "not understood" }); continue; }
       if (h.params.length !== m.args.length) {
         messages.push({ ...m, status: "error", error: `${cls.name}.${m.name} takes ${h.params.length} arguments but got ${m.args.length}`, loc: h.loc });
+        continue;
+      }
+      // the boundary check: arguments must fit the handler's declared types
+      const misfit = this.contracts.checkMessage(cls.name, m.name, h.params, m.args, (id) => this.actors.get(id)?.cls);
+      if (misfit) {
+        const error = `${cls.name}.${m.name} expects ${misfit}`;
+        messages.push({ ...m, status: "refused", error, loc: m.at ?? h.loc });
+        errors.push({ message: `${m.name}(${m.args.map(show).join(", ")}) to @${m.to.id} from ${senderName(m.from)} was refused: ${error}`, loc: m.at, from: m.from });
         continue;
       }
       const draft = new Map(working.get(actor.id) ?? actor.fields);
@@ -625,7 +639,7 @@ export class Runtime {
           const targets = Array.isArray(target) ? target : [target];
           for (const tg of targets) {
             if (!(tg instanceof Ref)) throw new FloorError(`Messages go to actors like @ana, not ${show(tg)}`, s.target.loc);
-            buf.sends.push({ to: tg, name: s.msg, args: s.args.map((a) => I.eval(a, env, ctx)), from });
+            buf.sends.push({ to: tg, name: s.msg, args: s.args.map((a) => I.eval(a, env, ctx)), from, at: s.loc });
           }
           break;
         }
@@ -725,7 +739,7 @@ export class Runtime {
     if (local.ops.length || local.spawns.length) {
       throw new FloorError("Input from outside can only send messages and emit effects; facts change through actors");
     }
-    this.pending.push(...local.sends);
+    this.pending.push(...local.sends.map(({ at: _, ...m }) => m)); // its locations are in the console's text, not the program
     const rec = this.step();
     rec.effects.unshift(...local.effects.map((e) => ({ ...e, tick: rec.tick })));
     return rec;
