@@ -22,6 +22,8 @@ export interface Ctx {
   db?: DbView;
   self?: Ref;
   now?: number;
+  /** The engine's incrementally maintained aggregates: a value for this call, or undefined to evaluate it. */
+  agg?: (call: Extract<Expr, { k: "call" }>, env: Env) => Value | undefined;
 }
 
 export type Step =
@@ -239,6 +241,10 @@ export class Interp {
         throw new FloorError(`Can't read field '${e.name}' of ${typeName(o)} ${show(o)}`, e.loc);
       }
       case "call": {
+        if (ctx.agg) {
+          const v = ctx.agg(e, env);
+          if (v !== undefined) return v;
+        }
         if (e.fn.k === "var" && !env.has(e.fn.name) && !this.globals.has(e.fn.name)) {
           if (this.relations.has(e.fn.name)) return this.atomTest({ rel: e.fn.name, args: e.args, loc: e.loc }, env, ctx);
           throw new FloorError(`Unknown function or relation '${e.fn.name}'`, e.fn.loc);

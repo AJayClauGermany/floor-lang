@@ -69,10 +69,20 @@ Rules are grouped into strata: strongly connected components of the dependency g
 | Mode | When | What happens |
 |---|---|---|
 | skipped | No input relation changed | The previous result is reused as is (same object, no copying) |
-| incremental | Inputs read only positively (not under `not`, not inside an aggregate) | Additions: semi-naive evaluation seeded with only the new tuples. Removals, in non-recursive groups: *delete and re-derive*: find head tuples that used a removed fact (evaluated over the old database), drop them, then keep those still derivable another way |
-| recomputed | An input is read under `not` or inside an aggregate, or a recursive group lost facts | The group is evaluated from scratch, still semi-naive |
+| incremental | Always, for a non-recursive group. For a recursive group, when its inputs only gained facts and are read positively | Non-recursive: re-derive only the affected solutions (below). Recursive: semi-naive evaluation seeded with only the new tuples |
+| recomputed | A recursive group lost facts, or an input it reads under `not` or inside an aggregate changed | The group is evaluated from scratch, still semi-naive |
 
-The test suite checks, for every example at every tick, that the incremental result is identical to evaluating everything from scratch.
+For a non-recursive group, the engine finds, rule by rule, the solutions a change can affect, in the database before the change and after it:
+
+- solutions that use a removed fact (before) or an added fact (after) in a positive atom;
+- solutions whose *key* matches a changed fact read under `not` or inside an expression. The key is the rule variable the read is matched against: `not price(item, _)` is keyed by `item`, and `len([d for ancestor(a, d)])` by `a`;
+- solutions in a group whose aggregate value changed.
+
+Head tuples of the affected solutions before the change are removed, unless some rule can still derive them; head tuples of the affected solutions after it are added. Re-derivation runs each rule's own plan with the key already bound, so steps run in the same order as a full evaluation and nothing fails that a full evaluation wouldn't. Only a read no rule variable keys (such as `not light_is_on()`) makes the engine re-run the whole rule, before and after.
+
+**Aggregates.** An expression `agg([e for query])` in a rule, where `agg` is `sum`, `len`, `count`, `avg`, `min` or `max`, keeps a running state per group (`semantics/aggregates.ts`). The group is given by the variables the comprehension shares with the rule. The state holds the number of solutions and their total, and for `min` and `max` each value with its multiplicity. It is updated from the comprehension's added and removed solutions. Because a comprehension's elements are distinct solutions, each one is checked against the other database before it counts: removing one of two balances of 100 doesn't remove 100 from the list. The state replaces evaluation only where it gives exactly the same answer. A sum or average is kept only while every element is an integer, because floating-point addition depends on order. Empty groups, and elements that are not numbers or fail to evaluate, fall back to ordinary evaluation, which then fails or not exactly as it would have.
+
+The test suite checks, for every example at every tick, that the incremental result is identical to evaluating everything from scratch. `tests/incremental.test.ts` does the same for 40 random programs that use `not`, grouped and global aggregates and recursion, under random inserts and deletes.
 
 Query planning: each body is ordered greedily. Conditions run as soon as their variables are bound, then bindings, then the relation atom with the most bound arguments. Atoms are looked up through hash indexes built lazily on the bound columns. Semi-naive evaluation needs one plan per positive atom (the "delta" atom goes first), precomputed by the checker.
 
@@ -93,7 +103,7 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 ## Known limits
 
 - No type annotations. Types (`type`) only declare constructors and their arity. Types are inferred (`semantics/types.ts`), and only errors certain to happen are reported, so most mistakes involving values from outside are still found at run time.
-- Incremental deletion uses delete-and-re-derive only for non-recursive groups; recursive groups that lose facts, and anything aggregated or negated, are recomputed. Counting or differential techniques would do better.
+- Recursive groups that lose facts, or whose `not` or aggregate inputs change, are recomputed. DRed or Backward/Forward would do better ([design-next.md](design-next.md), step 7).
 - Comprehensions have set semantics over their own variables (standard for Datalog, but a common surprise when summing).
 - Arithmetic in rule heads can make a relation infinite; the engine stops at 200,000 facts per relation.
 - Every tick is kept in memory, which is right for a playground and wrong for a long-running service.
@@ -101,10 +111,10 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 
 ## Open questions and next steps
 
-[design-next.md](design-next.md) works through the first and third of these (types and incremental maintenance) in detail, with measurements and a suggested order of work. Its first two steps, persistent relations and type inference, are done.
+[design-next.md](design-next.md) works through the first and third of these (types and incremental maintenance) in detail, with measurements and a suggested order of work. Its first three steps, persistent relations, type inference and incremental aggregates, are done.
 
 - **Static types**: inference that reports certain errors is done; optional annotations, typed relation schemas and message types checked against interfaces are next.
 - **Time-travel queries**: rules over history (`was(rel(...), t)`), letting a story ask "what did Ana know in scene 3?" without logging it by hand.
-- **Better incremental maintenance**: counting for non-recursive rules, DRed or differential dataflow for recursive ones, and incremental aggregates.
+- **Better incremental maintenance**: non-recursive rules, `not` and aggregates are incremental; recursive deletions (DRed, Backward/Forward or differential dataflow) are next.
 - **Choice and search**: Datalog can't express "find *a* plan"; a bounded answer-set or constraint layer would fit story planning (does any order of scenes satisfy every `never`?).
 - **Persistence and distribution**: actors and ticks map naturally onto event sourcing; Dedalus suggests how to spread ticks across machines.

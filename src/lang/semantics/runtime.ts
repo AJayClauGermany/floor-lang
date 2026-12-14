@@ -14,6 +14,7 @@
 
 import type { Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
 import { evaluate, type StratumStat } from "./engine.ts";
+import type { AggState } from "./aggregates.ts";
 import type { Ctx, DbView } from "./interp.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import type { Frontend } from "../core/frontend.ts";
@@ -107,6 +108,8 @@ export class Runtime {
   tick = -1;
   base = new Map<string, TupleSet>();
   derived = new Map<string, TupleSet>();
+  /** the engine's running aggregates, kept in step with `derived` */
+  private aggs: AggState | null = null;
   actors = new Map<string, ActorSnap>();
   pending: Message[] = [];
   history: TickRecord[] = [];
@@ -171,6 +174,7 @@ export class Runtime {
     try {
       const res = evaluate(p, this.base, null, changes);
       this.derived = res.derived;
+      this.aggs = res.aggs;
       stats = res.stats;
       for (const [r, d] of res.deltas) if (d.added.length) changes.set(r, d);
     } catch (e) {
@@ -324,6 +328,7 @@ export class Runtime {
     }
     this.base = attempt.base;
     this.derived = attempt.derived;
+    this.aggs = attempt.aggs;
     this.actors = attempt.actors;
     this.tick = t;
     this.pending.push(...buf.sends);
@@ -404,9 +409,9 @@ export class Runtime {
         if (d.added.length || d.removed.length) changes.set(r, d);
         else base.set(r, this.base.get(r)!); // keep sharing unchanged sets
       }
-      const res = evaluate(p, base, this.derived, changes, this.base);
+      const res = evaluate(p, base, this.derived, changes, this.base, this.aggs);
       for (const [r, d] of res.deltas) if (d.added.length || d.removed.length) changes.set(r, d);
-      return { base, derived: res.derived, actors, stats: res.stats, changes, spawned };
+      return { base, derived: res.derived, aggs: res.aggs, actors, stats: res.stats, changes, spawned };
     } catch (e) {
       if (!(e instanceof FloorError)) throw e;
       errors.push({ message: `${e.message} (tick rolled back)`, loc: e.loc, from: "commit" });

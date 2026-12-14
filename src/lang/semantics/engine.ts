@@ -2,16 +2,30 @@
 //
 // For each stratum (a group of mutually recursive rules) we pick one of three modes:
 //   skipped      none of its inputs changed this tick, so its previous result is reused
-//   incremental  inputs only gained facts and are read positively: continue semi-naive
-//                evaluation from the new facts instead of starting over
-//   recomputed   an input lost facts, or is read under `not` or inside an aggregate,
-//                so the stratum is evaluated from scratch (still semi-naive)
+//   incremental  only what the change can affect is re-derived (see below)
+//   recomputed   the stratum is evaluated from scratch (still semi-naive)
+//
+// A recursive stratum is incremental only when its inputs gained facts and are read
+// positively: semi-naive evaluation continues from the new facts. Otherwise it is
+// recomputed.
+//
+// A non-recursive stratum is always incremental. For each rule it finds the solutions
+// the change can affect, in the old database and in the new one:
+//   - solutions that use a removed fact (old) or an added fact (new) in a positive atom;
+//   - solutions whose key, a rule variable, matches a changed fact read under `not` or
+//     inside an expression: `not price(item, _)` is keyed by `item`;
+//   - solutions in a group whose aggregate changed (see aggregates.ts).
+// Tuples derived from the old ones are removed unless they can still be derived; tuples
+// derived from the new ones are added. Only a read that no rule variable keys forces
+// the whole rule to be re-run, in both databases.
 
 import { FloorError } from "../core/errors.ts";
-import type { DbView } from "./interp.ts";
-import type { CompiledProgram, Stratum } from "./checker.ts";
+import { isPattern, type Ctx, type DbView, type Plan } from "./interp.ts";
+import type { CompiledProgram, RuleInfo, Stratum } from "./checker.ts";
 import { TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
-import { Env, isFn, show } from "./values.ts";
+import { Env, isFn, show, type Value } from "./values.ts";
+import { build, groupKey, ruleReads, update, valueOf, type AggSite, type AggState } from "./aggregates.ts";
+import * as H from "./hamt.ts";
 
 export type StratumMode = "skipped" | "incremental" | "recomputed";
 
@@ -28,6 +42,8 @@ export interface EvalResult {
   derived: Map<string, TupleSet>;
   deltas: Map<string, Delta>; // changes to derived relations
   stats: StratumStat[];
+  /** running aggregate state, to pass to the next evaluation */
+  aggs: AggState;
 }
 
 const MAX_TUPLES = 200_000;
@@ -39,6 +55,8 @@ const MAX_ROUNDS = 10_000;
  * @param base     contents of every non-derived relation (after this tick's changes)
  * @param prev     derived relations from the previous tick (null = first evaluation)
  * @param changes  what changed in non-derived relations this tick (ignored when prev is null)
+ * @param oldBase  non-derived relations before this tick's changes
+ * @param prevAggs aggregate state from the previous evaluation
  */
 export function evaluate(
   prog: CompiledProgram,
@@ -46,48 +64,57 @@ export function evaluate(
   prev: Map<string, TupleSet> | null,
   changes: Map<string, Delta>,
   oldBase: Map<string, TupleSet> | null = null,
+  prevAggs: AggState | null = null,
 ): EvalResult {
   const derived = new Map<string, TupleSet>();
   const deltas = new Map<string, Delta>();
   const stats: StratumStat[] = [];
   const allChanges = new Map(changes);
+  const aggs: AggState = new Map();
+  const reads = ruleReads(prog);
   const changedNonEmpty = (r: string) => {
     const d = allChanges.get(r);
     return !!d && (d.added.length > 0 || d.removed.length > 0);
   };
 
   for (const s of prog.strata) {
+    const sites = s.recursive ? [] : s.rules.flatMap((r) => reads.get(r.id)!.sites);
     const changedInputs = [...s.inputs].filter(changedNonEmpty);
     let mode: StratumMode;
     let reason: string;
     if (!prev) { mode = "recomputed"; reason = "first evaluation"; }
     else if (changedInputs.length === 0) { mode = "skipped"; reason = "no inputs changed"; }
+    else if (!s.recursive) { mode = "incremental"; reason = ""; }
     else {
       const lost = changedInputs.find((r) => allChanges.get(r)!.removed.length > 0);
       const nonPos = changedInputs.find((r) => s.nonPosInputs.has(r));
-      const canRederive = !s.recursive && !!oldBase && s.rules.every((r) => r.headPlan);
-      if (nonPos) { mode = "recomputed"; reason = `'${nonPos}' is read under not / in an aggregate`; }
-      else if (lost && !canRederive) { mode = "recomputed"; reason = `'${lost}' lost facts${s.recursive ? " and the rules are recursive" : ""}`; }
-      else {
-        mode = "incremental";
-        reason = `${lost ? "delete & re-derive: " : "new facts in "}${changedInputs.map((r) => `'${r}'`).join(", ")}${lost ? " changed" : ""}`;
-      }
+      if (nonPos) { mode = "recomputed"; reason = `'${nonPos}' is read under not / in an aggregate, and the rules are recursive`; }
+      else if (lost) { mode = "recomputed"; reason = `'${lost}' lost facts and the rules are recursive`; }
+      else { mode = "incremental"; reason = `new facts in ${changedInputs.map((r) => `'${r}'`).join(", ")}`; }
     }
 
     if (mode === "skipped") {
       for (const r of s.rels) derived.set(r, prev!.get(r)!);
+      for (const site of sites) { const t = prevAggs?.get(site.id); if (t !== undefined) aggs.set(site.id, t); }
       stats.push({ index: s.index, rels: s.rels, mode, reason, derivations: 0, rounds: 0 });
       continue;
     }
 
-    const seed = mode === "incremental"
-      ? new Map(changedInputs.map((r) => [r, TupleSet.from(prog.rels.get(r)!.arity, allChanges.get(r)!.added)]))
-      : null;
-    const removedSeed = mode === "incremental"
-      ? new Map(changedInputs.filter((r) => allChanges.get(r)!.removed.length).map((r) => [r, TupleSet.from(prog.rels.get(r)!.arity, allChanges.get(r)!.removed)]))
-      : null;
-    const oldView: DbView | null = oldBase && prev ? { get: (rel) => prev.get(rel) ?? oldBase.get(rel) } : null;
-    const { cur, derivations, rounds } = runStratum(prog, s, base, derived, mode === "incremental" ? prev! : null, seed, removedSeed, oldView);
+    const newDb: DbView = { get: (rel) => derived.get(rel) ?? base.get(rel) };
+    let result: { cur: Map<string, TupleSet>; derivations: number; rounds: number };
+    if (mode === "incremental" && !s.recursive) {
+      const oldDb: DbView = { get: (rel) => prev!.get(rel) ?? oldBase?.get(rel) ?? base.get(rel) };
+      const inc = incremental(prog, s, sites, newDb, oldDb, prev!, allChanges, prevAggs, aggs);
+      result = { cur: inc.cur, derivations: inc.derivations, rounds: 1 };
+      reason = inc.reason;
+    } else {
+      for (const site of sites) aggs.set(site.id, build(site, newDb, runner(prog), headOf(prog, site)));
+      const seed = mode === "incremental"
+        ? new Map(changedInputs.map((r) => [r, TupleSet.from(prog.rels.get(r)!.arity, allChanges.get(r)!.added)]))
+        : null;
+      result = runStratum(prog, s, base, derived, mode === "incremental" ? prev! : null, seed, aggHook(sites, aggs));
+    }
+    const { cur, derivations, rounds } = result;
     for (const r of s.rels) {
       const before = prev?.get(r);
       const d = diff(before, cur.get(r)!);
@@ -101,7 +128,211 @@ export function evaluate(
     }
     stats.push({ index: s.index, rels: s.rels, mode, reason, derivations, rounds });
   }
-  return { derived, deltas, stats };
+  return { derived, deltas, stats, aggs };
+}
+
+const env0 = new Env(new Map());
+
+function runner(prog: CompiledProgram) {
+  return (plan: Plan, db: DbView, emit: (env: Env) => void, env = env0, ctx: Ctx = { db }) => prog.interp.run(plan.steps, 0, env, ctx, emit);
+}
+
+/** Evaluate a comprehension element, or undefined if that fails (the aggregate then falls back). */
+function headOf(prog: CompiledProgram, site: AggSite) {
+  return (env: Env, ctx: Ctx): Value | undefined => {
+    try { return prog.interp.eval(site.comp.head, env, ctx); } catch (e) { if (e instanceof FloorError) return undefined; throw e; }
+  };
+}
+
+/** Does the comprehension still have this solution (its group and local variables as in env)? */
+function solutionExists(prog: CompiledProgram, site: AggSite) {
+  const names = [...site.group, ...site.local];
+  const plan = prog.interp.cachedPlan(site.comp.body, new Set(names));
+  return (db: DbView, env: Env): boolean => {
+    const bound = env0.extend(new Map(names.map((n) => [n, env.get(n)!])));
+    try {
+      prog.interp.run(plan.steps, 0, bound, { db }, () => { throw STOP; });
+    } catch (e) {
+      if (e === STOP) return true;
+      throw e;
+    }
+    return false;
+  };
+}
+
+/** The interpreter hook that reads aggregates from their state. */
+function aggHook(sites: AggSite[], state: AggState | null): Ctx["agg"] {
+  if (!sites.length || !state) return undefined;
+  const byCall = new Map(sites.map((s) => [s.call, s]));
+  return (call, env) => {
+    const site = byCall.get(call);
+    if (!site || !state.has(site.id)) return undefined;
+    const g = H.get(state.get(site.id)!, groupKey(site.group.map((n) => env.get(n)!)));
+    return valueOf(site, g);
+  };
+}
+
+/** Update a non-recursive stratum from what changed in its inputs. */
+function incremental(
+  prog: CompiledProgram,
+  s: Stratum,
+  sites: AggSite[],
+  newDb: DbView,
+  oldDb: DbView,
+  prev: Map<string, TupleSet>,
+  changes: Map<string, Delta>,
+  prevAggs: AggState | null,
+  aggs: AggState,
+): { cur: Map<string, TupleSet>; derivations: number; reason: string } {
+  const interp = prog.interp;
+  const run = runner(prog);
+  const reads = ruleReads(prog);
+  const changed = new Map<string, Delta>();
+  for (const r of s.inputs) {
+    const d = changes.get(r);
+    if (d && (d.added.length || d.removed.length)) changed.set(r, d);
+  }
+  const removedSets = new Map<string, TupleSet>();
+  const addedSets = new Map<string, TupleSet>();
+  for (const [r, d] of changed) {
+    const arity = prog.rels.get(r)!.arity;
+    if (d.removed.length) removedSets.set(r, TupleSet.from(arity, d.removed));
+    if (d.added.length) addedSets.set(r, TupleSet.from(arity, d.added));
+  }
+  const notes = new Set<string>();
+
+  // 1. aggregates: bring each site's state up to date, and note the groups that changed
+  const groupsChanged = new Map<AggSite, Map<string, Value[]>>();
+  for (const site of sites) {
+    const prevTable = prevAggs?.get(site.id);
+    const touches = [...site.rels].some((r) => changed.has(r));
+    if (!touches && prevTable !== undefined) { aggs.set(site.id, prevTable); continue; }
+    if (prevTable === undefined) {
+      aggs.set(site.id, build(site, newDb, run, headOf(prog, site)));
+      groupsChanged.set(site, new Map([["*", []]])); // unknown: treat every group as changed
+      continue;
+    }
+    const oldDelta: DbView = { get: oldDb.get, delta: (r) => removedSets.get(r) };
+    const newDelta: DbView = { get: newDb.get, delta: (r) => addedSets.get(r) };
+    const res = update(site, prevTable, oldDelta, newDelta, removedSets, addedSets, (plan, db, emit) => run(plan, db, emit), solutionExists(prog, site), headOf(prog, site));
+    aggs.set(site.id, res.table);
+    if (res.changed.size) groupsChanged.set(site, res.changed);
+  }
+  const oldCtx: Ctx = { db: oldDb, agg: aggHook(sites, prevAggs) };
+  const newCtx: Ctx = { db: newDb, agg: aggHook(sites, aggs) };
+
+  // 2. for each rule, the head tuples of affected solutions, before and after
+  const candidates = new Map<string, Map<string, Tuple>>(); // derived before, may be gone
+  const fresh = new Map<string, Map<string, Tuple>>(); // derived now
+  let derivations = 0;
+  const heads = (rule: RuleInfo, ctx: Ctx, into: Map<string, Map<string, Tuple>>) => (env: Env) => {
+    const t: Tuple = rule.head.args.map((a) => {
+      const v = interp.eval(a, env, ctx);
+      if (isFn(v)) throw new FloorError("Relations can't store functions", a.loc);
+      return v;
+    });
+    let m = into.get(rule.head.rel);
+    if (!m) { m = new Map(); into.set(rule.head.rel, m); }
+    m.set(tupleKeyOf(t), t);
+    if (into === fresh) derivations++;
+  };
+  for (const rule of s.rules) {
+    const info = reads.get(rule.id)!;
+    // keyed reads: rule variable(s) -> values that are affected
+    const keyed = new Map<string, { vars: string[]; vals: Map<string, Value[]> }>();
+    let all = "";
+    const affect = (vars: string[], gk: string, vals: Value[]) => {
+      const k = vars.join(",");
+      let e = keyed.get(k);
+      if (!e) { e = { vars, vals: new Map() }; keyed.set(k, e); }
+      e.vals.set(gk, vals);
+    };
+    for (const read of info.reads) {
+      const d = changed.get(read.rel);
+      if (!d) continue;
+      if (read.keyVar === undefined) { all ||= `'${read.rel}' is read without a key, so the rule ran again`; continue; }
+      for (const t of [...d.removed, ...d.added]) affect([read.keyVar], groupKeyOne(t[read.col!]), [t[read.col!]]);
+    }
+    for (const site of info.sites) {
+      const g = groupsChanged.get(site);
+      if (!g) continue;
+      if (!site.group.length || g.has("*")) { all ||= `its ${site.fn} changed, so the rule ran again; the ${site.fn} itself is kept up to date`; continue; }
+      for (const [gk, vals] of g) affect(site.group, gk, vals);
+    }
+    if (all) {
+      notes.add(all);
+      run(rule.plan, oldDb, heads(rule, oldCtx, candidates), env0, oldCtx);
+      run(rule.plan, newDb, heads(rule, newCtx, fresh), env0, newCtx);
+      continue;
+    }
+    for (const { index, rel } of rule.posAtoms) {
+      const plan = rule.deltaPlans.get(index)!;
+      if (removedSets.has(rel)) run(plan, oldDb, heads(rule, oldCtx, candidates), env0, { ...oldCtx, db: { get: oldDb.get, delta: (r) => removedSets.get(r) } });
+      if (addedSets.has(rel)) run(plan, newDb, heads(rule, newCtx, fresh), env0, { ...newCtx, db: { get: newDb.get, delta: (r) => addedSets.get(r) } });
+    }
+    for (const { vars, vals } of keyed.values()) {
+      // the rule's own plan, with the key already bound: its atoms then look the key up,
+      // and steps run in the same order as a full evaluation, so nothing is evaluated
+      // that a full evaluation wouldn't evaluate
+      const plan = rule.plan;
+      for (const v of vals.values()) {
+        const env = env0.extend(new Map(vars.map((n, i) => [n, v[i]])));
+        run(plan, oldDb, heads(rule, oldCtx, candidates), env, oldCtx);
+        run(plan, newDb, heads(rule, newCtx, fresh), env, newCtx);
+      }
+      notes.add(`re-derived for ${vals.size} value${vals.size === 1 ? "" : "s"} of ${vars.join(", ")}`);
+    }
+  }
+
+  // 3. remove what may be gone, add what is derived now, and keep what can still be derived
+  const cur = new Map<string, TupleSet>();
+  for (const r of s.rels) cur.set(r, prev.get(r)!.clone());
+  for (const [rel, m] of fresh) {
+    const set = cur.get(rel)!;
+    for (const t of m.values()) set.add(t);
+    if (set.size > MAX_TUPLES) throw new FloorError(`Relation '${rel}' grew past ${MAX_TUPLES} facts`);
+  }
+  for (const [rel, m] of candidates) {
+    const set = cur.get(rel)!;
+    const now = fresh.get(rel);
+    for (const [k, t] of m) {
+      if (now?.has(k) || !set.has(t)) continue;
+      if (!rederivable(prog, s, rel, t, newCtx)) set.delete(t);
+    }
+  }
+  const changedRels = [...changed.keys()].map((r) => `'${r}'`).join(", ");
+  return { cur, derivations, reason: `${changedRels} changed${notes.size ? `; ${[...notes].join("; ")}` : ""}` };
+}
+
+const groupKeyOne = (v: Value) => groupKey([v]);
+const tupleKeyOf = (t: Tuple) => groupKey(t);
+
+/**
+ * Can any rule of the stratum still derive t? Each rule runs its own plan, with the
+ * head's pattern variables already bound, so steps run in the same order as a full
+ * evaluation and nothing is evaluated that a full evaluation wouldn't evaluate.
+ */
+function rederivable(prog: CompiledProgram, s: Stratum, rel: string, t: Tuple, ctx: Ctx): boolean {
+  const interp = prog.interp;
+  const want = tupleKeyOf(t);
+  for (const rule of s.rules) {
+    if (rule.head.rel !== rel) continue;
+    let env: Env | null = env0;
+    for (let i = 0; i < t.length && env; i++) {
+      const p = rule.head.args[i];
+      if (isPattern(p)) env = interp.match(p, t[i], env);
+    }
+    if (!env) continue;
+    try {
+      interp.run(rule.plan.steps, 0, env, ctx, (e) => {
+        if (tupleKeyOf(rule.head.args.map((a) => interp.eval(a, e, ctx))) === want) throw STOP;
+      });
+    } catch (e) {
+      if (e === STOP) return true;
+      throw e;
+    }
+  }
+  return false;
 }
 
 function runStratum(
@@ -111,8 +342,7 @@ function runStratum(
   derivedSoFar: Map<string, TupleSet>,
   prev: Map<string, TupleSet> | null,
   seed: Map<string, TupleSet> | null,
-  removedSeed: Map<string, TupleSet> | null = null,
-  oldView: DbView | null = null,
+  agg: Ctx["agg"],
 ): { cur: Map<string, TupleSet>; derivations: number; rounds: number } {
   const interp = prog.interp;
   const heads = new Set(s.rels);
@@ -129,10 +359,9 @@ function runStratum(
     get: (rel) => cur.get(rel) ?? derivedSoFar.get(rel) ?? base.get(rel),
     delta: (rel) => deltaOf.get(rel),
   });
-  const env0 = new Env(new Map());
 
   const fire = (rule: (typeof s.rules)[number], steps: typeof rule.plan.steps, db: DbView, into: Map<string, TupleSet>) => {
-    const ctx = { db };
+    const ctx: Ctx = { db, agg };
     interp.run(steps, 0, env0, ctx, (env) => {
       const t: Tuple = rule.head.args.map((a) => {
         const v = interp.eval(a, env, ctx);
@@ -156,41 +385,6 @@ function runStratum(
     // naive first round: every rule over everything
     for (const rule of s.rules) fire(rule, rule.plan.steps, view(new Map()), delta);
   } else {
-    if (removedSeed && removedSeed.size && oldView) {
-      // delete & re-derive (non-recursive strata only):
-      // 1. find head tuples that used a removed input fact, in the OLD database
-      const candidates = new Map<string, TupleSet>();
-      const oldDb: DbView = { get: oldView.get, delta: (rel) => removedSeed.get(rel) };
-      for (const rule of s.rules) {
-        for (const { index, rel } of rule.posAtoms) {
-          if (!removedSeed.has(rel)) continue;
-          interp.run(rule.deltaPlans.get(index)!.steps, 0, env0, { db: oldDb }, (env) => {
-            const t = rule.head.args.map((a) => interp.eval(a, env, { db: oldDb }));
-            let c = candidates.get(rule.head.rel);
-            if (!c) { c = new TupleSet(t.length); candidates.set(rule.head.rel, c); }
-            c.add(t);
-          });
-        }
-      }
-      // 2. remove them, then 3. keep any that can still be derived some other way
-      const newDb = view(new Map());
-      for (const [rel, cands] of candidates) {
-        const set = cur.get(rel)!;
-        for (const t of cands.rows.values()) set.delete(t);
-        for (const t of cands.rows.values()) {
-          let ok = false;
-          for (const rule of s.rules) {
-            if (rule.head.rel !== rel || ok) continue;
-            const env = rule.head.args.reduce<Env | null>((e, a, i) => (e ? interp.match(a, t[i], e) : null), env0);
-            if (!env) continue;
-            try {
-              interp.run(rule.headPlan!.steps, 0, env, { db: newDb }, () => { ok = true; throw STOP; });
-            } catch (e) { if (e !== STOP) throw e; }
-          }
-          if (ok) set.add(t);
-        }
-      }
-    }
     // incremental first round: only derivations that use at least one new input fact
     const db = view(seed);
     for (const rule of s.rules) {

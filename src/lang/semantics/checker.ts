@@ -34,8 +34,6 @@ export interface RuleInfo {
   posAtoms: { index: number; rel: string }[];
   /** relations used under negation or inside aggregates / expressions */
   nonPos: Set<string>;
-  /** plan with the head's variables bound, used to re-derive a tuple; null if the head has expressions */
-  headPlan: Plan | null;
   src: string;
 }
 
@@ -320,13 +318,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
       for (const h of d.head.args) {
         if (findExpr(h, (e) => e.k === "wild")) throw new FloorError(`${q("wild")} can't be used in a rule head: every column needs a value`, h.loc);
       }
-      let headPlan: Plan | null = null;
-      if (d.head.args.every((a) => isPattern(a) && a.k !== "wild")) {
-        const hv = new Set<string>();
-        d.head.args.forEach((a) => patVars(a, hv));
-        headPlan = interp.plan(d.body, hv);
-      }
-      rules.push({ id: rules.length, decl: d, head: d.head, plan, deltaPlans, posAtoms, nonPos, headPlan, src: header(d) });
+      rules.push({ id: rules.length, decl: d, head: d.head, plan, deltaPlans, posAtoms, nonPos, src: header(d) });
     });
   }
 

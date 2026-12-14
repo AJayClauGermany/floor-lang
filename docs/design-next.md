@@ -9,10 +9,11 @@ Each proposal says:
 - what it would cost;
 - what it would do for learners.
 
-**Progress.** Steps 1 and 2 of the [suggested order](#suggested-order) are done:
+**Progress.** Steps 1 to 3 of the [suggested order](#suggested-order) are done:
 
 - **Persistent relations** (`semantics/hamt.ts`, `semantics/tuples.ts`). Relations and their indexes are hash array mapped tries. Copying a relation is O(1), deletes keep indexes up to date, and diffing two versions skips the parts they share. An incremental tick that adds one edge to the 400-edge chain went from 27.5 ms to 0.28 ms. The examples run at the same speed as before. Full recomputes and index rebuilds of large relations cost more than with plain maps (the chain benchmark's delete ticks are about 20% slower, and the tick after each one is about twice as slow), so `npm run bench` went from about 1.0 s to 1.6 s. Steps 3 and 7 remove those recomputes.
 - **Type inference** (`semantics/types.ts`), described [below](#step-1-infer-and-report-only-certain-errors). It adds about 1 ms to compiling an example.
+- **Incremental `not` and aggregates** (`semantics/aggregates.ts`, `semantics/engine.ts`, described in [design.md](design.md#the-reactive-core)). Non-recursive rule groups are never recomputed: the examples' 16 recomputations after tick 0 are now 0. With 2,000 rows feeding a global sum, per-group sums, a global max and a `not`, a tick that changes one row went from 1,152 ms to 4.8 ms, and tick 0 from 1,204 ms to 101 ms (each aggregate used to be evaluated once per row that used it). At 20,000 rows a tick takes 37 ms: when a global `max` changes, the rule that reads it re-runs over all its rows. The delete-heavy chain benchmark went from 1.6 s to 1.5 s; its recursive deletions are step 7.
 
 Code in proposals uses Floor's default syntax. New notation, like type annotations, would go through the syntax layer like everything else, so other syntaxes can spell it their own way.
 
@@ -242,13 +243,15 @@ What a key gives:
 - Cost: small, and contained in `tuples.ts` plus its callers.
 - This is also what makes time-travel queries ([Part 3](#time-travel-and-temporal-operators)) cheap.
 
-**2. Count derivations.**
+**2. Count derivations.** *(Done differently: see below.)*
 
 - Give each derived fact a count of its derivations. A deletion subtracts from the count, and the fact goes away at zero, so non-recursive groups never need to re-derive.
 - With counts, `not q(x)` is incremental too: a fact added to `q` is a delta of −1 for the rules that read `not q`.
 - Counts also make comprehension semantics precise: an element is in the list while its count is positive, which is the set semantics Floor already has.
 
-**3. Incremental aggregates.**
+What was built instead of counting: for each rule, the engine re-derives only the solutions a change can affect, found by delta plans for positive atoms and by *keys* for `not` and other reads (`not price(item, _)` is keyed by `item`). Tuples that may be gone are checked for another derivation instead of carrying a count. This keeps no per-fact state between ticks, so there is nothing to roll back when a `never` check rejects a tick, and it works for rule heads with expressions. The cost is a re-derivation query for each tuple that may be gone. Counting can replace it later without changing anything else.
+
+**3. Incremental aggregates.** *(Done, with running state per group; see [design.md](design.md#the-reactive-core).)*
 
 - Recognise the pattern `v = agg([e for query])`, where the query's variables split into group keys (bound outside) and element variables.
 - Keep state per group:
@@ -379,7 +382,7 @@ Elm, Gleam and Flix modules would let larger programs, or a story split into cha
 |---|---|---|---|---|
 | 1 ✓ | Persistent relations; keep indexes on delete | Removes the O(n) cost per tick; history and time travel become cheap | S | — |
 | 2 ✓ | Type inference: certain errors only, exhaustiveness, message checks, types shown in the playground | Catches the silent join bug and about 15 kinds of runtime error before running, with no syntax change | M | — |
-| 3 | Counting and incremental aggregates | Removes all 16 recomputations in the examples; incremental `not` | M | 1 |
+| 3 ✓ | Counting and incremental aggregates | Removes all 16 recomputations in the examples; incremental `not` | M | 1 |
 | 4 | Checks, reactions and watches as views; delta callbacks | One mechanism for reactivity; cheaper ticks | S–M | 3 |
 | 5 | Why / why-not in the playground | The biggest debugging aid for learners | M | 3 (witnesses) |
 | 6 | Optional annotations, keys and upsert | Typed relations and messages; simpler state-as-facts code | M | 2; syntax layer |
@@ -388,7 +391,7 @@ Elm, Gleam and Flix modules would let larger programs, or a story split into cha
 | 9 | Lattice columns, time travel, `test` blocks | New things programs can express | M each | 1, 3 |
 | 10 | Engine on DBSP | Replaces 3, 4 and 7 with one algebra | L | — |
 
-Steps 1 and 2 are done (see [Progress](#floor-design-second-pass-types-incremental-updates-and-more) at the top). They were chosen to go first because:
+Steps 1 to 3 are done (see [Progress](#floor-design-second-pass-types-incremental-updates-and-more) at the top). Steps 1 and 2 were chosen to go first because:
 
 - They are independent of each other.
 - Neither changes the language anyone writes.
