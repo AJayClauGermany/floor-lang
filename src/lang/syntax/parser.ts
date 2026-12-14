@@ -428,6 +428,10 @@ class Parser {
     if (this.isWord("rel")) {
       this.next();
       const name = this.expectIdent("a relation name").value;
+      if (this.isP("=")) {
+        this.next();
+        return { k: "alias", name, of: this.expectIdent("the name of the relation it stands for").value, loc: this.span(start) };
+      }
       const cols = this.typedParams("a column name", true);
       return { k: "rel", name, cols: cols.names, ...(cols.types ? { types: cols.types } : {}), ...(cols.keys ? { keys: cols.keys } : {}), ...(cols.lattice ? { lattice: cols.lattice } : {}), loc: this.span(start) };
     }

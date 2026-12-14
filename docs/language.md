@@ -122,6 +122,19 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`,
 
 A relation name can also be used as a boolean expression in handlers and blocks: `if knows(self, other) { ... }`.
 
+### Aliases
+
+```floor
+relation friends(a, b)
+relation friends_with = friends
+fact @ana.friends_with(@cara)        // the same as friends(@ana, @cara)
+rule a.knows_of(c) if a.friends_with(b), b.friends(c), a != c
+```
+
+- `relation name = other` gives a relation a second name. Both names have the same rows: facts, rules, `insert`, `delete`, lookups (`name[k]`) and queries can use either, and mix them.
+- An alias can stand for another alias. It can't share a name with a relation, function, actor class or interface, or stand for a function.
+- An alias is only another name. Explanations, the State tab and errors about the relation's columns use the relation's own name; the program keeps the name you wrote.
+
 ### Subject first
 
 Any atom can be written with its first argument in front, the way method-style calls are: `a.friends(b)` is `friends(a, b)`. This reads as subject, verb, object, so it suits relations named for what they say about their first column:

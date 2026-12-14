@@ -134,6 +134,8 @@ export class Printer {
         return [`${p}${this.kw(w.fn, `${d.name}${this.params(d.params, d.types)}`)}${d.ret ? `: ${this.type(d.ret)}` : ""} = ${this.ex(d.body, { lvl, min: 0, tail: true, oneLine: false })}`];
       case "rel":
         return [`${p}${w.rel} ${d.name}${this.params(d.cols, d.types, d.keys, d.lattice)}`];
+      case "alias":
+        return [`${p}${w.rel} ${d.name} = ${d.of}`];
       case "fact": {
         const atoms = d.atoms.map((a) => this.atom(a, lvl, false, o.clauseKeywords)).join(", ");
         return [`${p}${o.clauseKeywords ? `${w.fact} ` : ""}${atoms}`];

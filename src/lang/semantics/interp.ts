@@ -160,6 +160,8 @@ export class Interp {
   readonly keyed = new Map<string, { keys: number[]; cols: string[] }>();
   /** actor class and interface names, usable as unary membership relations */
   readonly kinds = new Set<string>();
+  /** alias -> the relation it stands for (see aliases.ts) */
+  aliases = new Map<string, string>();
   private depth = 0;
   private planCache = new WeakMap<BodyItem[], Map<string, Plan>>();
   private normCache = new WeakMap<BodyItem, BodyItem>();
@@ -457,7 +459,7 @@ export class Interp {
   }
 
   unknownRel(name: string): string {
-    const near = [...this.relations.keys()]
+    const near = [...this.relations.keys(), ...this.aliases.keys()]
       .filter((r) => !r.startsWith("%")) // hidden views of checks, reactions and watches
       .map((r) => [r, editDistance(r, name)] as const)
       .filter(([, d]) => d <= Math.max(1, Math.min(2, Math.floor(name.length / 3))))

@@ -13,7 +13,7 @@
 //
 // Each declaration belongs to one paradigm, which the playground colours accordingly:
 //   functional: type, fn, show
-//   logic:      rel, fact, rule, check (never/warn), watch
+//   logic:      rel, alias, fact, rule, check (never/warn), watch
 //   objects:    interface, actor, spawn
 //   reactive:   when, at   (plus the tick-by-tick evaluation of everything above)
 
@@ -159,6 +159,8 @@ export type Decl = (
   /** `keys`: the indexes of the key columns: at most one row per key, and inserting replaces. */
   /** `lattice`: a `min`/`max` column: one row per value of the other columns, keeping the best. */
   | { k: "rel"; name: string; cols: string[]; types?: Annotations; keys?: number[]; lattice?: Lattice; loc: Loc }
+  /** `relation friends_with = friends`: a second name for a relation, with the same rows. */
+  | { k: "alias"; name: string; of: string; loc: Loc }
   | { k: "fact"; atoms: Atom[]; loc: Loc }
   | { k: "rule"; head: Atom; body: BodyItem[]; loc: Loc }
   /** A check. `message` is a string expression evaluated in each solution. */
