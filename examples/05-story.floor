@@ -138,3 +138,17 @@ at 8 "A continuity error, on purpose" {
 watch status(name, place, feeling)
 watch knows(who, secret)
 watch together(a, b)
+
+// `prev` reads a relation as it was at the end of the last tick: who moved?
+rule moved(name, from, to) if Character.place(c, to), prev Character.place(c, from), from != to, Character.name(c, name)
+watch moved(name, from, to)
+
+// A test runs the story and checks its timeline. `without at 3` runs it again
+// without scene 3: the "what if Ben never came?" experiment, written down.
+test "Dov learns the secret only because Ben came to help" {
+  expect knows(@dov, _) by 6
+  expect not knows(@dov, _) at 3
+  without at 3 {
+    expect not knows(@dov, _)
+  }
+}

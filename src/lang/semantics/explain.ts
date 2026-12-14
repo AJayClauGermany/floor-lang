@@ -40,6 +40,7 @@ export type How =
   | { k: "state"; since: number; actor: string; messages: number[] } // actor state, as set by these messages of tick `since`
   | { k: "spawned"; since: number } // an actor's kind or constructor argument
   | { k: "clock" }
+  | { k: "prev"; tick: number; why?: Why } // read with prev: it held at the end of `tick`
   | { k: "rule"; rule: number; src: string; loc: Loc; bindings: [string, Value][]; premises: Premise[]; view: boolean } // view: a check's, reaction's or watch's query
   | { k: "unknown"; reason: string };
 
@@ -59,6 +60,8 @@ export interface WhyNot {
   removed?: { tick: number; tuple: Tuple; by?: Origin; kind: "deleted" | "replaced" | "clock" | "state"; messages?: number[]; with?: Tuple };
   input: boolean;
   rules: Miss[];
+  /** For a relation with a min/max column: the row of the same group that holds a better value. */
+  beaten?: { tuple: Tuple; fn: "min" | "max"; col: string };
 }
 
 export interface Miss {
@@ -102,13 +105,18 @@ export class Explainer {
 
   /** A fact as text: a view is shown as its check, reaction or watch. */
   factText(rel: string, t: Pattern): string {
-    if (this.prog.rels.get(rel)?.view) return relLabel(this.prog, rel);
+    const info = this.prog.rels.get(rel);
+    if (info?.view) return relLabel(this.prog, rel);
+    if (info?.kind === "prev") return `${relLabel(this.prog, rel)}(${t.map((v) => (v === null ? "_" : show(v))).join(", ")})`;
     return `${rel}(${t.map((v) => (v === null ? "_" : show(v))).join(", ")})`;
   }
 
   private itemText(s: Step): string {
     const fe = this.prog.frontend;
-    const item: BodyItem = s.k === "atom" || s.k === "not" ? { k: s.k, atom: { rel: s.rel, args: s.args, loc: s.loc }, loc: s.loc } : s;
+    const prevOf = s.k === "atom" || s.k === "not" ? this.prog.rels.get(s.rel)?.of : undefined;
+    const item: BodyItem = s.k === "atom" || s.k === "not"
+      ? { k: s.k, atom: { rel: prevOf ?? s.rel, args: s.args, loc: s.loc }, ...(prevOf ? { prev: true as const } : {}), loc: s.loc }
+      : s;
     if (!fe) return s.k;
     try { return fe.printQuery([item]); } catch { return s.k; }
   }
@@ -133,6 +141,12 @@ export class Explainer {
     const info = this.prog.rels.get(rel);
     const set = this.set(r, rel);
     if (!info || !set?.has(tuple)) return { rel, tuple, text, how: { k: "unknown", reason: `${text} does not hold at tick ${r.tick}` } };
+    if (info.kind === "prev") {
+      // %prev.rel at tick t is rel at the end of tick t - 1
+      const before = this.history[r.tick - 1];
+      const why = before && depth > 0 && budget.nodes > 0 ? this.explain(info.of!, tuple, before, depth - 1, budget) : undefined;
+      return { rel, tuple, text, how: { k: "prev", tick: r.tick - 1, why } };
+    }
     if (info.kind !== "derived") return { rel, tuple, text, how: this.inputHow(rel, tuple, r) };
 
     const stratum = this.prog.strata.find((s) => s.rels.includes(rel))!;
@@ -306,6 +320,14 @@ export class Explainer {
       }
       return out;
     }
+    const lat = info.lattice;
+    if (lat && pattern[lat.col] !== null) {
+      const group = info.cols.map((_, i) => i).filter((i) => i !== lat.col);
+      if (group.every((i) => pattern[i] !== null)) {
+        const best = this.set(r, rel)?.lookup(group, group.map((i) => pattern[i]!))[0];
+        if (best) out.beaten = { tuple: best, fn: lat.fn, col: info.cols[lat.col] };
+      }
+    }
     const db = this.db(r);
     for (const rule of this.prog.rules) if (rule.head.rel === rel) out.rules.push(this.miss(rule, pattern, db, r.tick));
     return out;
@@ -401,7 +423,7 @@ export class Explainer {
       const hints = this.columnHints(s.rel, pattern, db);
       const derived = this.prog.rels.get(s.rel)?.kind === "derived";
       return {
-        reason: `No ${s.rel} row matches ${text}${many}${hints.length ? `: ${hints.join("; ")}` : ""}`,
+        reason: `No ${relLabel(this.prog, s.rel)} row matches ${text}${many}${hints.length ? `: ${hints.join("; ")}` : ""}`,
         next: derived ? { k: "whyNot", rel: s.rel, pattern, text } : undefined,
       };
     }
@@ -429,7 +451,7 @@ export class Explainer {
   private columnHints(rel: string, pattern: Pattern, db: DbView): string[] {
     const set = db.get(rel);
     const info = this.prog.rels.get(rel)!;
-    if (!set || !set.size) return [`${rel} is empty`];
+    if (!set || !set.size) return [`${relLabel(this.prog, rel)} is empty`];
     const printed = columnTypes(this.prog, rel);
     const tys = info.kind === "state" ? [{ refs: new Set([info.owner!]) }, this.prog.typing.fields.get(rel)] : this.prog.typing.rels.get(rel);
     const out: string[] = [];
@@ -467,6 +489,10 @@ export function formatWhy(w: Why, indent = ""): string {
   switch (how.k) {
     case "fact": lines.push(`${head}  — a fact (line ${how.loc.line})`); break;
     case "clock": lines.push(`${head}  — the clock`); break;
+    case "prev":
+      lines.push(`${head}  — it held at the end of tick ${how.tick}`);
+      if (how.why) lines.push(formatWhy(how.why, indent + "    "));
+      break;
     case "spawned": lines.push(`${head}  — set when the actor was spawned (tick ${how.since})`); break;
     case "state": lines.push(`${head}  — actor state since tick ${how.since}${how.messages.length ? `, set handling ${how.messages.length} message${how.messages.length > 1 ? "s" : ""}` : ""}`); break;
     case "input": lines.push(`${head}  — inserted at tick ${how.since}${how.by ? ` by ${how.by.from}` : ""}`); break;
@@ -492,6 +518,10 @@ export function formatWhyNot(w: WhyNot): string {
     if (r?.kind === "replaced") return `${w.text} is not there: ${w.rel}(${r.with!.map(show).join(", ")}) replaced it at tick ${r.tick}${r.by ? `, inserted by ${r.by.from}` : ""}`;
     if (r) return `${w.text} is not there: it was deleted at tick ${r.tick}${r.by ? ` by ${r.by.from}` : ""}`;
     return `${w.text} is not there: it is not a fact, and nothing has inserted it`;
+  }
+  if (w.beaten) {
+    const b = w.beaten;
+    return `${w.text} does not hold: ${w.rel} keeps the ${b.fn === "min" ? "smallest" : "largest"} ${b.col}, and ${w.rel}(${b.tuple.map(show).join(", ")}) has a ${b.fn === "min" ? "smaller" : "larger"} one`;
   }
   if (!w.rules.length) return `${w.text}: no rule gives ${w.rel}`;
   const where = (m: Miss) => (m.rule < 0 ? "" : `rule at line ${m.loc.line}: `);

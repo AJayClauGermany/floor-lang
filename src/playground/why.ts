@@ -62,6 +62,7 @@ function how(rt: Runtime, w: Why, h: WhyHelpers): string {
   switch (x.k) {
     case "fact": return `a fact, <button class="linkish" data-line="${x.loc.line}" data-col="${x.loc.col}">line ${x.loc.line}</button>`;
     case "clock": return "the clock";
+    case "prev": return `it held at the end of ${tickLink(x.tick)}`;
     case "spawned": return x.since === 0 ? "set when the actor was spawned" : `set when the actor was spawned at ${tickLink(x.since)}`;
     case "input": return x.since === 0 ? "there from the start" : `inserted at ${tickLink(x.since)}${origin(rt, x.since, x.by, h)}`;
     case "state": {
@@ -84,8 +85,10 @@ function bindings(bs: [string, Value][], h: WhyHelpers): string {
 function node(rt: Runtime, prog: CompiledProgram, w: Why, depth: number, h: WhyHelpers): string {
   const { esc } = h;
   const isView = !!prog.rels.get(w.rel)?.view;
-  const fact = isView ? `<strong>${esc(w.text)}</strong>` : `<span class="mono">${factHtml(w.rel, w.tuple, h)}</span>`;
+  const info = prog.rels.get(w.rel);
+  const fact = isView ? `<strong>${esc(w.text)}</strong>` : `<span class="mono">${info?.kind === "prev" ? `${esc(prog.frontend?.word("prev") ?? "prev")} ` : ""}${factHtml(info?.of ?? w.rel, w.tuple, h)}</span>`;
   const line = `${fact} <span class="how">${how(rt, w, h)}</span>`;
+  if (w.how.k === "prev" && w.how.why) return `<details ${depth < 3 ? "open" : ""}><summary class="whyline">${line}</summary><ul><li>${node(rt, prog, w.how.why, depth + 1, h)}</li></ul></details>`;
   if (w.how.k !== "rule") return `<div class="whyline leaf">${line}</div>`;
   const r = w.how;
   let kids = r.bindings.length ? `<div class="muted small">with ${bindings(r.bindings, h)}</div>` : "";
@@ -123,6 +126,10 @@ function renderWhyNot(rt: Runtime, w: WhyNot, tick: number, h: WhyHelpers): stri
     } else if (r) out += `<p>It was deleted at ${tickLink(r.tick)}${origin(rt, r.tick, r.by, h)}.</p>`;
     else out += `<p>It is not a fact of the program, and nothing has inserted it.</p>`;
     return out + `</div>`;
+  }
+  if (w.beaten) {
+    const b = w.beaten;
+    return out + `<p><code>${esc(w.rel)}</code> keeps the ${b.fn === "min" ? "smallest" : "largest"} <code>${esc(b.col)}</code>, and <button class="linkish mono" data-why="${h.link({ rel: w.rel, pattern: [...b.tuple] })}">${factHtml(w.rel, b.tuple, h)}</button> has a ${b.fn === "min" ? "smaller" : "larger"} one.</p></div>`;
   }
   if (!w.rules.length) return out + `<p>No rule gives <code>${esc(w.rel)}</code>.</p></div>`;
   if (w.rules.length > 1) out += `<p class="muted">Every rule that could give it is ruled out:</p>`;

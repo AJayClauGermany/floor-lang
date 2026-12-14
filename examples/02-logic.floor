@@ -47,3 +47,12 @@ watch generation(person, g)
 // Checks: a `warn` flags facts that contradict each other.
 warn "{c} was born before their parent {p}" if
   parent(p, c), born(p, yp), born(c, yc), yc <= yp
+
+// Lattice columns: `d: min` keeps one row per node, with the smallest d.
+// The rule may find many routes (recursion through the minimum is fine),
+// so this is shortest paths in two rules.
+fact road("Ada", "Ben", 4), road("Ada", "Cleo", 1), road("Cleo", "Ben", 2), road("Ben", "Dan", 5)
+relation trip(to, d: min)
+rule trip("Ada", 0) if born("Ada", _)
+rule trip(b, d + km) if trip(a, d), road(a, b, km)
+watch trip(to, d)

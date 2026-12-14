@@ -27,7 +27,7 @@ import { FloorError } from "../core/errors.ts";
 import { isPattern, patVars, type Ctx, type DbView, type Plan } from "./interp.ts";
 import type { CompiledProgram, RuleInfo, Stratum } from "./checker.ts";
 import { TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
-import { Env, isFn, show, tupleKey, type Value } from "./values.ts";
+import { Env, compare, isFn, show, tupleKey, type Value } from "./values.ts";
 import { build, groupKey, ruleReads, update, valueOf, type AggSite, type AggState } from "./aggregates.ts";
 import * as H from "./hamt.ts";
 
@@ -96,9 +96,20 @@ export function evaluate(
     let mode: StratumMode;
     let reason: string;
     const view = s.rels.length === 1 && !!prog.rels.get(s.rels[0])!.view;
+    const lattice = s.rels.find((r) => prog.rels.get(r)!.lattice);
     if (!prev) { mode = "recomputed"; reason = "first evaluation"; }
     else if (view && prevViewErrors?.has(s.rels[0])) { mode = "recomputed"; reason = "its query failed last time"; }
     else if (changedInputs.length === 0) { mode = "skipped"; reason = "no inputs changed"; }
+    else if (lattice) {
+      // new facts can only improve a min/max column, so they extend the last answer;
+      // a lost fact may have given a best value, and the next best was never kept
+      const lost = changedInputs.find((r) => allChanges.get(r)!.removed.length > 0);
+      const nonPos = changedInputs.find((r) => s.nonPosInputs.has(r));
+      const fn = prog.rels.get(lattice)!.lattice!.fn;
+      if (lost) { mode = "recomputed"; reason = `'${lost}' lost facts, and '${lattice}' keeps only its ${fn === "min" ? "smallest" : "largest"} values`; }
+      else if (nonPos) { mode = "recomputed"; reason = `'${nonPos}' is read under not / in an aggregate`; }
+      else { mode = "incremental"; reason = `new facts in ${changedInputs.map((r) => `'${r}'`).join(", ")}`; }
+    }
     else if (!s.recursive) { mode = "incremental"; reason = ""; }
     else {
       const lost = changedInputs.find((r) => allChanges.get(r)!.removed.length > 0);
@@ -118,12 +129,12 @@ export function evaluate(
     const newDb: DbView = { get: (rel) => derived.get(rel) ?? base.get(rel) };
     let result: { cur: Map<string, TupleSet>; derivations: number; rounds: number };
     try {
-      if (mode === "incremental" && !s.recursive) {
+      if (mode === "incremental" && !s.recursive && !lattice) {
         const oldDb: DbView = { get: (rel) => prev!.get(rel) ?? oldBase?.get(rel) ?? base.get(rel) };
         const inc = incremental(prog, s, sites, newDb, oldDb, prev!, allChanges, prevAggs, aggs);
         result = { cur: inc.cur, derivations: inc.derivations, rounds: 1 };
         reason = inc.reason;
-      } else if (mode === "incremental" && changedInputs.some((r) => allChanges.get(r)!.removed.length > 0)) {
+      } else if (mode === "incremental" && !lattice && changedInputs.some((r) => allChanges.get(r)!.removed.length > 0)) {
         const oldDb: DbView = { get: (rel) => prev!.get(rel) ?? oldBase?.get(rel) ?? base.get(rel) };
         const dr = deleteRederive(prog, s, base, derived, prev!, oldDb, changedInputs, allChanges);
         if (typeof dr === "string") {
@@ -515,6 +526,10 @@ function runStratum(
 ): { cur: Map<string, TupleSet>; derivations: number; rounds: number } {
   const interp = prog.interp;
   const heads = new Set(s.rels);
+  const lattices = new Map(s.rels.flatMap((r) => {
+    const l = prog.rels.get(r)!.lattice;
+    return l ? [[r, { ...l, group: prog.rels.get(r)!.cols.map((_, i) => i).filter((i) => i !== l.col) }] as const] : [];
+  }));
   const cur = new Map<string, TupleSet>();
   for (const r of s.rels) {
     const arity = prog.rels.get(r)!.arity;
@@ -538,6 +553,17 @@ function runStratum(
         return v;
       });
       const set = cur.get(rule.head.rel)!;
+      const lat = lattices.get(rule.head.rel);
+      if (lat) {
+        // one row per group: keep the better value, and drop the row it beats
+        const old = set.lookup(lat.group, lat.group.map((i) => t[i]))[0];
+        if (old) {
+          const c = compare(t[lat.col], old[lat.col]);
+          if (lat.fn === "min" ? c >= 0 : c <= 0) return;
+          set.delete(old);
+          into.get(rule.head.rel)?.delete(old);
+        }
+      }
       if (set.add(t)) {
         derivations++;
         onNew?.(rule.head.rel, t);
@@ -568,7 +594,10 @@ function runStratum(
   // semi-naive rounds over the stratum's own (recursive) relations
   if (s.recursive) {
     while ([...delta.values()].some((d) => d.size > 0)) {
-      if (++rounds > MAX_ROUNDS) throw new FloorError(`Rules for ${s.rels.join(", ")} did not settle after ${MAX_ROUNDS} rounds`);
+      if (++rounds > MAX_ROUNDS) {
+        const hint = lattices.size ? `. Does a cycle keep improving a ${[...lattices.values()][0].fn} column, like a loop with a negative weight?` : "";
+        throw new FloorError(`Rules for ${s.rels.join(", ")} did not settle after ${MAX_ROUNDS} rounds${hint}`);
+      }
       const next = new Map<string, TupleSet>();
       const db = view(delta);
       for (const rule of s.rules) {

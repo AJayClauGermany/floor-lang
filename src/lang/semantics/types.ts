@@ -642,6 +642,7 @@ class Typer {
     if (!info) return [];
     switch (info.kind) {
       case "clock": return [NUM];
+      case "prev": return this.columns(info.of!);
       case "kind": {
         if (this.p.actors.has(rel)) return [refsOf(rel)];
         const impl = [...this.p.actors.values()].filter((a) => a.implements.includes(rel)).map((a) => a.name);

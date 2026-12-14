@@ -4,7 +4,7 @@
 // operators exist, how blocks are delimited, and how sugar (pipes, method calls,
 // `<=`, `!=`, `self.field`) becomes plain model nodes.
 
-import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, Expr, Handler, MessageSig, Program, StateField, Stmt, Trivia, TypeExpr } from "../core/model.ts";
+import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, Expr, Handler, Lattice, MessageSig, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
 import { lex, FloorError, type Lexed, type Loc, type Token } from "./lexer.ts";
 import { activeWords, type SyntaxOptions, type Word } from "./options.ts";
 import { desugarSelf } from "./sugar.ts";
@@ -167,19 +167,28 @@ class Parser {
   }
 
   /** `(a: T, b)`: names, and their annotations if any is annotated. `keys`: allow the key modifier. */
-  typedParams(what = "a parameter name", keys = false): { names: string[]; types?: Annotations; keys?: number[] } {
+  typedParams(what = "a parameter name", keys = false): { names: string[]; types?: Annotations; keys?: number[]; lattice?: Lattice } {
     this.expectP("(");
     const types: Annotations = [];
     const keyCols: number[] = [];
+    let lattice: Lattice | undefined;
     const names = this.commaList(")", () => {
       const n = this.expectIdent(what).value;
       let ty: TypeExpr | null = null;
-      if (this.isP(":")) { this.next(); ty = this.typeExpr(); }
+      if (this.isP(":")) {
+        this.next();
+        // `d: min` / `d: max` on a relation column: a lattice column (min and max are never types)
+        if (keys && this.t.kind === "ident" && (this.t.value === "min" || this.t.value === "max")) {
+          if (lattice) this.err(`A relation can have only one min or max column`);
+          lattice = { col: types.length, fn: this.t.value };
+          this.next();
+        } else ty = this.typeExpr();
+      }
       if (keys && this.t.kind !== "punct" && this.t.value === this.o.words.key) { this.next(); keyCols.push(types.length); }
       types.push(ty);
       return n;
     });
-    return { names, ...(types.some((t) => t) ? { types } : {}), ...(keyCols.length ? { keys: keyCols } : {}) };
+    return { names, ...(types.some((t) => t) ? { types } : {}), ...(keyCols.length ? { keys: keyCols } : {}), ...(lattice ? { lattice } : {}) };
   }
 
   /** A type: `Number`, `[String]`, `{name: String}`, `Option(Number)`, `Shape | Number`. */
@@ -420,7 +429,7 @@ class Parser {
       this.next();
       const name = this.expectIdent("a relation name").value;
       const cols = this.typedParams("a column name", true);
-      return { k: "rel", name, cols: cols.names, ...(cols.types ? { types: cols.types } : {}), ...(cols.keys ? { keys: cols.keys } : {}), loc: this.span(start) };
+      return { k: "rel", name, cols: cols.names, ...(cols.types ? { types: cols.types } : {}), ...(cols.keys ? { keys: cols.keys } : {}), ...(cols.lattice ? { lattice: cols.lattice } : {}), loc: this.span(start) };
     }
     if (o.clauseKeywords && this.isWord("fact")) { this.next(); return this.factRest(start); }
     if (o.clauseKeywords && this.isWord("rule")) { this.next(); return this.ruleRest(start); }
@@ -472,6 +481,11 @@ class Parser {
     }
     if (ctxWord("show")) { this.next(); return { k: "show", e: this.expr(), loc: this.span(start) }; }
     if (ctxWord("watch")) { this.next(); return { k: "watch", body: this.body(), loc: this.span(start) }; }
+    if (t.kind === "ident" && t.value === o.words.test && this.peek().kind === "string") {
+      this.next();
+      const name = this.next().parts!.filter((p) => typeof p === "string").join("");
+      return { k: "test", name, items: this.block(() => this.testItem()), loc: this.span(start) };
+    }
     if (bare && (t.kind === "ident" || this.isWord("now")) && this.isP("(", this.peek())) {
       const after = this.afterParens();
       if (o.words.fn === "" && (this.isP("=", after) || this.isP(":", after))) return this.fnRest(start);
@@ -480,6 +494,38 @@ class Parser {
     const kinds = [o.words.fn, o.words.type, o.words.rel, o.clauseKeywords ? o.words.fact : "", o.clauseKeywords ? o.words.rule : "",
       o.words.never, o.words.warn, o.words.when, o.words.actor, o.words.interface, o.words.spawn, "at", o.words.show, o.words.watch].filter(Boolean);
     this.err(`Expected a declaration (${kinds.join(", ")}) but found ${this.describe(t)}`);
+  }
+
+  /** A whole tick number of 1 or more, after `at` or `by`. */
+  private tickNumber(what: string): number {
+    const tok = this.t;
+    if (tok.kind !== "number" || !Number.isInteger(tok.num!) || tok.num! < 0) this.err(`'${what}' needs a whole tick number`, tok);
+    this.next();
+    return tok.num!;
+  }
+
+  testItem(): TestItem {
+    const start = this.t.loc;
+    const w = this.o.words;
+    if (this.t.kind === "ident" && this.t.value === w.expect) {
+      this.next();
+      const neg = this.isNot();
+      if (neg) this.next();
+      const body = this.body();
+      if (this.isFixed("at")) { this.next(); return { k: "expect", neg, body, at: this.tickNumber("at"), loc: this.span(start) }; }
+      if (this.t.kind === "ident" && this.t.value === "by" && this.peek().kind === "number") {
+        this.next();
+        return { k: "expect", neg, body, by: this.tickNumber("by"), loc: this.span(start) };
+      }
+      return { k: "expect", neg, body, loc: this.span(start) };
+    }
+    if (this.t.kind === "ident" && this.t.value === w.without) {
+      this.next();
+      this.expectFixed("at");
+      const tick = this.tickNumber("at");
+      return { k: "without", tick, items: this.block(() => this.testItem()), loc: this.span(start) };
+    }
+    this.err(`Expected '${w.expect}' or '${w.without}' in a test, but found ${this.describe(this.t)}`);
   }
 
   fnRest(start: Loc): Decl {
@@ -592,8 +638,24 @@ class Parser {
     return this.o.logicOps === "words" ? tok.kind === "kw" && tok.value === "not" : this.isP("!", tok);
   }
 
+  /** The contextual `prev`: followed by the name of a relation, not by `(`, `,` or an operator. */
+  private isPrev(at = 0): boolean {
+    const t = this.peek(at), n = this.peek(at + 1);
+    return t.kind === "ident" && t.value === this.o.words.prev && (n.kind === "ident" || n.kind === "upper");
+  }
+
   bodyItem(): BodyItem {
     const start = this.t.loc;
+    if (this.isPrev() || (this.isNot() && this.isPrev(1))) {
+      const neg = !this.isPrev();
+      if (neg) this.next();
+      this.next();
+      const it = this.bodyItem();
+      // a kind (Character(c)) parses as a constructor
+      const atom = it.k === "atom" ? it.atom : it.k === "guard" && it.e.k === "ctor" ? { rel: it.e.name, args: it.e.args, loc: it.e.loc } : null;
+      if (!atom) throw new FloorError(`'${this.o.words.prev}' must be followed by a relation, like ${this.o.words.prev} place(c, p)`, it.loc);
+      return { k: neg ? "not" : "atom", atom, prev: true, loc: this.span(start) };
+    }
     if (this.isNot() && (this.peek().kind === "ident" || this.peek().kind === "upper" || this.isWord("now", this.peek()))) {
       // `not rel(...)` is negation; `not expr` (e.g. not (a > b)) is a condition.
       const save = this.i;

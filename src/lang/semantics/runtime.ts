@@ -445,6 +445,12 @@ export class Runtime {
         this.addActorFacts(base, snap);
         spawned.push(s.id);
       }
+      // relations read with prev: as they were when the last tick ended
+      for (const r of p.rels.values()) {
+        if (r.kind !== "prev") continue;
+        const now = this.derived.get(r.of!) ?? this.base.get(r.of!)!;
+        if (base.get(r.name) !== now) { base.set(r.name, now); touched.add(r.name); }
+      }
       // clock
       const clock = touch("now");
       clock.deleteKey(tupleKey([t - 1]));
@@ -767,8 +773,12 @@ export class Runtime {
 
   /** Why nothing matches a fact pattern (`told(@ana, _)`) or a whole query at a tick. */
   whyNot(src: string, tick?: number): WhyNot {
+    return this.whyNotItems(this.fe.parseQuery(src), src, tick);
+  }
+
+  /** Why nothing matches a query of the model at a tick; `src` is how it is shown. */
+  whyNotItems(body: BodyItem[], src: string, tick?: number): WhyNot {
     const t = this.record(tick).tick;
-    const body = this.fe.parseQuery(src);
     const single = body.length === 1 ? this.interp.normalize(body[0]) : null;
     if (single?.k === "atom") return this.explainer.whyNot(single.atom.rel, this.argsPattern(single.atom.args), t);
     return this.explainer.whyNotQuery(body, src, t);

@@ -73,13 +73,14 @@ npm install
 npm run dev
 ```
 
-The playground has an editor coloured by paradigm, a timeline of ticks you can scrub or play, and an inspector with six tabs:
+The playground has an editor coloured by paradigm, a timeline of ticks you can scrub or play, and an inspector with eight tabs:
 
 - **Tick**: messages delivered, effects emitted, checks, reactions that fired, what changed, and how much of the reactive core ran.
 - **State**: every actor and relation at that tick, with additions and removals highlighted.
 - **Watches**: live queries (signals), with rows that became true or stopped being true.
 - **Why**: why a fact holds at the selected tick, as a tree: the rule, its bindings, and the facts it used, down to the facts the program declared and the messages that inserted or changed them. If the fact doesn't hold, each rule that could give it shows the first part of its body that ruled it out, and why. Click any row in State, Watches or Tick to open it here, or type a fact or a query.
 - **Dataflow**: relations as a graph, coloured by which rule groups were skipped, extended incrementally or recomputed.
+- **Tests**: the program's `test` blocks, passed or failed, with the reason for each failed `expect` and a link to its line.
 - **Syntax**: how the language looks. Pick a preset (Recommended, which is the default, Classic, Python-like, JavaScript-like, Ruby/Elixir-like, Haskell/ML-like, Two-letter) or switch single features: blocks, lambdas, pattern matching, rule necks, message sends, keyword spellings and more. The code in the editor is rewritten, and Floor checks it is still the same program. Each choice names the languages it comes from.
 - **Guide**: the whole language on one page, in the chosen syntax.
 
@@ -103,6 +104,12 @@ Ask why a fact holds, or why nothing matches it, at the last tick:
 
 ```bash
 npm run floor -- examples/02-logic.floor --why 'generation("Finn", g)'
+```
+
+Run the program's `test` blocks (the exit code is 1 if one fails):
+
+```bash
+npm run floor -- examples/05-story.floor --test
 ```
 
 ## Embedding

@@ -12,7 +12,9 @@ export type Word =
   | "type" | "fn" | "let" | "then" | "else" | "match" | "case" | "true" | "false" | "show"
   | "rel" | "fact" | "rule" | "never" | "warn" | "watch" | "for"
   | "actor" | "interface" | "implements" | "state" | "private" | "on" | "spawn" | "self"
-  | "insert" | "retract" | "emit" | "when" | "now" | "key";
+  | "insert" | "retract" | "emit" | "when" | "now" | "key"
+  // contextual: only keywords where nothing else could go, so they can still be names
+  | "prev" | "test" | "expect" | "without";
 
 export interface SyntaxOptions {
   // general
@@ -51,6 +53,7 @@ export const CLASSIC_WORDS: Record<Word, string> = {
   warn: "warn", watch: "watch", for: "for", actor: "actor", interface: "interface", implements: "implements",
   state: "state", private: "private", on: "on", spawn: "spawn", self: "self", insert: "insert",
   retract: "retract", emit: "emit", when: "when", now: "now", key: "key",
+  prev: "prev", test: "test", expect: "expect", without: "without",
 };
 
 export const CLASSIC: SyntaxOptions = {
@@ -144,6 +147,7 @@ export const PRESETS: Preset[] = [
         show: "sh", rel: "rl", fact: "ft", rule: "ru", never: "no", warn: "nb", watch: "lo", for: "ea",
         actor: "ac", interface: "tr", implements: "is", state: "st", private: "pv", on: "on", spawn: "mk",
         self: "me", insert: "ad", retract: "rm", emit: "io", when: "on", now: "nw", key: "ky",
+        prev: "pv", test: "ts", expect: "ex", without: "wo",
       },
     },
   },
@@ -426,9 +430,12 @@ export function validate(o: SyntaxOptions): string[] {
   if (o.clauseKeywords && (!o.words.fact || !o.words.rule)) errs.push("fact and rule need keywords");
   if (o.updates === "words" && (!o.words.insert || !o.words.retract)) errs.push("insert and retract need keywords");
   if (o.implements === "keyword" && !o.words.implements) errs.push("implements needs a keyword");
-  // key is only a keyword after a column of a relation declaration, so it may share a spelling
-  if (!o.words.key) errs.push("key needs a keyword");
-  else if (!/^[a-z_][A-Za-z0-9_]*$/.test(o.words.key)) errs.push(`'${o.words.key}' is not a lowercase word`);
+  // contextual words (key after a column, prev before an atom, test at the start of a
+  // declaration, expect and without inside a test) may share a spelling with names
+  for (const k of ["key", "prev", "test", "expect", "without"] as const) {
+    if (!o.words[k]) errs.push(`${k} needs a keyword`);
+    else if (!/^[a-z_][A-Za-z0-9_]*$/.test(o.words[k])) errs.push(`'${o.words[k]}' is not a lowercase word`);
+  }
   // state, on and fn may all be empty: members are told apart by their shape.
   if (o.lambda === "bars" && o.logicOps === "c") errs.push("|x| lambdas clash with || for or");
   if (o.chains === "pipe" && o.comparisons === "minimal") errs.push("|> pipes need two-character operators; use nested calls or methods");

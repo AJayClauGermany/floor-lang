@@ -21,7 +21,7 @@
 
 import type { BodyItem, Expr } from "../core/model.ts";
 import type { CompiledProgram, RuleInfo } from "./checker.ts";
-import { exprRelations, isPattern, patVars, refs, type Ctx, type DbView, type Plan } from "./interp.ts";
+import { itemRel, exprRelations, isPattern, patVars, refs, type Ctx, type DbView, type Plan } from "./interp.ts";
 import * as H from "./hamt.ts";
 import { compare, key, type Env, type Value } from "./values.ts";
 
@@ -168,7 +168,7 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
       case "comp":
         for (const it of e.body) {
           if (it.k === "atom" || it.k === "not") {
-            if (isRel(it.atom.rel)) key(it.atom.args, it.atom.rel);
+            if (isRel(itemRel(it))) key(it.atom.args, itemRel(it));
             it.atom.args.forEach((a) => walk(a, shadow));
           } else if (it.k === "guard") walk(it.e, shadow);
           else { walk(it.pat, shadow); walk(it.e, shadow); }

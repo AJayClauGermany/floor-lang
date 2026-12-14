@@ -1,11 +1,12 @@
 // Command-line runner:
-//   node --experimental-transform-types --no-warnings src/cli.ts file.floor [--ticks] [--types] [--why <fact or query>] [--syntax <preset>] [--convert <preset>]
+//   node --experimental-transform-types --no-warnings src/cli.ts file.floor [--ticks] [--types] [--why <fact or query>] [--syntax <preset>] [--convert <preset>] [--test]
 // --syntax names the notation the file is written in (default: recommended).
-// --types prints the type of every relation column (declared or inferred), and marks key columns.
+// --types prints the type of every relation column (declared or inferred), and marks key and min/max columns.
 // --why explains, at the last tick, why a fact holds or why nothing matches it.
 // --convert prints the program in another notation instead of running it.
+// --test runs the program's test blocks instead, and exits with 1 if any fails.
 import { readFileSync } from "node:fs";
-import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, convert, FloorError, columnTypes, relLabel, formatWhy, formatWhyNot } from "./lang/index.ts";
+import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, convert, FloorError, columnTypes, relLabel, formatWhy, formatWhyNot, runTests, formatTests } from "./lang/index.ts";
 
 const args = process.argv.slice(2);
 const opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
@@ -21,7 +22,7 @@ const presetSyntax = (id: string | undefined) => {
   return new Syntax(p.options);
 };
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--ticks] [--types] [--why <fact or query>] [--syntax <preset>] [--convert <preset>]");
+  console.error("usage: npm run floor -- <file.floor> [--ticks] [--types] [--why <fact or query>] [--syntax <preset>] [--convert <preset>] [--test]");
   process.exit(2);
 }
 const src = readFileSync(file, "utf8");
@@ -46,11 +47,17 @@ try {
   throw e;
 }
 for (const w of prog.warnings) console.error(`${file}:${w.describe()} (warning)`);
+if (args.includes("--test")) {
+  const results = runTests(prog);
+  console.log(formatTests(results));
+  process.exit(results.every((r) => r.passed) ? 0 : 1);
+}
 if (args.includes("--types")) {
   for (const [name, info] of prog.rels) {
     if (info.view) continue;
+    if (info.kind === "prev") continue;
     const types = columnTypes(prog, name);
-    console.log(`${name}(${info.cols.map((c, i) => `${c}: ${types[i]}${info.keys?.includes(i) ? " key" : ""}`).join(", ")})`);
+    console.log(`${name}(${info.cols.map((c, i) => `${c}: ${types[i]}${info.lattice ? (info.lattice.col === i ? ` ${info.lattice.fn}` : "") : info.keys?.includes(i) ? " key" : ""}`).join(", ")})`);
   }
 }
 const rt = new Runtime(prog, {

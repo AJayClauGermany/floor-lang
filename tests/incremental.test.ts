@@ -39,6 +39,16 @@ rule heavy(a, b) if e(a, b), gsum(b, t), t > 2
 rule heavy(a, c) if heavy(a, b), heavy(b, c)
 rule plain(a, b) if e(a, b), not tag(b, 0)
 rule plain(a, c) if plain(a, b), e(b, c), not tag(c, 0)
+rule fresh(a, b) if e(a, b), not prev e(a, b)
+rule lag(a, b) if prev path(a, b), not path(a, b)
+rule steps(0) if not prev steps(_)
+rule steps(n + 1) if prev steps(n), n < 3
+rule near(a, 0) if node(a), a < 2
+rule near(b, d + x) if near(a, d), e(a, b), w(b, x)
+rule far(b, min(d + 1, 6)) if far(a, d), e(a, b)
+rule far(a, 0) if tag(a, _)
+rule best(x, v) if w(x, v)
+rule nearby(a) if near(a, d), d < 3
 rule tagged(a) if node(a), len([t for tag(a, t)]) > 1
 rule anytag(a) if node(a), tag(a, _), not w(a, _)
 warn "{a} has {n} edges" if deg(a, n), n > 2
@@ -55,7 +65,7 @@ function program(seed: number, ticks: number): string {
   const w = () => `w(${pick(6)}, ${val()})`;
   const tag = () => `tag(${pick(6)}, ${pick(3)})`;
   let src = `fact ${Array.from({ length: 6 }, (_, i) => `node(${i})`).join(", ")}\n`;
-  src += `relation e(a, b)\nrelation w(x, v)\nrelation tag(a, t)\n`;
+  src += `relation e(a, b)\nrelation w(x, v)\nrelation tag(a, t)\nrelation near(n, d: min)\nrelation far(n, d: max)\nrelation best(x, v: max)\n`;
   const init = [...Array.from({ length: 5 }, e), ...Array.from({ length: 4 }, w), ...Array.from({ length: 3 }, tag)];
   src += `fact ${init.join(", ")}\n` + RULES;
   for (let t = 1; t <= ticks; t++) {
@@ -115,7 +125,8 @@ describe("incremental evaluation", () => {
       for (const rec of rt.history.slice(1)) {
         for (const s of rec.stats) {
           // only a recursive group that reads a changed input under `not` is recomputed
-          if (s.mode === "recomputed") expect(s.rels, `seed ${seed} tick ${rec.tick}: ${s.reason}`).toEqual(["plain"]);
+          // (and a min/max group that lost an input fact)
+          if (s.mode === "recomputed") expect(["plain", "near", "far", "best"], `seed ${seed} tick ${rec.tick}: ${s.reason}`).toContain(s.rels[0]);
           if (s.reason.includes("delete and re-derive")) dred++;
         }
       }

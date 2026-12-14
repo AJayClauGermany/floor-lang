@@ -75,6 +75,11 @@ function floorLang(syntax: Syntax) {
       if (m) {
         const g = words.get(m[0]);
         if (g) return g;
+        const before = stream.string.slice(0, stream.start), after = stream.string.slice(stream.pos);
+        // contextual words: prev before a relation; test, expect and without starting a line
+        if (m[0] === o.words.prev && /^\s+[A-Za-z_]/.test(after) && !/^\s+(in|if|and|or)\b/.test(after)) return "logicTag";
+        if (m[0] === o.words.test && /^\s*$/.test(before) && /^\s*"/.test(after)) return "reactTag";
+        if ((m[0] === o.words.expect || m[0] === o.words.without) && /^\s*$/.test(before) && /^\s+\S/.test(after)) return "reactTag";
         // the contextual key word: after a column (name or type), before ',' or ')'
         if (m[0] === o.words.key && /[A-Za-z0-9_\])]\s*$/.test(stream.string.slice(0, stream.start)) && /^\s*[,)]/.test(stream.string.slice(stream.pos))) return "logicTag";
         if (/^[A-Z]/.test(m[0])) return "typeName";

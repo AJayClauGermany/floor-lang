@@ -9,7 +9,7 @@ Each proposal says:
 - what it would cost;
 - what it would do for learners.
 
-**Progress.** Steps 1 to 8 of the [suggested order](#suggested-order) are done:
+**Progress.** All nine steps of the [suggested order](#suggested-order) are done:
 
 - **Persistent relations** (`semantics/hamt.ts`, `semantics/tuples.ts`). Relations and their indexes are hash array mapped tries. Copying a relation is O(1), deletes keep indexes up to date, and diffing two versions skips the parts they share. An incremental tick that adds one edge to the 400-edge chain went from 27.5 ms to 0.28 ms. The examples run at the same speed as before. Full recomputes and index rebuilds of large relations cost more than with plain maps (the chain benchmark's delete ticks are about 20% slower, and the tick after each one is about twice as slow), so `npm run bench` went from about 1.0 s to 1.6 s. Steps 3 and 7 remove those recomputes.
 - **Type inference** (`semantics/types.ts`), described [below](#step-1-infer-and-report-only-certain-errors). It adds about 1 ms to compiling an example.
@@ -19,6 +19,7 @@ Each proposal says:
 - **Annotations, keys and upsert** (`syntax/parser.ts`, `semantics/types.ts`, `semantics/runtime.ts`, described in [language.md](language.md#annotations) and [design.md](design.md#keys-and-annotations)). `name: Type` and `key` work in every syntax preset; a handler takes its types from its interface. Annotated places are checked strictly, and an error caused by an unannotated parameter names it. A keyed base relation upserts on insert, a keyed derived relation with two rows for one key rejects the tick, `rel[k]` returns `Some(v)` or `None`, and the planner runs a fully keyed atom early. The reactive example's `add` handler went from three statements to one. Messages are checked at run time since step 8.
 - **Recursive deletions** (`semantics/engine.ts`, described in [design.md](design.md#the-reactive-core)). A recursive group whose inputs lose facts uses delete and re-derive instead of recomputing. On the 400-edge chain a tick that removes an edge derives 0 facts instead of 79,006 and takes about 20 ms instead of 210 ms (the first one, which builds an index on `reach`'s second column, about 155 ms). The tick that adds the edge back went from about 60 ms to 10 ms, because indexes now survive. `npm run bench` went from 1.1 s to 0.57 s. Re-derivation checks are planned with the head bound and read the group's own relations last on a tie; without that, the check alone took 235 ms. 1,000 random programs with mutual recursion, recursion with arithmetic in the head, non-linear recursion and recursion over a relation computed with an aggregate match evaluation from scratch at every tick. On a dense graph (80 nodes, 400 random edges, every node reaching every other) DRed deleted all 6,400 facts and derived them back, taking 120 ms against 30 ms for a recompute; now, when over-deletion passes half of a group of more than 200 facts, it stops and the group is recomputed (about 45 ms). DRed was chosen over Backward/Forward because it reuses the semi-naive machinery Floor already has; Backward/Forward remains the better choice for dense graphs.
 - **Message checks with blame** (`semantics/contracts.ts`, described [below](#step-3-checks-at-the-boundary-with-blame) and in [language.md](language.md#annotations)). Every message is checked against its handler's declared parameter types (its own, or its interface's) when it is delivered. One that doesn't fit is refused and logged as such, and the tick's errors blame the sender: the host, the console, an `at` or `when` block, or an actor, with the line of the send. The check goes inside lists, records, options, constructor fields and actor references, and says which part doesn't fit. All messages are checked, not only the host's, because a send whose target is only known at run time can't be checked statically; messages that the checker already verified always pass.
+- **Lattice columns, `prev` and `test` blocks** (`semantics/engine.ts`, `semantics/testing.ts`, described in [language.md](language.md#min-and-max-columns) and [design.md](design.md#the-reactive-core)). `relation dist(node, d: min)` keeps the best value per group inside recursion, so shortest paths take two rules; inputs that gain facts extend the answer semi-naively, and inputs that lose facts recompute the group. `prev rel(...)` reads the last tick through a hidden input relation the runtime sets at commit, at no cost, which gives edge detection and per-tick counters inside rules. `test "name" { expect … at/by N; without at N { … } }` checks the timeline from the command line (`--test`), the playground's Tests tab and `Floor.test`; the story example's test is the "what if Ben never came?" experiment. 1,000 random programs with `min`/`max` columns and `prev` match evaluation from scratch at every tick. Not done: `was … at N` and `since` in rules, and counting for lattice deletions.
 
 Code in proposals uses Floor's default syntax. New notation, like type annotations, would go through the syntax layer like everything else, so other syntaxes can spell it their own way.
 
@@ -294,6 +295,8 @@ rule dist(y, d + w) if dist(x, d), edge(x, y, w)
 - It is naturally incremental for insertions. Deletions need counting (proposal 2) or a recompute of the group.
 - It also makes "best so far" state, which stories and games often want, expressible as a rule.
 
+As built (step 9): as above, except that the starting row comes from a rule (`rule dist(n, 0) if home(n)`), since a relation computed by rules can't also have facts. Deletions recompute the group. See [language.md](language.md#min-and-max-columns).
+
 **7. Demand and memoisation.**
 
 - Floor enforces that functions are pure, so a function called from a rule can be cached by its arguments with no risk. This is the safety Salsa and Adapton rely on.
@@ -326,6 +329,8 @@ rule scared_for(c, 3) if Character.mood(c, Afraid) since 3 ticks
 - A teaching story can then ask "what did Ana know in scene 3?" without logging it by hand.
 - `prev` would also give edge detection inside rules, the same idea as `when`.
 
+As built (step 9): `prev` only, as a hidden input relation that holds the last tick. `was … at N` is covered for tests by `expect … at N`; in rules, and `since`, it is not done.
+
 ### Why, and why not?
 
 Inspirations:
@@ -356,6 +361,8 @@ test "Dov only learns the secret because Ben came to the lighthouse" {
 
 - A test is a program run with assertions about its timeline.
 - `without` reruns the program with a block removed. That is the playground's "delete scene 3" experiment, written down.
+
+As built (step 9), with `by 6` instead of `by tick 6`, and `at N` for one tick.
 
 ### Choice and search
 
@@ -397,10 +404,10 @@ Elm, Gleam and Flix modules would let larger programs, or a story split into cha
 | 6 ✓ | Optional annotations, keys and upsert | Typed relations and messages; simpler state-as-facts code | M | 2; syntax layer |
 | 7 ✓ | Recursive deletions (DRed, or Backward/Forward) | About 60 times less work on the chain benchmark | M | 3 |
 | 8 ✓ | Message checks with blame at the host boundary | Sound gradual typing where untyped data enters | S | 6 |
-| 9 | Lattice columns, time travel, `test` blocks | New things programs can express | M each | 1, 3 |
+| 9 ✓ | Lattice columns, time travel, `test` blocks | New things programs can express | M each | 1, 3 |
 | 10 | Engine on DBSP | Replaces 3, 4 and 7 with one algebra | L | — |
 
-Steps 1 to 8 are done (see [Progress](#floor-design-second-pass-types-incremental-updates-and-more) at the top). Steps 1 and 2 were chosen to go first because:
+Steps 1 to 9 are done (see [Progress](#floor-design-second-pass-types-incremental-updates-and-more) at the top). Steps 1 and 2 were chosen to go first because:
 
 - They are independent of each other.
 - Neither changes the language anyone writes.

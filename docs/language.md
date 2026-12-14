@@ -81,6 +81,21 @@ on add(item, qty) {
 - Two facts in the program with the same key are an error. If rules give a keyed relation two rows with one key, that is a violation like a `never` check, and the tick is rolled back.
 - "Why not" says when a row was replaced, and by which row.
 
+### Min and max columns
+
+```floor
+relation trip(to, d: min)          // one row per `to`, with the smallest d
+rule trip("Ada", 0) if born("Ada", _)
+rule trip(b, d + km) if trip(a, d), road(a, b, km)
+```
+
+- `: min` or `: max` after a column (in place of a type) makes it a *lattice column*: rules may derive many values, and the relation keeps one row per value of the other columns, holding the smallest or largest. This is an aggregate that is allowed inside recursion, so shortest paths, widest paths and "best so far" take two rules.
+- Only relations computed by rules can have one, and only one column per relation. It can't be combined with `key`: the other columns already act as the key, so `trip["Ben"]` looks a row up.
+- The rules must be *monotone*: a better input must never give a worse output, or stop a derivation. `d + km` with no negative distances is; a filter such as `d < 6` on a `max` column is not (write `min(d + 1, 6)` instead). A cycle that keeps improving, like a loop with negative weights, is reported after 10,000 rounds.
+- A relation that is computed together with a min/max relation (each depends on the other) must also have a min/max column, because rows are replaced as values improve.
+- New input facts extend the last answer. When an input loses facts the group is evaluated again, because the next-best values were never kept.
+- "Why not" for a worse value names the row that beat it.
+
 ### Queries
 
 The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`, `for` and comprehensions. A query is a comma-separated list of items:
@@ -95,12 +110,15 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`,
 | `Class(x)`, `Interface(x)` | `x` is an actor of that class, or implementing that interface |
 | `Class.field(x, v)` | Actor `x` has public state `field` equal to `v` |
 | `now(t)` | The current tick |
+| `prev rel(a, b)`, `not prev rel(…)` | Match `rel` as it was at the end of the last tick (empty at tick 0) |
 
 **Order doesn't matter.** Floor plans each query so every variable is bound before an item needs it, and reports a query it can't plan ("'y' is never bound").
 
 **Aggregation** uses comprehensions: `n = len([c for parent(p, c)])`, `t = sum([cost for line(item, cost)])`, `oldest = min([y for born(_, y)])`. Read `[c for parent(p, c)]` as "every `c`, for each answer to `parent(p, c)`". A comprehension produces one element per distinct solution of its own variables, so name every variable that tells rows apart (`line(item, cost)`, not `line(_, cost)`, or two items with the same cost count once). Variables that also appear outside the comprehension are inputs: they group the result.
 
 **Stratification.** A rule may use `not` or an aggregate only over relations that don't depend on its own result. The checker rejects cycles through negation or aggregation, so results never flip back and forth.
+
+**Time travel.** `prev rel(...)` reads a relation as it was at the end of the last tick, so rules can see change: `rule moved(c, from, to) if place(c, to), prev place(c, from), from != to`, or an edge `rule turned_on() if lamp(true), not prev lamp(true)`. A rule may read its own relation with `prev` (`rule count(n + 1) if prev count(n)`): that is a step per tick, not recursion. "Why" follows a `prev` fact back to the tick before. `prev` is only a keyword before a relation in a query.
 
 A relation name can also be used as a boolean expression in handlers and blocks: `if knows(self, other) { ... }`.
 
@@ -175,6 +193,24 @@ watch together(a, b)
 
 Tick 0 is the initial state: facts, top-level spawns, and their consequences. A program runs until no messages are pending and no `at` blocks remain (the playground stops at 200 ticks).
 
+### Tests
+
+```floor
+test "Dov learns the secret only because Ben came to help" {
+  expect knows(@dov, _) by 6
+  expect not knows(@dov, _) at 3
+  without at 3 {
+    expect not knows(@dov, _)
+  }
+}
+```
+
+- A `test` block makes claims about the program's timeline. It doesn't change how the program runs.
+- `expect query` holds if the query has an answer at the last tick; `expect not query` if it has none. `at N` checks tick N instead, and `by N` passes if it holds at any tick up to N.
+- `without at N { ... }` checks its expectations against a run of the program with its `at N` blocks left out: "what if this scene never happened?", written down. They nest.
+- Run them with `npm run floor -- file.floor --test` (exits 1 if one fails), in the playground's Tests tab, or with `Floor.test(src)`. A failure says why: for a missing answer, the "why not" of the query; for an unwanted one, where it holds.
+- `test`, `expect` and `without` are only keywords in that position.
+
 ## Types and warnings
 
 Floor infers what every relation column, actor field and function result can hold, and reports an error before running only when the program would certainly fail if that code runs. Annotations are optional (see [below](#annotations)). For example:
@@ -245,6 +281,6 @@ Any fact can be explained at any tick: in the playground's Why tab, with `why fa
 
 ## Reserved words
 
-`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor; `key` only after a relation column. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`) can't be used for your own types.
+`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor; `key` only after a relation column; `prev` only before a relation in a query; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`) can't be used for your own types.
 
 These are the default syntax's reserved words. Other syntaxes reserve their own spellings (`rel` and `retract` in classic Floor, `def` and `class` in the Python-like preset), and converting a program into a syntax where one of its names is a keyword is refused with a message naming it.

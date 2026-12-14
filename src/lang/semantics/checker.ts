@@ -4,14 +4,15 @@
 // body (so body order never matters) and stratifies rules so that negation and
 // aggregation are only applied to relations that are already complete.
 
-import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Program, Stmt, TypeExpr } from "../core/model.ts";
-import { Interp, exprRelations, isPattern, patVars, refs, type Plan } from "./interp.ts";
+import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, Stmt, TestItem, TypeExpr } from "../core/model.ts";
+import { Interp, exprRelations, isPattern, patVars, prevRel, refs, type Plan } from "./interp.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import { Closure, Env, isFn, key, show, type Value } from "./values.ts";
 import { inferTypes, printType, type TypeInfo } from "./types.ts";
 
-export type RelKind = "base" | "derived" | "state" | "kind" | "clock";
+/** prev: a hidden input holding another relation as it was at the end of the previous tick */
+export type RelKind = "base" | "derived" | "state" | "kind" | "clock" | "prev";
 
 export interface RelInfo {
   name: string;
@@ -25,8 +26,12 @@ export interface RelInfo {
   view?: { of: "check" | "when" | "watch"; id: number };
   /** declared column types */
   types?: Annotations;
+  /** for kind prev: the relation it holds the previous tick of */
+  of?: string;
   /** key columns: at most one row per key; inserting a row replaces the row with its key */
   keys?: number[];
+  /** a min/max column: one row per value of the other columns (its keys), holding the best value */
+  lattice?: Lattice;
 }
 
 /** Type names every program has. A declared type, class or interface can't reuse them. */
@@ -117,6 +122,8 @@ export interface CompiledProgram {
   checks: CheckInfo[];
   watches: WatchInfo[];
   shows: Extract<Decl, { k: "show" }>[];
+  /** run by the test runner (testing.ts), not by the program */
+  tests: Extract<Decl, { k: "test" }>[];
   fns: string[];
   types: Extract<Decl, { k: "type" }>[];
   /** Inferred types of relation columns, actor fields and function results. */
@@ -127,7 +134,9 @@ export interface CompiledProgram {
 
 /** A relation's name for people: a view is named after its check, reaction or watch. */
 export function relLabel(prog: CompiledProgram, name: string): string {
-  const v = prog.rels.get(name)?.view;
+  const info = prog.rels.get(name);
+  if (info?.kind === "prev") return `${prog.frontend?.word("prev") ?? "prev"} ${info.of}`;
+  const v = info?.view;
   if (!v) return name;
   const word = (c: Concept) => prog.frontend?.word(c) ?? c;
   if (v.of === "check") { const c = prog.checks[v.id]; return `${word(c.level)} ${c.text || `#${v.id + 1}`}`; }
@@ -140,6 +149,7 @@ export function relLabel(prog: CompiledProgram, name: string): string {
 export function columnTypes(prog: CompiledProgram, rel: string): string[] {
   const info = prog.rels.get(rel);
   if (!info) return [];
+  if (info.kind === "prev") return columnTypes(prog, info.of!);
   let cols = prog.typing.rels.get(rel);
   if (info.kind === "clock") cols = [{ num: true }];
   if (info.kind === "kind") {
@@ -245,8 +255,14 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
           if (d.keys && d.keys.length === d.cols.length) {
             throw new FloorError(`Every column of '${d.name}' is a key, so a key says nothing. Leave at least one column out of the key.`, d.loc);
           }
-          addRel({ name: d.name, arity: d.cols.length, cols: d.cols, kind: "base", loc: d.loc, ...(d.types ? { types: d.types } : {}), ...(d.keys ? { keys: d.keys } : {}) });
-          if (d.keys) interp.keyed.set(d.name, { keys: d.keys, cols: d.cols });
+          let keys = d.keys;
+          if (d.lattice) {
+            if (d.keys) throw new FloorError(`'${d.name}' has a ${d.lattice.fn} column, which already keeps one row per value of the other columns. Leave out ${q("key")}.`, d.loc);
+            const group = d.cols.map((_, i) => i).filter((i) => i !== d.lattice!.col);
+            if (group.length) keys = group;
+          }
+          addRel({ name: d.name, arity: d.cols.length, cols: d.cols, kind: "base", loc: d.loc, ...(d.types ? { types: d.types } : {}), ...(keys ? { keys } : {}), ...(d.lattice ? { lattice: d.lattice } : {}) });
+          if (keys) interp.keyed.set(d.name, { keys, cols: d.cols });
           break;
         }
       }
@@ -365,12 +381,29 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
       });
     });
   }
+  for (const info of rels.values()) {
+    if (info.lattice && info.kind !== "derived") {
+      errors.push(new FloorError(`'${info.name}' keeps the ${info.lattice.fn === "min" ? "smallest" : "largest"} ${info.cols[info.lattice.col]}, so rules must compute it: add a rule with '${info.name}' as its head`, info.loc!, "check"));
+    }
+  }
   function baseOnly(info: RelInfo, loc: Loc, what: string) {
     if (info.kind === "derived") {
       throw new FloorError(
         `'${info.name}' is computed by rules, so you can't ${what === "fact" ? "state facts about" : what} it directly. Use a separate base relation and a rule that reads it.`,
         loc,
       );
+    }
+  }
+
+  // `prev rel(...)` reads a hidden input, %prev.rel, that the runtime sets each tick
+  for (const d of ast.decls) {
+    for (const it of findAll(d, (x) => ((x.k as string) === "atom" || (x.k as string) === "not") && !!(x as unknown as { prev?: true }).prev) as unknown as { atom: Atom; prev: true }[]) {
+      attempt(() => {
+        const info = rels.get(it.atom.rel);
+        if (!info) throw new FloorError(interp.unknownRel(it.atom.rel), it.atom.loc);
+        if (info.view || info.kind === "prev") throw new FloorError(`'${it.atom.rel}' can't be read with ${q("prev")}`, it.atom.loc);
+        if (!rels.has(prevRel(info.name))) addRel({ name: prevRel(info.name), arity: info.arity, cols: info.cols, kind: "prev", loc: it.atom.loc, of: info.name });
+      });
     }
   }
 
@@ -460,6 +493,29 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
         }
         facts.push({ rel: a.rel, tuple, loc: a.loc });
       });
+    }
+  }
+
+  // ---- tests: their queries must make sense, and `without at N` must name an at block ----
+  const atTicks = new Set(ast.decls.flatMap((d) => (d.k === "at" ? [d.tick] : [])));
+  const checkTest = (items: TestItem[]) => {
+    for (const it of items) {
+      attempt(() => {
+        if (it.k === "without") {
+          if (!atTicks.has(it.tick)) throw new FloorError(`There is no 'at ${it.tick}' block to leave out`, it.loc);
+          checkTest(it.items);
+        } else interp.plan(it.body, new Set());
+      });
+    }
+  };
+  for (const d of ast.decls) if (d.k === "test") checkTest(d.items);
+  {
+    const names = new Map<string, Loc>();
+    for (const d of ast.decls) {
+      if (d.k !== "test") continue;
+      const other = names.get(d.name);
+      attempt(() => { if (other) throw new FloorError(`There are two tests called "${d.name}" (the other is on line ${other.line})`, d.loc); });
+      names.set(d.name, d.loc);
     }
   }
 
@@ -596,6 +652,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
     ats: ast.decls.filter((d): d is Extract<Decl, { k: "at" }> => d.k === "at").sort((a, b) => a.tick - b.tick),
     whens, checks, watches,
     shows: ast.decls.filter((d): d is Extract<Decl, { k: "show" }> => d.k === "show"),
+    tests: ast.decls.filter((d): d is Extract<Decl, { k: "test" }> => d.k === "test"),
     fns, types,
     typing: { rels: new Map(), fields: new Map(), fns: new Map(), ctorOwner: new Map() },
     warnings: [],
@@ -700,6 +757,15 @@ function stratify(rels: Map<string, RelInfo>, rules: RuleInfo[]): Stratum[] {
           );
         }
       }
+    }
+    const lattice = scc.filter((r) => rels.get(r)!.lattice);
+    const plain = scc.filter((r) => !rels.get(r)!.lattice);
+    if (lattice.length && plain.length) {
+      throw new FloorError(
+        `'${plain[0]}' and '${lattice[0]}' depend on each other, but '${lattice[0]}' replaces rows as its ${rels.get(lattice[0])!.lattice!.fn} column improves, ` +
+          `and '${plain[0]}' would keep facts derived from rows that are gone. Give '${plain[0]}' a min or max column too, or break the cycle.`,
+        rels.get(plain[0])!.loc,
+      );
     }
     const srules = rules.filter((r) => members.has(r.head.rel));
     const inputs = new Set<string>();

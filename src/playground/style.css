@@ -251,3 +251,10 @@ tr.del td { background: var(--del); text-decoration: line-through; opacity: 0.8;
 .linkish.mono { font-family: var(--mono); font-size: 13px; }
 tr[data-why] { cursor: pointer; }
 tr[data-why]:hover td { background: var(--panel2); }
+
+.test { margin: 0 0 14px; }
+.test ul { list-style: none; padding-left: 18px; margin: 4px 0; }
+.test li { margin: 4px 0; }
+.test .mark { display: inline-block; width: 1.2em; font-weight: 700; }
+.test.ok > div .mark, .test li.ok .mark { color: var(--fun); }
+.test.bad > div .mark, .test li.bad .mark { color: var(--err); }

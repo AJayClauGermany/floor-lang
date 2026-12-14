@@ -16,7 +16,7 @@ export type Concept =
   | "type" | "fn" | "let" | "then" | "else" | "match" | "case" | "true" | "false" | "show"
   | "rel" | "fact" | "rule" | "never" | "warn" | "watch" | "for"
   | "actor" | "interface" | "implements" | "state" | "private" | "on" | "spawn" | "self"
-  | "insert" | "retract" | "emit" | "when" | "now" | "key"
+  | "insert" | "retract" | "emit" | "when" | "now" | "key" | "prev" | "test" | "expect" | "without"
   // operators and notation
   | "not" | "and" | "or" | "assign" | "send" | "neck" | "spread" | "concat" | "eq" | "wild";
 
@@ -44,7 +44,8 @@ export const REFERENCE_WORDS: Record<Concept, string> = {
   true: "true", false: "false", show: "show", rel: "rel", fact: "fact", rule: "rule", never: "never",
   warn: "warn", watch: "watch", for: "for", actor: "actor", interface: "interface", implements: ":",
   state: "state", private: "private", on: "on", spawn: "spawn", self: "self", insert: "insert",
-  retract: "retract", emit: "emit", when: "when", now: "now", key: "key", not: "not", and: "and", or: "or",
+  retract: "retract", emit: "emit", when: "when", now: "now", key: "key", prev: "prev", test: "test", expect: "expect",
+  without: "without", not: "not", and: "and", or: "or",
   assign: ":=", send: "<-", neck: ":-", spread: "...", concat: "++", eq: "==", wild: "_",
 };
 

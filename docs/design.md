@@ -91,6 +91,10 @@ A removed fact that is still derivable, but not in one step from what is left, h
 
 **Aggregates.** An expression `agg([e for query])` in a rule, where `agg` is `sum`, `len`, `count`, `avg`, `min` or `max`, keeps a running state per group (`semantics/aggregates.ts`). The group is given by the variables the comprehension shares with the rule. The state holds the number of solutions and their total, and for `min` and `max` each value with its multiplicity. It is updated from the comprehension's added and removed solutions. Because a comprehension's elements are distinct solutions, each one is checked against the other database before it counts: removing one of two balances of 100 doesn't remove 100 from the list. The state replaces evaluation only where it gives exactly the same answer. A sum or average is kept only while every element is an integer, because floating-point addition depends on order. Empty groups, and elements that are not numbers or fail to evaluate, fall back to ordinary evaluation, which then fails or not exactly as it would have.
 
+**Min and max columns** (lattice semantics, as in Flix, Bloom^L and Dyna's `min=`). When a rule derives a row for a relation with a `min` or `max` column, the engine looks up the row with the same other columns through their index. If the new value is not better, the row is dropped; if it is, the old row is removed (from the relation and from this round's delta) and the new one added. Semi-naive evaluation then continues from improved rows only. This is sound when the rules are monotone, which the language reference asks for and the engine does not check; a non-monotone rule gives an answer that depends on derivation order. Inputs that only gain facts extend the last answer (semi-naive, seeded with the new facts, for recursive and non-recursive groups alike); an input that loses a fact makes the group recompute, because the second-best value was never kept. Keeping every candidate with a count, as the `min` aggregate state does, would make deletions incremental too. A group can't mix lattice and plain relations: a plain one would keep facts derived from rows that were replaced.
+
+**`prev`.** For each relation read as `prev rel`, the checker adds a hidden input relation `%prev.rel`. When a tick commits, the runtime sets it to `rel`'s committed contents from the tick before: the persistent set itself, so this costs nothing, and the engine sees the change as an ordinary diff of an input. Stratification needs no change, and a rule may read its own relation with `prev`, since it is an input from the engine's point of view.
+
 ### Checks, reactions and watches are views
 
 The checker turns each `never`, `warn`, `when` and `watch` into a hidden derived relation, named `%check1`, `%when1`, `%watch1` and so on, whose columns are the query's variables. The engine maintains these views like any other rule, so they are skipped or updated incrementally, and the playground's Tick tab counts them with the other rule groups. Then:
@@ -115,6 +119,11 @@ Query planning: each body is ordered greedily. Conditions run as soon as their v
 - **Why not.** For each rule that could give the fact, run the body with the head's values bound, one item at a time in evaluation order, keeping every candidate binding. The first item that leaves none is the answer, with its reason: which row is missing (and whether the value is anywhere in that column, or could be, from the inferred types), which fact blocks a `not`, which condition is false for which values, what a computed value came to instead. From there the learner can ask the next question: why that blocking fact holds, or why that missing derived fact doesn't. A whole query works the same way, which answers "why didn't my `when` fire?".
 - **Views.** Checks, reactions and watches are views (above), so their answers are explained like any derived fact.
 - **Keys.** A row of a keyed relation that an insert replaced is explained as replaced, naming the row that took its key and who inserted it.
+- **`prev` and lattices.** A `prev rel` fact is explained by `rel`'s explanation at the tick before. A missing value of a `min`/`max` column is explained by the row that beat it.
+
+## Tests
+
+`semantics/testing.ts` runs a program's `test` blocks. The program runs once to quiet, and each `expect` is a query checked at the last tick, at tick N, or at any tick up to N. `without at N` compiles the program again without those `at` blocks (and without its tests, which may name them) and runs it; runs are shared between expectations that leave out the same blocks. A failed expectation carries the "why not" of its query, or the answers it should not have had.
 
 ## Keys and annotations
 
@@ -140,6 +149,7 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 
 - Annotations are optional. Annotated code is checked strictly before running and messages at delivery, but unannotated code is inferred (`semantics/types.ts`), and there only errors certain to happen are reported, so most mistakes involving values from outside are still found at run time.
 - A recursive group is recomputed when an input it reads under `not`, in an aggregate or through a lookup changes. When it loses facts and most of it depended on them, as in a dense graph, it is recomputed too; Backward/Forward would do less work there.
+- Min/max columns assume monotone rules, which is not checked, and are recomputed when an input loses facts.
 - Comprehensions have set semantics over their own variables (standard for Datalog, but a common surprise when summing).
 - Arithmetic in rule heads can make a relation infinite; the engine stops at 200,000 facts per relation.
 - A query passed to `rt.watch` at run time is not part of the compiled program, so it is evaluated from scratch every tick (the callback still runs only on a change). So is a check, reaction or watch that reads `now`.
@@ -148,10 +158,10 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 
 ## Open questions and next steps
 
-[design-next.md](design-next.md) works through the first and third of these (types and incremental maintenance) in detail, with measurements and a suggested order of work. Its first three steps, persistent relations, type inference and incremental aggregates, are done.
+[design-next.md](design-next.md) works through the first and third of these (types and incremental maintenance) in detail, with measurements and a suggested order of work. All nine of its steps are done.
 
-- **Static types**: inference that reports certain errors, and optional annotations checked strictly, are done; checking messages from the host against them, with blame, is next.
-- **Time-travel queries**: rules over history (`was(rel(...), t)`), letting a story ask "what did Ana know in scene 3?" without logging it by hand.
-- **Better incremental maintenance**: non-recursive rules, `not` and aggregates are incremental; recursive deletions (DRed, Backward/Forward or differential dataflow) are next.
+- **Static types**: inference that reports certain errors, optional annotations checked strictly, and messages from outside checked against them with blame, are done.
+- **Time-travel queries**: `prev` reads the last tick, and tests check any tick; rules over arbitrary history (`was(rel(...), t)`) would let a story ask "what did Ana know in scene 3?" from inside the program.
+- **Better incremental maintenance**: non-recursive rules, `not`, aggregates and recursive deletions (DRed) are incremental; Backward/Forward for dense graphs, and counting for min/max columns, are next.
 - **Choice and search**: Datalog can't express "find *a* plan"; a bounded answer-set or constraint layer would fit story planning (does any order of scenes satisfy every `never`?).
 - **Persistence and distribution**: actors and ticks map naturally onto event sourcing; Dedalus suggests how to spread ticks across machines.

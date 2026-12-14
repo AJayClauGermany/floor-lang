@@ -5,9 +5,9 @@ import { renderWhy, type WhyTarget } from "./why.ts";
 import { guideHtml } from "./guide.ts";
 import {
   compile, CompileErrors, FloorError, Runtime, show, display, key, Ref, Ctor, columnTypes, relLabel,
-  Syntax, CLASSIC, CLASSIC_SYNTAX, DEFAULT_SYNTAX, PRESETS, FEATURES, VOCABULARY, validate, samePrograms, convert,
+  Syntax, CLASSIC, CLASSIC_SYNTAX, DEFAULT_SYNTAX, PRESETS, FEATURES, VOCABULARY, validate, samePrograms, convert, runTests,
 } from "../lang/index.ts";
-import type { CompiledProgram, TickRecord, Value, SyntaxOptions, Group } from "../lang/index.ts";
+import type { CompiledProgram, TickRecord, Value, SyntaxOptions, Group, TestResult } from "../lang/index.ts";
 import type { Tuple } from "../lang/semantics/tuples.ts";
 
 // ---------- examples ----------
@@ -266,6 +266,7 @@ function renderPanel() {
   if (tab === "state") body = stateView(rec, prev);
   if (tab === "watches") body = watchView(rec, prev);
   if (tab === "flow") body = flowView(rec);
+  if (tab === "tests") body = testsView();
   if (tab === "why") body = renderWhy(rt, prog, rec.tick, whyTarget, whyBack.length > 0, { esc, val, sendHtml, link: whyLink });
   p.innerHTML = head + body;
   if (tab === "state") {
@@ -346,7 +347,10 @@ function relTable(name: string, rec: TickRecord, prev: TickRecord | null, cols: 
   const chg = d && (d.added.length || d.removed.length) ? `<span class="chg"><span class="a">+${d.added.length}</span> <span class="r">−${d.removed.length}</span></span>` : "";
   return `<div class="rel"><div class="rel-h"><span class="name">${esc(name)}</span><span class="kind">${kind} · ${rows.length}</span>${chg}</div>` +
     `<div class="scroll"><table><thead><tr>${cols.map((c, i) => {
-      const isKey = info.keys?.includes(i) ? ` <span class="keycol" title="key column: one row per key, and inserting a row replaces the row with its key">${esc(syntax.options.words.key)}</span>` : "";
+      const lat = info.lattice;
+      const isKey = lat
+        ? (lat.col === i ? ` <span class="keycol" title="keeps the ${lat.fn === "min" ? "smallest" : "largest"} value for each value of the other columns">${lat.fn}</span>` : "")
+        : info.keys?.includes(i) ? ` <span class="keycol" title="key column: one row per key, and inserting a row replaces the row with its key">${esc(syntax.options.words.key)}</span>` : "";
       const declared = !!info.types?.[i];
       const ty = types[i] ? `<span class="ty${declared ? " declared" : ""}" title="${declared ? "declared type" : "inferred type"}">${esc(types[i])}</span>` : "";
       return `<th>${esc(c)}${isKey}${ty}</th>`;
@@ -380,6 +384,34 @@ function stateView(rec: TickRecord, prev: TickRecord | null): string {
   if (derived.length) h += `<h3>Derived by rules</h3>` + derived.map((r) => relTable(r.name, rec, prev, r.cols)).join("");
   if (base.length) h += `<h3>Facts</h3>` + base.map((r) => relTable(r.name, rec, prev, r.cols)).join("");
   if (other.length) h += `<h3>Actor state and the clock, as relations rules can read</h3>` + other.map((r) => relTable(r.name, rec, prev, r.cols)).join("");
+  return h;
+}
+
+// Tests run only when their tab is open, once per compiled program.
+let testCache: { prog: CompiledProgram; results: TestResult[] } | null = null;
+function testsView(): string {
+  const p = prog!;
+  const word = (c: "test" | "expect" | "without") => esc(syntax.options.words[c]);
+  if (!p.tests.length) {
+    return `<p class="muted">No tests. A test runs the program and checks its timeline, e.g.</p>` +
+      `<pre class="mono">${word("test")} "the alarm goes off" {\n  ${word("expect")} alarm() by 5\n  ${word("without")} at 2 { ${word("expect")} not alarm() }\n}</pre>` +
+      `<p class="muted"><code>${word("expect")} q</code> checks the last tick, <code>at N</code> tick N, <code>by N</code> any tick up to N. <code>${word("without")} at N</code> runs the program again without its <code>at N</code> blocks.</p>`;
+  }
+  if (testCache?.prog !== p) {
+    try { testCache = { prog: p, results: runTests(p) }; } catch (e) { return `<div class="errbox">${esc((e as Error).message)}</div>`; }
+  }
+  const rs = testCache.results;
+  const failed = rs.filter((r) => !r.passed).length;
+  let h = `<p class="${failed ? "bad" : "muted"}">${rs.length - failed} of ${rs.length} test${rs.length === 1 ? "" : "s"} passed.</p>`;
+  for (const r of rs) {
+    h += `<div class="test ${r.passed ? "ok" : "bad"}"><div><span class="mark">${r.passed ? "✓" : "✗"}</span> <button class="linkish" data-line="${r.loc.line}" data-col="${r.loc.col}">${esc(r.name)}</button></div><ul>`;
+    for (const e of r.expects) {
+      const where = e.without.length ? ` <span class="muted">without at ${e.without.join(", at ")}</span>` : "";
+      h += `<li class="${e.passed ? "ok" : "bad"}"><span class="mark">${e.passed ? "✓" : "✗"}</span> <button class="linkish mono" data-line="${e.loc.line}" data-col="${e.loc.col}">${esc(e.src)}</button>${where}` +
+        `<div class="${e.passed ? "muted small" : "o-err"}">${esc(e.detail)}</div></li>`;
+    }
+    h += `</ul></div>`;
+  }
   return h;
 }
 

@@ -98,9 +98,10 @@ export interface Atom {
  * The parser reads `name(args)` as an atom; the checker turns it into a function
  * call if `name` is a function (name resolution is semantic, not syntactic).
  */
+/** `prev`: the atom reads the relation as it was at the end of the previous tick. */
 export type BodyItem =
-  | { k: "atom"; atom: Atom; loc: Loc }
-  | { k: "not"; atom: Atom; loc: Loc }
+  | { k: "atom"; atom: Atom; prev?: true; loc: Loc }
+  | { k: "not"; atom: Atom; prev?: true; loc: Loc }
   | { k: "bind"; pat: Expr; e: Expr; loc: Loc } // unify a pattern with a value
   | { k: "in"; pat: Expr; e: Expr; loc: Loc } // one solution per list element
   | { k: "guard"; e: Expr; loc: Loc }; // a condition
@@ -147,11 +148,15 @@ export interface MessageSig {
   c?: Trivia;
 }
 
+/** A lattice column: rules may derive many values, and the relation keeps the smallest or largest. */
+export interface Lattice { col: number; fn: "min" | "max" }
+
 export type Decl = (
   | { k: "type"; name: string; ctors: { name: string; fields: string[]; types?: Annotations }[]; loc: Loc }
   | { k: "fn"; name: string; params: string[]; types?: Annotations; ret?: TypeExpr; body: Expr; loc: Loc }
   /** `keys`: the indexes of the key columns: at most one row per key, and inserting replaces. */
-  | { k: "rel"; name: string; cols: string[]; types?: Annotations; keys?: number[]; loc: Loc }
+  /** `lattice`: a `min`/`max` column: one row per value of the other columns, keeping the best. */
+  | { k: "rel"; name: string; cols: string[]; types?: Annotations; keys?: number[]; lattice?: Lattice; loc: Loc }
   | { k: "fact"; atoms: Atom[]; loc: Loc }
   | { k: "rule"; head: Atom; body: BodyItem[]; loc: Loc }
   /** A check. `message` is a string expression evaluated in each solution. */
@@ -174,6 +179,18 @@ export type Decl = (
   | { k: "at"; tick: number; label?: string; block: Stmt[]; loc: Loc }
   | { k: "show"; e: Expr; loc: Loc }
   | { k: "watch"; body: BodyItem[]; loc: Loc }
+  /** Assertions about the program's timeline, run by the test runner, not by the program. */
+  | { k: "test"; name: string; items: TestItem[]; loc: Loc }
+) & { c?: Trivia };
+
+/**
+ * `expect q` holds at the last tick; `expect q at 3` at tick 3; `expect q by 6` at some
+ * tick up to 6. `neg`: q has no answers. `without at 3 { ... }` runs the program again
+ * without its `at 3` blocks and checks the items inside against that run.
+ */
+export type TestItem = (
+  | { k: "expect"; neg: boolean; body: BodyItem[]; at?: number; by?: number; loc: Loc }
+  | { k: "without"; tick: number; items: TestItem[]; loc: Loc }
 ) & { c?: Trivia };
 
 export interface Program {

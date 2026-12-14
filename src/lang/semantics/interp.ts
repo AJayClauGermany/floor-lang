@@ -63,6 +63,11 @@ export function hasWild(e: Expr): boolean {
   }
 }
 
+/** The hidden input relation that holds `rel` as it was at the end of the previous tick. */
+export const prevRel = (rel: string) => `%prev.${rel}`;
+/** The relation a body atom reads: `prev place(...)` reads %prev.place. */
+export const itemRel = (it: { atom: Atom; prev?: true }) => (it.prev ? prevRel(it.atom.rel) : it.atom.rel);
+
 /** Variables bound by a pattern. */
 export function patVars(e: Expr, out = new Set<string>()): Set<string> {
   switch (e.k) {
@@ -134,7 +139,7 @@ export function exprRelations(e: Expr, isRel: (n: string) => boolean, out = new 
     case "comp":
       walk(e.head);
       for (const it of e.body) {
-        if (it.k === "atom" || it.k === "not") { if (isRel(it.atom.rel)) out.add(it.atom.rel); it.atom.args.forEach(walk); }
+        if (it.k === "atom" || it.k === "not") { if (isRel(itemRel(it))) out.add(itemRel(it)); it.atom.args.forEach(walk); }
         else if (it.k === "guard") walk(it.e);
         else { walk(it.pat); walk(it.e); }
       }
@@ -421,7 +426,11 @@ export class Interp {
     const cached = this.normCache.get(it);
     if (cached) return cached;
     let out = it;
-    if ((it.k === "atom" || it.k === "not") && !this.relations.has(it.atom.rel)) {
+    if ((it.k === "atom" || it.k === "not") && it.prev) {
+      // the checker declared %prev.rel for every relation read with prev
+      if (!this.relations.has(itemRel(it))) throw new FloorError(this.unknownRel(it.atom.rel), it.atom.loc);
+      out = { k: it.k, atom: { ...it.atom, rel: itemRel(it) }, loc: it.loc };
+    } else if ((it.k === "atom" || it.k === "not") && !this.relations.has(it.atom.rel)) {
       const isFnName = this.globals.has(it.atom.rel);
       if (it.k === "atom" && isFnName) {
         out = { k: "guard", e: { k: "call", fn: { k: "var", name: it.atom.rel, loc: it.atom.loc }, args: it.atom.args, loc: it.atom.loc }, loc: it.loc };

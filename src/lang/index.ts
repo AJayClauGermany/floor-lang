@@ -14,6 +14,7 @@
 
 import { CompileErrors, compileProgram, type CompiledProgram } from "./semantics/checker.ts";
 import { Runtime, type RuntimeOptions } from "./semantics/runtime.ts";
+import { runTests, type TestOptions, type TestResult } from "./semantics/testing.ts";
 import { FloorError } from "./core/errors.ts";
 import { DEFAULT_SYNTAX, Syntax } from "./syntax/index.ts";
 
@@ -32,6 +33,8 @@ export { show, display, toJS, fromJS, Ref, Ctor, Rec, key } from "./semantics/va
 export type { Value } from "./semantics/values.ts";
 export type { StratumStat } from "./semantics/engine.ts";
 export { formatWhy, formatWhyNot } from "./semantics/explain.ts";
+export { runTests, formatTests } from "./semantics/testing.ts";
+export type { TestResult, ExpectResult, TestOptions } from "./semantics/testing.ts";
 export type { Why, WhyNot, How, Premise, Miss, Pattern, ExplainLimits } from "./semantics/explain.ts";
 export { TupleSet } from "./semantics/tuples.ts";
 export { Syntax, CLASSIC_SYNTAX, DEFAULT_SYNTAX, convert, PRESETS, FEATURES, VOCABULARY, CLASSIC, RECOMMENDED, preset, validate } from "./syntax/index.ts";
@@ -65,6 +68,10 @@ export const Floor = {
     const rt = new Runtime(compile(src, opts), opts);
     rt.init();
     return rt;
+  },
+  /** Compile and run the program's `test` blocks. */
+  test(src: string, opts: TestOptions & CompileOptions = {}): TestResult[] {
+    return runTests(compile(src, opts), opts);
   },
   /** Compile and run until quiet; returns the runtime for inspection. */
   run(src: string, opts: RuntimeOptions & CompileOptions = {}): Runtime {

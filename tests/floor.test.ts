@@ -256,7 +256,9 @@ describe("examples", () => {
     const rt = Floor.run(src);
     expect(rows(rt, `knows(@dov, s)`)).toHaveLength(1);
     expect(rt.history[8].rejected).toBe(true);
-    const edited = Floor.run(src.replace(/at 3 "Ben comes to help" \{[^}]*\}/, ""));
+    // the story's own test says so too
+    expect(Floor.test(src).map((r) => [r.name, r.passed])).toEqual([["Dov learns the secret only because Ben came to help", true]]);
+    const edited = Floor.run(src.replace(/at 3 "Ben comes to help" \{[^}]*\}/, "").replace(/\ntest "[\s\S]*$/, ""));
     expect(rows(edited, `knows(@dov, s)`)).toHaveLength(0);
     expect(rows(edited, `knows(@ben, s)`)).toHaveLength(0);
   });
