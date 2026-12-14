@@ -106,7 +106,7 @@ import { Floor } from "./src/lang/index.ts";
 const rt = Floor.start(source, {
   effects: { print: ([msg]) => console.log(msg) }, // effects run after each tick commits
 });
-rt.watch("total(t)", ({ rows }) => render(rows));  // a signal: called when the answer changes
+rt.watch("total(t)", ({ rows }, tick, { added, removed }) => render(rows)); // called when the answer changes
 rt.send("@me", "add", ["apple", 3]);              // an event from the outside world
 rt.step();                                         // advance one tick
 rt.query("line(item, cost)");                      // query any tick: rt.query(q, tick)

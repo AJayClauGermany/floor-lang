@@ -114,10 +114,13 @@ export class Runtime {
   pending: Message[] = [];
   history: TickRecord[] = [];
   shows: { loc: Loc; text: string; error?: boolean }[] = [];
+  /** answers last seen by reactions that are evaluated each tick (those that use `now`) */
   private whenPrev = new Map<number, Set<string>>();
+  /** views (of checks, reactions, watches) whose query failed at the last evaluation */
+  private viewErrors: ReadonlyMap<string, FloorError> = new Map();
   private opts: RuntimeOptions;
   private spawnCount = 0;
-  private watchers: { body: BodyItem[]; cb: (rows: QueryResult, tick: number) => void; last?: string }[] = [];
+  private watchers: { body: BodyItem[]; cb: WatchCallback; last?: Map<string, Value[]> }[] = [];
   private maxAt: number;
 
   constructor(prog: CompiledProgram, opts: RuntimeOptions = {}) {
@@ -175,6 +178,7 @@ export class Runtime {
       const res = evaluate(p, this.base, null, changes);
       this.derived = res.derived;
       this.aggs = res.aggs;
+      this.viewErrors = res.viewErrors;
       stats = res.stats;
       for (const [r, d] of res.deltas) if (d.added.length) changes.set(r, d);
     } catch (e) {
@@ -183,9 +187,9 @@ export class Runtime {
       for (const r of p.rels.values()) if (r.kind === "derived") this.derived.set(r.name, new TupleSet(r.arity));
     }
     this.tick = 0;
-    const violations = this.runChecks(this.view(), errors);
+    const violations = this.runChecks(this.view(), this.derived, this.viewErrors, errors);
     const effects: Effect[] = [];
-    const reactions = this.runWhens(0, effects, errors);
+    const reactions = this.runWhens(0, effects, errors, changes);
     const rec: TickRecord = {
       tick: 0, labels: ["initial state"], messages: [], effects, violations, rejected: false, errors, stats, changes,
       base: this.base, derived: this.derived, actors: this.actors, reactions, spawned, sent: this.pending.length,
@@ -314,7 +318,7 @@ export class Runtime {
     let violations: Violation[] = [];
     let attempt = this.commit(t, buf, working, errors);
     if (attempt) {
-      violations = this.runChecks(this.view(attempt.base, attempt.derived), errors);
+      violations = this.runChecks(this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, errors);
       if (violations.some((v) => v.level === "never")) rejected = true;
     }
     if (!attempt || rejected) {
@@ -323,19 +327,20 @@ export class Runtime {
       const failedViolations = violations;
       attempt = this.commit(t, buf, new Map(), errors);
       if (!attempt) throw new Error("rollback failed");
-      violations = [...failedViolations, ...this.runChecks(this.view(attempt.base, attempt.derived), errors).filter((v) => v.level === "warn")];
+      violations = [...failedViolations, ...this.runChecks(this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, errors).filter((v) => v.level === "warn")];
       rejected = true;
     }
     this.base = attempt.base;
     this.derived = attempt.derived;
     this.aggs = attempt.aggs;
+    this.viewErrors = attempt.viewErrors;
     this.actors = attempt.actors;
     this.tick = t;
     this.pending.push(...buf.sends);
 
     // 6. reactions
     const effects = [...buf.effects];
-    const reactions = this.runWhens(t, effects, errors);
+    const reactions = this.runWhens(t, effects, errors, attempt.changes);
 
     const rec: TickRecord = {
       tick: t, labels, messages, effects, violations, rejected, errors, stats: attempt.stats, changes: attempt.changes,
@@ -409,9 +414,9 @@ export class Runtime {
         if (d.added.length || d.removed.length) changes.set(r, d);
         else base.set(r, this.base.get(r)!); // keep sharing unchanged sets
       }
-      const res = evaluate(p, base, this.derived, changes, this.base, this.aggs);
+      const res = evaluate(p, base, this.derived, changes, this.base, this.aggs, this.viewErrors);
       for (const [r, d] of res.deltas) if (d.added.length || d.removed.length) changes.set(r, d);
-      return { base, derived: res.derived, aggs: res.aggs, actors, stats: res.stats, changes, spawned };
+      return { base, derived: res.derived, aggs: res.aggs, viewErrors: res.viewErrors, actors, stats: res.stats, changes, spawned };
     } catch (e) {
       if (!(e instanceof FloorError)) throw e;
       errors.push({ message: `${e.message} (tick rolled back)`, loc: e.loc, from: "commit" });
@@ -419,11 +424,26 @@ export class Runtime {
     }
   }
 
-  private runChecks(db: DbView, errors: TickRecord["errors"]): Violation[] {
+  /** A query's answers as environments: from its view if it has one, else by running it. */
+  private answers(
+    q: { body: BodyItem[]; plan: { locals: string[] }; loc: Loc; view?: string },
+    db: DbView, derived: ReadonlyMap<string, TupleSet>, viewErrors: ReadonlyMap<string, FloorError>, ctx: Ctx,
+  ): Env[] {
+    if (!q.view) return this.interp.solutions(q.body, new Env(new Map()), ctx, q.loc);
+    const err = viewErrors.get(q.view);
+    if (err) throw err;
+    return derived.get(q.view)!.sorted().map((t) => this.envOf(q.plan.locals, t));
+  }
+
+  private envOf(names: string[], t: Tuple): Env {
+    return new Env(new Map(names.map((n, i) => [n, t[i]])));
+  }
+
+  private runChecks(db: DbView, derived: ReadonlyMap<string, TupleSet>, viewErrors: ReadonlyMap<string, FloorError>, errors: TickRecord["errors"]): Violation[] {
     const out: Violation[] = [];
     for (const c of this.prog.checks) {
       try {
-        const sols = this.interp.solutions(c.body, new Env(new Map()), { db }, c.loc);
+        const sols = this.answers(c, db, derived, viewErrors, { db });
         for (const s of sols) {
           const bindings: [string, Value][] = c.plan.locals.map((n) => [n, s.get(n)!]);
           let message: string;
@@ -443,11 +463,37 @@ export class Runtime {
     return out;
   }
 
-  private runWhens(t: number, effects: Effect[], errors: TickRecord["errors"]): Reaction[] {
+  /**
+   * Fire reactions for answers that just became true. A reaction with a view fires on
+   * the rows its view gained this tick; one that reads the clock as an expression is
+   * re-run and compared with the answers it saw last tick.
+   */
+  private runWhens(t: number, effects: Effect[], errors: TickRecord["errors"], changes: ReadonlyMap<string, Delta>): Reaction[] {
     const db = this.view();
     const reactions: Reaction[] = [];
+    const fire = (w: (typeof this.prog.whens)[number], s: Env, bindings: [string, Value][]) => {
+      const local = newBuffer();
+      this.exec(w.block, s, { db, now: t }, local, `when #${w.id + 1}`, null);
+      this.pending.push(...local.sends);
+      effects.push(...local.effects);
+      reactions.push({ when: w.id, src: w.src, bindings });
+    };
     for (const w of this.prog.whens) {
       try {
+        if (w.view) {
+          const err = this.viewErrors.get(w.view);
+          if (err) throw err;
+          for (const row of changes.get(w.view)?.added ?? []) {
+            // one failing reaction doesn't stop the others
+            try {
+              fire(w, this.envOf(w.plan.locals, row), w.plan.locals.map((n, i) => [n, row[i]]));
+            } catch (e) {
+              if (!(e instanceof FloorError)) throw e;
+              errors.push({ message: e.message, loc: e.loc ?? w.loc, from: `when #${w.id + 1}` });
+            }
+          }
+          continue;
+        }
         const sols = this.interp.solutions(w.body, new Env(new Map()), { db, now: t }, w.loc);
         const prev = this.whenPrev.get(w.id) ?? new Set<string>();
         const nowKeys = new Set<string>();
@@ -455,12 +501,7 @@ export class Runtime {
           const bindings: [string, Value][] = w.plan.locals.map((n) => [n, s.get(n)!]);
           const k = bindings.map(([, v]) => key(v)).join("|");
           nowKeys.add(k);
-          if (prev.has(k)) continue; // edge-triggered: only newly true bindings react
-          const local = newBuffer();
-          this.exec(w.block, s, { db, now: t }, local, `when #${w.id + 1}`, null);
-          this.pending.push(...local.sends);
-          effects.push(...local.effects);
-          reactions.push({ when: w.id, src: w.src, bindings });
+          if (!prev.has(k)) fire(w, s, bindings); // edge-triggered: only newly true bindings react
         }
         this.whenPrev.set(w.id, nowKeys);
       } catch (e) {
@@ -478,11 +519,7 @@ export class Runtime {
       if (h) h(e.args, e);
       else this.opts.onEffect?.(e);
     }
-    for (const w of this.watchers) {
-      const rows = this.queryItems(w.body, rec.tick);
-      const k = JSON.stringify(rows.rows.map((r) => r.map(key)));
-      if (k !== w.last) { w.last = k; w.cb(rows, rec.tick); }
-    }
+    for (const w of this.watchers) this.notify(w, this.queryItems(w.body, rec.tick), rec.tick);
   }
 
   // ---------------- statements ----------------
@@ -636,16 +673,34 @@ export class Runtime {
     return rec;
   }
 
-  /** Subscribe to a query: the callback runs after every tick in which its answer changed. */
-  watch(src: string, cb: (rows: QueryResult, tick: number) => void): () => void {
-    const w = { body: this.fe.parseQuery(src), cb, last: undefined as string | undefined };
+  /**
+   * Subscribe to a query: the callback runs after every tick in which its answer
+   * changed, with the whole answer and what changed (rows added and removed). It also
+   * runs once at once, if the program has started, with every row as added.
+   */
+  watch(src: string, cb: WatchCallback): () => void {
+    const w: (typeof this.watchers)[number] = { body: this.fe.parseQuery(src), cb };
     this.watchers.push(w);
-    if (this.tick >= 0) {
-      const rows = this.queryItems(w.body);
-      w.last = JSON.stringify(rows.rows.map((r) => r.map(key)));
-      cb(rows, this.tick);
-    }
+    if (this.tick >= 0) this.notify(w, this.queryItems(w.body), this.tick, true);
     return () => { this.watchers = this.watchers.filter((x) => x !== w); };
+  }
+
+  private notify(w: (typeof this.watchers)[number], rows: QueryResult, tick: number, always = false) {
+    const now = new Map(rows.rows.map((r) => [r.map(key).join("|"), r]));
+    const last = w.last ?? new Map<string, Value[]>();
+    const added = rows.rows.filter((r) => !last.has(r.map(key).join("|")));
+    const removed = [...last].filter(([k]) => !now.has(k)).map(([, r]) => r);
+    w.last = now;
+    if (always || added.length || removed.length) w.cb(rows, tick, { added, removed });
+  }
+
+  /** A declared watch's answer at a tick: read from its view, or by running its query. */
+  watchRows(w: { body: BodyItem[]; plan: { locals: string[] }; view?: string }, tick?: number): QueryResult {
+    if (!w.view) return this.queryItems(w.body, tick);
+    const r = this.record(tick);
+    const cols = w.plan.locals.filter((c) => !c.startsWith("_"));
+    const idx = cols.map((c) => w.plan.locals.indexOf(c));
+    return { cols, rows: r.derived.get(w.view)!.sorted().map((t) => idx.map((i) => t[i])) };
   }
 
   /** Contents of one relation at a tick, sorted. */
@@ -663,3 +718,11 @@ export interface QueryResult {
   cols: string[];
   rows: Value[][];
 }
+
+/** Rows that became true and rows that stopped being true. */
+export interface QueryChange {
+  added: Value[][];
+  removed: Value[][];
+}
+
+export type WatchCallback = (rows: QueryResult, tick: number, change: QueryChange) => void;

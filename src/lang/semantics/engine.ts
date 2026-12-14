@@ -44,6 +44,12 @@ export interface EvalResult {
   stats: StratumStat[];
   /** running aggregate state, to pass to the next evaluation */
   aggs: AggState;
+  /**
+   * Views (the hidden relations of checks, reactions and watches) whose query failed.
+   * They keep their last good answer, are reported by the runtime like a failed check,
+   * and are evaluated from scratch next time.
+   */
+  viewErrors: Map<string, FloorError>;
 }
 
 const MAX_TUPLES = 200_000;
@@ -65,7 +71,9 @@ export function evaluate(
   changes: Map<string, Delta>,
   oldBase: Map<string, TupleSet> | null = null,
   prevAggs: AggState | null = null,
+  prevViewErrors: ReadonlyMap<string, FloorError> | null = null,
 ): EvalResult {
+  const viewErrors = new Map<string, FloorError>();
   const derived = new Map<string, TupleSet>();
   const deltas = new Map<string, Delta>();
   const stats: StratumStat[] = [];
@@ -82,7 +90,9 @@ export function evaluate(
     const changedInputs = [...s.inputs].filter(changedNonEmpty);
     let mode: StratumMode;
     let reason: string;
+    const view = s.rels.length === 1 && !!prog.rels.get(s.rels[0])!.view;
     if (!prev) { mode = "recomputed"; reason = "first evaluation"; }
+    else if (view && prevViewErrors?.has(s.rels[0])) { mode = "recomputed"; reason = "its query failed last time"; }
     else if (changedInputs.length === 0) { mode = "skipped"; reason = "no inputs changed"; }
     else if (!s.recursive) { mode = "incremental"; reason = ""; }
     else {
@@ -102,17 +112,30 @@ export function evaluate(
 
     const newDb: DbView = { get: (rel) => derived.get(rel) ?? base.get(rel) };
     let result: { cur: Map<string, TupleSet>; derivations: number; rounds: number };
-    if (mode === "incremental" && !s.recursive) {
-      const oldDb: DbView = { get: (rel) => prev!.get(rel) ?? oldBase?.get(rel) ?? base.get(rel) };
-      const inc = incremental(prog, s, sites, newDb, oldDb, prev!, allChanges, prevAggs, aggs);
-      result = { cur: inc.cur, derivations: inc.derivations, rounds: 1 };
-      reason = inc.reason;
-    } else {
-      for (const site of sites) aggs.set(site.id, build(site, newDb, runner(prog), headOf(prog, site)));
-      const seed = mode === "incremental"
-        ? new Map(changedInputs.map((r) => [r, TupleSet.from(prog.rels.get(r)!.arity, allChanges.get(r)!.added)]))
-        : null;
-      result = runStratum(prog, s, base, derived, mode === "incremental" ? prev! : null, seed, aggHook(sites, aggs));
+    try {
+      if (mode === "incremental" && !s.recursive) {
+        const oldDb: DbView = { get: (rel) => prev!.get(rel) ?? oldBase?.get(rel) ?? base.get(rel) };
+        const inc = incremental(prog, s, sites, newDb, oldDb, prev!, allChanges, prevAggs, aggs);
+        result = { cur: inc.cur, derivations: inc.derivations, rounds: 1 };
+        reason = inc.reason;
+      } else {
+        for (const site of sites) aggs.set(site.id, build(site, newDb, runner(prog), headOf(prog, site)));
+        const seed = mode === "incremental"
+          ? new Map(changedInputs.map((r) => [r, TupleSet.from(prog.rels.get(r)!.arity, allChanges.get(r)!.added)]))
+          : null;
+        result = runStratum(prog, s, base, derived, mode === "incremental" ? prev! : null, seed, aggHook(sites, aggs));
+      }
+    } catch (e) {
+      if (!(e instanceof FloorError) || !view) throw e;
+      // a failed check, reaction or watch: keep its last answer and report it
+      const r = s.rels[0];
+      viewErrors.set(r, e);
+      const last = prev?.get(r) ?? new TupleSet(prog.rels.get(r)!.arity);
+      derived.set(r, last);
+      deltas.set(r, { added: [], removed: [] });
+      allChanges.set(r, { added: [], removed: [] });
+      stats.push({ index: s.index, rels: s.rels, mode, reason: `failed: ${e.message}`, derivations: 0, rounds: 0 });
+      continue;
     }
     const { cur, derivations, rounds } = result;
     for (const r of s.rels) {
@@ -128,7 +151,7 @@ export function evaluate(
     }
     stats.push({ index: s.index, rels: s.rels, mode, reason, derivations, rounds });
   }
-  return { derived, deltas, stats, aggs };
+  return { derived, deltas, stats, aggs, viewErrors };
 }
 
 const env0 = new Env(new Map());
@@ -228,7 +251,7 @@ function incremental(
   const heads = (rule: RuleInfo, ctx: Ctx, into: Map<string, Map<string, Tuple>>) => (env: Env) => {
     const t: Tuple = rule.head.args.map((a) => {
       const v = interp.eval(a, env, ctx);
-      if (isFn(v)) throw new FloorError("Relations can't store functions", a.loc);
+      if (isFn(v) && !prog.rels.get(rule.head.rel)!.view) throw new FloorError("Relations can't store functions", a.loc);
       return v;
     });
     let m = into.get(rule.head.rel);
@@ -365,7 +388,7 @@ function runStratum(
     interp.run(steps, 0, env0, ctx, (env) => {
       const t: Tuple = rule.head.args.map((a) => {
         const v = interp.eval(a, env, ctx);
-        if (isFn(v)) throw new FloorError("Relations can't store functions", a.loc);
+        if (isFn(v) && !prog.rels.get(rule.head.rel)!.view) throw new FloorError("Relations can't store functions", a.loc);
         return v;
       });
       const set = cur.get(rule.head.rel)!;

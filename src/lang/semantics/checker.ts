@@ -21,6 +21,8 @@ export interface RelInfo {
   loc?: Loc;
   /** for state relations: owning class and field */
   owner?: string;
+  /** a hidden relation the engine maintains for a check, reaction or watch (its answers) */
+  view?: { of: "check" | "when" | "watch"; id: number };
 }
 
 export interface RuleInfo {
@@ -65,12 +67,16 @@ export interface CheckInfo {
   plan: Plan;
   loc: Loc;
   id: number;
+  /** the relation holding the query's answers (its columns are plan.locals) */
+  view?: string;
 }
 
 export interface WhenInfo {
   id: number;
   body: BodyItem[];
   plan: Plan;
+  /** the relation holding the query's answers; absent if the query reads the clock as an expression */
+  view?: string;
   block: Stmt[];
   loc: Loc;
   src: string;
@@ -80,6 +86,8 @@ export interface WatchInfo {
   id: number;
   body: BodyItem[];
   plan: Plan;
+  /** the relation holding the query's answers; absent if the query reads the clock as an expression */
+  view?: string;
   /** The query as written in the program's notation, for display. */
   src: string;
   loc: Loc;
@@ -108,6 +116,17 @@ export interface CompiledProgram {
   typing: TypeInfo;
   /** Problems that don't stop the program, such as a match that misses a case. */
   warnings: FloorError[];
+}
+
+/** A relation's name for people: a view is named after its check, reaction or watch. */
+export function relLabel(prog: CompiledProgram, name: string): string {
+  const v = prog.rels.get(name)?.view;
+  if (!v) return name;
+  const word = (c: Concept) => prog.frontend?.word(c) ?? c;
+  if (v.of === "check") { const c = prog.checks[v.id]; return `${word(c.level)} ${c.text || `#${v.id + 1}`}`; }
+  if (v.of === "when") return `${word("when")} #${v.id + 1}`;
+  const w = prog.watches[v.id];
+  return `${word("watch")} ${w.src || `#${v.id + 1}`}`;
 }
 
 /** The inferred type of each column of a relation, printed, e.g. ["string", "number"]. */
@@ -298,10 +317,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
 
   // ---- pass 4: rules ----
   const rules: RuleInfo[] = [];
-  for (const d of ast.decls) {
-    if (d.k !== "rule") continue;
-    attempt(() => {
-      if (rels.get(d.head.rel)?.kind !== "derived") return;
+  const compileRule = (d: Extract<Decl, { k: "rule" }>) => {
       const plan = interp.plan(d.body, new Set(), undefined, d.head.args);
       const norm = d.body.map((it) => interp.normalize(it));
       const posAtoms: { index: number; rel: string }[] = [];
@@ -319,12 +335,14 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
         if (findExpr(h, (e) => e.k === "wild")) throw new FloorError(`${q("wild")} can't be used in a rule head: every column needs a value`, h.loc);
       }
       rules.push({ id: rules.length, decl: d, head: d.head, plan, deltaPlans, posAtoms, nonPos, src: header(d) });
+  };
+  for (const d of ast.decls) {
+    if (d.k !== "rule") continue;
+    attempt(() => {
+      if (rels.get(d.head.rel)?.kind !== "derived") return;
+      compileRule(d);
     });
   }
-
-  // ---- pass 5: stratification ----
-  const strata: Stratum[] = [];
-  attempt(() => strata.push(...stratify(rels, rules)));
 
   // ---- pass 6: facts ----
   const facts: { rel: string; tuple: Value[]; loc: Loc }[] = [];
@@ -345,6 +363,17 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
   }
 
   // ---- pass 7: checks, whens, watches ----
+  // Each query becomes a hidden derived relation, its view, which the engine keeps up
+  // to date like any rule: a check's violations, a reaction's or a watch's answers. A
+  // `when` then fires on the rows its view gained. Queries that use the clock as an
+  // expression (`now`) can't be rules, so they are evaluated each tick instead.
+  const makeView = (of: "check" | "when" | "watch", id: number, body: BodyItem[], plan: Plan, loc: Loc): string | undefined => {
+    if (bodyHas(body, (e) => e.k === "now")) return undefined;
+    const name = `%${of}${id + 1}`;
+    addRel({ name, arity: plan.locals.length, cols: [...plan.locals], kind: "derived", loc, view: { of, id } });
+    compileRule({ k: "rule", head: { rel: name, args: plan.locals.map((n) => ({ k: "var", name: n, loc })), loc }, body, loc });
+    return name;
+  };
   const checks: CheckInfo[] = [];
   const whens: WhenInfo[] = [];
   const watches: WatchInfo[] = [];
@@ -358,18 +387,26 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
             throw new FloorError(`The message uses '${n}', but the query never binds it`, d.message.loc);
           }
         }
-        checks.push({ level: d.level, message: d.message, text: frontend ? frontend.printExpr(d.message) : "", body: d.body, loc: d.loc, plan, id: checks.length });
+        const id = checks.length;
+        checks.push({ level: d.level, message: d.message, text: frontend ? frontend.printExpr(d.message) : "", body: d.body, loc: d.loc, plan, id, view: makeView("check", id, d.body, plan, d.loc) });
       }
       if (d.k === "when") {
         const plan = interp.plan(d.body, new Set());
         checkStmts(d.block, { where: "when", vars: new Set(plan.locals) });
-        whens.push({ id: whens.length, body: d.body, plan, block: d.block, loc: d.loc, src: header(d) });
+        const id = whens.length;
+        whens.push({ id, body: d.body, plan, block: d.block, loc: d.loc, src: header(d), view: makeView("when", id, d.body, plan, d.loc) });
       }
       if (d.k === "watch") {
-        watches.push({ id: watches.length, body: d.body, plan: interp.plan(d.body, new Set()), src: frontend ? frontend.printQuery(d.body) : "", loc: d.loc });
+        const id = watches.length;
+        const plan = interp.plan(d.body, new Set());
+        watches.push({ id, body: d.body, plan, src: frontend ? frontend.printQuery(d.body) : "", loc: d.loc, view: makeView("watch", id, d.body, plan, d.loc) });
       }
     });
   }
+
+  // ---- pass 5 (after the views exist): stratification ----
+  const strata: Stratum[] = [];
+  attempt(() => strata.push(...stratify(rels, rules)));
 
   // ---- pass 8: statements in actors and at-blocks; spawns ----
   type SCtx = { where: "actor" | "at" | "when"; cls?: ActorClass; vars: Set<string> };
@@ -469,6 +506,13 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
   prog.typing = typed.info;
   prog.warnings = typed.warnings;
   return prog;
+}
+
+function bodyHas(body: BodyItem[], pred: (e: Expr) => boolean): boolean {
+  return body.some((it) => {
+    const exprs = it.k === "atom" || it.k === "not" ? it.atom.args : it.k === "guard" ? [it.e] : [it.pat, it.e];
+    return exprs.some((e) => findExpr(e, pred) !== null);
+  });
 }
 
 function bodyVars(body: BodyItem[]): Set<string> {

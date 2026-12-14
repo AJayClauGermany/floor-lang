@@ -3,7 +3,7 @@ import { createEditor } from "./editor.ts";
 import { renderFlow } from "./dataflow.ts";
 import { guideHtml } from "./guide.ts";
 import {
-  compile, CompileErrors, FloorError, Runtime, show, display, key, Ref, Ctor, columnTypes,
+  compile, CompileErrors, FloorError, Runtime, show, display, key, Ref, Ctor, columnTypes, relLabel,
   Syntax, CLASSIC, CLASSIC_SYNTAX, DEFAULT_SYNTAX, PRESETS, FEATURES, VOCABULARY, validate, samePrograms, convert,
 } from "../lang/index.ts";
 import type { CompiledProgram, TickRecord, Value, SyntaxOptions, Group } from "../lang/index.ts";
@@ -283,7 +283,7 @@ function tickView(rec: TickRecord): string {
   }
   if (rec.errors.length) h += `<h3>Errors</h3>` + rec.errors.map((e) => `<div class="errbox">${e.loc ? `<button data-line="${e.loc.line}" data-col="${e.loc.col}">line ${e.loc.line}</button>` : ""}${esc(e.message)}</div>`).join("");
 
-  const changed = [...rec.changes].filter(([n]) => n !== "now");
+  const changed = [...rec.changes].filter(([n]) => n !== "now" && !prog!.rels.get(n)?.view);
   if (changed.length) {
     h += `<h3>What changed</h3><ul class="rows">` + changed.map(([n, d]) =>
       `<li><span class="mono">${esc(n)}</span>${d.added.map((t) => `<span class="mono" style="color:var(--fun)">+(${t.map(val).join(", ")})</span>`).slice(0, 6).join(" ")}` +
@@ -342,7 +342,7 @@ function stateView(rec: TickRecord, prev: TickRecord | null): string {
     h += `</div>`;
   }
   const rels = [...p.rels.values()].filter((r) => !filter || r.name.toLowerCase().includes(filter));
-  const derived = rels.filter((r) => r.kind === "derived");
+  const derived = rels.filter((r) => r.kind === "derived" && !r.view);
   const base = rels.filter((r) => r.kind === "base");
   const other = rels.filter((r) => r.kind === "state" || r.kind === "kind" || r.kind === "clock");
   if (derived.length) h += `<h3>Derived by rules</h3>` + derived.map((r) => relTable(r.name, rec, prev, r.cols)).join("");
@@ -358,9 +358,9 @@ function watchView(rec: TickRecord, prev: TickRecord | null): string {
   for (const w of p.watches) {
     let cols: string[] = [], rows: Value[][] = [], before: Value[][] = [], err = "";
     try {
-      const r = rt!.queryItems(w.body, rec.tick);
+      const r = rt!.watchRows(w, rec.tick);
       cols = r.cols; rows = r.rows;
-      if (prev) before = rt!.queryItems(w.body, prev.tick).rows;
+      if (prev) before = rt!.watchRows(w, prev.tick).rows;
     } catch (e) { err = e instanceof Error ? e.message : String(e); }
     const k = (r: Value[]) => r.map(key).join("|");
     const now = new Set(rows.map(k));
@@ -384,7 +384,7 @@ function flowView(rec: TickRecord): string {
   h += `<div class="flow">${renderFlow(prog!, rec)}</div>`;
   if (rec.stats.length) {
     h += `<h3>Rule groups at tick ${rec.tick}, in evaluation order</h3><ul class="rows stats">` + rec.stats.map((s) =>
-      `<li><span class="mode ${s.mode}">${s.mode}</span><span class="mono">${esc(s.rels.join(", "))}</span><span class="muted">${esc(s.reason)}${s.derivations ? ` · ${s.derivations} derived` : ""}</span></li>`).join("") + `</ul>`;
+      `<li><span class="mode ${s.mode}">${s.mode}</span><span class="mono">${esc(s.rels.map((r) => relLabel(prog!, r)).join(", "))}</span><span class="muted">${esc(s.reason)}${s.derivations ? ` · ${s.derivations} derived` : ""}</span></li>`).join("") + `</ul>`;
   }
   return h;
 }

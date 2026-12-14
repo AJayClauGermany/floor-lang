@@ -32,6 +32,10 @@ rule path(a, c) if path(a, b), e(b, c)
 rule unreach(a) if node(a), not path(0, a)
 rule tagged(a) if node(a), len([t for tag(a, t)]) > 1
 rule anytag(a) if node(a), tag(a, _), not w(a, _)
+warn "{a} has {n} edges" if deg(a, n), n > 2
+never "never fires {a}" if node(a), a > 100
+when sink(a), not tag(a, _) { emit quiet(a) }
+watch top(x), not tag(x, _)
 `;
 
 function program(seed: number, ticks: number): string {
@@ -120,5 +124,96 @@ describe("incremental evaluation", () => {
     rt.send("@a", "add", [4, 0.4]);
     rt.step();
     expect(mismatches(rt)).toEqual([]);
+  });
+});
+
+describe("checks, reactions and watches as views", () => {
+  const src = `
+    relation light(room, on)
+    fact light("hall", false), light("den", false)
+    rule lit(r) if light(r, true)
+    warn "{r} is lit" if lit(r)
+    when lit(r) { emit turned_on(r) }
+    watch lit(r)
+    actor Switch() { on set(r, v) { delete light(r, _)  insert light(r, v) } }
+    spawn @s = Switch()
+  `;
+
+  it("are hidden relations the engine maintains", () => {
+    const rt = Floor.start(src);
+    const views = [...rt.prog.rels.values()].filter((r) => r.view).map((r) => r.view!.of);
+    expect(views).toEqual(["check", "when", "watch"]);
+  });
+
+  it("fire a reaction once for each answer that becomes true, again if it comes back", () => {
+    const rt = Floor.start(src);
+    const fired: string[] = [];
+    const set = (r: string, v: boolean) => {
+      rt.send("@s", "set", [r, v]);
+      const rec = rt.step();
+      fired.push(`${rec.tick}:${rec.effects.map((e) => show(e.args[0])).join(",")}`);
+    };
+    set("hall", true);
+    set("den", true);
+    set("den", true); // no change: no reaction
+    set("hall", false);
+    set("hall", true); // true again: reacts again
+    expect(fired).toEqual([`1:"hall"`, `2:"den"`, "3:", "4:", `5:"hall"`]);
+    // the same answers as comparing each tick's query with the one before
+    for (const rec of rt.history.slice(1)) {
+      const now = new Set(rt.query("lit(r)", rec.tick).rows.map((r) => show(r[0])));
+      const before = new Set(rt.query("lit(r)", rec.tick - 1).rows.map((r) => show(r[0])));
+      expect(rec.reactions.map((x) => show(x.bindings[0][1]))).toEqual([...now].filter((r) => !before.has(r)).sort());
+    }
+  });
+
+  it("report violations and watches from their views", () => {
+    const rt = Floor.start(src);
+    rt.send("@s", "set", ["den", true]);
+    const rec = rt.step();
+    expect(rec.violations.map((v) => v.message)).toEqual(["den is lit"]);
+    expect(rt.watchRows(rt.prog.watches[0]).rows.map((r) => show(r[0]))).toEqual([`"den"`]);
+  });
+
+  it("still evaluate a reaction that uses the clock each tick", () => {
+    const rt = Floor.run(`
+      relation due(t)
+      fact due(2), due(3)
+      when due(t), t == now { emit ding(t) }
+      at 4 { }
+    `);
+    expect(rt.prog.whens[0].view).toBeUndefined();
+    expect(rt.history.flatMap((r) => r.effects.map((e) => `${r.tick}:${show(e.args[0])}`))).toEqual(["2:2", "3:3"]);
+  });
+
+  it("report a query that fails like a failed check, without rolling the tick back", () => {
+    const rt = Floor.start(`
+      relation v(x)
+      warn "odd {x}" if v(x), x % 2 == 1
+      actor A() { on put(x) { insert v(x) } on drop(x) { delete v(x) } }
+      spawn @a = A()
+    `);
+    rt.send("@a", "put", ["s"]); // "s" % 2 fails
+    let rec = rt.step();
+    expect(rec.rejected).toBe(false);
+    expect(rec.errors.map((e) => e.from)).toEqual(["warn"]);
+    expect(rt.relation("v").map((t) => show(t[0]))).toEqual([`"s"`]);
+    rt.send("@a", "drop", ["s"]);
+    rt.send("@a", "put", [3]);
+    rec = rt.step();
+    expect(rec.errors).toEqual([]);
+    expect(rec.violations.map((v) => v.message)).toEqual(["odd 3"]);
+  });
+
+  it("tell host watchers what changed", () => {
+    const rt = Floor.start(src);
+    const seen: string[] = [];
+    rt.watch("lit(r)", (rows, tick, { added, removed }) => {
+      seen.push(`${tick}: ${rows.rows.length} rows, +${added.map((r) => show(r[0])).join(",")} -${removed.map((r) => show(r[0])).join(",")}`);
+    });
+    rt.send("@s", "set", ["hall", true]); rt.step();
+    rt.send("@s", "set", ["den", true]); rt.step();
+    rt.send("@s", "set", ["hall", false]); rt.step();
+    expect(seen).toEqual([`0: 0 rows, + -`, `1: 1 rows, +"hall" -`, `2: 2 rows, +"den" -`, `3: 1 rows, + -"hall"`]);
   });
 });

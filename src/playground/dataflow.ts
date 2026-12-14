@@ -34,6 +34,7 @@ export function renderFlow(prog: CompiledProgram, rec: TickRecord): string {
   const edges: { from: string; to: string; neg: boolean }[] = [];
   const sinks: { id: string; label: string; kind: Node["kind"]; active: boolean }[] = [];
   for (const r of prog.rules) {
+    if (prog.rels.get(r.head.rel)?.view) continue; // drawn below as the check's, reaction's or watch's sink
     for (const { rel } of r.posAtoms) edges.push({ from: rel, to: r.head.rel, neg: false });
     for (const rel of r.nonPos) edges.push({ from: rel, to: r.head.rel, neg: true });
   }
@@ -67,6 +68,7 @@ export function renderFlow(prog: CompiledProgram, rec: TickRecord): string {
   }
   const used = new Set(E.flatMap((e) => [e.from, e.to]));
   for (const r of prog.rels.values()) if (r.kind === "derived") used.add(r.name);
+  for (const r of prog.rels.values()) if (r.view) used.delete(r.name);
   const maxD = Math.max(0, ...[...used].map((u) => depth.get(u) ?? 0));
   const modeOf = new Map<string, string>();
   for (const s of rec.stats) for (const r of s.rels) modeOf.set(r, s.mode);

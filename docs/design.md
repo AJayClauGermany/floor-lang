@@ -60,7 +60,7 @@ Decisions behind it:
 - **Messages arrive next tick.** A send is a request about the future, never a synchronous call: you can see cause and effect on the timeline. Inputs from `at` blocks and the host arrive in the tick they're given for.
 - **Side effects run at the edge.** `emit` produces effect values; the host runs them after the tick commits. A recomputation can't repeat them, and a rolled-back tick never produces them.
 - **Ticks are transactions.** A `never` check that fails rolls back all of the tick's changes, messages and effects; the clock still advances. A failing handler is skipped as a whole. A rule error rolls back the tick too.
-- **Reactions are edge-triggered**, and they can only send messages and emit effects. They can't change facts themselves: rules request actions, objects make changes. This keeps a single owner for every change and makes feedback loops visible as messages on the timeline. A loop that never settles is stopped after a cap on ticks.
+- **Reactions are edge-triggered**: a `when` fires for each answer that becomes true, once, and again only after it stops being true and comes back. They can only send messages and emit effects. They can't change facts themselves: rules request actions, objects make changes. This keeps a single owner for every change and makes feedback loops visible as messages on the timeline. A loop that never settles is stopped after a cap on ticks.
 
 ## The reactive core
 
@@ -82,7 +82,18 @@ Head tuples of the affected solutions before the change are removed, unless some
 
 **Aggregates.** An expression `agg([e for query])` in a rule, where `agg` is `sum`, `len`, `count`, `avg`, `min` or `max`, keeps a running state per group (`semantics/aggregates.ts`). The group is given by the variables the comprehension shares with the rule. The state holds the number of solutions and their total, and for `min` and `max` each value with its multiplicity. It is updated from the comprehension's added and removed solutions. Because a comprehension's elements are distinct solutions, each one is checked against the other database before it counts: removing one of two balances of 100 doesn't remove 100 from the list. The state replaces evaluation only where it gives exactly the same answer. A sum or average is kept only while every element is an integer, because floating-point addition depends on order. Empty groups, and elements that are not numbers or fail to evaluate, fall back to ordinary evaluation, which then fails or not exactly as it would have.
 
-The test suite checks, for every example at every tick, that the incremental result is identical to evaluating everything from scratch. `tests/incremental.test.ts` does the same for 40 random programs that use `not`, grouped and global aggregates and recursion, under random inserts and deletes.
+### Checks, reactions and watches are views
+
+The checker turns each `never`, `warn`, `when` and `watch` into a hidden derived relation, named `%check1`, `%when1`, `%watch1` and so on, whose columns are the query's variables. The engine maintains these views like any other rule, so they are skipped or updated incrementally, and the playground's Tick tab counts them with the other rule groups. Then:
+
+- a check's violations are the rows of its view;
+- a `when` fires once for each row *added* to its view this tick. The answers that became true are exactly the delta, so nothing compares this tick's answers with the last one's;
+- a `watch` in the program shows its view's rows;
+- `rt.watch(query, (rows, tick, { added, removed }) => …)` gives the host the change as well as the full answer, and is called only when the answer changed.
+
+A view can fail where a rule can't stop the tick: if evaluating a check's query fails, the error is reported against the check, as before, and the tick is not rolled back. The view keeps its last good answer and is evaluated from scratch the next tick. A query that reads `now` changes every tick by definition, so it gets no view and runs as before.
+
+The test suite checks, for every example at every tick, that the incremental result is identical to evaluating everything from scratch. `tests/incremental.test.ts` does the same for 40 random programs that use `not`, grouped and global aggregates, recursion, checks, reactions and watches, under random inserts and deletes.
 
 Query planning: each body is ordered greedily. Conditions run as soon as their variables are bound, then bindings, then the relation atom with the most bound arguments. Atoms are looked up through hash indexes built lazily on the bound columns. Semi-naive evaluation needs one plan per positive atom (the "delta" atom goes first), precomputed by the checker.
 
@@ -106,6 +117,7 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 - Recursive groups that lose facts, or whose `not` or aggregate inputs change, are recomputed. DRed or Backward/Forward would do better ([design-next.md](design-next.md), step 7).
 - Comprehensions have set semantics over their own variables (standard for Datalog, but a common surprise when summing).
 - Arithmetic in rule heads can make a relation infinite; the engine stops at 200,000 facts per relation.
+- A query passed to `rt.watch` at run time is not part of the compiled program, so it is evaluated from scratch every tick (the callback still runs only on a change). So is a check, reaction or watch that reads `now`.
 - Every tick is kept in memory, which is right for a playground and wrong for a long-running service.
 - Message order within a tick is first-in, first-out. It only matters for messages to the same actor, and for the order of `insert`/`delete` of the same fact.
 

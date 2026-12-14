@@ -17,12 +17,12 @@ import { Runtime, type RuntimeOptions } from "./semantics/runtime.ts";
 import { FloorError } from "./core/errors.ts";
 import { DEFAULT_SYNTAX, Syntax } from "./syntax/index.ts";
 
-export { compileProgram, CompileErrors, columnTypes } from "./semantics/checker.ts";
+export { compileProgram, CompileErrors, columnTypes, relLabel } from "./semantics/checker.ts";
 export { printType } from "./semantics/types.ts";
 export type { Ty, TypeInfo } from "./semantics/types.ts";
 export type { CompiledProgram, RelInfo, Stratum, RuleInfo } from "./semantics/checker.ts";
 export { Runtime } from "./semantics/runtime.ts";
-export type { TickRecord, Effect, Violation, MessageLog, QueryResult, RuntimeOptions, ActorSnap } from "./semantics/runtime.ts";
+export type { TickRecord, Effect, Violation, MessageLog, QueryResult, QueryChange, WatchCallback, RuntimeOptions, ActorSnap } from "./semantics/runtime.ts";
 export { FloorError } from "./core/errors.ts";
 export type { Loc } from "./core/errors.ts";
 export type * from "./core/model.ts";

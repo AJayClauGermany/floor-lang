@@ -4,7 +4,7 @@
 // --types prints the inferred type of every relation column.
 // --convert prints the program in another notation instead of running it.
 import { readFileSync } from "node:fs";
-import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, convert, FloorError, columnTypes } from "./lang/index.ts";
+import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, convert, FloorError, columnTypes, relLabel } from "./lang/index.ts";
 
 const args = process.argv.slice(2);
 const opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
@@ -47,6 +47,7 @@ try {
 for (const w of prog.warnings) console.error(`${file}:${w.describe()} (warning)`);
 if (args.includes("--types")) {
   for (const [name, info] of prog.rels) {
+    if (info.view) continue;
     const types = columnTypes(prog, name);
     console.log(`${name}(${info.cols.map((c, i) => `${c}: ${types[i]}`).join(", ")})`);
   }
@@ -63,13 +64,13 @@ for (const rec of rt.history) {
   if (verbose || rec.violations.length || rec.errors.length) {
     console.log(`tick ${rec.tick}${flags ? " — " + flags : ""}`);
     if (verbose) for (const m of rec.messages) console.log(`  ${m.from} -> @${m.to.id} <- ${m.name}(${m.args.map(show).join(", ")}) [${m.status}]`);
-    if (verbose) for (const s of rec.stats) console.log(`  stratum ${s.index} {${s.rels.join(", ")}}: ${s.mode} (${s.reason})`);
+    if (verbose) for (const s of rec.stats) console.log(`  stratum ${s.index} {${s.rels.map((r) => relLabel(prog, r)).join(", ")}}: ${s.mode} (${s.reason})`);
   }
   for (const v of rec.violations) console.log(`  ${v.level}: ${v.message}`);
   for (const e of rec.errors) console.log(`  error (${e.from}${e.loc ? " " + e.loc.line + ":" + e.loc.col : ""}): ${e.message}`);
 }
 for (const w of prog.watches) {
-  const r = rt.queryItems(w.body);
+  const r = rt.watchRows(w);
   console.log(`${syntax.word("watch")} ${w.src}`);
   for (const row of r.rows) console.log("  " + r.cols.map((c, i) => `${c}=${show(row[i])}`).join(" "));
   if (!r.rows.length) console.log("  (no results)");
