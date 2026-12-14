@@ -90,6 +90,8 @@ export type Annotations = (TypeExpr | null)[];
 export interface Atom {
   rel: string; // relation name, e.g. "knows" or "Character.mood"
   args: Expr[];
+  /** Print hint: written subject-first, `a.knows(b)` for knows(a, b). Never changes meaning. */
+  dot?: true;
   loc: Loc;
 }
 

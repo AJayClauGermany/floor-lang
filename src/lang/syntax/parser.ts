@@ -623,9 +623,26 @@ class Parser {
 
   atom(): Atom {
     const start = this.t.loc;
+    // Subject first: `a.knows(b)` is knows(a, b), as for function calls.
+    const prefix = (this.t.kind === "ident" || this.isWord("now")) && this.isP("(", this.peek());
+    if (this.o.chains === "method" && !prefix && this.t.kind !== "upper") {
+      const e = this.postfix(this.primary());
+      const atom = this.callAtom(e);
+      if (atom?.dot) return atom;
+      throw new FloorError(`Expected a relation, like knows(a, b) or a.knows(b)`, e.loc);
+    }
     const name = this.relName();
     this.expectP("(", `after relation name '${name}'`);
     return { rel: name, args: this.commaList(")", () => this.expr()), loc: this.span(start) };
+  }
+
+  /**
+   * A call that reads as an atom: `knows(a, b)`, or subject first, `a.knows(b)`
+   * (marked `dot`, so it prints back the way it was written). Parenthesised calls are conditions.
+   */
+  private callAtom(e: Expr): Atom | null {
+    if (e.k !== "call" || e.fn.k !== "var" || this.parens.has(e)) return null;
+    return { rel: e.fn.name, args: e.args, ...(this.methods.has(e) ? { dot: true as const } : {}), loc: e.loc };
   }
 
   body(): BodyItem[] {
@@ -641,7 +658,7 @@ class Parser {
   /** The contextual `prev`: followed by the name of a relation, not by `(`, `,` or an operator. */
   private isPrev(at = 0): boolean {
     const t = this.peek(at), n = this.peek(at + 1);
-    return t.kind === "ident" && t.value === this.o.words.prev && (n.kind === "ident" || n.kind === "upper");
+    return t.kind === "ident" && t.value === this.o.words.prev && (n.kind === "ident" || n.kind === "upper" || n.kind === "ref" || this.isWord("self", n));
   }
 
   bodyItem(): BodyItem {
@@ -656,14 +673,15 @@ class Parser {
       if (!atom) throw new FloorError(`'${this.o.words.prev}' must be followed by a relation, like ${this.o.words.prev} place(c, p)`, it.loc);
       return { k: neg ? "not" : "atom", atom, prev: true, loc: this.span(start) };
     }
-    if (this.isNot() && (this.peek().kind === "ident" || this.peek().kind === "upper" || this.isWord("now", this.peek()))) {
+    if (this.isNot() && (["ident", "upper", "ref"].includes(this.peek().kind) || this.isWord("now", this.peek()) || this.isWord("self", this.peek()))) {
       // `not rel(...)` is negation; `not expr` (e.g. not (a > b)) is a condition.
       const save = this.i;
       this.next();
       const e = this.postfix(this.primary());
       const followed = this.binOp() || this.isP("=") || this.isFixed("in") || this.isP("?");
       if (!followed) {
-        if (e.k === "call" && e.fn.k === "var" && !this.methods.has(e)) return { k: "not", atom: { rel: e.fn.name, args: e.args, loc: e.loc }, loc: this.span(start) };
+        const atom = this.callAtom(e);
+        if (atom) return { k: "not", atom, loc: this.span(start) };
         if (e.k === "qcall") return { k: "not", atom: { rel: `${e.cls}.${e.name}`, args: e.args, loc: e.loc }, loc: this.span(start) };
         if (e.k === "ctor") return { k: "not", atom: { rel: e.name, args: e.args, loc: e.loc }, loc: this.span(start) };
       }
@@ -681,11 +699,10 @@ class Parser {
       this.next();
       return { k: "in", pat: e, e: this.expr(), loc: this.span(start) };
     }
-    // A bare call of a lowercase name is (tentatively) an atom; the checker turns it
-    // back into a condition if the name is a function rather than a relation.
-    if (e.k === "call" && e.fn.k === "var" && !this.methods.has(e) && !this.parens.has(e)) {
-      return { k: "atom", atom: { rel: e.fn.name, args: e.args, loc: e.loc }, loc: e.loc };
-    }
+    // A bare call of a lowercase name, `knows(a, b)` or `a.knows(b)`, is (tentatively) an
+    // atom; the checker turns it back into a condition if the name is a function.
+    const atom = this.callAtom(e);
+    if (atom) return { k: "atom", atom, loc: e.loc };
     if (e.k === "qcall" && !this.parens.has(e)) {
       return { k: "atom", atom: { rel: `${e.cls}.${e.name}`, args: e.args, loc: e.loc }, loc: e.loc };
     }
