@@ -132,6 +132,16 @@ rule a.knows_of(c) if a.friends_with(b), b.friends(c), a != c
 ```
 
 - `relation name = other` gives a relation a second name. Both names have the same rows: facts, rules, `insert`, `delete`, lookups (`name[k]`) and queries can use either, and mix them.
+- With columns, an alias can list the relation's columns in another order, so a relation reads well from either end:
+
+  ```floor
+  relation parent(p, child)
+  relation child_of(c, p) = parent(p, c)
+  fact "Cy".child_of("Ben")             // the same as parent("Ben", "Cy")
+  rule c.grandchild_of(g) if c.child_of(p), p.child_of(g)
+  ```
+
+  The right-hand side must use each of the alias's columns once, so every row of one is exactly one row of the other, and `insert` and `delete` through the alias work too. A query's columns keep the order you wrote them in. An alias can't declare types or keys (they belong to the relation), and a reordered alias can't be used for lookups: write `parent[…]`.
 - An alias can stand for another alias. It can't share a name with a relation, function, actor class or interface, or stand for a function.
 - An alias is only another name. Explanations, the State tab and errors about the relation's columns use the relation's own name; the program keeps the name you wrote.
 

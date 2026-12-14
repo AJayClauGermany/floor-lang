@@ -184,9 +184,11 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
   const interp = new Interp();
   interp.frontend = frontend;
   // aliases are only other names: rewrite them away before anything reads the program
-  interp.aliases = collectAliases(ast, (e) => { e.phase = "check"; errors.push(e); });
+  const aliasError = (e: FloorError) => { e.phase = "check"; errors.push(e); };
+  interp.aliases = collectAliases(ast, aliasError);
   const source = ast;
-  ast = resolveAliases(ast, interp.aliases);
+  ast = resolveAliases(ast, interp.aliases, aliasError);
+  if (errors.length) throw new CompileErrors(errors); // the rest would only repeat them
   ast.decls.forEach((d, i) => { if (d !== source.decls[i]) written.set(d, source.decls[i]); });
   const rels = new Map<string, RelInfo>();
   const actors = new Map<string, ActorClass>();

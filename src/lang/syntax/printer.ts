@@ -135,6 +135,7 @@ export class Printer {
       case "rel":
         return [`${p}${w.rel} ${d.name}${this.params(d.cols, d.types, d.keys, d.lattice)}`];
       case "alias":
+        if (d.cols && d.args) return [`${p}${w.rel} ${d.name}(${d.cols.join(", ")}) = ${d.of}(${d.args.join(", ")})`];
         return [`${p}${w.rel} ${d.name} = ${d.of}`];
       case "fact": {
         const atoms = d.atoms.map((a) => this.atom(a, lvl, false, o.clauseKeywords)).join(", ");

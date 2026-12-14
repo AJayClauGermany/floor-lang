@@ -433,6 +433,15 @@ class Parser {
         return { k: "alias", name, of: this.expectIdent("the name of the relation it stands for").value, loc: this.span(start) };
       }
       const cols = this.typedParams("a column name", true);
+      if (this.isP("=")) {
+        // relation child_of(c, p) = parent(p, c)
+        if (cols.types || cols.keys || cols.lattice) this.err(`An alias can't declare types or keys: they belong to the relation it stands for`);
+        this.next();
+        const of = this.expectIdent("the name of the relation it stands for").value;
+        this.expectP("(", `after '${of}': give its columns, like ${of}(${cols.names.join(", ")})`);
+        const args = this.commaList(")", () => this.expectIdent("a column name").value);
+        return { k: "alias", name, of, cols: cols.names, args, loc: this.span(start) };
+      }
       return { k: "rel", name, cols: cols.names, ...(cols.types ? { types: cols.types } : {}), ...(cols.keys ? { keys: cols.keys } : {}), ...(cols.lattice ? { lattice: cols.lattice } : {}), loc: this.span(start) };
     }
     if (o.clauseKeywords && this.isWord("fact")) { this.next(); return this.factRest(start); }

@@ -12,7 +12,7 @@
 //      messages (delivered next tick) and emit effects
 //   7. effects are handed to the host, after the tick is committed
 
-import { resolveAliases } from "./aliases.ts";
+import { reorder, resolveAliases } from "./aliases.ts";
 import type { Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
 import { evaluate, type StratumStat } from "./engine.ts";
 import type { AggState } from "./aggregates.ts";
@@ -782,7 +782,8 @@ export class Runtime {
 
   /** Why a fact holds at a tick. */
   whyFact(rel: string, tuple: Tuple, tick?: number, limits?: ExplainLimits): Why {
-    return this.explainer.why(this.prog.interp.aliases.get(rel) ?? rel, tuple, this.record(tick).tick, limits);
+    const a = this.prog.interp.aliases.get(rel);
+    return this.explainer.why(a ? a.rel : rel, a ? reorder(a, tuple) : tuple, this.record(tick).tick, limits);
   }
 
   /** Why nothing matches a fact pattern (`told(@ana, _)`) or a whole query at a tick. */
@@ -801,7 +802,8 @@ export class Runtime {
 
   /** Why nothing matches a fact pattern (null = any value) at a tick. */
   whyNotFact(rel: string, pattern: readonly (Value | null)[], tick?: number): WhyNot {
-    return this.explainer.whyNot(this.prog.interp.aliases.get(rel) ?? rel, pattern, this.record(tick).tick);
+    const a = this.prog.interp.aliases.get(rel);
+    return this.explainer.whyNot(a ? a.rel : rel, a ? reorder(a, pattern) : pattern, this.record(tick).tick);
   }
 
   private factPattern(src: string): { rel: string; pattern: (Value | null)[] } {

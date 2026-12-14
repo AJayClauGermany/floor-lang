@@ -76,4 +76,65 @@ describe("relation aliases", () => {
     expect(errors("relation a = b\nrelation b = a\nfact a(1)")[0]).toMatch(/^Aliases go round in a circle: a = b = a/);
     expect(errors("relation f(a, b)\nrelation friends_with = f\nwatch frends_with(x, y)")).toEqual(["Unknown relation 'frends_with'. Did you mean 'friends_with'?"]);
   });
+
+  describe("with columns in another order", () => {
+    const family = `
+relation parent(p, child)
+relation child_of(c, p) = parent(p, c)
+relation kid_of = child_of
+relation same(p, child) = parent(p, child)
+fact parent("Ada", "Ben"), "Cy".child_of("Ben")
+rule c.grandchild_of(g) if c.child_of(p), p.kid_of(g)
+actor Registry() {
+  on adopt(c, p) { if not c.child_of(p) { insert c.child_of(p) } }
+  on disown(c) { delete child_of(c, _) }
+}
+spawn @reg = Registry()
+at 1 { @reg <- adopt("Dee", "Cy") }
+at 2 { @reg <- disown("Ben") }
+watch c.child_of(p)
+`;
+    const rt = Floor.run(family);
+
+    it("read and write the relation with its columns swapped", () => {
+      expect(rows(rt, "parent(p, c)", 0)).toEqual(['"Ada" "Ben"', '"Ben" "Cy"']);
+      expect(rows(rt, "c.grandchild_of(g)", 0)).toEqual(['"Cy" "Ada"']);
+      expect(rows(rt, "parent(p, c)", 1)).toEqual(['"Ada" "Ben"', '"Ben" "Cy"', '"Cy" "Dee"']);
+      expect(rows(rt, "c.kid_of(p)", 2)).toEqual(['"Cy" "Ben"', '"Dee" "Cy"']);
+      expect(rows(rt, "same(p, c)", 2)).toEqual(['"Ben" "Cy"', '"Cy" "Dee"']);
+    });
+
+    it("keep the columns of a query in the order they were written", () => {
+      expect(rt.query("c.child_of(p)", 2).cols).toEqual(["c", "p"]);
+      expect(rt.prog.watches[0].src).toBe("c.child_of(p)");
+    });
+
+    it("explain facts through the alias", () => {
+      expect(formatWhy(rt.why('"Cy".kid_of(p)', 0)[0])).toContain('parent("Ben", "Cy")');
+      expect(formatWhy(rt.whyFact("child_of", ["Dee", "Cy"], 1))).toContain("inserted at tick 1 by @reg");
+    });
+
+    it("print as written, in every preset", () => {
+      for (const p of PRESETS) {
+        const syn = new Syntax(p.options);
+        const core = DEFAULT_SYNTAX.parse(family);
+        const text = syn.print(core);
+        expect(text, p.id).toContain(" child_of(c, p) = parent(p, c)");
+        expect(samePrograms(core, syn.parse(text)), p.id).toBe(true);
+      }
+    });
+
+    it("report columns that don't match, and lookups", () => {
+      const base = "relation parent(p, child)\nfact parent(1, 2)\n";
+      expect(errors(base + "relation child_of(c, p) = parent(c, x)")).toEqual([
+        "An alias with columns must give each of them to 'parent' once, in any order, like parent(p, c): 'x' isn't one of its columns",
+      ]);
+      expect(errors(base + "relation child_of(c, p) = parent(c, c)")[0]).toMatch(/'p' is left out$/);
+      expect(errors(base + "relation child_of(c, c) = parent(c, c)")).toEqual(["'child_of' has two columns called 'c'"]);
+      expect(errors(base + "relation one(a) = parent(a)")).toEqual(["'parent' has 2 columns, but here it has 1"]);
+      expect(errors(base + "relation child_of(c, p) = parent(p, c)\nwatch child_of(x)")).toEqual(["'child_of' has 2 columns, but here it has 1"]);
+      expect(errors("relation r(k key, v)\nrelation s(v, k) = r(k, v)\nwatch x = s[1]")[0]).toMatch(/look rows up with r\[…\]/);
+      expect(() => DEFAULT_SYNTAX.parse("relation child_of(c: Number, p) = parent(p, c)")).toThrow(/can't declare types or keys/);
+    });
+  });
 });
