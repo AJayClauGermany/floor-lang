@@ -33,7 +33,7 @@ show area(Rect(2, 3))
 
 - `fn name(params) = expr` declares a pure function. Functions may be recursive and mutually recursive.
 - Expressions: `if c then a else b`, `let pat = e in body`, `match e { pat [if guard] => e, ... }`, lambdas, calls, field access (`r.name`, or a constructor's field `Rect(2, 3).h`).
-- Method-style calls: `x.f(a)` is the call `f(x, a)`, so calls chain left to right: `xs.filter(odd).map(square).sum()`. Nothing is looked up on `x`; any function works this way.
+- Method-style calls: `x.f(a)` is the call `f(x, a)`, so calls chain left to right: `xs.filter(odd).map(square).sum()`. Nothing is looked up on `x`; any function works this way, and so does any relation (see [Subject first](#subject-first)).
 - Operators, loosest first: `or`, `and`, `not`, comparisons `== != < <= > >=` (not chained), `++` (join strings or lists), `+ -` (`+` joins a string with anything), `* / %`, unary `-`.
 - Comprehensions: `[expr for query]` builds a list from every distinct solution of a query (see below). Over lists: `[x * 2 for x in xs if x > 1]`. The query's items can be separated by `for`, `,` or `if`, so the Python form reads as you'd expect.
 - `show expr` prints a value when the program loads.
@@ -102,7 +102,7 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`,
 
 | Item | Meaning |
 |---|---|
-| `rel(a, b)` | Match tuples of `rel`. Unbound names are variables; `_` matches anything; any argument may be a pattern or an expression |
+| `rel(a, b)`, `a.rel(b)` | Match tuples of `rel`. Unbound names are variables; `_` matches anything; any argument may be a pattern or an expression |
 | `not rel(a, _)` | No matching tuple exists. Its variables must be bound elsewhere |
 | `x = expr` | Bind `x` (or any pattern) to a value, or compare if already bound |
 | `x in list` | One solution per element |
@@ -121,6 +121,47 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`,
 **Time travel.** `prev rel(...)` reads a relation as it was at the end of the last tick, so rules can see change: `rule moved(c, from, to) if place(c, to), prev place(c, from), from != to`, or an edge `rule turned_on() if lamp(true), not prev lamp(true)`. A rule may read its own relation with `prev` (`rule count(n + 1) if prev count(n)`): that is a step per tick, not recursion. "Why" follows a `prev` fact back to the tick before. `prev` is only a keyword before a relation in a query.
 
 A relation name can also be used as a boolean expression in handlers and blocks: `if knows(self, other) { ... }`.
+
+### Aliases
+
+```floor
+relation friends(a, b)
+relation friends_with = friends
+fact @ana.friends_with(@cara)        // the same as friends(@ana, @cara)
+rule a.knows_of(c) if a.friends_with(b), b.friends(c), a != c
+```
+
+- `relation name = other` gives a relation a second name. Both names have the same rows: facts, rules, `insert`, `delete`, lookups (`name[k]`) and queries can use either, and mix them.
+- With columns, an alias can list the relation's columns in another order, so a relation reads well from either end:
+
+  ```floor
+  relation parent(p, child)
+  relation child_of(c, p) = parent(p, c)
+  fact "Cy".child_of("Ben")             // the same as parent("Ben", "Cy")
+  rule c.grandchild_of(g) if c.child_of(p), p.child_of(g)
+  ```
+
+  The right-hand side must use each of the alias's columns once, so every row of one is exactly one row of the other, and `insert` and `delete` through the alias work too. A query's columns keep the order you wrote them in. An alias can't declare types or keys (they belong to the relation), and a reordered alias can't be used for lookups: write `parent[…]`.
+- An alias can stand for another alias. It can't share a name with a relation, function, actor class or interface, or stand for a function.
+- An alias is only another name. Explanations, the State tab and errors about the relation's columns use the relation's own name; the program keeps the name you wrote.
+
+### Subject first
+
+Any atom can be written with its first argument in front, the way method-style calls are: `a.friends(b)` is `friends(a, b)`. This reads as subject, verb, object, so it suits relations named for what they say about their first column:
+
+```floor
+relation friends_with(a, b)
+fact @ana.friends_with(@cara)
+rule a.knows_of(c) if a.friends_with(b), b.friends_with(c), not a.friends_with(c)
+when a.knows_of(c), not prev a.knows_of(c) { a <- introduce(c) }
+on befriend(other) { insert self.friends_with(other) }
+```
+
+- It works wherever an atom goes: facts, rule heads and bodies, `not`, `prev`, `insert`, `delete`, checks, `when`, `watch`, `for`, comprehensions, tests, and the console (`why @ana.friends_with(x)`).
+- It's notation only. Both forms are the same atom, and they can be mixed freely, even in one rule. Converting a program keeps the form each atom was written in; a syntax without method-style calls (classic Floor uses `|>` pipes instead) prints the prefix form.
+- As with functions, nothing is looked up on the subject. A name that is a function stays a call, so `xs.contains(x)` in a query is still a condition.
+- Actor state keeps its own form, `Character.place(c, p)`. A subject that would read as something else is bracketed: `(3).rel(x)`, `(Calm).rel(x)`.
+- In syntaxes where facts and rules start without a keyword (the Haskell/ML-like preset), their heads are written prefix.
 
 ### Checks
 

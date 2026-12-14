@@ -12,6 +12,7 @@
 //      messages (delivered next tick) and emit effects
 //   7. effects are handed to the host, after the tick is committed
 
+import { reorder, resolveAliases } from "./aliases.ts";
 import type { Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
 import { evaluate, type StratumStat } from "./engine.ts";
 import type { AggState } from "./aggregates.ts";
@@ -701,6 +702,16 @@ export class Runtime {
     return r;
   }
 
+  private resolved = new WeakMap<object, unknown>();
+  /** Input from outside (the console, a host) with the program's aliases resolved, as the checker does for the program. */
+  private resolve<T extends object>(x: T): T {
+    const aliases = this.prog.interp.aliases;
+    if (!aliases.size) return x;
+    let r = this.resolved.get(x) as T | undefined;
+    if (!r) { r = resolveAliases(x, aliases); this.resolved.set(x, r); }
+    return r;
+  }
+
   /** The program's notation; needed by the methods that take source text. */
   private get fe(): Frontend {
     const f = this.prog.frontend;
@@ -714,6 +725,7 @@ export class Runtime {
   }
 
   queryItems(body: BodyItem[], tick?: number): QueryResult {
+    body = this.resolve(body);
     const r = this.record(tick);
     const db = this.view(r.base, r.derived);
     const sols = this.interp.solutions(body, new Env(new Map()), { db, now: r.tick });
@@ -729,6 +741,7 @@ export class Runtime {
 
   /** Evaluate an expression of the model against a tick. */
   evalItem(e: Expr, tick?: number): Value {
+    e = this.resolve(e);
     const r = this.record(tick);
     return this.interp.eval(e, new Env(new Map()), { db: this.view(r.base, r.derived), now: r.tick });
   }
@@ -740,6 +753,7 @@ export class Runtime {
 
   /** Run statements of the model as input from the outside world, and advance one tick. */
   performStmts(stmts: Stmt[]): TickRecord {
+    stmts = this.resolve(stmts);
     const local = newBuffer();
     this.exec(stmts, new Env(new Map()), { db: this.view(), now: this.tick + 1 }, local, "console", null);
     if (local.ops.length || local.spawns.length) {
@@ -768,7 +782,8 @@ export class Runtime {
 
   /** Why a fact holds at a tick. */
   whyFact(rel: string, tuple: Tuple, tick?: number, limits?: ExplainLimits): Why {
-    return this.explainer.why(rel, tuple, this.record(tick).tick, limits);
+    const a = this.prog.interp.aliases.get(rel);
+    return this.explainer.why(a ? a.rel : rel, a ? reorder(a, tuple) : tuple, this.record(tick).tick, limits);
   }
 
   /** Why nothing matches a fact pattern (`told(@ana, _)`) or a whole query at a tick. */
@@ -778,6 +793,7 @@ export class Runtime {
 
   /** Why nothing matches a query of the model at a tick; `src` is how it is shown. */
   whyNotItems(body: BodyItem[], src: string, tick?: number): WhyNot {
+    body = this.resolve(body);
     const t = this.record(tick).tick;
     const single = body.length === 1 ? this.interp.normalize(body[0]) : null;
     if (single?.k === "atom") return this.explainer.whyNot(single.atom.rel, this.argsPattern(single.atom.args), t);
@@ -786,11 +802,12 @@ export class Runtime {
 
   /** Why nothing matches a fact pattern (null = any value) at a tick. */
   whyNotFact(rel: string, pattern: readonly (Value | null)[], tick?: number): WhyNot {
-    return this.explainer.whyNot(rel, pattern, this.record(tick).tick);
+    const a = this.prog.interp.aliases.get(rel);
+    return this.explainer.whyNot(a ? a.rel : rel, a ? reorder(a, pattern) : pattern, this.record(tick).tick);
   }
 
   private factPattern(src: string): { rel: string; pattern: (Value | null)[] } {
-    const body = this.fe.parseQuery(src);
+    const body = this.resolve(this.fe.parseQuery(src));
     const it = body.length === 1 ? this.interp.normalize(body[0]) : null;
     if (it?.k !== "atom") throw new FloorError("Ask why about one fact, like knows(@ana, s)");
     return { rel: it.atom.rel, pattern: this.argsPattern(it.atom.args) };
@@ -806,7 +823,7 @@ export class Runtime {
    * runs once at once, if the program has started, with every row as added.
    */
   watch(src: string, cb: WatchCallback): () => void {
-    const w: (typeof this.watchers)[number] = { body: this.fe.parseQuery(src), cb };
+    const w: (typeof this.watchers)[number] = { body: this.resolve(this.fe.parseQuery(src)), cb };
     this.watchers.push(w);
     if (this.tick >= 0) this.notify(w, this.queryItems(w.body), this.tick, true);
     return () => { this.watchers = this.watchers.filter((x) => x !== w); };

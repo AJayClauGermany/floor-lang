@@ -2,6 +2,7 @@
 // bodies (the shared logic core used by rules, comprehensions, for-loops, when-
 // reactions, checks and watches).
 
+import type { Alias } from "./aliases.ts";
 import type { Atom, BinOp, BodyItem, Expr } from "../core/model.ts";
 import { BUILTINS } from "./builtins.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
@@ -112,7 +113,7 @@ export function refs(e: Expr, out = new Set<string>(), shadow: ReadonlySet<strin
 
 function itemRefs(it: BodyItem, out: Set<string>, shadow: ReadonlySet<string>) {
   switch (it.k) {
-    case "atom": case "not": it.atom.args.forEach((a) => refs(a, out, shadow)); break;
+    case "atom": case "not": (it.atom.written ?? it.atom.args).forEach((a) => refs(a, out, shadow)); break;
     case "bind": case "in": refs(it.pat, out, shadow); refs(it.e, out, shadow); break;
     case "guard": refs(it.e, out, shadow); break;
   }
@@ -160,6 +161,8 @@ export class Interp {
   readonly keyed = new Map<string, { keys: number[]; cols: string[] }>();
   /** actor class and interface names, usable as unary membership relations */
   readonly kinds = new Set<string>();
+  /** alias -> the relation it stands for (see aliases.ts) */
+  aliases = new Map<string, Alias>();
   private depth = 0;
   private planCache = new WeakMap<BodyItem[], Map<string, Plan>>();
   private normCache = new WeakMap<BodyItem, BodyItem>();
@@ -457,7 +460,7 @@ export class Interp {
   }
 
   unknownRel(name: string): string {
-    const near = [...this.relations.keys()]
+    const near = [...this.relations.keys(), ...this.aliases.keys()]
       .filter((r) => !r.startsWith("%")) // hidden views of checks, reactions and watches
       .map((r) => [r, editDistance(r, name)] as const)
       .filter(([, d]) => d <= Math.max(1, Math.min(2, Math.floor(name.length / 3))))

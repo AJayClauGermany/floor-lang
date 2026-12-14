@@ -134,12 +134,15 @@ export class Printer {
         return [`${p}${this.kw(w.fn, `${d.name}${this.params(d.params, d.types)}`)}${d.ret ? `: ${this.type(d.ret)}` : ""} = ${this.ex(d.body, { lvl, min: 0, tail: true, oneLine: false })}`];
       case "rel":
         return [`${p}${w.rel} ${d.name}${this.params(d.cols, d.types, d.keys, d.lattice)}`];
+      case "alias":
+        if (d.cols && d.args) return [`${p}${w.rel} ${d.name}(${d.cols.join(", ")}) = ${d.of}(${d.args.join(", ")})`];
+        return [`${p}${w.rel} ${d.name} = ${d.of}`];
       case "fact": {
-        const atoms = d.atoms.map((a) => this.atom(a, lvl)).join(", ");
+        const atoms = d.atoms.map((a) => this.atom(a, lvl, false, o.clauseKeywords)).join(", ");
         return [`${p}${o.clauseKeywords ? `${w.fact} ` : ""}${atoms}`];
       }
       case "rule":
-        return [`${p}${o.clauseKeywords ? `${w.rule} ` : ""}${this.atom(d.head, lvl)} ${this.neck()} ${this.query(d.body, lvl)}`];
+        return [`${p}${o.clauseKeywords ? `${w.rule} ` : ""}${this.atom(d.head, lvl, false, o.clauseKeywords)} ${this.neck()} ${this.query(d.body, lvl)}`];
       case "check":
         return [`${p}${d.level === "never" ? w.never : w.warn} ${this.ex(d.message, this.c0(lvl))} ${this.neck()} ${this.query(d.body, lvl)}`];
       case "when":
@@ -180,7 +183,7 @@ export class Printer {
       case "when": return `${w.when} ${this.query(d.body, 0, true)}`;
       case "watch": return `${w.watch} ${this.query(d.body, 0, true)}`;
       case "test": return `${w.test} ${this.strLit(d.name)}`;
-      case "rule": return `${this.o.clauseKeywords ? `${w.rule} ` : ""}${this.atom(d.head, 0, true)} ${this.neck()} ${this.query(d.body, 0, true)}`;
+      case "rule": return `${this.o.clauseKeywords ? `${w.rule} ` : ""}${this.atom(d.head, 0, true, this.o.clauseKeywords)} ${this.neck()} ${this.query(d.body, 0, true)}`;
       case "check": return `${d.level === "never" ? w.never : w.warn} ${this.ex(d.message, { lvl: 0, min: 0, tail: false, oneLine: true })}`;
       default: return this.decl(d, 0)[0].trim();
     }
@@ -310,9 +313,17 @@ export class Printer {
 
   // ---------- queries ----------
 
-  atom(a: Atom, lvl: number, oneLine = false): string {
+  /** `subjectOk`: false where `a.knows(b)` can't be read back, at the start of a bare fact or rule. */
+  atom(a: Atom, lvl: number, oneLine = false, subjectOk = true): string {
     const name = a.rel === "now" ? this.w.now : a.rel;
-    return `${name}(${a.args.map((x) => this.ex(x, { lvl, min: 0, tail: false, oneLine })).join(", ")})`;
+    const arg = (x: Expr) => this.ex(x, { lvl, min: 0, tail: false, oneLine });
+    if (a.dot && subjectOk && this.o.chains === "method" && a.args.length && a.rel !== "now" && !a.rel.includes(".")) {
+      const [s0, ...rest] = a.args;
+      // `Calm.knows(x)` would read as actor state, and `3.knows(x)` as a number
+      const subject = (s0.k === "ctor" && !s0.args.length) || s0.k === "num" ? `(${arg(s0)})` : this.ex(s0, { lvl, min: 10, tail: false, oneLine });
+      return `${subject}.${name}(${rest.map(arg).join(", ")})`;
+    }
+    return `${name}(${a.args.map(arg).join(", ")})`;
   }
 
   query(body: BodyItem[], lvl: number, oneLine = false, inFor = false): string {

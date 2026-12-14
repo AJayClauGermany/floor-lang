@@ -4,6 +4,7 @@
 // body (so body order never matters) and stratifies rules so that negation and
 // aggregation are only applied to relations that are already complete.
 
+import { collectAliases, resolveAliases } from "./aliases.ts";
 import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, Stmt, TestItem, TypeExpr } from "../core/model.ts";
 import { Interp, exprRelations, isPattern, patVars, prevRel, refs, type Plan } from "./interp.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
@@ -172,7 +173,8 @@ export class CompileErrors extends Error {
  */
 export function compileProgram(ast: Program, frontend: Frontend | null = null): CompiledProgram {
   const q = (c: Concept, fallback?: string) => quoteWord(frontend, c, fallback);
-  const header = (d: Decl) => (frontend ? frontend.printHeader(d) : d.k);
+  const written = new Map<Decl, Decl>(); // a declaration as written, before its aliases were resolved
+  const header = (d: Decl) => (frontend ? frontend.printHeader(written.get(d) ?? d) : d.k);
   const errors: FloorError[] = [];
   const attempt = (f: () => void) => {
     try { f(); } catch (e) {
@@ -181,6 +183,13 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
   };
   const interp = new Interp();
   interp.frontend = frontend;
+  // aliases are only other names: rewrite them away before anything reads the program
+  const aliasError = (e: FloorError) => { e.phase = "check"; errors.push(e); };
+  interp.aliases = collectAliases(ast, aliasError);
+  const source = ast;
+  ast = resolveAliases(ast, interp.aliases, aliasError);
+  if (errors.length) throw new CompileErrors(errors); // the rest would only repeat them
+  ast.decls.forEach((d, i) => { if (d !== source.decls[i]) written.set(d, source.decls[i]); });
   const rels = new Map<string, RelInfo>();
   const actors = new Map<string, ActorClass>();
   const interfaces = new Map<string, { name: string; msgs: { name: string; params: string[] }[] }>();
@@ -559,7 +568,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
       if (d.k === "watch") {
         const id = watches.length;
         const plan = interp.plan(d.body, new Set());
-        watches.push({ id, body: d.body, plan, src: frontend ? frontend.printQuery(d.body) : "", loc: d.loc, view: makeView("watch", id, d.body, plan, d.loc) });
+        watches.push({ id, body: d.body, plan, src: frontend ? frontend.printQuery((written.get(d) as typeof d | undefined ?? d).body) : "", loc: d.loc, view: makeView("watch", id, d.body, plan, d.loc) });
       }
     });
   }

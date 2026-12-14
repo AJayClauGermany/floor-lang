@@ -13,7 +13,7 @@
 //
 // Each declaration belongs to one paradigm, which the playground colours accordingly:
 //   functional: type, fn, show
-//   logic:      rel, fact, rule, check (never/warn), watch
+//   logic:      rel, alias, fact, rule, check (never/warn), watch
 //   objects:    interface, actor, spawn
 //   reactive:   when, at   (plus the tick-by-tick evaluation of everything above)
 
@@ -90,6 +90,10 @@ export type Annotations = (TypeExpr | null)[];
 export interface Atom {
   rel: string; // relation name, e.g. "knows" or "Character.mood"
   args: Expr[];
+  /** Print hint: written subject-first, `a.knows(b)` for knows(a, b). Never changes meaning. */
+  dot?: true;
+  /** The arguments in the order they were written, where an alias reordered them; only orders a query's columns. */
+  written?: Expr[];
   loc: Loc;
 }
 
@@ -157,6 +161,12 @@ export type Decl = (
   /** `keys`: the indexes of the key columns: at most one row per key, and inserting replaces. */
   /** `lattice`: a `min`/`max` column: one row per value of the other columns, keeping the best. */
   | { k: "rel"; name: string; cols: string[]; types?: Annotations; keys?: number[]; lattice?: Lattice; loc: Loc }
+  /**
+   * `relation friends_with = friends`: a second name for a relation, with the same rows.
+   * With columns, `relation child_of(c, p) = parent(p, c)`, it may put them in another
+   * order: `args` are `cols` rearranged, giving the relation's columns in its own order.
+   */
+  | { k: "alias"; name: string; of: string; cols?: string[]; args?: string[]; loc: Loc }
   | { k: "fact"; atoms: Atom[]; loc: Loc }
   | { k: "rule"; head: Atom; body: BodyItem[]; loc: Loc }
   /** A check. `message` is a string expression evaluated in each solution. */
