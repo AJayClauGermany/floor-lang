@@ -460,7 +460,7 @@ export class Interp {
    * Order a body's items so every expression's variables are bound before it runs.
    * This is what lets body order not matter, as in Datalog.
    */
-  plan(rawItems: BodyItem[], bound0: ReadonlySet<string>, forced?: number, mustBind: Expr[] = []): Plan {
+  plan(rawItems: BodyItem[], bound0: ReadonlySet<string>, forced?: number, mustBind: Expr[] = [], readLast?: ReadonlySet<string>): Plan {
     const items = rawItems.map((it) => this.normalize(it));
     // Variables of this body: pattern variables (outside comprehensions) plus names bound on entry.
     const vars = new Set<string>(bound0);
@@ -524,7 +524,7 @@ export class Interp {
             // a keyed atom with its whole key bound gives at most one row: run it early
             const keys = this.keyed.get(it.atom.rel)?.keys;
             const oneRow = keys !== undefined && keys.every((c) => it.atom.args[c] !== undefined && isBound(it.atom.args[c]));
-            score = i === forced ? 1000 : oneRow ? 89 : 60 + boundArgs;
+            score = i === forced ? 1000 : oneRow ? 89 : 60 + boundArgs - (readLast?.has(it.atom.rel) ? 0.5 : 0);
             s = { k: "atom", rel: it.atom.rel, args: it.atom.args, delta: i === forced, loc: it.loc };
             break;
           }

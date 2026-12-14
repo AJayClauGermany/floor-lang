@@ -5,9 +5,13 @@
 //   incremental  only what the change can affect is re-derived (see below)
 //   recomputed   the stratum is evaluated from scratch (still semi-naive)
 //
-// A recursive stratum is incremental only when its inputs gained facts and are read
-// positively: semi-naive evaluation continues from the new facts. Otherwise it is
-// recomputed.
+// A recursive stratum is incremental when the inputs that changed are read positively.
+// If they only gained facts, semi-naive evaluation continues from the new facts. If
+// they lost facts, it uses delete and re-derive (DRed, Gupta, Mumick & Subrahmanian
+// 1993): delete every fact that had a derivation through a lost fact, put back those
+// that can still be derived in one step, and continue semi-naively from those and from
+// the new input facts. A changed input read under `not` or in an aggregate makes a
+// recursive stratum recomputed.
 //
 // A non-recursive stratum is always incremental. For each rule it finds the solutions
 // the change can affect, in the old database and in the new one:
@@ -20,7 +24,7 @@
 // the whole rule to be re-run, in both databases.
 
 import { FloorError } from "../core/errors.ts";
-import { isPattern, type Ctx, type DbView, type Plan } from "./interp.ts";
+import { isPattern, patVars, type Ctx, type DbView, type Plan } from "./interp.ts";
 import type { CompiledProgram, RuleInfo, Stratum } from "./checker.ts";
 import { TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
 import { Env, isFn, show, tupleKey, type Value } from "./values.ts";
@@ -55,6 +59,7 @@ export interface EvalResult {
 const MAX_TUPLES = 200_000;
 const STOP = Symbol("stop");
 const MAX_ROUNDS = 10_000;
+const SMALL = 200;
 
 /**
  * Evaluate all strata.
@@ -99,7 +104,7 @@ export function evaluate(
       const lost = changedInputs.find((r) => allChanges.get(r)!.removed.length > 0);
       const nonPos = changedInputs.find((r) => s.nonPosInputs.has(r));
       if (nonPos) { mode = "recomputed"; reason = `'${nonPos}' is read under not / in an aggregate, and the rules are recursive`; }
-      else if (lost) { mode = "recomputed"; reason = `'${lost}' lost facts and the rules are recursive`; }
+      else if (lost) { mode = "incremental"; reason = ""; }
       else { mode = "incremental"; reason = `new facts in ${changedInputs.map((r) => `'${r}'`).join(", ")}`; }
     }
 
@@ -118,6 +123,18 @@ export function evaluate(
         const inc = incremental(prog, s, sites, newDb, oldDb, prev!, allChanges, prevAggs, aggs);
         result = { cur: inc.cur, derivations: inc.derivations, rounds: 1 };
         reason = inc.reason;
+      } else if (mode === "incremental" && changedInputs.some((r) => allChanges.get(r)!.removed.length > 0)) {
+        const oldDb: DbView = { get: (rel) => prev!.get(rel) ?? oldBase?.get(rel) ?? base.get(rel) };
+        const dr = deleteRederive(prog, s, base, derived, prev!, oldDb, changedInputs, allChanges);
+        if (typeof dr === "string") {
+          // deleting would remove most of the group: evaluating it from scratch is cheaper
+          mode = "recomputed";
+          reason = dr;
+          result = runStratum(prog, s, base, derived, null, null, undefined);
+        } else {
+          result = dr;
+          reason = dr.reason;
+        }
       } else {
         for (const site of sites) aggs.set(site.id, build(site, newDb, runner(prog), headOf(prog, site)));
         const seed = mode === "incremental"
@@ -331,9 +348,11 @@ const groupKeyOne = (v: Value) => groupKey([v]);
 const tupleKeyOf = (t: Tuple) => groupKey(t);
 
 /**
- * Can any rule of the stratum still derive t? Each rule runs its own plan, with the
- * head's pattern variables already bound, so steps run in the same order as a full
- * evaluation and nothing is evaluated that a full evaluation wouldn't evaluate.
+ * Can any rule of the stratum still derive t? Each rule runs with the head's pattern
+ * variables already bound, planned for that, so its most selective atoms go first
+ * (`reach(a, c) if reach(a, b), edge(b, c)` looks up the edges into c first).
+ * That order can evaluate a condition a full evaluation would have filtered out first;
+ * if it fails, the rule's own plan, in a full evaluation's order, decides instead.
  */
 function rederivable(prog: CompiledProgram, s: Stratum, rel: string, t: Tuple, ctx: Ctx): boolean {
   const interp = prog.interp;
@@ -346,16 +365,142 @@ function rederivable(prog: CompiledProgram, s: Stratum, rel: string, t: Tuple, c
       if (isPattern(p)) env = interp.match(p, t[i], env);
     }
     if (!env) continue;
+    const found = (plan: Plan) => {
+      try {
+        interp.run(plan.steps, 0, env!, ctx, (e) => {
+          if (tupleKeyOf(rule.head.args.map((a) => interp.eval(a, e, ctx))) === want) throw STOP;
+        });
+      } catch (e) {
+        if (e === STOP) return true;
+        throw e;
+      }
+      return false;
+    };
+    let yes: boolean;
     try {
-      interp.run(rule.plan.steps, 0, env, ctx, (e) => {
-        if (tupleKeyOf(rule.head.args.map((a) => interp.eval(a, e, ctx))) === want) throw STOP;
-      });
+      yes = found(boundPlan(prog, rule));
     } catch (e) {
-      if (e === STOP) return true;
-      throw e;
+      if (!(e instanceof FloorError)) throw e;
+      yes = found(rule.plan);
     }
+    if (yes) return true;
   }
   return false;
+}
+
+const boundPlans = new WeakMap<RuleInfo, Plan>();
+/** The rule's body planned with its head's pattern variables bound. */
+function boundPlan(prog: CompiledProgram, rule: RuleInfo): Plan {
+  let p = boundPlans.get(rule);
+  if (!p) {
+    const names = new Set<string>();
+    for (const a of rule.head.args) if (isPattern(a)) patVars(a, names);
+    // on a tie, read the stratum's own relations last: under recursion they are the big ones
+    const own = new Set(prog.strata.find((s) => s.rules.includes(rule))?.rels ?? []);
+    try { p = prog.interp.plan(rule.decl.body, names, undefined, [], own); } catch { p = rule.plan; }
+    boundPlans.set(rule, p);
+  }
+  return p;
+}
+
+/**
+ * Delete and re-derive, for a recursive stratum whose positive inputs changed.
+ *  1. Over-delete: semi-naively, in the old database, every fact of the stratum with a
+ *     derivation that uses a lost input fact or an over-deleted fact.
+ *  2. Re-derive: put back each over-deleted fact that one rule still derives from what is
+ *     left and the new inputs.
+ *  3. Insert: continue semi-naively from the re-derived facts and the new input facts.
+ * A fact that is still derivable but not in one step from what is left is derived again
+ * in step 3, from a re-derived or new fact its derivation must use.
+ * If step 1 reaches more than half of a stratum of more than SMALL facts, it stops and
+ * returns why: DRed would then do more work than evaluating the stratum from scratch.
+ * (A small stratum is cheap either way.)
+ */
+function deleteRederive(
+  prog: CompiledProgram,
+  s: Stratum,
+  base: Map<string, TupleSet>,
+  derivedSoFar: Map<string, TupleSet>,
+  prev: Map<string, TupleSet>,
+  oldDb: DbView,
+  changedInputs: string[],
+  changes: Map<string, Delta>,
+): { cur: Map<string, TupleSet>; derivations: number; rounds: number; reason: string } | string {
+  const interp = prog.interp;
+  const own = new Set(s.rels);
+  const total = s.rels.reduce((n, r) => n + prev.get(r)!.size, 0);
+  const lostNames = changedInputs.filter((r) => changes.get(r)!.removed.length).map((r) => `'${r}'`).join(", ");
+  const arity = (r: string) => prog.rels.get(r)!.arity;
+  const gone = new Map(s.rels.map((r) => [r, new TupleSet(arity(r))]));
+  let overDeleted = 0;
+  let rounds = 0;
+
+  // 1. over-delete
+  const fire = (deltas: Map<string, TupleSet>, which: (rel: string) => boolean): Map<string, TupleSet> => {
+    const next = new Map<string, TupleSet>();
+    const ctx: Ctx = { db: { get: oldDb.get, delta: (r) => deltas.get(r) } };
+    for (const rule of s.rules) {
+      for (const { index, rel } of rule.posAtoms) {
+        if (!which(rel) || !deltas.get(rel)?.size) continue;
+        interp.run(rule.deltaPlans.get(index)!.steps, 0, env0, ctx, (env) => {
+          const t: Tuple = rule.head.args.map((a) => interp.eval(a, env, ctx));
+          const r = rule.head.rel;
+          if (!prev.get(r)!.has(t) || !gone.get(r)!.add(t)) return;
+          overDeleted++;
+          let d = next.get(r);
+          if (!d) { d = new TupleSet(t.length); next.set(r, d); }
+          d.add(t);
+        });
+      }
+    }
+    return next;
+  };
+  const lost = new Map<string, TupleSet>();
+  for (const r of changedInputs) {
+    const d = changes.get(r)!;
+    if (d.removed.length) lost.set(r, TupleSet.from(arity(r), d.removed));
+  }
+  let frontier = fire(lost, (r) => !own.has(r));
+  rounds++;
+  while ([...frontier.values()].some((d) => d.size > 0)) {
+    if (total > SMALL && overDeleted > total / 2) return `${lostNames} lost facts, and more than half of ${s.rels.map((r) => `'${r}'`).join(", ")} depended on them`;
+    if (++rounds > MAX_ROUNDS) throw new FloorError(`Rules for ${s.rels.join(", ")} did not settle after ${MAX_ROUNDS} rounds`);
+    frontier = fire(frontier, (r) => own.has(r));
+  }
+
+  // 2. remove, then re-derive in one step
+  const cur = new Map<string, TupleSet>();
+  for (const r of s.rels) {
+    const set = prev.get(r)!.clone();
+    for (const t of gone.get(r)!.sorted()) set.delete(t);
+    cur.set(r, set);
+  }
+  const newCtx: Ctx = { db: { get: (rel) => cur.get(rel) ?? derivedSoFar.get(rel) ?? base.get(rel) } };
+  const seed = new Map<string, TupleSet>();
+  let rederived = 0;
+  for (const [r, set] of gone) {
+    for (const t of set.sorted()) {
+      if (!rederivable(prog, s, r, t, newCtx)) continue;
+      cur.get(r)!.add(t); // later checks may use it: it is derivable
+      let d = seed.get(r);
+      if (!d) { d = new TupleSet(t.length); seed.set(r, d); }
+      d.add(t);
+      rederived++;
+    }
+  }
+
+  // 3. insert, semi-naively, from the re-derived facts and the new input facts
+  for (const r of changedInputs) {
+    const d = changes.get(r)!;
+    if (d.added.length) seed.set(r, TupleSet.from(arity(r), d.added));
+  }
+  const ins = seed.size ? runStratum(prog, s, base, derivedSoFar, cur, seed, undefined) : { cur, derivations: 0, rounds: 0 };
+  return {
+    cur: ins.cur,
+    derivations: rederived + ins.derivations,
+    rounds: rounds + ins.rounds,
+    reason: `${lostNames} lost facts: deleted ${overDeleted} that depended on them, re-derived ${rederived}${ins.derivations ? `, derived ${ins.derivations} more` : ""} (delete and re-derive)`,
+  };
 }
 
 function runStratum(

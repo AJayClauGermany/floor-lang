@@ -30,6 +30,15 @@ rule busiest(a) if deg(a, n), n == max([m for deg(_, m)])
 rule path(a, b) if e(a, b)
 rule path(a, c) if path(a, b), e(b, c)
 rule unreach(a) if node(a), not path(0, a)
+rule odd(a, b) if e(a, b)
+rule odd(a, c) if even(a, b), e(b, c)
+rule even(a, c) if odd(a, b), e(b, c)
+rule hops(a, b, 1) if e(a, b)
+rule hops(a, c, n + 1) if hops(a, b, n), e(b, c), n < 4
+rule heavy(a, b) if e(a, b), gsum(b, t), t > 2
+rule heavy(a, c) if heavy(a, b), heavy(b, c)
+rule plain(a, b) if e(a, b), not tag(b, 0)
+rule plain(a, c) if plain(a, b), e(b, c), not tag(c, 0)
 rule tagged(a) if node(a), len([t for tag(a, t)]) > 1
 rule anytag(a) if node(a), tag(a, _), not w(a, _)
 warn "{a} has {n} edges" if deg(a, n), n > 2
@@ -77,7 +86,8 @@ function mismatches(rt: Runtime): string[] {
 
 describe("incremental evaluation", () => {
   it("matches evaluation from scratch after every random change", () => {
-    for (let seed = 1; seed <= 40; seed++) {
+    // FLOOR_SEEDS=1000 npx vitest run tests/incremental.test.ts for a longer run
+    for (let seed = 1; seed <= Number(process.env.FLOOR_SEEDS ?? 40); seed++) {
       const rt = Floor.run(program(seed, 14));
       expect(rt.history.flatMap((r) => r.errors.map((e) => e.message)), `seed ${seed}`).toEqual([]);
       expect(mismatches(rt), `seed ${seed}`).toEqual([]);
@@ -96,6 +106,57 @@ describe("incremental evaluation", () => {
     for (const rel of ["deg", "sink", "tot", "gsum", "top", "lo", "avgw", "cnt", "pair", "dbl", "busiest", "unreach", "tagged", "anytag"]) {
       expect(modes.get(rel)?.has("recomputed"), rel).toBeFalsy();
     }
+  });
+
+  it("updates recursive rules by delete and re-derive when their inputs lose facts", () => {
+    let dred = 0;
+    for (let seed = 1; seed <= 10; seed++) {
+      const rt = Floor.run(program(seed, 14));
+      for (const rec of rt.history.slice(1)) {
+        for (const s of rec.stats) {
+          // only a recursive group that reads a changed input under `not` is recomputed
+          if (s.mode === "recomputed") expect(s.rels, `seed ${seed} tick ${rec.tick}: ${s.reason}`).toEqual(["plain"]);
+          if (s.reason.includes("delete and re-derive")) dred++;
+        }
+      }
+    }
+    expect(dred).toBeGreaterThan(50);
+  });
+
+  it("re-derives what is still derivable another way, around cycles", () => {
+    const rt = Floor.run(`
+      relation e(a, b)
+      fact e(1, 2), e(2, 3), e(3, 1), e(1, 3), e(3, 4)
+      rule path(a, b) if e(a, b)
+      rule path(a, c) if path(a, b), e(b, c)
+      at 1 { delete e(2, 3) }
+      at 2 { delete e(1, 3) }
+      at 3 { insert e(2, 3) }
+    `);
+    const paths = (t: number) => rt.relation("path", t).map((x) => x.map(show).join("-"));
+    expect(paths(1)).toEqual(["1-1", "1-2", "1-3", "1-4", "3-1", "3-2", "3-3", "3-4"]);
+    expect(paths(2)).toEqual(["1-2", "3-1", "3-2", "3-4"]);
+    expect(paths(3)).toEqual(["1-1", "1-2", "1-3", "1-4", "2-1", "2-2", "2-3", "2-4", "3-1", "3-2", "3-3", "3-4"]);
+    expect(rt.history[1].stats.find((s) => s.rels.includes("path"))!.reason).toMatch(/^'e' lost facts: deleted \d+ that depended on them, re-derived \d+/);
+    expect(mismatches(rt)).toEqual([]);
+  });
+
+  it("recomputes a large recursive group when most of it depended on what was lost", () => {
+    // a cycle of 20 edges: all 400 paths depend on every edge
+    const edges = Array.from({ length: 20 }, (_, i) => `e(${i}, ${(i + 1) % 20})`).join(", ");
+    const rt = Floor.run(`
+      relation e(a, b)
+      fact ${edges}
+      rule path(a, b) if e(a, b)
+      rule path(a, c) if path(a, b), e(b, c)
+      at 1 { delete e(0, 1) }
+    `);
+    const s = rt.history[1].stats.find((x) => x.rels.includes("path"))!;
+    expect(s.mode).toBe("recomputed");
+    expect(s.reason).toBe("'e' lost facts, and more than half of 'path' depended on them");
+    expect(rt.relation("path", 0).length).toBe(400);
+    expect(rt.relation("path").length).toBe(190); // now a chain of 20 nodes
+    expect(mismatches(rt)).toEqual([]);
   });
 
   it("keeps an element while another solution still gives it", () => {

@@ -3,8 +3,8 @@
 // 1. For each example, how often each rule group is skipped, extended
 //    incrementally or recomputed from scratch (after the initial tick), and why.
 // 2. Reachability over a chain of N edges, removing and re-adding one edge per
-//    tick. Removals in recursive rules are recomputed from scratch today, so this
-//    shows the gap that delete-and-re-derive or DBSP-style maintenance would close.
+//    tick. A removal goes through delete and re-derive: only the reach facts that
+//    went through the edge are deleted, and none can be re-derived.
 
 import { readFileSync, readdirSync } from "node:fs";
 import { Floor } from "../src/lang/index.ts";

@@ -9,7 +9,7 @@ Each proposal says:
 - what it would cost;
 - what it would do for learners.
 
-**Progress.** Steps 1 to 6 of the [suggested order](#suggested-order) are done:
+**Progress.** Steps 1 to 7 of the [suggested order](#suggested-order) are done:
 
 - **Persistent relations** (`semantics/hamt.ts`, `semantics/tuples.ts`). Relations and their indexes are hash array mapped tries. Copying a relation is O(1), deletes keep indexes up to date, and diffing two versions skips the parts they share. An incremental tick that adds one edge to the 400-edge chain went from 27.5 ms to 0.28 ms. The examples run at the same speed as before. Full recomputes and index rebuilds of large relations cost more than with plain maps (the chain benchmark's delete ticks are about 20% slower, and the tick after each one is about twice as slow), so `npm run bench` went from about 1.0 s to 1.6 s. Steps 3 and 7 remove those recomputes.
 - **Type inference** (`semantics/types.ts`), described [below](#step-1-infer-and-report-only-certain-errors). It adds about 1 ms to compiling an example.
@@ -17,6 +17,7 @@ Each proposal says:
 - **Checks, reactions and watches as views** (`semantics/checker.ts`, `semantics/runtime.ts`, described in [design.md](design.md#checks-reactions-and-watches-are-views)). Each `never`, `warn`, `when` and `watch` is a hidden derived relation, maintained like any rule, so a check whose inputs didn't change costs nothing. A `when` fires on the additions to its view's delta: `whenPrev` and the string comparison of answers are gone for every reaction that doesn't read `now`. `rt.watch` hands its callback `{added, removed}` as well as the full answer. In the story example, 7 of the 13 rule groups at tick 2 are skipped and the rest are incremental.
 - **Why and why not** (`semantics/explain.ts`, the playground's Why tab, described in [design.md](design.md#explanations)). Explanations are computed on demand from the tick's state rather than from stored witnesses, so evaluation does no extra work. For a recursive group the engine re-runs the group once to record the order facts were first derived in, and only uses earlier facts; on the 400-edge chain that takes 380 ms for the first question at a tick and about 4 ms after it. Every derived fact of every example, at every tick, has an explanation (a test checks this).
 - **Annotations, keys and upsert** (`syntax/parser.ts`, `semantics/types.ts`, `semantics/runtime.ts`, described in [language.md](language.md#annotations) and [design.md](design.md#keys-and-annotations)). `name: Type` and `key` work in every syntax preset; a handler takes its types from its interface. Annotated places are checked strictly, and an error caused by an unannotated parameter names it. A keyed base relation upserts on insert, a keyed derived relation with two rows for one key rejects the tick, `rel[k]` returns `Some(v)` or `None`, and the planner runs a fully keyed atom early. The reactive example's `add` handler went from three statements to one. Messages from the host are not checked yet: that is step 8.
+- **Recursive deletions** (`semantics/engine.ts`, described in [design.md](design.md#the-reactive-core)). A recursive group whose inputs lose facts uses delete and re-derive instead of recomputing. On the 400-edge chain a tick that removes an edge derives 0 facts instead of 79,006 and takes about 20 ms instead of 210 ms (the first one, which builds an index on `reach`'s second column, about 155 ms). The tick that adds the edge back went from about 60 ms to 10 ms, because indexes now survive. `npm run bench` went from 1.1 s to 0.57 s. Re-derivation checks are planned with the head bound and read the group's own relations last on a tie; without that, the check alone took 235 ms. 1,000 random programs with mutual recursion, recursion with arithmetic in the head, non-linear recursion and recursion over a relation computed with an aggregate match evaluation from scratch at every tick. On a dense graph (80 nodes, 400 random edges, every node reaching every other) DRed deleted all 6,400 facts and derived them back, taking 120 ms against 30 ms for a recompute; now, when over-deletion passes half of a group of more than 200 facts, it stops and the group is recomputed (about 45 ms). DRed was chosen over Backward/Forward because it reuses the semi-naive machinery Floor already has; Backward/Forward remains the better choice for dense graphs.
 
 Code in proposals uses Floor's default syntax. New notation, like type annotations, would go through the syntax layer like everything else, so other syntaxes can spell it their own way.
 
@@ -227,7 +228,7 @@ What a key gives:
 | Technique | From | What it handles |
 |---|---|---|
 | Semi-naive evaluation | Bancilhon 1986 | Insertions, including recursion. *Floor has this.* |
-| Delete and re-derive (DRed) | Gupta, Mumick & Subrahmanian 1993 | Deletions, including recursion. *Floor uses it only for non-recursive groups.* |
+| Delete and re-derive (DRed) | Gupta, Mumick & Subrahmanian 1993 | Deletions, including recursion. *Floor uses it for recursive groups; non-recursive ones re-derive only affected solutions.* |
 | Counting | Gupta et al. 1993 | Cheap deletions in non-recursive rules: each fact keeps its number of derivations |
 | Backward/Forward | Motik et al. 2015 (RDFox) | Recursive deletions, checking alternative derivations before deleting, so it over-deletes less than DRed |
 | Differential dataflow | McSherry et al. 2013 (Materialize, DDlog) | Everything, including recursion, using multisets over partially ordered time |
@@ -263,10 +264,10 @@ What was built instead of counting: for each rule, the engine re-derives only th
 - This removes **all 16 recomputations** in the examples.
 - A simpler first step is to recompute only the groups whose key appears in the delta.
 
-**4. Recursive deletions.**
+**4. Recursive deletions.** *(Done, with DRed.)*
 
 - Extend delete-and-re-derive to recursive groups, or use Backward/Forward.
-- On the chain benchmark, DRed over-deletes only the `reach` facts that went through the removed edge (about 1,200), then tries to re-derive each one. That is about 60 times less work than the 79,006 derivations today.
+- On the chain benchmark, DRed over-deletes only the `reach` facts that went through the removed edge (about 1,200), then tries to re-derive each one. That is about 60 times less work than the 79,006 derivations a recompute did.
 - DRed over-deletes badly on graphs with many alternative paths. Backward/Forward checks for an alternative before deleting, so it is the better choice if Floor is used for graph-heavy programs.
 
 **5. Checks, reactions and watches as views.**
@@ -391,12 +392,12 @@ Elm, Gleam and Flix modules would let larger programs, or a story split into cha
 | 4 ✓ | Checks, reactions and watches as views; delta callbacks | One mechanism for reactivity; cheaper ticks | S–M | 3 |
 | 5 ✓ | Why / why-not in the playground | The biggest debugging aid for learners | M | 3 (witnesses) |
 | 6 ✓ | Optional annotations, keys and upsert | Typed relations and messages; simpler state-as-facts code | M | 2; syntax layer |
-| 7 | Recursive deletions (DRed, or Backward/Forward) | About 60 times less work on the chain benchmark | M | 3 |
+| 7 ✓ | Recursive deletions (DRed, or Backward/Forward) | About 60 times less work on the chain benchmark | M | 3 |
 | 8 | Message checks with blame at the host boundary | Sound gradual typing where untyped data enters | S | 6 |
 | 9 | Lattice columns, time travel, `test` blocks | New things programs can express | M each | 1, 3 |
 | 10 | Engine on DBSP | Replaces 3, 4 and 7 with one algebra | L | — |
 
-Steps 1 to 6 are done (see [Progress](#floor-design-second-pass-types-incremental-updates-and-more) at the top). Steps 1 and 2 were chosen to go first because:
+Steps 1 to 7 are done (see [Progress](#floor-design-second-pass-types-incremental-updates-and-more) at the top). Steps 1 and 2 were chosen to go first because:
 
 - They are independent of each other.
 - Neither changes the language anyone writes.

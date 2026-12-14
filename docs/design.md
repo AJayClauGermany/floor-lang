@@ -69,8 +69,8 @@ Rules are grouped into strata: strongly connected components of the dependency g
 | Mode | When | What happens |
 |---|---|---|
 | skipped | No input relation changed | The previous result is reused as is (same object, no copying) |
-| incremental | Always, for a non-recursive group. For a recursive group, when its inputs only gained facts and are read positively | Non-recursive: re-derive only the affected solutions (below). Recursive: semi-naive evaluation seeded with only the new tuples |
-| recomputed | A recursive group lost facts, or an input it reads under `not`, inside an aggregate or through a lookup changed | The group is evaluated from scratch, still semi-naive |
+| incremental | Always, for a non-recursive group. For a recursive group, when the inputs that changed are read positively | Non-recursive: re-derive only the affected solutions (below). Recursive: semi-naive evaluation seeded with only the new tuples, after delete and re-derive if inputs lost facts (below) |
+| recomputed | An input that a recursive group reads under `not`, inside an aggregate or through a lookup changed, or most of a large recursive group depended on facts its inputs lost | The group is evaluated from scratch, still semi-naive |
 
 For a non-recursive group, the engine finds, rule by rule, the solutions a change can affect, in the database before the change and after it:
 
@@ -78,7 +78,15 @@ For a non-recursive group, the engine finds, rule by rule, the solutions a chang
 - solutions whose *key* matches a changed fact read under `not` or inside an expression. The key is the rule variable the read is matched against: `not price(item, _)` is keyed by `item`, and `len([d for ancestor(a, d)])` by `a`;
 - solutions in a group whose aggregate value changed.
 
-Head tuples of the affected solutions before the change are removed, unless some rule can still derive them; head tuples of the affected solutions after it are added. Re-derivation runs each rule's own plan with the key already bound, so steps run in the same order as a full evaluation and nothing fails that a full evaluation wouldn't. Only a read no rule variable keys (such as `not light_is_on()`) makes the engine re-run the whole rule, before and after.
+Head tuples of the affected solutions before the change are removed, unless some rule can still derive them; head tuples of the affected solutions after it are added. To check that a rule can still derive a tuple, the engine runs the rule with the head's values bound, planned for that, so its most selective atom goes first. If that order fails (it can evaluate a condition a full evaluation would have filtered out first), the rule's own plan decides, so nothing fails that a full evaluation wouldn't. Only a read no rule variable keys (such as `not light_is_on()`) makes the engine re-run the whole rule, before and after.
+
+**Recursive groups that lose facts** use delete and re-derive (DRed; Gupta, Mumick & Subrahmanian 1993):
+
+1. *Over-delete.* Semi-naively, in the database before the change, find every fact of the group with a derivation that uses a lost input fact, then every fact with a derivation that uses one of those, and so on. Remove them all.
+2. *Re-derive.* Put back each removed fact that some rule still derives in one step from what is left and the new inputs.
+3. *Insert.* Continue semi-naively from the facts put back and from the inputs' new facts.
+
+A removed fact that is still derivable, but not in one step from what is left, has a derivation that uses a fact put back in step 2 or a new input, so step 3 finds it. On a 400-edge chain, removing an edge near the end deletes the 1,194 `reach` facts that went through it and derives nothing, instead of re-deriving all 80,200 (`npm run bench`). DRed deletes too much where there are many alternative paths, such as a dense graph, where most facts depend on every edge. So if over-deletion reaches more than half of a group of more than 200 facts, it stops, and the group is recomputed (the Dataflow tab gives the reason). Backward/Forward (Motik et al. 2015), which looks for another derivation before deleting, would do less work there. When re-deriving, a tie between atoms is broken by reading the group's own relations last, since under recursion they are usually the large ones.
 
 **Aggregates.** An expression `agg([e for query])` in a rule, where `agg` is `sum`, `len`, `count`, `avg`, `min` or `max`, keeps a running state per group (`semantics/aggregates.ts`). The group is given by the variables the comprehension shares with the rule. The state holds the number of solutions and their total, and for `min` and `max` each value with its multiplicity. It is updated from the comprehension's added and removed solutions. Because a comprehension's elements are distinct solutions, each one is checked against the other database before it counts: removing one of two balances of 100 doesn't remove 100 from the list. The state replaces evaluation only where it gives exactly the same answer. A sum or average is kept only while every element is an integer, because floating-point addition depends on order. Empty groups, and elements that are not numbers or fail to evaluate, fall back to ordinary evaluation, which then fails or not exactly as it would have.
 
@@ -130,7 +138,7 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 ## Known limits
 
 - Annotations are optional, and messages from the host aren't checked against them yet. Unannotated code is inferred (`semantics/types.ts`), and there only errors certain to happen are reported, so most mistakes involving values from outside are still found at run time.
-- Recursive groups that lose facts, or whose `not` or aggregate inputs change, are recomputed. DRed or Backward/Forward would do better ([design-next.md](design-next.md), step 7).
+- A recursive group is recomputed when an input it reads under `not`, in an aggregate or through a lookup changes. When it loses facts and most of it depended on them, as in a dense graph, it is recomputed too; Backward/Forward would do less work there.
 - Comprehensions have set semantics over their own variables (standard for Datalog, but a common surprise when summing).
 - Arithmetic in rule heads can make a relation infinite; the engine stops at 200,000 facts per relation.
 - A query passed to `rt.watch` at run time is not part of the compiled program, so it is evaluated from scratch every tick (the callback still runs only on a change). So is a check, reaction or watch that reads `now`.
