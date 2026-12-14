@@ -12,7 +12,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "floor": "node --experimental-transform-types --no-warnings src/cli.ts"
+    "floor": "node --experimental-transform-types --no-warnings src/cli.ts",
+    "bench": "node --experimental-transform-types --no-warnings scripts/bench.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

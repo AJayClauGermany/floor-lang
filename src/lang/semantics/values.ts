@@ -1,6 +1,6 @@
 // Runtime values. All values are immutable.
 
-import type { Expr } from "./ast.ts";
+import type { Expr } from "../core/model.ts";
 
 export class Ctor {
   constructor(public readonly name: string, public readonly args: readonly Value[]) {}
@@ -107,7 +107,11 @@ const RANK = (v: Value): number => {
 export function compare(a: Value, b: Value): number {
   const ra = RANK(a), rb = RANK(b);
   if (ra !== rb) return ra - rb;
-  if (typeof a === "number") return a - (b as number);
+  if (typeof a === "number") {
+    // Total, even for NaN, so that `a <= b` and `not (a > b)` always agree.
+    const x = a, y = b as number;
+    return x < y ? -1 : x > y ? 1 : x === y ? 0 : Number.isNaN(x) ? (Number.isNaN(y) ? 0 : -1) : 1;
+  }
   if (typeof a === "string") return a < (b as string) ? -1 : a > (b as string) ? 1 : 0;
   if (typeof a === "boolean") return Number(a) - Number(b);
   if (a instanceof Ref) return a.id < (b as Ref).id ? -1 : a.id > (b as Ref).id ? 1 : 0;

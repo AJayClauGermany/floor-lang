@@ -40,16 +40,16 @@ spawn @bob   = Checking("Bob")
 spawn @carol = Checking("Carol")
 
 // Rules see every account through its public state.
-rule balance(who, b) :- Savings.owner(a, who), Savings.balance(a, b)
-rule balance(who, b) :- Checking.owner(a, who), Checking.balance(a, b)
-rule richest(who) :- balance(who, b), b == max([x | balance(_, x)])
+rule balance(who, b) if Savings.owner(a, who), Savings.balance(a, b)
+rule balance(who, b) if Checking.owner(a, who), Checking.balance(a, b)
+rule richest(who) if balance(who, b), b == max([x for balance(_, x)])
 
 // An invariant. If any tick would break it, the whole tick is rolled back,
 // so the world never contains a contradiction.
-never "{who}'s balance would drop to {b}" :- balance(who, b), b < 0
+never "{who}'s balance would drop to {b}" if balance(who, b), b < 0
 
 // Interfaces are relations too: Account(a) lists every account.
-rule accounts(n) :- n = len([a | Account(a)])
+rule accounts(n) if n = len([a for Account(a)])
 
 watch balance(who, b)
 watch richest(who)
@@ -60,4 +60,4 @@ at 1 "Pay day" {
 at 2 "Bob pays Carol" { @bob <- transfer(30, @carol) }
 at 3 "Interest" { @alice <- add_interest(0.05) }
 at 4 "Carol overdraws" { @carol <- withdraw(500) }      // rejected by `never`
-at 5 "Nobody taught Alice to fly" { @alice <- fly() }   // message not understood
+at 5 "Nobody taught Alice to fly" { @alice <- fly() }   // not understood (the checker warns)

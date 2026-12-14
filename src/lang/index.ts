@@ -5,36 +5,80 @@
 //   rt.watch("total(t)", ({ rows }) => render(rows));
 //   rt.send("@cart", "add", ["apple", 3]);
 //   rt.step();
+//
+// The language is in three layers:
+//   core/       the semantic model: what a program means
+//   semantics/  checker, interpreter, incremental engine, runtime (core only)
+//   syntax/     notations: options, presets, lexer, parser, printer
+// Pass `syntax` to read and write a program in another notation.
 
-import { compile, CompileErrors, type CompiledProgram } from "./program.ts";
-import { Runtime, type RuntimeOptions } from "./runtime.ts";
+import { CompileErrors, compileProgram, type CompiledProgram } from "./semantics/checker.ts";
+import { Runtime, type RuntimeOptions } from "./semantics/runtime.ts";
+import { runTests, type TestOptions, type TestResult } from "./semantics/testing.ts";
+import { FloorError } from "./core/errors.ts";
+import { DEFAULT_SYNTAX, Syntax } from "./syntax/index.ts";
 
-export { compile, CompileErrors } from "./program.ts";
-export type { CompiledProgram, RelInfo, Stratum, RuleInfo } from "./program.ts";
-export { Runtime } from "./runtime.ts";
-export type { TickRecord, Effect, Violation, MessageLog, QueryResult, RuntimeOptions, ActorSnap } from "./runtime.ts";
-export { FloorError } from "./lexer.ts";
-export { parse } from "./parser.ts";
-export { show, display, toJS, fromJS, Ref, Ctor, Rec, key } from "./values.ts";
-export type { Value } from "./values.ts";
-export type { StratumStat } from "./engine.ts";
-export { TupleSet } from "./tuples.ts";
+export { compileProgram, CompileErrors, columnTypes, relLabel } from "./semantics/checker.ts";
+export { printType } from "./semantics/types.ts";
+export type { Ty, TypeInfo } from "./semantics/types.ts";
+export type { CompiledProgram, RelInfo, Stratum, RuleInfo } from "./semantics/checker.ts";
+export { Runtime } from "./semantics/runtime.ts";
+export type { TickRecord, Origin, Effect, Violation, MessageLog, QueryResult, QueryChange, WatchCallback, RuntimeOptions, ActorSnap } from "./semantics/runtime.ts";
+export { FloorError } from "./core/errors.ts";
+export type { Loc } from "./core/errors.ts";
+export type * from "./core/model.ts";
+export type { Frontend, Concept } from "./core/frontend.ts";
+export { samePrograms, canonical, commentsOf } from "./core/compare.ts";
+export { show, display, toJS, fromJS, Ref, Ctor, Rec, key } from "./semantics/values.ts";
+export type { Value } from "./semantics/values.ts";
+export type { StratumStat } from "./semantics/engine.ts";
+export { formatWhy, formatWhyNot } from "./semantics/explain.ts";
+export { runTests, formatTests } from "./semantics/testing.ts";
+export type { TestResult, ExpectResult, TestOptions } from "./semantics/testing.ts";
+export type { Why, WhyNot, How, Premise, Miss, Pattern, ExplainLimits } from "./semantics/explain.ts";
+export { TupleSet } from "./semantics/tuples.ts";
+export { Syntax, CLASSIC_SYNTAX, DEFAULT_SYNTAX, convert, PRESETS, FEATURES, VOCABULARY, CLASSIC, RECOMMENDED, preset, validate } from "./syntax/index.ts";
+export type { SyntaxOptions, Preset, Feature, Word, Group } from "./syntax/index.ts";
+
+export interface CompileOptions {
+  /** The notation the source is written in (default: the recommended syntax). */
+  syntax?: Syntax;
+}
+
+/** Parse source text in a syntax, then check it. Throws CompileErrors. */
+export function compile(src: string, opts: CompileOptions = {}): CompiledProgram {
+  const syntax = opts.syntax ?? DEFAULT_SYNTAX;
+  let ast;
+  try {
+    ast = syntax.parse(src);
+  } catch (e) {
+    if (e instanceof FloorError) throw new CompileErrors([e]);
+    throw e;
+  }
+  return compileProgram(ast, syntax);
+}
+
+/** Parse source text in the default syntax. */
+export function parse(src: string) { return DEFAULT_SYNTAX.parse(src); }
 
 export const Floor = {
   compile,
   /** Compile, create a runtime and initialise it (tick 0). */
-  start(src: string, opts?: RuntimeOptions): Runtime {
-    const rt = new Runtime(compile(src), opts);
+  start(src: string, opts: RuntimeOptions & CompileOptions = {}): Runtime {
+    const rt = new Runtime(compile(src, opts), opts);
     rt.init();
     return rt;
   },
+  /** Compile and run the program's `test` blocks. */
+  test(src: string, opts: TestOptions & CompileOptions = {}): TestResult[] {
+    return runTests(compile(src, opts), opts);
+  },
   /** Compile and run until quiet; returns the runtime for inspection. */
-  run(src: string, opts?: RuntimeOptions): Runtime {
-    const rt = new Runtime(compile(src), opts);
+  run(src: string, opts: RuntimeOptions & CompileOptions = {}): Runtime {
+    const rt = new Runtime(compile(src, opts), opts);
     rt.run();
     return rt;
   },
 };
 
-export type { CompileErrors as CompileErrorsType };
 export function isCompiled(x: unknown): x is CompiledProgram { return !!x && typeof x === "object" && "strata" in x; }

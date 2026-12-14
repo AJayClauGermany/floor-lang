@@ -1,0 +1,102 @@
+// A surface syntax for Floor: a parser and printer for one set of options, packaged
+// as the Frontend the semantic layer talks to.
+
+import type { Concept, Frontend } from "../core/frontend.ts";
+import { FloorError } from "../core/errors.ts";
+import type { BodyItem, Decl, Expr, Program, Stmt, TypeExpr } from "../core/model.ts";
+import { CLASSIC, PRESETS, RECOMMENDED, sameOptions, validate, type SyntaxOptions } from "./options.ts";
+import { parseExpr, parseProgram, parseQuery, parseStmts, reservedWords } from "./parser.ts";
+import { Printer } from "./printer.ts";
+
+export * from "./options.ts";
+export { reservedWords } from "./parser.ts";
+export { METHOD_NAMES } from "./printer.ts";
+
+export class Syntax implements Frontend {
+  readonly name: string;
+  private printer: Printer;
+  private _reserved?: Set<string>;
+
+  constructor(readonly options: SyntaxOptions = RECOMMENDED, name?: string) {
+    this.name = name ?? PRESETS.find((p) => sameOptions(p.options, options))?.id ?? "custom";
+    this.printer = new Printer(options);
+  }
+
+  /** Problems with these options (e.g. two concepts spelled the same). Empty if usable. */
+  problems(): string[] { return validate(this.options); }
+
+  get reserved(): Set<string> { return (this._reserved ??= reservedWords(this.options)); }
+
+  parse(src: string): Program { return parseProgram(src, this.options); }
+  print(p: Program): string { return this.printer.program(p); }
+
+  word(c: Concept): string {
+    const o = this.options;
+    switch (c) {
+      case "not": return o.logicOps === "words" ? "not" : "!";
+      case "and": return o.logicOps === "words" ? "and" : o.logicOps === "c" ? "&&" : "&";
+      case "or": return o.logicOps === "words" ? "or" : o.logicOps === "c" ? "||" : "|";
+      case "assign": return o.assign === "walrus" ? ":=" : o.assign === "equals" ? "=" : `${o.words.self}.field =`;
+      case "send": return o.send === "arrow" ? "<-" : o.send === "bang" ? "!" : ".";
+      case "neck": return o.rules === "neck" ? ":-" : "if";
+      case "spread": return o.spread === "dots" ? "..." : "*";
+      case "concat": return o.concat === "plusplus" ? "++" : "^";
+      case "eq": return o.equality === "double" ? "==" : "=";
+      case "wild": return "_";
+      case "implements": return o.implements === "colon" ? ":" : o.words.implements;
+      default: return o.words[c];
+    }
+  }
+
+  parseQuery(src: string): BodyItem[] { return parseQuery(src, this.options); }
+  parseExpr(src: string): Expr { return parseExpr(src, this.options); }
+  parseStmts(src: string): Stmt[] { return parseStmts(src, this.options); }
+  printQuery(q: BodyItem[]): string { return this.printer.query(q, 0, true); }
+  printExpr(e: Expr): string { return this.printer.ex(e, { lvl: 0, min: 0, tail: false, oneLine: true }); }
+  printType(t: TypeExpr): string { return this.printer.type(t); }
+  printStmts(ss: Stmt[]): string { return this.printer.stmts(ss, 0).join("\n"); }
+  printHeader(d: Decl): string { return this.printer.header(d); }
+
+  /** Names in a program that are keywords in this syntax, so it can't be written in it. */
+  clashes(p: Program): string[] {
+    const reserved = this.reserved;
+    return [...namesOf(p)].filter((n) => reserved.has(n)).sort();
+  }
+}
+
+export const CLASSIC_SYNTAX = new Syntax(CLASSIC, "classic");
+/** The syntax programs are written in unless another is chosen. */
+export const DEFAULT_SYNTAX = new Syntax(RECOMMENDED, "recommended");
+
+/** Rewrite source text from one syntax into another. The program's meaning is unchanged. */
+export function convert(src: string, from: Syntax, to: Syntax): string {
+  const prog = from.parse(src);
+  const clash = to.clashes(prog);
+  if (clash.length) {
+    throw new FloorError(`This program uses ${clash.map((n) => `'${n}'`).join(", ")} as ${clash.length > 1 ? "names" : "a name"}, but ${clash.length > 1 ? "they are keywords" : "it is a keyword"} in the other syntax. Rename ${clash.length > 1 ? "them" : "it"} first.`, undefined, "syntax");
+  }
+  return to.print(prog);
+}
+
+/** Every lowercase name a program writes: variables, functions, relations, fields, messages. */
+export function namesOf(p: Program): Set<string> {
+  const out = new Set<string>();
+  const visit = (x: unknown, key?: string) => {
+    if (Array.isArray(x)) {
+      if (key === "params" || key === "cols" || key === "fields") for (const s of x) if (typeof s === "string") out.add(s);
+      x.forEach((v) => visit(v));
+      return;
+    }
+    if (!x || typeof x !== "object") return;
+    const o = x as Record<string, unknown>;
+    const skipName = o.k === "ref" || (key === "decl" && o.k === "spawn"); // @names can't clash with keywords
+    for (const k of skipName ? ["rel", "msg"] : ["name", "rel", "msg"]) {
+      const v = o[k];
+      if (typeof v === "string" && /^[a-z_]/.test(v) && !v.includes(".")) out.add(v);
+    }
+    for (const [k, v] of Object.entries(o)) if (k !== "loc" && k !== "c") visit(v, k);
+  };
+  for (const d of p.decls) visit(d, "decl");
+  out.delete("now");
+  return out;
+}

@@ -1,5 +1,7 @@
 # Floor language reference
 
+This reference uses Floor's default syntax (the **Recommended** preset). Floor's meaning is separate from its notation, so the same programs can also be written in other syntaxes: classic Floor (the original, with Prolog-style `:-` rules, `[x | query]` comprehensions and `|>` pipes), Python-like, JavaScript-like, Ruby/Elixir-like, Haskell/ML-like, a two-letter-keyword syntax, or any mix of options. Try them in the playground's Syntax tab, run a file written in another syntax with `npm run floor -- file.floor --syntax <preset>`, convert one with `--convert <preset>`, or see [syntax-survey.md](syntax-survey.md) for the options and where they come from.
+
 A Floor program is a list of top-level declarations, in any order. Comments are `// line` and `/* block */`. Statements and declarations need no separators; `;` is allowed.
 
 ## Values
@@ -31,8 +33,9 @@ show area(Rect(2, 3))
 
 - `fn name(params) = expr` declares a pure function. Functions may be recursive and mutually recursive.
 - Expressions: `if c then a else b`, `let pat = e in body`, `match e { pat [if guard] => e, ... }`, lambdas, calls, field access (`r.name`, or a constructor's field `Rect(2, 3).h`).
-- Operators, loosest first: `|>` (pipe: `x |> f(a)` is `f(x, a)`), `or`, `and`, `not`, comparisons `== != < <= > >=` (not chained), `++` (join strings or lists), `+ -` (`+` joins a string with anything), `* / %`, unary `-`.
-- Comprehensions: `[expr | query]` builds a list from every distinct solution of a query (see below). Over lists: `[x * 2 | x in xs, x > 1]`.
+- Method-style calls: `x.f(a)` is the call `f(x, a)`, so calls chain left to right: `xs.filter(odd).map(square).sum()`. Nothing is looked up on `x`; any function works this way.
+- Operators, loosest first: `or`, `and`, `not`, comparisons `== != < <= > >=` (not chained), `++` (join strings or lists), `+ -` (`+` joins a string with anything), `* / %`, unary `-`.
+- Comprehensions: `[expr for query]` builds a list from every distinct solution of a query (see below). Over lists: `[x * 2 for x in xs if x > 1]`. The query's items can be separated by `for`, `,` or `if`, so the Python form reads as you'd expect.
 - `show expr` prints a value when the program loads.
 - Functions are **pure**: the checker rejects a function that reads a relation, uses `now` or uses `self`.
 
@@ -51,16 +54,47 @@ Records: `keys get has`. Options: `getOr`. Other: `typeOf`.
 ## Logic
 
 ```floor
-rel parent(p, child)                         // optional declaration: names the columns
+relation parent(p, child)                    // optional declaration: names the columns
 fact parent("Ada", "Ben"), parent("Ben", "Cy")
-rule ancestor(a, d) :- parent(a, d)
-rule ancestor(a, d) :- parent(a, m), ancestor(m, d)
+rule ancestor(a, d) if parent(a, d)
+rule ancestor(a, d) if parent(a, m), ancestor(m, d)
 watch ancestor(who, "Cy")
 ```
 
-- A **relation** is a set of tuples. Base relations hold facts (from `fact`, `insert` and `retract`). Derived relations are defined by rules. One relation can't be both: write a base relation and a rule that reads it.
-- Relations are declared by `rel`, or implicitly by their first `fact`, rule head or `insert`. A relation used in a query that is never declared or produced is an error ("Did you mean ...?").
-- `rule head(args) :- body` derives `head` for every solution of `body`. Head arguments may be expressions (`rule gen(c, g + 1) :- ...`).
+- A **relation** is a set of tuples. Base relations hold facts (from `fact`, `insert` and `delete`). Derived relations are defined by rules. One relation can't be both: write a base relation and a rule that reads it.
+- Relations are declared by `relation`, or implicitly by their first `fact`, rule head or `insert`. A relation used in a query that is never declared or produced is an error ("Did you mean ...?").
+- `rule head(args) if body` derives `head` for every solution of `body`. Head arguments may be expressions (`rule gen(c, g + 1) if ...`).
+
+### Keys
+
+```floor
+relation in_cart(item: String key, qty: Number)
+
+on add(item, qty) {
+  insert in_cart(item, in_cart[item].getOr(0) + qty)   // replaces the item's row
+}
+```
+
+- `key` after a column makes it part of the relation's key: the relation has at most one row per key. `key` is only a keyword there, so it can still be a name.
+- Inserting a row whose key is already there replaces the old row (an *upsert*). If one tick inserts the same key twice, the last insert wins. `delete` works as before.
+- `rel[k]` (with one value per key column, `rel[k1, k2]`) looks a row up: `Some(v)` if there is one, else `None`. `v` is the other column's value, or a record of the other columns when there are several (`Some({qty: 3, price: 1.5})`). It can be used in rules, handlers and reactions, but not in functions, which are pure.
+- Two facts in the program with the same key are an error. If rules give a keyed relation two rows with one key, that is a violation like a `never` check, and the tick is rolled back.
+- "Why not" says when a row was replaced, and by which row.
+
+### Min and max columns
+
+```floor
+relation trip(to, d: min)          // one row per `to`, with the smallest d
+rule trip("Ada", 0) if born("Ada", _)
+rule trip(b, d + km) if trip(a, d), road(a, b, km)
+```
+
+- `: min` or `: max` after a column (in place of a type) makes it a *lattice column*: rules may derive many values, and the relation keeps one row per value of the other columns, holding the smallest or largest. This is an aggregate that is allowed inside recursion, so shortest paths, widest paths and "best so far" take two rules.
+- Only relations computed by rules can have one, and only one column per relation. It can't be combined with `key`: the other columns already act as the key, so `trip["Ben"]` looks a row up.
+- The rules must be *monotone*: a better input must never give a worse output, or stop a derivation. `d + km` with no negative distances is; a filter such as `d < 6` on a `max` column is not (write `min(d + 1, 6)` instead). A cycle that keeps improving, like a loop with negative weights, is reported after 10,000 rounds.
+- A relation that is computed together with a min/max relation (each depends on the other) must also have a min/max column, because rows are replaced as values improve.
+- New input facts extend the last answer. When an input loses facts the group is evaluated again, because the next-best values were never kept.
+- "Why not" for a worse value names the row that beat it.
 
 ### Queries
 
@@ -76,20 +110,23 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`,
 | `Class(x)`, `Interface(x)` | `x` is an actor of that class, or implementing that interface |
 | `Class.field(x, v)` | Actor `x` has public state `field` equal to `v` |
 | `now(t)` | The current tick |
+| `prev rel(a, b)`, `not prev rel(…)` | Match `rel` as it was at the end of the last tick (empty at tick 0) |
 
 **Order doesn't matter.** Floor plans each query so every variable is bound before an item needs it, and reports a query it can't plan ("'y' is never bound").
 
-**Aggregation** uses comprehensions: `n = len([c | parent(p, c)])`, `t = sum([cost | line(item, cost)])`, `oldest = min([y | born(_, y)])`. A comprehension produces one element per distinct solution of its own variables, so name every variable that tells rows apart (`line(item, cost)`, not `line(_, cost)`, or two items with the same cost count once). Variables that also appear outside the comprehension are inputs: they group the result.
+**Aggregation** uses comprehensions: `n = len([c for parent(p, c)])`, `t = sum([cost for line(item, cost)])`, `oldest = min([y for born(_, y)])`. Read `[c for parent(p, c)]` as "every `c`, for each answer to `parent(p, c)`". A comprehension produces one element per distinct solution of its own variables, so name every variable that tells rows apart (`line(item, cost)`, not `line(_, cost)`, or two items with the same cost count once). Variables that also appear outside the comprehension are inputs: they group the result.
 
 **Stratification.** A rule may use `not` or an aggregate only over relations that don't depend on its own result. The checker rejects cycles through negation or aggregation, so results never flip back and forth.
+
+**Time travel.** `prev rel(...)` reads a relation as it was at the end of the last tick, so rules can see change: `rule moved(c, from, to) if place(c, to), prev place(c, from), from != to`, or an edge `rule turned_on() if lamp(true), not prev lamp(true)`. A rule may read its own relation with `prev` (`rule count(n + 1) if prev count(n)`): that is a step per tick, not recursion. "Why" follows a `prev` fact back to the tick before. `prev` is only a keyword before a relation in a query.
 
 A relation name can also be used as a boolean expression in handlers and blocks: `if knows(self, other) { ... }`.
 
 ### Checks
 
 ```floor
-never "{who}'s balance would drop to {b}" :- balance(who, b), b < 0
-warn  "No keeper for the light" :- now(_), not light_is_on()
+never "{who}'s balance would drop to {b}" if balance(who, b), b < 0
+warn  "No keeper for the light" if now(_), not light_is_on()
 ```
 
 Each solution is a violation; `{name}` in the message is replaced by the variable's value. A `never` violation rolls back every change of the tick (state, facts, messages, effects, spawns); time still advances. A `warn` is only reported.
@@ -111,7 +148,7 @@ spawn @bob = Checking("Bob")
 - `actor Name(params) [: Interface, ...] { members }`. Members are `state field = expr` (initial value, a pure expression of the parameters), `private state ...`, and `on message(params) { statements }`.
 - Constructor parameters are immutable. Public state and parameters are visible to queries as `Name.field(actor, value)`; private state is not. No other code can write an actor's state, and `@ana.mood` is an error: send a message or query its public state.
 - `spawn @name = Class(args)` creates an actor at tick 0. Inside handlers, `let x = spawn Class(args)` creates one at the end of the tick.
-- An interface lists messages; the checker verifies implementing classes handle them with the right arity. Different classes can handle the same message differently. A message an actor doesn't handle is logged as *not understood*.
+- An interface lists messages; the checker verifies implementing classes handle them with the right arity. Different classes can handle the same message differently. A message an actor doesn't handle is logged as *not understood*; one whose arguments don't fit the handler's annotations is *refused* (see [Annotations](#annotations)).
 
 ### Statements
 
@@ -121,15 +158,15 @@ Used in handlers, `at` blocks and `when` blocks.
 |---|---|---|
 | `field := expr` | Update the actor's own state | handlers |
 | `let pat = expr` | Local name | all |
-| `insert rel(args)` | Add a fact at the end of the tick | handlers, `at` |
-| `retract rel(args)` | Remove matching facts (`_` allowed) at the end of the tick | handlers, `at` |
+| `insert rel(args)` | Add a fact at the end of the tick; in a keyed relation it replaces the row with its key | handlers, `at` |
+| `delete rel(args)` | Remove matching facts (`_` allowed) at the end of the tick | handlers, `at` |
 | `target <- msg(args)` | Send a message (to an actor or a list of actors), delivered next tick | all |
 | `emit name(args)` | Send an effect to the host after the tick commits | all |
 | `let x = spawn Class(args)` | Create an actor | handlers, `at` |
 | `if c { } else { }`, `match e { pat => { } }` | Branching | all |
 | `for query { }` | Run the block once per solution | all |
 
-`when` blocks can't insert, retract or spawn: rules only request actions, and actors make the changes.
+`when` blocks can't insert, delete or spawn: rules only request actions, and actors make the changes.
 
 ## Reactive
 
@@ -148,7 +185,7 @@ watch together(a, b)
 
 1. `at` blocks for this tick run.
 2. Messages are delivered in order: those sent last tick, then those from `at` blocks. Each handler reads the database as it was at the start of the tick. An actor's own state is the exception: messages to the same actor are handled one at a time, and each sees the updates of the last. A handler that fails is skipped as a whole and logged.
-3. All buffered changes are applied together: inserts and retracts in order, actor state, spawns, the clock.
+3. All buffered changes are applied together: inserts and deletes in order, actor state, spawns, the clock.
 4. The reactive core re-derives rules (see [design.md](design.md)).
 5. `never` and `warn` checks run. A `never` violation rolls the tick back.
 6. `when` reactions fire for new solutions.
@@ -156,6 +193,94 @@ watch together(a, b)
 
 Tick 0 is the initial state: facts, top-level spawns, and their consequences. A program runs until no messages are pending and no `at` blocks remain (the playground stops at 200 ticks).
 
+### Tests
+
+```floor
+test "Dov learns the secret only because Ben came to help" {
+  expect knows(@dov, _) by 6
+  expect not knows(@dov, _) at 3
+  without at 3 {
+    expect not knows(@dov, _)
+  }
+}
+```
+
+- A `test` block makes claims about the program's timeline. It doesn't change how the program runs.
+- `expect query` holds if the query has an answer at the last tick; `expect not query` if it has none. `at N` checks tick N instead, and `by N` passes if it holds at any tick up to N.
+- `without at N { ... }` checks its expectations against a run of the program with its `at N` blocks left out: "what if this scene never happened?", written down. They nest.
+- Run them with `npm run floor -- file.floor --test` (exits 1 if one fails), in the playground's Tests tab, or with `Floor.test(src)`. A failure says why: for a missing answer, the "why not" of the query; for an unwanted one, where it holds.
+- `test`, `expect` and `without` are only keywords in that position.
+
+## Types and warnings
+
+Floor infers what every relation column, actor field and function result can hold, and reports an error before running only when the program would certainly fail if that code runs. Annotations are optional (see [below](#annotations)). For example:
+
+```floor
+relation born(who, year)
+fact born("Ada", 1950)
+rule adult(p) if born(p, y), y >= "18"   // error: Can't compare number with string
+watch born(p, "1950")                     // error: column 'year' of born holds numbers, never "1950"
+```
+
+A join that can never match is an error too, such as joining a name with a column that holds actors. Values sent in from outside could be anything, so nothing that depends on them is reported.
+
+Warnings don't stop the program:
+
+- a `match` that doesn't handle every case: `This match doesn't handle Calm`;
+- a message the receiver has no handler for: `Character has no handler for 'lern'. Did you mean 'learn'?`
+
+The playground shows types under the column names in the State tab (declared ones in bold, key columns marked); `npm run floor -- file.floor --types` prints them.
+
+### Annotations
+
+```floor
+type Shape = Circle(r: Number) | Rect(w: Number, h: Number)
+fn area(s: Shape): Number = match s { ... }
+relation born(who: String, year: Number)
+
+interface Account { deposit(amount: Number) }
+actor Savings(owner: String) : Account {
+  state balance: Number = 0
+  on deposit(amount) { balance := balance + amount }   // amount: Number, from the interface
+}
+```
+
+`name: Type` can follow a relation column, a function parameter (and `): Type` its result), an actor parameter, a state field, a handler or interface parameter, and a constructor field. Every annotation is optional.
+
+| Type | Holds |
+|---|---|
+| `Number`, `String`, `Bool` | numbers, strings, booleans |
+| `Any` | anything (the same as no annotation) |
+| `Fn` | functions |
+| `Option(T)` | `Some(x)` with `x: T`, or `None` |
+| `[T]` | lists of `T` |
+| `{x: T, y: U}` | records with these fields |
+| `A \| B` | either |
+| a `type`, actor class or interface name | its constructors, its actors |
+
+An annotated place is checked strictly: what flows into it must be known to fit, not just possibly fit. So a value that could be anything, like an unannotated message argument, is an error there, and the message names where it came from:
+
+> Column 'qty' of in_cart is declared Number, but the message argument 'n' could be anything: annotate it, like n: Number
+
+A handler without annotations takes its parameter types from the interface it implements; one that has its own must agree with the interface. Unannotated code is inferred as before, so a program can be annotated a piece at a time.
+
+Where the checker can't see what a value will be, the runtime checks it: every message is checked against its handler's declared parameter types when it is delivered, whether it comes from the host (`rt.send`), the console, or code whose target is only known when it runs. A message that doesn't fit is *refused*: the handler doesn't run, and the tick's errors blame the sender, at the line that sent it if there is one:
+
+> deposit("lots") to @acct from @f was refused: Savings.deposit expects a Number for amount, but got "lots"
+
+Values are checked all the way in: list elements, record fields (a record must have exactly the declared fields), `Some`'s value, constructor fields with declared types, and the class of an actor reference (an interface accepts any class that implements it).
+
+## Why and why not
+
+Any fact can be explained at any tick: in the playground's Why tab, with `why fact` in the console, with `npm run floor -- file.floor --why 'fact'`, or with `rt.why(src, tick)` and `rt.whyNot(src, tick)`.
+
+- **Why** a fact holds: the rule that gives it, the values of the rule's variables, and each fact, absence (`not`) and condition the rule used. Facts used are explained in turn, down to facts the program declared, facts an actor inserted (and the message it was handling), actor state, and the clock.
+- **Why not**: for each rule that could give the fact, the first item of its body that leaves no candidates, and why. A row is missing (and, if a value is nowhere in that column, which value), a `not` is blocked by a fact that holds, a condition is false, a computed value is different. For a fact that only comes from outside, when it was last deleted, and by whom.
+
+`why not` also takes a whole query, such as a `when`'s, to see which of its items stops it.
+
 ## Reserved words
 
-`type fn rel fact rule never warn when actor interface spawn let in if then else match not and or true false self insert retract emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor.
+`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor; `key` only after a relation column; `prev` only before a relation in a query; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`) can't be used for your own types.
+
+These are the default syntax's reserved words. Other syntaxes reserve their own spellings (`rel` and `retract` in classic Floor, `def` and `class` in the Python-like preset), and converting a program into a syntax where one of its names is a keyword is refused with a message naming it.

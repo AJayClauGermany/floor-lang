@@ -12,12 +12,15 @@
 //      messages (delivered next tick) and emit effects
 //   7. effects are handed to the host, after the tick is committed
 
-import type { Atom, BodyItem, Stmt } from "./ast.ts";
+import type { Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
 import { evaluate, type StratumStat } from "./engine.ts";
-import type { Ctx, DbView } from "./interp.ts";
-import { FloorError, type Loc } from "./lexer.ts";
-import { parseBody, parseExpr, parseStmts } from "./parser.ts";
-import type { ActorClass, CompiledProgram, RelInfo } from "./program.ts";
+import type { AggState } from "./aggregates.ts";
+import { isPattern, patVars, type Ctx, type DbView } from "./interp.ts";
+import { Contracts, printTypeExpr, senderName } from "./contracts.ts";
+import { Explainer, type ExplainLimits, type Why, type WhyNot } from "./explain.ts";
+import { FloorError, type Loc } from "../core/errors.ts";
+import type { Frontend } from "../core/frontend.ts";
+import type { ActorClass, CompiledProgram, RelInfo } from "./checker.ts";
 import { TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
 import { Env, Ref, display, isFn, key, show, tupleKey, type Value } from "./values.ts";
 
@@ -26,9 +29,11 @@ export interface Message {
   name: string;
   args: Value[];
   from: string; // "@ana", "at 3", "when #2", "host"
+  /** where in the program it was sent, if it was */
+  at?: Loc;
 }
 
-export type MessageStatus = "handled" | "not understood" | "no such actor" | "error";
+export type MessageStatus = "handled" | "not understood" | "no such actor" | "refused" | "error";
 
 export interface MessageLog extends Message {
   status: MessageStatus;
@@ -62,6 +67,12 @@ export interface Reaction {
   bindings: [string, Value][];
 }
 
+/** Who changed an input fact: an `at` block, or an actor handling a message (an index into the tick's messages). */
+export interface Origin {
+  from: string;
+  message?: number;
+}
+
 export interface TickRecord {
   tick: number;
   labels: string[];
@@ -72,6 +83,8 @@ export interface TickRecord {
   errors: { message: string; loc?: Loc; from: string }[];
   stats: StratumStat[];
   changes: Map<string, Delta>; // every relation that changed this tick
+  /** Who inserted or deleted each input fact that changed: relation -> tuple key -> origin. */
+  origins: Map<string, Map<string, Origin>>;
   base: Map<string, TupleSet>;
   derived: Map<string, TupleSet>;
   actors: Map<string, ActorSnap>;
@@ -90,8 +103,8 @@ export interface RuntimeOptions {
 }
 
 type Op =
-  | { op: "insert"; rel: string; tuple: Tuple }
-  | { op: "retract"; rel: string; args: (Value | null)[] }; // null = wildcard
+  | { op: "insert"; rel: string; tuple: Tuple; by?: Origin }
+  | { op: "retract"; rel: string; args: (Value | null)[]; by?: Origin }; // null = wildcard
 
 interface Buffer {
   ops: Op[];
@@ -107,19 +120,27 @@ export class Runtime {
   tick = -1;
   base = new Map<string, TupleSet>();
   derived = new Map<string, TupleSet>();
+  /** the engine's running aggregates, kept in step with `derived` */
+  private aggs: AggState | null = null;
   actors = new Map<string, ActorSnap>();
   pending: Message[] = [];
   history: TickRecord[] = [];
   shows: { loc: Loc; text: string; error?: boolean }[] = [];
+  /** answers last seen by reactions that are evaluated each tick (those that use `now`) */
   private whenPrev = new Map<number, Set<string>>();
+  /** views (of checks, reactions, watches) whose query failed at the last evaluation */
+  private viewErrors: ReadonlyMap<string, FloorError> = new Map();
   private opts: RuntimeOptions;
   private spawnCount = 0;
-  private watchers: { body: BodyItem[]; cb: (rows: QueryResult, tick: number) => void; last?: string }[] = [];
+  private watchers: { body: BodyItem[]; cb: WatchCallback; last?: Map<string, Value[]> }[] = [];
   private maxAt: number;
+
+  private readonly contracts: Contracts;
 
   constructor(prog: CompiledProgram, opts: RuntimeOptions = {}) {
     this.prog = prog;
     this.opts = opts;
+    this.contracts = new Contracts(prog.ast, prog.frontend ? (t) => prog.frontend!.printType(t) : printTypeExpr);
     this.maxAt = prog.ats.reduce((m, a) => Math.max(m, a.tick), 0);
   }
 
@@ -171,6 +192,8 @@ export class Runtime {
     try {
       const res = evaluate(p, this.base, null, changes);
       this.derived = res.derived;
+      this.aggs = res.aggs;
+      this.viewErrors = res.viewErrors;
       stats = res.stats;
       for (const [r, d] of res.deltas) if (d.added.length) changes.set(r, d);
     } catch (e) {
@@ -179,11 +202,11 @@ export class Runtime {
       for (const r of p.rels.values()) if (r.kind === "derived") this.derived.set(r.name, new TupleSet(r.arity));
     }
     this.tick = 0;
-    const violations = this.runChecks(this.view(), errors);
+    const violations = [...this.keyViolations(this.derived, changes), ...this.runChecks(this.view(), this.derived, this.viewErrors, errors)];
     const effects: Effect[] = [];
-    const reactions = this.runWhens(0, effects, errors);
+    const reactions = this.runWhens(0, effects, errors, changes);
     const rec: TickRecord = {
-      tick: 0, labels: ["initial state"], messages: [], effects, violations, rejected: false, errors, stats, changes,
+      tick: 0, labels: ["initial state"], messages: [], effects, violations, rejected: false, errors, stats, changes, origins: new Map(),
       base: this.base, derived: this.derived, actors: this.actors, reactions, spawned, sent: this.pending.length,
     };
     this.finish(rec);
@@ -264,6 +287,7 @@ export class Runtime {
       const local = newBuffer();
       try {
         this.exec(a.block, new Env(new Map()), { db: snapshot, now: t }, local, `at ${t}`, null);
+        for (const op of local.ops) op.by = { from: `at ${t}` };
         buf.ops.push(...local.ops);
         buf.effects.push(...local.effects);
         buf.spawns.push(...local.spawns);
@@ -287,12 +311,21 @@ export class Runtime {
         messages.push({ ...m, status: "error", error: `${cls.name}.${m.name} takes ${h.params.length} arguments but got ${m.args.length}`, loc: h.loc });
         continue;
       }
+      // the boundary check: arguments must fit the handler's declared types
+      const misfit = this.contracts.checkMessage(cls.name, m.name, h.params, m.args, (id) => this.actors.get(id)?.cls);
+      if (misfit) {
+        const error = `${cls.name}.${m.name} expects ${misfit}`;
+        messages.push({ ...m, status: "refused", error, loc: m.at ?? h.loc });
+        errors.push({ message: `${m.name}(${m.args.map(show).join(", ")}) to @${m.to.id} from ${senderName(m.from)} was refused: ${error}`, loc: m.at, from: m.from });
+        continue;
+      }
       const draft = new Map(working.get(actor.id) ?? actor.fields);
       const local = newBuffer();
       try {
         const env = new Env(draft).extend(new Map(h.params.map((pn, i) => [pn, m.args[i]])));
         this.exec(h.body, env, { db: snapshot, now: t, self: m.to }, local, `@${actor.id}`, { cls, draft });
         working.set(actor.id, draft);
+        for (const op of local.ops) op.by = { from: `@${actor.id}`, message: messages.length };
         buf.ops.push(...local.ops);
         buf.sends.push(...local.sends);
         buf.effects.push(...local.effects);
@@ -310,7 +343,7 @@ export class Runtime {
     let violations: Violation[] = [];
     let attempt = this.commit(t, buf, working, errors);
     if (attempt) {
-      violations = this.runChecks(this.view(attempt.base, attempt.derived), errors);
+      violations = [...this.keyViolations(attempt.derived, attempt.changes), ...this.runChecks(this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, errors)];
       if (violations.some((v) => v.level === "never")) rejected = true;
     }
     if (!attempt || rejected) {
@@ -319,21 +352,23 @@ export class Runtime {
       const failedViolations = violations;
       attempt = this.commit(t, buf, new Map(), errors);
       if (!attempt) throw new Error("rollback failed");
-      violations = [...failedViolations, ...this.runChecks(this.view(attempt.base, attempt.derived), errors).filter((v) => v.level === "warn")];
+      violations = [...failedViolations, ...this.runChecks(this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, errors).filter((v) => v.level === "warn")];
       rejected = true;
     }
     this.base = attempt.base;
     this.derived = attempt.derived;
+    this.aggs = attempt.aggs;
+    this.viewErrors = attempt.viewErrors;
     this.actors = attempt.actors;
     this.tick = t;
     this.pending.push(...buf.sends);
 
     // 6. reactions
     const effects = [...buf.effects];
-    const reactions = this.runWhens(t, effects, errors);
+    const reactions = this.runWhens(t, effects, errors, attempt.changes);
 
     const rec: TickRecord = {
-      tick: t, labels, messages, effects, violations, rejected, errors, stats: attempt.stats, changes: attempt.changes,
+      tick: t, labels, messages, effects, violations, rejected, errors, stats: attempt.stats, changes: attempt.changes, origins: attempt.origins,
       base: this.base, derived: this.derived, actors: this.actors, reactions, spawned: attempt.spawned, sent: this.pending.length,
     };
     this.finish(rec);
@@ -355,13 +390,30 @@ export class Runtime {
     };
     try {
       // facts
+      const origins = new Map<string, Map<string, Origin>>();
+      const by = (rel: string, k: string, o?: Origin) => {
+        if (!o) return;
+        let m = origins.get(rel);
+        if (!m) { m = new Map(); origins.set(rel, m); }
+        m.set(k, o);
+      };
       for (const op of buf.ops) {
         const set = touch(op.rel);
-        if (op.op === "insert") set.add(op.tuple);
-        else if (op.args.every((a) => a !== null)) set.delete(op.args as Value[]);
+        if (op.op === "insert") {
+          const keys = p.rels.get(op.rel)?.keys;
+          if (keys) {
+            // upsert: the new row replaces the row that has its key
+            for (const old of set.lookup(keys, keys.map((i) => op.tuple[i]))) {
+              const k = tupleKey(old);
+              if (k !== tupleKey(op.tuple) && set.deleteKey(k)) by(op.rel, k, op.by);
+            }
+          }
+          if (set.add(op.tuple)) by(op.rel, tupleKey(op.tuple), op.by);
+        }
+        else if (op.args.every((a) => a !== null)) { if (set.delete(op.args as Value[])) by(op.rel, tupleKey(op.args as Value[]), op.by); }
         else {
           for (const [k, tup] of [...set.rows]) {
-            if (op.args.every((a, i) => a === null || key(a) === key(tup[i]))) set.deleteKey(k);
+            if (op.args.every((a, i) => a === null || key(a) === key(tup[i]))) { set.deleteKey(k); by(op.rel, k, op.by); }
           }
         }
       }
@@ -393,6 +445,12 @@ export class Runtime {
         this.addActorFacts(base, snap);
         spawned.push(s.id);
       }
+      // relations read with prev: as they were when the last tick ended
+      for (const r of p.rels.values()) {
+        if (r.kind !== "prev") continue;
+        const now = this.derived.get(r.of!) ?? this.base.get(r.of!)!;
+        if (base.get(r.name) !== now) { base.set(r.name, now); touched.add(r.name); }
+      }
       // clock
       const clock = touch("now");
       clock.deleteKey(tupleKey([t - 1]));
@@ -404,9 +462,9 @@ export class Runtime {
         if (d.added.length || d.removed.length) changes.set(r, d);
         else base.set(r, this.base.get(r)!); // keep sharing unchanged sets
       }
-      const res = evaluate(p, base, this.derived, changes, this.base);
+      const res = evaluate(p, base, this.derived, changes, this.base, this.aggs, this.viewErrors);
       for (const [r, d] of res.deltas) if (d.added.length || d.removed.length) changes.set(r, d);
-      return { base, derived: res.derived, actors, stats: res.stats, changes, spawned };
+      return { base, derived: res.derived, aggs: res.aggs, viewErrors: res.viewErrors, actors, stats: res.stats, changes, spawned, origins };
     } catch (e) {
       if (!(e instanceof FloorError)) throw e;
       errors.push({ message: `${e.message} (tick rolled back)`, loc: e.loc, from: "commit" });
@@ -414,17 +472,65 @@ export class Runtime {
     }
   }
 
-  private runChecks(db: DbView, errors: TickRecord["errors"]): Violation[] {
+  /** A query's answers as environments: from its view if it has one, else by running it. */
+  private answers(
+    q: { body: BodyItem[]; plan: { locals: string[] }; loc: Loc; view?: string },
+    db: DbView, derived: ReadonlyMap<string, TupleSet>, viewErrors: ReadonlyMap<string, FloorError>, ctx: Ctx,
+  ): Env[] {
+    if (!q.view) return this.interp.solutions(q.body, new Env(new Map()), ctx, q.loc);
+    const err = viewErrors.get(q.view);
+    if (err) throw err;
+    return derived.get(q.view)!.sorted().map((t) => this.envOf(q.plan.locals, t));
+  }
+
+  private envOf(names: string[], t: Tuple): Env {
+    return new Env(new Map(names.map((n, i) => [n, t[i]])));
+  }
+
+  /**
+   * A keyed relation that rules compute has at most one row per key, like a `never`
+   * check: only rows added this tick can break that.
+   */
+  private keyViolations(derived: ReadonlyMap<string, TupleSet>, changes: ReadonlyMap<string, Delta>): Violation[] {
+    const out: Violation[] = [];
+    for (const [rel, d] of changes) {
+      const info = this.prog.rels.get(rel);
+      if (!info?.keys || info.kind !== "derived" || !d.added.length) continue;
+      const set = derived.get(rel)!;
+      const seen = new Set<string>();
+      for (const row of d.added) {
+        const vals = info.keys.map((i) => row[i]);
+        const k = vals.map(key).join("|");
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const rows = set.lookup(info.keys, vals);
+        if (rows.length < 2) continue;
+        const names = info.keys.map((i) => info.cols[i]);
+        out.push({
+          level: "never",
+          message: `'${rel}' has one row per ${names.join(" and ")}, but ${names.map((n, i) => `${n} = ${show(vals[i])}`).join(", ")} has ${rows.length}: ${rows.map((r) => `${rel}(${r.map(show).join(", ")})`).join(", ")}`,
+          bindings: info.keys.map((i, j) => [info.cols[i], vals[j]]),
+          loc: info.loc!,
+        });
+      }
+    }
+    return out;
+  }
+
+  private runChecks(db: DbView, derived: ReadonlyMap<string, TupleSet>, viewErrors: ReadonlyMap<string, FloorError>, errors: TickRecord["errors"]): Violation[] {
     const out: Violation[] = [];
     for (const c of this.prog.checks) {
       try {
-        const sols = this.interp.solutions(c.body, new Env(new Map()), { db }, c.loc);
+        const sols = this.answers(c, db, derived, viewErrors, { db });
         for (const s of sols) {
           const bindings: [string, Value][] = c.plan.locals.map((n) => [n, s.get(n)!]);
-          const message = c.message.replace(/\{(\w+)\}/g, (m, n) => {
-            const v = s.get(n);
-            return v === undefined ? m : display(v);
-          });
+          let message: string;
+          try {
+            message = display(this.interp.eval(c.message, s, { db }));
+          } catch (e) {
+            if (!(e instanceof FloorError)) throw e;
+            message = `${c.text} (${e.message})`;
+          }
           out.push({ level: c.level, message, bindings, loc: c.loc });
         }
       } catch (e) {
@@ -435,11 +541,37 @@ export class Runtime {
     return out;
   }
 
-  private runWhens(t: number, effects: Effect[], errors: TickRecord["errors"]): Reaction[] {
+  /**
+   * Fire reactions for answers that just became true. A reaction with a view fires on
+   * the rows its view gained this tick; one that reads the clock as an expression is
+   * re-run and compared with the answers it saw last tick.
+   */
+  private runWhens(t: number, effects: Effect[], errors: TickRecord["errors"], changes: ReadonlyMap<string, Delta>): Reaction[] {
     const db = this.view();
     const reactions: Reaction[] = [];
+    const fire = (w: (typeof this.prog.whens)[number], s: Env, bindings: [string, Value][]) => {
+      const local = newBuffer();
+      this.exec(w.block, s, { db, now: t }, local, `when #${w.id + 1}`, null);
+      this.pending.push(...local.sends);
+      effects.push(...local.effects);
+      reactions.push({ when: w.id, src: w.src, bindings });
+    };
     for (const w of this.prog.whens) {
       try {
+        if (w.view) {
+          const err = this.viewErrors.get(w.view);
+          if (err) throw err;
+          for (const row of changes.get(w.view)?.added ?? []) {
+            // one failing reaction doesn't stop the others
+            try {
+              fire(w, this.envOf(w.plan.locals, row), w.plan.locals.map((n, i) => [n, row[i]]));
+            } catch (e) {
+              if (!(e instanceof FloorError)) throw e;
+              errors.push({ message: e.message, loc: e.loc ?? w.loc, from: `when #${w.id + 1}` });
+            }
+          }
+          continue;
+        }
         const sols = this.interp.solutions(w.body, new Env(new Map()), { db, now: t }, w.loc);
         const prev = this.whenPrev.get(w.id) ?? new Set<string>();
         const nowKeys = new Set<string>();
@@ -447,12 +579,7 @@ export class Runtime {
           const bindings: [string, Value][] = w.plan.locals.map((n) => [n, s.get(n)!]);
           const k = bindings.map(([, v]) => key(v)).join("|");
           nowKeys.add(k);
-          if (prev.has(k)) continue; // edge-triggered: only newly true bindings react
-          const local = newBuffer();
-          this.exec(w.block, s, { db, now: t }, local, `when #${w.id + 1}`, null);
-          this.pending.push(...local.sends);
-          effects.push(...local.effects);
-          reactions.push({ when: w.id, src: w.src, bindings });
+          if (!prev.has(k)) fire(w, s, bindings); // edge-triggered: only newly true bindings react
         }
         this.whenPrev.set(w.id, nowKeys);
       } catch (e) {
@@ -470,11 +597,7 @@ export class Runtime {
       if (h) h(e.args, e);
       else this.opts.onEffect?.(e);
     }
-    for (const w of this.watchers) {
-      const rows = this.queryItems(w.body, rec.tick);
-      const k = JSON.stringify(rows.rows.map((r) => r.map(key)));
-      if (k !== w.last) { w.last = k; w.cb(rows, rec.tick); }
-    }
+    for (const w of this.watchers) this.notify(w, this.queryItems(w.body, rec.tick), rec.tick);
   }
 
   // ---------------- statements ----------------
@@ -522,7 +645,7 @@ export class Runtime {
           const targets = Array.isArray(target) ? target : [target];
           for (const tg of targets) {
             if (!(tg instanceof Ref)) throw new FloorError(`Messages go to actors like @ana, not ${show(tg)}`, s.target.loc);
-            buf.sends.push({ to: tg, name: s.msg, args: s.args.map((a) => I.eval(a, env, ctx)), from });
+            buf.sends.push({ to: tg, name: s.msg, args: s.args.map((a) => I.eval(a, env, ctx)), from, at: s.loc });
           }
           break;
         }
@@ -530,7 +653,7 @@ export class Runtime {
           buf.effects.push({ name: s.name, args: s.args.map((a) => I.eval(a, env, ctx)), from, tick: ctx.now ?? 0 });
           break;
         case "if":
-          if (I.truth(I.eval(s.c, env, ctx), s.c.loc, "if")) this.exec(s.then, env, ctx, buf, from, actor);
+          if (I.truth(I.eval(s.cond, env, ctx), s.cond.loc, "if")) this.exec(s.then, env, ctx, buf, from, actor);
           else if (s.else) this.exec(s.else, env, ctx, buf, from, actor);
           break;
         case "for":
@@ -562,7 +685,7 @@ export class Runtime {
     }
     return atom.args.map((a) => {
       if (a.k === "wild") {
-        if (!allowWild) throw new FloorError("'_' is only allowed in retract", a.loc);
+        if (!allowWild) throw new FloorError(`${this.interp.q("wild")} is only allowed when retracting`, a.loc);
         return null;
       }
       return this.interp.eval(a, env, ctx);
@@ -578,9 +701,16 @@ export class Runtime {
     return r;
   }
 
-  /** Run a query body (source text like `knows(a, b), not enemy(a, b)`) against a tick. */
+  /** The program's notation; needed by the methods that take source text. */
+  private get fe(): Frontend {
+    const f = this.prog.frontend;
+    if (!f) throw new FloorError("This program was compiled without a syntax, so it can't read source text");
+    return f;
+  }
+
+  /** Run a query (source text like `knows(a, b), not enemy(a, b)`) against a tick. */
   query(src: string, tick?: number): QueryResult {
-    return this.queryItems(parseBody(src), tick);
+    return this.queryItems(this.fe.parseQuery(src), tick);
   }
 
   queryItems(body: BodyItem[], tick?: number): QueryResult {
@@ -594,34 +724,110 @@ export class Runtime {
 
   /** Evaluate an expression (may read relations) against a tick. */
   evalExpr(src: string, tick?: number): Value {
+    return this.evalItem(this.fe.parseExpr(src), tick);
+  }
+
+  /** Evaluate an expression of the model against a tick. */
+  evalItem(e: Expr, tick?: number): Value {
     const r = this.record(tick);
-    return this.interp.eval(parseExpr(src), new Env(new Map()), { db: this.view(r.base, r.derived), now: r.tick });
+    return this.interp.eval(e, new Env(new Map()), { db: this.view(r.base, r.derived), now: r.tick });
   }
 
   /** Run statements as if from the outside world (e.g. `@ana <- go("cave")`) and advance one tick. */
   perform(src: string): TickRecord {
-    const stmts = parseStmts(src);
+    return this.performStmts(this.fe.parseStmts(src));
+  }
+
+  /** Run statements of the model as input from the outside world, and advance one tick. */
+  performStmts(stmts: Stmt[]): TickRecord {
     const local = newBuffer();
     this.exec(stmts, new Env(new Map()), { db: this.view(), now: this.tick + 1 }, local, "console", null);
     if (local.ops.length || local.spawns.length) {
-      throw new FloorError("The console can only send messages and emit effects; facts change through actors");
+      throw new FloorError("Input from outside can only send messages and emit effects; facts change through actors");
     }
-    this.pending.push(...local.sends);
+    this.pending.push(...local.sends.map(({ at: _, ...m }) => m)); // its locations are in the console's text, not the program
     const rec = this.step();
     rec.effects.unshift(...local.effects.map((e) => ({ ...e, tick: rec.tick })));
     return rec;
   }
 
-  /** Subscribe to a query: the callback runs after every tick in which its answer changed. */
-  watch(src: string, cb: (rows: QueryResult, tick: number) => void): () => void {
-    const w = { body: parseBody(src), cb, last: undefined as string | undefined };
+  // ---------------- why and why not ----------------
+
+  private explainerCache: Explainer | null = null;
+  private get explainer(): Explainer {
+    return (this.explainerCache ??= new Explainer(this.prog, this.history));
+  }
+
+  /** Why each fact matching `rel(args)` holds at a tick (at most `max` of them). Open arguments (`_`, variables) match anything. */
+  why(src: string, tick?: number, limits?: ExplainLimits, max = 5): Why[] {
+    const { rel, pattern } = this.factPattern(src);
+    const r = this.record(tick);
+    const w = this.explainer.whyNot(rel, pattern, r.tick);
+    return w.present.slice(0, max).map((t) => this.explainer.why(rel, t, r.tick, limits));
+  }
+
+  /** Why a fact holds at a tick. */
+  whyFact(rel: string, tuple: Tuple, tick?: number, limits?: ExplainLimits): Why {
+    return this.explainer.why(rel, tuple, this.record(tick).tick, limits);
+  }
+
+  /** Why nothing matches a fact pattern (`told(@ana, _)`) or a whole query at a tick. */
+  whyNot(src: string, tick?: number): WhyNot {
+    return this.whyNotItems(this.fe.parseQuery(src), src, tick);
+  }
+
+  /** Why nothing matches a query of the model at a tick; `src` is how it is shown. */
+  whyNotItems(body: BodyItem[], src: string, tick?: number): WhyNot {
+    const t = this.record(tick).tick;
+    const single = body.length === 1 ? this.interp.normalize(body[0]) : null;
+    if (single?.k === "atom") return this.explainer.whyNot(single.atom.rel, this.argsPattern(single.atom.args), t);
+    return this.explainer.whyNotQuery(body, src, t);
+  }
+
+  /** Why nothing matches a fact pattern (null = any value) at a tick. */
+  whyNotFact(rel: string, pattern: readonly (Value | null)[], tick?: number): WhyNot {
+    return this.explainer.whyNot(rel, pattern, this.record(tick).tick);
+  }
+
+  private factPattern(src: string): { rel: string; pattern: (Value | null)[] } {
+    const body = this.fe.parseQuery(src);
+    const it = body.length === 1 ? this.interp.normalize(body[0]) : null;
+    if (it?.k !== "atom") throw new FloorError("Ask why about one fact, like knows(@ana, s)");
+    return { rel: it.atom.rel, pattern: this.argsPattern(it.atom.args) };
+  }
+
+  private argsPattern(args: Expr[]): (Value | null)[] {
+    return args.map((a) => (a.k === "wild" || (isPattern(a) && patVars(a).size) ? null : this.interp.eval(a, new Env(new Map()), {})));
+  }
+
+  /**
+   * Subscribe to a query: the callback runs after every tick in which its answer
+   * changed, with the whole answer and what changed (rows added and removed). It also
+   * runs once at once, if the program has started, with every row as added.
+   */
+  watch(src: string, cb: WatchCallback): () => void {
+    const w: (typeof this.watchers)[number] = { body: this.fe.parseQuery(src), cb };
     this.watchers.push(w);
-    if (this.tick >= 0) {
-      const rows = this.queryItems(w.body);
-      w.last = JSON.stringify(rows.rows.map((r) => r.map(key)));
-      cb(rows, this.tick);
-    }
+    if (this.tick >= 0) this.notify(w, this.queryItems(w.body), this.tick, true);
     return () => { this.watchers = this.watchers.filter((x) => x !== w); };
+  }
+
+  private notify(w: (typeof this.watchers)[number], rows: QueryResult, tick: number, always = false) {
+    const now = new Map(rows.rows.map((r) => [r.map(key).join("|"), r]));
+    const last = w.last ?? new Map<string, Value[]>();
+    const added = rows.rows.filter((r) => !last.has(r.map(key).join("|")));
+    const removed = [...last].filter(([k]) => !now.has(k)).map(([, r]) => r);
+    w.last = now;
+    if (always || added.length || removed.length) w.cb(rows, tick, { added, removed });
+  }
+
+  /** A declared watch's answer at a tick: read from its view, or by running its query. */
+  watchRows(w: { body: BodyItem[]; plan: { locals: string[] }; view?: string }, tick?: number): QueryResult {
+    if (!w.view) return this.queryItems(w.body, tick);
+    const r = this.record(tick);
+    const cols = w.plan.locals.filter((c) => !c.startsWith("_"));
+    const idx = cols.map((c) => w.plan.locals.indexOf(c));
+    return { cols, rows: r.derived.get(w.view)!.sorted().map((t) => idx.map((i) => t[i])) };
   }
 
   /** Contents of one relation at a tick, sorted. */
@@ -639,3 +845,11 @@ export interface QueryResult {
   cols: string[];
   rows: Value[][];
 }
+
+/** Rows that became true and rows that stopped being true. */
+export interface QueryChange {
+  added: Value[][];
+  removed: Value[][];
+}
+
+export type WatchCallback = (rows: QueryResult, tick: number, change: QueryChange) => void;

@@ -2,9 +2,10 @@
 // bodies (the shared logic core used by rules, comprehensions, for-loops, when-
 // reactions, checks and watches).
 
-import type { Atom, BodyItem, Expr } from "./ast.ts";
+import type { Atom, BinOp, BodyItem, Expr } from "../core/model.ts";
 import { BUILTINS } from "./builtins.ts";
-import { FloorError, type Loc } from "./lexer.ts";
+import { FloorError, type Loc } from "../core/errors.ts";
+import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import type { TupleSet } from "./tuples.ts";
 import {
   Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type Value,
@@ -21,6 +22,8 @@ export interface Ctx {
   db?: DbView;
   self?: Ref;
   now?: number;
+  /** The engine's incrementally maintained aggregates: a value for this call, or undefined to evaluate it. */
+  agg?: (call: Extract<Expr, { k: "call" }>, env: Env) => Value | undefined;
 }
 
 export type Step =
@@ -60,6 +63,11 @@ export function hasWild(e: Expr): boolean {
   }
 }
 
+/** The hidden input relation that holds `rel` as it was at the end of the previous tick. */
+export const prevRel = (rel: string) => `%prev.${rel}`;
+/** The relation a body atom reads: `prev place(...)` reads %prev.place. */
+export const itemRel = (it: { atom: Atom; prev?: true }) => (it.prev ? prevRel(it.atom.rel) : it.atom.rel);
+
 /** Variables bound by a pattern. */
 export function patVars(e: Expr, out = new Set<string>()): Set<string> {
   switch (e.k) {
@@ -85,7 +93,7 @@ export function refs(e: Expr, out = new Set<string>(), shadow: ReadonlySet<strin
     case "qcall": e.args.forEach((a) => r(a)); break;
     case "unary": r(e.e); break;
     case "binary": r(e.l); r(e.r); break;
-    case "if": r(e.c); r(e.t); r(e.e); break;
+    case "if": r(e.cond); r(e.t); r(e.e); break;
     case "let": r(e.value); r(e.body, plus(patVars(e.pat))); break;
     case "match":
       r(e.e);
@@ -97,6 +105,7 @@ export function refs(e: Expr, out = new Set<string>(), shadow: ReadonlySet<strin
       break;
     case "lambda": r(e.body, plus(e.params)); break;
     case "comp": r(e.head); e.body.forEach((it) => itemRefs(it, out, shadow)); break;
+    case "lookup": e.keys.forEach((a) => r(a)); break;
   }
   return out;
 }
@@ -122,14 +131,15 @@ export function exprRelations(e: Expr, isRel: (n: string) => boolean, out = new 
     case "qcall": out.add(`${e.cls}.${e.name}`); e.args.forEach(walk); break;
     case "unary": walk(e.e); break;
     case "binary": walk(e.l); walk(e.r); break;
-    case "if": walk(e.c); walk(e.t); walk(e.e); break;
+    case "if": walk(e.cond); walk(e.t); walk(e.e); break;
     case "let": walk(e.value); walk(e.body); break;
     case "match": walk(e.e); e.arms.forEach((a) => { if (a.guard) walk(a.guard); walk(a.body); }); break;
     case "lambda": walk(e.body); break;
+    case "lookup": if (isRel(e.rel)) out.add(e.rel); e.keys.forEach(walk); break;
     case "comp":
       walk(e.head);
       for (const it of e.body) {
-        if (it.k === "atom" || it.k === "not") { if (isRel(it.atom.rel)) out.add(it.atom.rel); it.atom.args.forEach(walk); }
+        if (it.k === "atom" || it.k === "not") { if (isRel(itemRel(it))) out.add(itemRel(it)); it.atom.args.forEach(walk); }
         else if (it.k === "guard") walk(it.e);
         else { walk(it.pat); walk(it.e); }
       }
@@ -146,6 +156,8 @@ export class Interp {
   readonly ctors = new Map<string, string[]>([["Some", ["value"]], ["None", []]]);
   /** relation name -> arity */
   readonly relations = new Map<string, number>();
+  /** relations with key columns: which columns, and every column's name */
+  readonly keyed = new Map<string, { keys: number[]; cols: string[] }>();
   /** actor class and interface names, usable as unary membership relations */
   readonly kinds = new Set<string>();
   private depth = 0;
@@ -154,6 +166,10 @@ export class Interp {
   private atomItems = new WeakMap<Atom, BodyItem[]>();
 
   isRel = (n: string) => this.relations.has(n);
+
+  /** The notation, for spelling keywords in error messages. */
+  frontend: Frontend | null = null;
+  q = (c: Concept, fallback?: string) => quoteWord(this.frontend, c, fallback);
 
   // ----- expressions -----
 
@@ -169,14 +185,14 @@ export class Interp {
       }
       case "ref": return new Ref(e.name);
       case "self":
-        if (!ctx.self) throw new FloorError("'self' only exists inside an actor's handlers", e.loc);
+        if (!ctx.self) throw new FloorError(`${this.q("self")} only exists inside an actor's handlers`, e.loc);
         return ctx.self;
       case "now":
         if (ctx.now === undefined) {
-          throw new FloorError("'now' is only available in handlers, at-blocks and when-blocks (rules use the now(t) relation)", e.loc);
+          throw new FloorError(`${this.q("now")} is only available in handlers and in at and when blocks (rules use the ${this.frontend?.word("now") ?? "now"}(t) relation)`, e.loc);
         }
         return ctx.now;
-      case "wild": throw new FloorError("'_' can only be used in patterns", e.loc);
+      case "wild": throw new FloorError(`${this.q("wild")} can only be used in patterns`, e.loc);
       case "var": {
         const v = env.get(e.name) ?? this.globals.get(e.name);
         if (v === undefined) {
@@ -198,7 +214,7 @@ export class Interp {
         const items = e.items.map((a) => this.eval(a, env, ctx));
         if (e.rest) {
           const rest = this.eval(e.rest, env, ctx);
-          if (!Array.isArray(rest)) throw new FloorError(`'...' expects a list but got ${show(rest)}`, e.rest.loc);
+          if (!Array.isArray(rest)) throw new FloorError(`${this.q("spread")} expects a list but got ${show(rest)}`, e.rest.loc);
           return [...items, ...rest];
         }
         return items;
@@ -207,7 +223,7 @@ export class Interp {
         let base: Record<string, Value> = {};
         if (e.spread) {
           const s = this.eval(e.spread, env, ctx);
-          if (!(s instanceof Rec)) throw new FloorError(`'...' in a record expects a record but got ${show(s)}`, e.spread.loc);
+          if (!(s instanceof Rec)) throw new FloorError(`${this.q("spread")} in a record expects a record but got ${show(s)}`, e.spread.loc);
           base = { ...s.fields };
         }
         for (const f of e.fields) base[f.name] = this.eval(f.value, env, ctx);
@@ -234,6 +250,10 @@ export class Interp {
         throw new FloorError(`Can't read field '${e.name}' of ${typeName(o)} ${show(o)}`, e.loc);
       }
       case "call": {
+        if (ctx.agg) {
+          const v = ctx.agg(e, env);
+          if (v !== undefined) return v;
+        }
         if (e.fn.k === "var" && !env.has(e.fn.name) && !this.globals.has(e.fn.name)) {
           if (this.relations.has(e.fn.name)) return this.atomTest({ rel: e.fn.name, args: e.args, loc: e.loc }, env, ctx);
           throw new FloorError(`Unknown function or relation '${e.fn.name}'`, e.fn.loc);
@@ -252,7 +272,7 @@ export class Interp {
         return !this.truth(v, e.e.loc, "not");
       }
       case "binary": return this.binary(e.op, e.l, e.r, env, ctx, e.loc);
-      case "if": return this.truth(this.eval(e.c, env, ctx), e.c.loc, "if") ? this.eval(e.t, env, ctx) : this.eval(e.e, env, ctx);
+      case "if": return this.truth(this.eval(e.cond, env, ctx), e.cond.loc, "if") ? this.eval(e.t, env, ctx) : this.eval(e.e, env, ctx);
       case "let": {
         const v = this.eval(e.value, env, ctx);
         const env2 = this.match(e.pat, v, env, true);
@@ -274,6 +294,16 @@ export class Interp {
         const sols = this.solutions(e.body, env, ctx, e.loc);
         return sols.map((s) => this.eval(e.head, s, ctx));
       }
+      case "lookup": {
+        if (!ctx.db) throw new FloorError(PURE_MSG, e.loc);
+        const k = this.keyed.get(e.rel);
+        if (!k) throw new FloorError(`'${e.rel}' has no key columns`, e.loc);
+        const vals = e.keys.map((x) => this.eval(x, env, ctx));
+        const rows = ctx.db.get(e.rel)?.lookup(k.keys, vals) ?? [];
+        if (!rows.length) return new Ctor("None", []);
+        if (rows.length > 1) throw new FloorError(`'${e.rel}' has ${rows.length} rows for the key ${vals.map(show).join(", ")}`, e.loc);
+        return new Ctor("Some", [keyedValue(rows[0], k)]);
+      }
     }
   }
 
@@ -286,19 +316,13 @@ export class Interp {
     return v;
   }
 
-  private binary(op: string, l: Expr, r: Expr, env: Env, ctx: Ctx, loc: Loc): Value {
+  private binary(op: BinOp, l: Expr, r: Expr, env: Env, ctx: Ctx, loc: Loc): Value {
     if (op === "and") return this.truth(this.eval(l, env, ctx), l.loc, "and") && this.truth(this.eval(r, env, ctx), r.loc, "and");
     if (op === "or") return this.truth(this.eval(l, env, ctx), l.loc, "or") || this.truth(this.eval(r, env, ctx), r.loc, "or");
-    if (op === "|>") {
-      const x = this.eval(l, env, ctx);
-      if (r.k === "call") return this.call(this.eval(r.fn, env, ctx), [x, ...r.args.map((a) => this.eval(a, env, ctx))], loc);
-      return this.call(this.eval(r, env, ctx), [x], loc);
-    }
     const a = this.eval(l, env, ctx);
     const b = this.eval(r, env, ctx);
     switch (op) {
       case "==": return equals(a, b);
-      case "!=": return !equals(a, b);
       case "+":
         if (typeof a === "number" && typeof b === "number") return a + b;
         if (typeof a === "string" || typeof b === "string") return display(a) + display(b);
@@ -306,16 +330,17 @@ export class Interp {
       case "++":
         if (typeof a === "string" && typeof b === "string") return a + b;
         if (Array.isArray(a) && Array.isArray(b)) return [...a, ...b];
-        throw new FloorError(`'++' joins two strings or two lists, not ${typeName(a)} and ${typeName(b)}`, loc);
+        throw new FloorError(`${this.q("concat")} joins two strings or two lists, not ${typeName(a)} and ${typeName(b)}`, loc);
       case "-": case "*": case "/": case "%": {
         if (typeof a !== "number" || typeof b !== "number") throw new FloorError(`'${op}' needs numbers, not ${typeName(a)} and ${typeName(b)}`, loc);
         if ((op === "/" || op === "%") && b === 0) throw new FloorError("Division by zero", loc);
         return op === "-" ? a - b : op === "*" ? a * b : op === "/" ? a / b : a % b;
       }
-      case "<": case "<=": case ">": case ">=": {
+      case "<": case ">": {
+        // <=, >= and != are notation: the parser writes a <= b as not (a > b).
         if (typeName(a) !== typeName(b)) throw new FloorError(`Can't compare ${typeName(a)} with ${typeName(b)}`, loc);
         const c = compare(a, b);
-        return op === "<" ? c < 0 : op === "<=" ? c <= 0 : op === ">" ? c > 0 : c >= 0;
+        return op === "<" ? c < 0 : c > 0;
       }
     }
     throw new FloorError(`Unknown operator ${op}`, loc);
@@ -401,7 +426,11 @@ export class Interp {
     const cached = this.normCache.get(it);
     if (cached) return cached;
     let out = it;
-    if ((it.k === "atom" || it.k === "not") && !this.relations.has(it.atom.rel)) {
+    if ((it.k === "atom" || it.k === "not") && it.prev) {
+      // the checker declared %prev.rel for every relation read with prev
+      if (!this.relations.has(itemRel(it))) throw new FloorError(this.unknownRel(it.atom.rel), it.atom.loc);
+      out = { k: it.k, atom: { ...it.atom, rel: itemRel(it) }, loc: it.loc };
+    } else if ((it.k === "atom" || it.k === "not") && !this.relations.has(it.atom.rel)) {
       const isFnName = this.globals.has(it.atom.rel);
       if (it.k === "atom" && isFnName) {
         out = { k: "guard", e: { k: "call", fn: { k: "var", name: it.atom.rel, loc: it.atom.loc }, args: it.atom.args, loc: it.atom.loc }, loc: it.loc };
@@ -429,6 +458,7 @@ export class Interp {
 
   unknownRel(name: string): string {
     const near = [...this.relations.keys()]
+      .filter((r) => !r.startsWith("%")) // hidden views of checks, reactions and watches
       .map((r) => [r, editDistance(r, name)] as const)
       .filter(([, d]) => d <= Math.max(1, Math.min(2, Math.floor(name.length / 3))))
       .sort((a, b) => a[1] - b[1])[0]?.[0];
@@ -439,7 +469,7 @@ export class Interp {
    * Order a body's items so every expression's variables are bound before it runs.
    * This is what lets body order not matter, as in Datalog.
    */
-  plan(rawItems: BodyItem[], bound0: ReadonlySet<string>, forced?: number, mustBind: Expr[] = []): Plan {
+  plan(rawItems: BodyItem[], bound0: ReadonlySet<string>, forced?: number, mustBind: Expr[] = [], readLast?: ReadonlySet<string>): Plan {
     const items = rawItems.map((it) => this.normalize(it));
     // Variables of this body: pattern variables (outside comprehensions) plus names bound on entry.
     const vars = new Set<string>(bound0);
@@ -498,8 +528,12 @@ export class Interp {
           case "atom": {
             const exprArgs = it.atom.args.filter((a) => !isPattern(a));
             if (!exprArgs.every((a) => allBound(deps(a)))) break;
-            const boundArgs = it.atom.args.filter((a) => !isPattern(a) || (a.k !== "wild" && allBound(patVars(a)))).length;
-            score = i === forced ? 1000 : 60 + boundArgs;
+            const isBound = (a: Expr) => !isPattern(a) || (a.k !== "wild" && allBound(patVars(a)));
+            const boundArgs = it.atom.args.filter(isBound).length;
+            // a keyed atom with its whole key bound gives at most one row: run it early
+            const keys = this.keyed.get(it.atom.rel)?.keys;
+            const oneRow = keys !== undefined && keys.every((c) => it.atom.args[c] !== undefined && isBound(it.atom.args[c]));
+            score = i === forced ? 1000 : oneRow ? 89 : 60 + boundArgs - (readLast?.has(it.atom.rel) ? 0.5 : 0);
             s = { k: "atom", rel: it.atom.rel, args: it.atom.args, delta: i === forced, loc: it.loc };
             break;
           }
@@ -668,6 +702,13 @@ export class Interp {
 }
 
 const STOP = Symbol("stop");
+
+/** What rel[key] gives for a row: its one other column, or a record of the other columns. */
+export function keyedValue(row: readonly Value[], k: { keys: number[]; cols: string[] }): Value {
+  const rest = k.cols.map((_, i) => i).filter((i) => !k.keys.includes(i));
+  if (rest.length === 1) return row[rest[0]];
+  return new Rec(Object.fromEntries(rest.map((i) => [k.cols[i], row[i]])));
+}
 
 function insideCompOnly(e: Expr, n: string): boolean {
   // true if every occurrence of n in e is inside a comprehension

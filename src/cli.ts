@@ -1,23 +1,64 @@
-// Command-line runner: node --experimental-transform-types --no-warnings src/cli.ts file.floor [--ticks]
+// Command-line runner:
+//   node --experimental-transform-types --no-warnings src/cli.ts file.floor [--ticks] [--types] [--why <fact or query>] [--syntax <preset>] [--convert <preset>] [--test]
+// --syntax names the notation the file is written in (default: recommended).
+// --types prints the type of every relation column (declared or inferred), and marks key and min/max columns.
+// --why explains, at the last tick, why a fact holds or why nothing matches it.
+// --convert prints the program in another notation instead of running it.
+// --test runs the program's test blocks instead, and exits with 1 if any fails.
 import { readFileSync } from "node:fs";
-import { compile, CompileErrors, Runtime, show, display } from "./lang/index.ts";
+import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, convert, FloorError, columnTypes, relLabel, formatWhy, formatWhyNot, runTests, formatTests } from "./lang/index.ts";
 
-const file = process.argv[2];
-const verbose = process.argv.includes("--ticks");
+const args = process.argv.slice(2);
+const opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--why"].includes(args[i - 1]));
+const verbose = args.includes("--ticks");
+const presetSyntax = (id: string | undefined) => {
+  if (id === undefined) return new Syntax();
+  const p = PRESETS.find((x) => x.id === id);
+  if (!p) {
+    console.error(`unknown syntax '${id}'; choose one of ${PRESETS.map((x) => x.id).join(", ")}`);
+    process.exit(2);
+  }
+  return new Syntax(p.options);
+};
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--ticks]");
+  console.error("usage: npm run floor -- <file.floor> [--ticks] [--types] [--why <fact or query>] [--syntax <preset>] [--convert <preset>] [--test]");
   process.exit(2);
 }
 const src = readFileSync(file, "utf8");
+const syntax = presetSyntax(opt("--syntax"));
+if (opt("--convert")) {
+  try {
+    process.stdout.write(convert(src, syntax, presetSyntax(opt("--convert"))));
+  } catch (e) {
+    if (e instanceof FloorError) { console.error(`${file}:${e.describe()}`); process.exit(1); }
+    throw e;
+  }
+  process.exit(0);
+}
 let prog;
 try {
-  prog = compile(src);
+  prog = compile(src, { syntax });
 } catch (e) {
   if (e instanceof CompileErrors) {
     for (const err of e.errors) console.error(`${file}:${err.describe()}`);
     process.exit(1);
   }
   throw e;
+}
+for (const w of prog.warnings) console.error(`${file}:${w.describe()} (warning)`);
+if (args.includes("--test")) {
+  const results = runTests(prog);
+  console.log(formatTests(results));
+  process.exit(results.every((r) => r.passed) ? 0 : 1);
+}
+if (args.includes("--types")) {
+  for (const [name, info] of prog.rels) {
+    if (info.view) continue;
+    if (info.kind === "prev") continue;
+    const types = columnTypes(prog, name);
+    console.log(`${name}(${info.cols.map((c, i) => `${c}: ${types[i]}${info.lattice ? (info.lattice.col === i ? ` ${info.lattice.fn}` : "") : info.keys?.includes(i) ? " key" : ""}`).join(", ")})`);
+  }
 }
 const rt = new Runtime(prog, {
   onEffect: (e) => console.log(`  [t${e.tick}] ${e.name}: ${e.args.map(display).join(" ")}`),
@@ -31,14 +72,25 @@ for (const rec of rt.history) {
   if (verbose || rec.violations.length || rec.errors.length) {
     console.log(`tick ${rec.tick}${flags ? " — " + flags : ""}`);
     if (verbose) for (const m of rec.messages) console.log(`  ${m.from} -> @${m.to.id} <- ${m.name}(${m.args.map(show).join(", ")}) [${m.status}]`);
-    if (verbose) for (const s of rec.stats) console.log(`  stratum ${s.index} {${s.rels.join(", ")}}: ${s.mode} (${s.reason})`);
+    if (verbose) for (const s of rec.stats) console.log(`  stratum ${s.index} {${s.rels.map((r) => relLabel(prog, r)).join(", ")}}: ${s.mode} (${s.reason})`);
   }
   for (const v of rec.violations) console.log(`  ${v.level}: ${v.message}`);
   for (const e of rec.errors) console.log(`  error (${e.from}${e.loc ? " " + e.loc.line + ":" + e.loc.col : ""}): ${e.message}`);
 }
 for (const w of prog.watches) {
-  const r = rt.queryItems(w.body);
-  console.log(`watch ${w.src}`);
+  const r = rt.watchRows(w);
+  console.log(`${syntax.word("watch")} ${w.src}`);
   for (const row of r.rows) console.log("  " + r.cols.map((c, i) => `${c}=${show(row[i])}`).join(" "));
   if (!r.rows.length) console.log("  (no results)");
+}
+const ask = opt("--why");
+if (ask) {
+  try {
+    const w = rt.whyNot(ask);
+    console.log(`why ${ask}, at tick ${rt.tick}:`);
+    console.log(w.present.length && w.rel ? rt.why(ask).map((x) => formatWhy(x, "  ")).join("\n") : formatWhyNot(w));
+  } catch (e) {
+    if (e instanceof FloorError) { console.error(e.message); process.exit(1); }
+    throw e;
+  }
 }

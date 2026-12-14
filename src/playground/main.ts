@@ -1,11 +1,14 @@
 import "./style.css";
 import { createEditor } from "./editor.ts";
 import { renderFlow } from "./dataflow.ts";
+import { renderWhy, type WhyTarget } from "./why.ts";
 import { guideHtml } from "./guide.ts";
-import { compile, CompileErrors, FloorError, Runtime, show, display, key, Ref, Ctor } from "../lang/index.ts";
-import type { CompiledProgram, TickRecord, Value } from "../lang/index.ts";
-import { parseBody } from "../lang/parser.ts";
-import type { Tuple } from "../lang/tuples.ts";
+import {
+  compile, CompileErrors, FloorError, Runtime, show, display, key, Ref, Ctor, columnTypes, relLabel,
+  Syntax, CLASSIC, CLASSIC_SYNTAX, DEFAULT_SYNTAX, PRESETS, FEATURES, VOCABULARY, validate, samePrograms, convert, runTests,
+} from "../lang/index.ts";
+import type { CompiledProgram, TickRecord, Value, SyntaxOptions, Group, TestResult } from "../lang/index.ts";
+import type { Tuple } from "../lang/semantics/tuples.ts";
 
 // ---------- examples ----------
 const raw = import.meta.glob("../../examples/*.floor", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
@@ -47,12 +50,56 @@ let rippled = new Set<number>();
 let consoleInputs: string[] = []; // sends typed into the console, replayed after edits
 let consoleLog: string[] = [];
 let filter = "";
+let whyTarget: WhyTarget | null = null;
+let whyBack: (WhyTarget | null)[] = [];
+let whyLinks: WhyTarget[] = []; // the targets of this render's data-why links
+const whyLink = (t: WhyTarget) => whyLinks.push(t) - 1;
+function openWhy(t: WhyTarget) {
+  if (tab === "why") whyBack.push(whyTarget);
+  else whyBack = [];
+  whyTarget = t;
+  tab = "why";
+  renderPanel();
+  $("panel").scrollTop = 0;
+}
 let playing: number | null = null;
 
+// ---------- syntax ----------
+// Examples are stored in the default syntax; the editor shows them in the chosen one.
+function loadSyntax(): Syntax {
+  try {
+    const o = JSON.parse(store.get("floor:syntax") ?? "null") as SyntaxOptions | null;
+    const merged = o && { ...CLASSIC, ...o, words: { ...CLASSIC.words, ...o.words } };
+    if (merged && validate(merged).length === 0) return new Syntax(merged);
+  } catch { /* ignore a bad stored value */ }
+  return DEFAULT_SYNTAX;
+}
+let syntax = loadSyntax();
+let syntaxNote: { ok: boolean; text: string } | null = null;
+
+/** The text saved for an example: in the syntax it was written in. */
+function savedSource(id: string): string | null {
+  const raw = store.get(`floor:src:${id}`);
+  if (raw === null) return null;
+  let text = raw, from = CLASSIC_SYNTAX;
+  try {
+    const j = JSON.parse(raw) as { text: string; syntax: SyntaxOptions };
+    if (j && typeof j.text === "string") { text = j.text; from = new Syntax(j.syntax); }
+  } catch { /* an older, plain-text save in classic Floor */ }
+  if (JSON.stringify(from.options) === JSON.stringify(syntax.options)) return text;
+  try { return convert(text, from, syntax); } catch { return text; }
+}
+function saveSource(id: string, text: string) {
+  store.set(`floor:src:${id}`, JSON.stringify({ text, syntax: syntax.options }));
+}
+function exampleSource(text: string): string {
+  try { return convert(text, DEFAULT_SYNTAX, syntax); } catch { return text; }
+}
+
 // ---------- editor ----------
-const editor = createEditor($("editor"), "", (text) => {
+const editor = createEditor($("editor"), "", syntax, (text) => {
   src = text;
-  store.set(`floor:src:${exampleId}`, text);
+  saveSource(exampleId, text);
   schedule();
 });
 let timer: number | undefined;
@@ -77,7 +124,7 @@ function fingerprint(rec: TickRecord): string {
 function runProgram(fresh: boolean) {
   const t0 = performance.now();
   try {
-    prog = compile(src);
+    prog = compile(src, { syntax });
     errors = [];
   } catch (e) {
     if (e instanceof CompileErrors) {
@@ -116,7 +163,7 @@ function loadExample(id: string, fresh = true) {
   const ex = EXAMPLES.find((e) => e.id === id) ?? EXAMPLES.find((e) => e.id === DEFAULT)!;
   exampleId = ex.id;
   ($("example") as HTMLSelectElement).value = ex.id;
-  src = store.get(`floor:src:${ex.id}`) ?? ex.src;
+  src = savedSource(ex.id) ?? exampleSource(ex.src);
   consoleInputs = [];
   consoleLog = [];
   prevPrints = null;
@@ -136,8 +183,9 @@ function renderStatus(ms: number) {
     s.className = "status bad";
     s.textContent = `${errors.length} error${errors.length > 1 ? "s" : ""} — showing the last good run`;
   } else if (rt) {
-    s.className = "status";
-    s.textContent = `${rt.history.length} ticks · ${Math.max(1, Math.round(ms))} ms`;
+    const w = prog?.warnings.length ?? 0;
+    s.className = w ? "status warn" : "status";
+    s.textContent = `${rt.history.length} ticks · ${Math.max(1, Math.round(ms))} ms${w ? ` · ${w} warning${w > 1 ? "s" : ""}` : ""}`;
   }
 }
 
@@ -197,14 +245,19 @@ function renderOutput() {
 }
 
 function errorList(): string {
-  return errors.map((e) => `<div class="errbox">${e.loc ? `<button data-line="${e.loc.line}" data-col="${e.loc.col}">line ${e.loc.line}</button>` : ""}${esc(e.message)}</div>`).join("");
+  const box = (cls: string, e: FloorError) =>
+    `<div class="${cls}">${e.loc ? `<button data-line="${e.loc.line}" data-col="${e.loc.col}">line ${e.loc.line}</button>` : ""}${esc(e.message)}</div>`;
+  if (errors.length) return errors.map((e) => box("errbox", e)).join("");
+  return (prog?.warnings ?? []).map((e) => box("warnbox", e)).join("");
 }
 
 function renderPanel() {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", (b as HTMLElement).dataset.tab === tab));
   const p = $("panel");
-  if (tab === "guide") { p.innerHTML = guideHtml; return; }
-  const head = errors.length ? errorList() : "";
+  if (tab === "guide") { p.innerHTML = guideHtml(syntax); return; }
+  if (tab === "syntax") { p.innerHTML = syntaxView(); return; }
+  whyLinks = [];
+  const head = errorList();
   if (!rt || !prog || sel < 0) { p.innerHTML = head || `<p class="muted">Nothing to show yet.</p>`; return; }
   const rec = rt.history[sel];
   const prev = sel > 0 ? rt.history[sel - 1] : null;
@@ -213,6 +266,8 @@ function renderPanel() {
   if (tab === "state") body = stateView(rec, prev);
   if (tab === "watches") body = watchView(rec, prev);
   if (tab === "flow") body = flowView(rec);
+  if (tab === "tests") body = testsView();
+  if (tab === "why") body = renderWhy(rt, prog, rec.tick, whyTarget, whyBack.length > 0, { esc, val, sendHtml, link: whyLink });
   p.innerHTML = head + body;
   if (tab === "state") {
     const f = document.getElementById("relfilter") as HTMLInputElement | null;
@@ -224,11 +279,11 @@ function tickView(rec: TickRecord): string {
   const title = `Tick ${rec.tick}${rec.labels.length ? ` · ${esc(rec.labels.join(" · "))}` : ""}`;
   let h = `<h2>${title}${rec.rejected ? `<span class="badge bad">rolled back</span>` : ""}</h2>`;
   if (rec.tick === 0) h += `<p class="muted">The initial state: facts, spawned actors and everything the rules derive from them.</p>`;
-  if (rec.rejected) h += `<p>A <code>never</code> check failed, so none of this tick's changes, messages or effects happened. Time still moved on.</p>`;
+  if (rec.rejected) h += `<p>A <code>${esc(syntax.word("never"))}</code> check failed, so none of this tick's changes, messages or effects happened. Time still moved on.</p>`;
 
   if (rec.messages.length) {
     h += `<h3>Messages delivered</h3><ul class="rows">` + rec.messages.map((m) =>
-      `<li><span class="from">${esc(m.from)} →</span><span class="mono"><span class="v-ref">@${esc(m.to.id)}</span> &lt;- ${esc(m.name)}(${m.args.map(val).join(", ")})</span>` +
+      `<li><span class="from">${esc(m.from)} →</span><span class="mono">${sendHtml(m.to.id, m.name, m.args)}</span>` +
       `<span class="st${m.status === "handled" && !rec.rejected ? "" : " bad"}">${esc(rec.rejected && m.status === "handled" ? "rolled back" : m.status)}</span>${m.error ? `<span class="o-err" style="flex-basis:100%">${esc(m.error)}</span>` : ""}</li>`).join("") + `</ul>`;
   } else if (rec.tick > 0) h += `<h3>Messages delivered</h3><p class="muted">None.</p>`;
 
@@ -237,19 +292,24 @@ function tickView(rec: TickRecord): string {
       `<li><span class="mono" style="color:var(--obj)">${esc(e.name)}</span><span>${e.args.length === 1 && typeof e.args[0] === "string" ? esc(e.args[0]) : e.args.map(val).join(", ")}</span><span class="st">${esc(e.from)}</span></li>`).join("") + `</ul>`;
   }
   if (rec.violations.length) {
-    h += `<h3>Checks</h3>` + rec.violations.map((v) => `<div class="viol ${v.level}"><strong>${v.level}</strong> · ${esc(v.message)}</div>`).join("");
+    h += `<h3>Checks</h3>` + rec.violations.map((v) => {
+      const c = prog!.checks.find((c) => c.loc === v.loc);
+      const why = c ? viewLink(c.view, c.plan.locals, v.bindings, syntax.printQuery(c.body)) : "";
+      return `<div class="viol ${v.level}"><strong>${v.level}</strong> · ${esc(v.message)}${why}</div>`;
+    }).join("");
   }
   if (rec.reactions.length) {
     h += `<h3>Reactions (when) that fired</h3><ul class="rows">` + rec.reactions.map((r) =>
-      `<li><span class="mono">when ${esc(r.src.replace(/^when\s*/, ""))}</span><span class="from" style="flex-basis:100%">${r.bindings.map(([k, v]) => `${esc(k)} = ${val(v)}`).join(", ")} · its messages arrive next tick</span></li>`).join("") + `</ul>`;
+      `<li><span class="mono">${esc(r.src)}</span><span class="from" style="flex-basis:100%">${r.bindings.map(([k, v]) => `${esc(k)} = ${val(v)}`).join(", ")} · its messages arrive next tick` +
+      `${viewLink(prog!.whens[r.when].view, prog!.whens[r.when].plan.locals, r.bindings, r.src)}</span></li>`).join("") + `</ul>`;
   }
   if (rec.errors.length) h += `<h3>Errors</h3>` + rec.errors.map((e) => `<div class="errbox">${e.loc ? `<button data-line="${e.loc.line}" data-col="${e.loc.col}">line ${e.loc.line}</button>` : ""}${esc(e.message)}</div>`).join("");
 
-  const changed = [...rec.changes].filter(([n]) => n !== "now");
+  const changed = [...rec.changes].filter(([n]) => n !== "now" && !prog!.rels.get(n)?.view);
   if (changed.length) {
     h += `<h3>What changed</h3><ul class="rows">` + changed.map(([n, d]) =>
-      `<li><span class="mono">${esc(n)}</span>${d.added.map((t) => `<span class="mono" style="color:var(--fun)">+(${t.map(val).join(", ")})</span>`).slice(0, 6).join(" ")}` +
-      `${d.removed.map((t) => `<span class="mono" style="color:var(--err)">−(${t.map(val).join(", ")})</span>`).slice(0, 6).join(" ")}` +
+      `<li><span class="mono">${esc(n)}</span>${d.added.slice(0, 6).map((t) => `<button class="linkish mono" style="color:var(--fun)" data-why="${whyLink({ rel: n, pattern: t })}" title="Why?">+(${t.map(val).join(", ")})</button>`).join(" ")}` +
+      `${d.removed.slice(0, 6).map((t) => `<button class="linkish mono" style="color:var(--err)" data-why="${whyLink({ rel: n, pattern: t })}" title="Why not, now?">−(${t.map(val).join(", ")})</button>`).join(" ")}` +
       `${d.added.length + d.removed.length > 12 ? `<span class="muted">…</span>` : ""}</li>`).join("") + `</ul>`;
   }
   const counts = { skipped: 0, incremental: 0, recomputed: 0 };
@@ -262,7 +322,14 @@ function tickView(rec: TickRecord): string {
   return h;
 }
 
+/** A "why?" link for an answer of a check, reaction or watch, explained through its view. */
+function viewLink(view: string | undefined, locals: string[], bindings: [string, Value][], src: string): string {
+  const t: WhyTarget = view ? { rel: view, pattern: locals.map((n) => bindings.find(([k]) => k === n)?.[1] ?? null) } : { src };
+  return ` <button class="linkish" data-why="${whyLink(t)}">why?</button>`;
+}
+
 function relTable(name: string, rec: TickRecord, prev: TickRecord | null, cols: string[]): string {
+  const types = columnTypes(prog!, name);
   const set = rec.derived.get(name) ?? rec.base.get(name);
   if (!set) return "";
   const d = rec.changes.get(name);
@@ -271,15 +338,23 @@ function relTable(name: string, rec: TickRecord, prev: TickRecord | null, cols: 
   const removed = d?.removed ?? [];
   void prev;
   const limit = 60;
-  let body = rows.slice(0, limit).map((t) => `<tr class="${added.has(tupleText(t)) ? "add" : ""}">${t.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
-  body += removed.slice(0, 20).map((t) => `<tr class="del">${t.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
+  let body = rows.slice(0, limit).map((t) => `<tr class="${added.has(tupleText(t)) ? "add" : ""}" data-why="${whyLink({ rel: name, pattern: t })}" title="Why?">${t.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
+  body += removed.slice(0, 20).map((t) => `<tr class="del" data-why="${whyLink({ rel: name, pattern: t })}" title="Why not, now?">${t.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
   if (rows.length > limit) body += `<tr><td colspan="${cols.length}" class="muted">… ${rows.length - limit} more</td></tr>`;
   if (!rows.length && !removed.length) body = `<tr><td colspan="${Math.max(1, cols.length)}" class="muted">empty</td></tr>`;
   const info = prog!.rels.get(name)!;
   const kind = info.kind === "derived" ? "rule" : info.kind === "state" ? "actor state" : info.kind === "kind" ? "actors of this kind" : info.kind === "clock" ? "clock" : "facts";
   const chg = d && (d.added.length || d.removed.length) ? `<span class="chg"><span class="a">+${d.added.length}</span> <span class="r">−${d.removed.length}</span></span>` : "";
   return `<div class="rel"><div class="rel-h"><span class="name">${esc(name)}</span><span class="kind">${kind} · ${rows.length}</span>${chg}</div>` +
-    `<div class="scroll"><table><thead><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div></div>`;
+    `<div class="scroll"><table><thead><tr>${cols.map((c, i) => {
+      const lat = info.lattice;
+      const isKey = lat
+        ? (lat.col === i ? ` <span class="keycol" title="keeps the ${lat.fn === "min" ? "smallest" : "largest"} value for each value of the other columns">${lat.fn}</span>` : "")
+        : info.keys?.includes(i) ? ` <span class="keycol" title="key column: one row per key, and inserting a row replaces the row with its key">${esc(syntax.options.words.key)}</span>` : "";
+      const declared = !!info.types?.[i];
+      const ty = types[i] ? `<span class="ty${declared ? " declared" : ""}" title="${declared ? "declared type" : "inferred type"}">${esc(types[i])}</span>` : "";
+      return `<th>${esc(c)}${isKey}${ty}</th>`;
+    }).join("")}</tr></thead><tbody>${body}</tbody></table></div></div>`;
 }
 
 function stateView(rec: TickRecord, prev: TickRecord | null): string {
@@ -303,7 +378,7 @@ function stateView(rec: TickRecord, prev: TickRecord | null): string {
     h += `</div>`;
   }
   const rels = [...p.rels.values()].filter((r) => !filter || r.name.toLowerCase().includes(filter));
-  const derived = rels.filter((r) => r.kind === "derived");
+  const derived = rels.filter((r) => r.kind === "derived" && !r.view);
   const base = rels.filter((r) => r.kind === "base");
   const other = rels.filter((r) => r.kind === "state" || r.kind === "kind" || r.kind === "clock");
   if (derived.length) h += `<h3>Derived by rules</h3>` + derived.map((r) => relTable(r.name, rec, prev, r.cols)).join("");
@@ -312,26 +387,55 @@ function stateView(rec: TickRecord, prev: TickRecord | null): string {
   return h;
 }
 
+// Tests run only when their tab is open, once per compiled program.
+let testCache: { prog: CompiledProgram; results: TestResult[] } | null = null;
+function testsView(): string {
+  const p = prog!;
+  const word = (c: "test" | "expect" | "without") => esc(syntax.options.words[c]);
+  if (!p.tests.length) {
+    return `<p class="muted">No tests. A test runs the program and checks its timeline, e.g.</p>` +
+      `<pre class="mono">${word("test")} "the alarm goes off" {\n  ${word("expect")} alarm() by 5\n  ${word("without")} at 2 { ${word("expect")} not alarm() }\n}</pre>` +
+      `<p class="muted"><code>${word("expect")} q</code> checks the last tick, <code>at N</code> tick N, <code>by N</code> any tick up to N. <code>${word("without")} at N</code> runs the program again without its <code>at N</code> blocks.</p>`;
+  }
+  if (testCache?.prog !== p) {
+    try { testCache = { prog: p, results: runTests(p) }; } catch (e) { return `<div class="errbox">${esc((e as Error).message)}</div>`; }
+  }
+  const rs = testCache.results;
+  const failed = rs.filter((r) => !r.passed).length;
+  let h = `<p class="${failed ? "bad" : "muted"}">${rs.length - failed} of ${rs.length} test${rs.length === 1 ? "" : "s"} passed.</p>`;
+  for (const r of rs) {
+    h += `<div class="test ${r.passed ? "ok" : "bad"}"><div><span class="mark">${r.passed ? "✓" : "✗"}</span> <button class="linkish" data-line="${r.loc.line}" data-col="${r.loc.col}">${esc(r.name)}</button></div><ul>`;
+    for (const e of r.expects) {
+      const where = e.without.length ? ` <span class="muted">without at ${e.without.join(", at ")}</span>` : "";
+      h += `<li class="${e.passed ? "ok" : "bad"}"><span class="mark">${e.passed ? "✓" : "✗"}</span> <button class="linkish mono" data-line="${e.loc.line}" data-col="${e.loc.col}">${esc(e.src)}</button>${where}` +
+        `<div class="${e.passed ? "muted small" : "o-err"}">${esc(e.detail)}</div></li>`;
+    }
+    h += `</ul></div>`;
+  }
+  return h;
+}
+
 function watchView(rec: TickRecord, prev: TickRecord | null): string {
   const p = prog!;
-  if (!p.watches.length) return `<p class="muted">No watches. Add one to your program, e.g. <code>watch together(a, b)</code>: it's a query whose answer you follow over time, a signal.</p>`;
+  if (!p.watches.length) return `<p class="muted">No watches. Add one to your program, e.g. <code>${esc(syntax.word("watch"))} together(a, b)</code>: it's a query whose answer you follow over time, a signal.</p>`;
   let h = `<p class="muted">A watch is a query you keep looking at: a signal. Green rows became true at this tick; struck rows stopped being true.</p>`;
   for (const w of p.watches) {
     let cols: string[] = [], rows: Value[][] = [], before: Value[][] = [], err = "";
     try {
-      const r = rt!.queryItems(w.body, rec.tick);
+      const r = rt!.watchRows(w, rec.tick);
       cols = r.cols; rows = r.rows;
-      if (prev) before = rt!.queryItems(w.body, prev.tick).rows;
+      if (prev) before = rt!.watchRows(w, prev.tick).rows;
     } catch (e) { err = e instanceof Error ? e.message : String(e); }
     const k = (r: Value[]) => r.map(key).join("|");
     const now = new Set(rows.map(k));
     const was = new Set(before.map(k));
     const gone = prev ? before.filter((r) => !now.has(k(r))) : [];
-    let body = rows.map((r) => `<tr class="${prev && !was.has(k(r)) ? "add" : ""}">${r.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
+    const target = (r: Value[]): WhyTarget => (w.view ? { rel: w.view, pattern: w.plan.locals.map((n) => (cols.includes(n) ? r[cols.indexOf(n)] : null)) } : { src: w.src });
+    let body = rows.map((r) => `<tr class="${prev && !was.has(k(r)) ? "add" : ""}" data-why="${whyLink(target(r))}" title="Why?">${r.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
     body += gone.map((r) => `<tr class="del">${r.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
     if (!rows.length && !gone.length) body = `<tr><td colspan="${Math.max(1, cols.length)}" class="muted">${cols.length ? "no results" : "false"}</td></tr>`;
     if (!cols.length && rows.length) body = `<tr><td class="v-num">true</td></tr>`;
-    h += `<div class="rel"><div class="rel-h"><span class="name">watch ${esc(w.src)}</span><span class="kind">${rows.length} row${rows.length === 1 ? "" : "s"}</span></div>` +
+    h += `<div class="rel"><div class="rel-h"><span class="name">${esc(syntax.word("watch"))} ${esc(w.src)}</span><span class="kind">${rows.length} row${rows.length === 1 ? "" : "s"}</span></div>` +
       (err ? `<div class="errbox">${esc(err)}</div>` : `<div class="scroll"><table><thead><tr>${(cols.length ? cols : ["holds"]).map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`) + `</div>`;
   }
   return h;
@@ -345,7 +449,100 @@ function flowView(rec: TickRecord): string {
   h += `<div class="flow">${renderFlow(prog!, rec)}</div>`;
   if (rec.stats.length) {
     h += `<h3>Rule groups at tick ${rec.tick}, in evaluation order</h3><ul class="rows stats">` + rec.stats.map((s) =>
-      `<li><span class="mode ${s.mode}">${s.mode}</span><span class="mono">${esc(s.rels.join(", "))}</span><span class="muted">${esc(s.reason)}${s.derivations ? ` · ${s.derivations} derived` : ""}</span></li>`).join("") + `</ul>`;
+      `<li><span class="mode ${s.mode}">${s.mode}</span><span class="mono">${esc(s.rels.map((r) => relLabel(prog!, r)).join(", "))}</span><span class="muted">${esc(s.reason)}${s.derivations ? ` · ${s.derivations} derived` : ""}</span></li>`).join("") + `</ul>`;
+  }
+  return h;
+}
+
+// ---------- syntax tab ----------
+function sendHtml(to: string, name: string, args: Value[]): string {
+  const ref = `<span class="v-ref">@${esc(to)}</span>`;
+  const call = `${esc(name)}(${args.map(val).join(", ")})`;
+  const o = syntax.options;
+  return o.send === "dot" ? `${ref}.${call}` : `${ref} ${o.send === "bang" ? "!" : "&lt;-"} ${call}`;
+}
+
+function updatePlaceholder() {
+  let send = `@ana <- go("cave")`;
+  try { send = syntax.printStmts(DEFAULT_SYNTAX.parseStmts(send)); } catch { /* keep the default form */ }
+  ($("cin") as HTMLInputElement).placeholder = `Query  knows(who, s)   ·   send  ${send}   ·   why knows(@ana, s)   ·   evaluate  1 + 2`;
+}
+
+/** Switch notation: rewrite the editor's code, and check the program is unchanged. */
+function setSyntax(next: SyntaxOptions) {
+  const problems = validate(next);
+  if (problems.length) {
+    syntaxNote = { ok: false, text: `That combination can't be used: ${problems.join("; ")}.` };
+    renderPanel();
+    return;
+  }
+  const to = new Syntax(next);
+  const from = syntax;
+  let text = src, same = true;
+  try {
+    const before = from.parse(src);
+    const clash = to.clashes(before);
+    if (clash.length) {
+      syntaxNote = { ok: false, text: `Your code uses ${clash.map((n) => `'${n}'`).join(", ")} as a name, which is a keyword in that syntax. Rename it first.` };
+      renderPanel();
+      return;
+    }
+    text = to.print(before);
+    same = samePrograms(before, to.parse(text));
+  } catch (e) {
+    syntaxNote = { ok: false, text: `Fix the errors in your code first: it has to be read before it can be rewritten. (${e instanceof Error ? e.message : e})` };
+    renderPanel();
+    return;
+  }
+  consoleInputs = consoleInputs.flatMap((line) => {
+    try { return [to.printStmts(from.parseStmts(line))]; } catch { return []; }
+  });
+  syntax = to;
+  store.set("floor:syntax", JSON.stringify(next));
+  syntaxNote = same
+    ? { ok: true, text: `Rewritten as ${to.name === "custom" ? "a custom syntax" : PRESETS.find((p) => p.id === to.name)!.label}. Floor checked it is the same program.` }
+    : { ok: false, text: "The rewritten code reads back as a different program. This is a bug in the printer; please report it." };
+  editor.setSyntax(syntax);
+  updatePlaceholder();
+  editor.setDoc(text);
+  clearTimeout(timer);
+  runProgram(false);
+}
+
+const GROUP_TITLES: Record<Group, string> = {
+  general: "General", functional: "Functions and expressions", logic: "Facts and rules", objects: "Actors", reactive: "Reactions",
+};
+
+function syntaxView(): string {
+  const o = syntax.options;
+  const key = JSON.stringify(o);
+  let h = `<h2>How Floor looks</h2><p>A Floor program's meaning is kept apart from how it is written. Pick a notation, or change one feature at a time:
+    the code in the editor is rewritten, and Floor checks it is still the same program. Each choice says which languages it comes from,
+    so you can pick what you already know and spend your time on the ideas.</p>`;
+  if (syntaxNote) h += `<div class="${syntaxNote.ok ? "okbox" : "errbox"}">${esc(syntaxNote.text)}</div>`;
+  h += `<h3>Starting points</h3><div class="presets">` + PRESETS.map((p) =>
+    `<button data-preset="${p.id}" class="${JSON.stringify(p.options) === key ? "on" : ""}" aria-pressed="${JSON.stringify(p.options) === key}"><strong>${esc(p.label)}</strong><small>${esc(p.blurb)}</small></button>`).join("") + `</div>`;
+  for (const g of Object.keys(GROUP_TITLES) as Group[]) {
+    const feats = FEATURES.filter((f) => f.group === g);
+    const vocab = VOCABULARY.filter((v) => v.group === g);
+    if (!feats.length && !vocab.length) continue;
+    h += `<h3>${GROUP_TITLES[g]}</h3>`;
+    for (const f of feats) {
+      const cur = o[f.key];
+      const chosen = f.choices.find((c) => c.value === cur);
+      h += `<div class="feat"><div class="ft"><strong>${esc(f.title)}</strong>${f.help ? ` <span class="muted">${esc(f.help)}</span>` : ""}</div>` +
+        `<div class="seg" role="group" aria-label="${esc(f.title)}">` + f.choices.map((c) =>
+          `<button data-feat="${f.key}" data-val="${esc(JSON.stringify(c.value))}" class="${c.value === cur ? "on" : ""}" aria-pressed="${c.value === cur}" title="Like ${esc(c.like)}">${esc(c.label)}</button>`).join("") +
+        `</div>${chosen ? `<div class="like">Like ${esc(chosen.like)}</div>` : ""}</div>`;
+    }
+    if (vocab.length) {
+      h += `<div class="vocab">` + vocab.map((v) => {
+        const cur = o.words[v.word];
+        const choices = v.choices.some((c) => c.value === cur) ? v.choices : [{ value: cur, label: cur, like: "custom" }, ...v.choices];
+        return `<label><span class="muted">${esc(v.word)}</span><select data-word="${v.word}">` + choices.map((c) =>
+          `<option value="${esc(c.value)}"${c.value === cur ? " selected" : ""}>${esc(c.value || "(no keyword)")} · ${esc(c.like)}</option>`).join("") + `</select></label>`;
+      }).join("") + `</div>`;
+    }
   }
   return h;
 }
@@ -356,16 +553,25 @@ function runConsole(input: string) {
   const line = input.trim();
   if (!line) return;
   const srcHtml = `<div class="o-q"><div class="src">${esc(line)}</div>`;
+  const ask = /^why(\s+not)?\s+(.+)$/.exec(line);
+  if (ask) {
+    openWhy({ src: ask[2] });
+    consoleLog.push(`${srcHtml}<div class="muted">explained in the Why tab, at tick ${sel}</div></div>`);
+    renderOutput();
+    return;
+  }
   try {
-    if (line.includes("<-")) {
+    let stmts = null;
+    try { stmts = syntax.parseStmts(line); } catch { /* not a statement: a query or an expression */ }
+    if (stmts && stmts.some((x) => x.k !== "let")) {
       if (sel !== rt.tick) sel = rt.tick;
-      const rec = rt.perform(line);
+      const rec = rt.performStmts(stmts);
       consoleInputs.push(line);
       prevPrints?.push(fingerprint(rec));
       sel = rec.tick;
       consoleLog.push(`${srcHtml}<div class="muted">sent; ran tick ${rec.tick} (it replays after edits)</div></div>`);
     } else {
-      const items = parseBody(line);
+      const items = syntax.parseQuery(line);
       const isQuery = items.some((it) => it.k !== "guard") || items.length > 1;
       if (isQuery) {
         const r = rt.queryItems(items, sel);
@@ -446,10 +652,22 @@ $("panel").addEventListener("click", (e) => {
   const t = e.target as HTMLElement;
   const line = t.closest("[data-line]") as HTMLElement | null;
   if (line) { editor.goto(Number(line.dataset.line), Number(line.dataset.col)); return; }
+  const why = t.closest("[data-why]") as HTMLElement | null;
+  if (why) { e.preventDefault(); openWhy(whyLinks[Number(why.dataset.why)]); return; }
+  if (t.closest("[data-whyback]")) { whyTarget = whyBack.pop() ?? null; renderPanel(); return; }
+  const tk = t.closest("a[data-t]") as HTMLElement | null;
+  if (tk) { e.preventDefault(); sel = Number(tk.dataset.t); renderAll(); return; }
   const link = t.closest("[data-tab-link]") as HTMLElement | null;
   if (link) { e.preventDefault(); tab = link.dataset.tabLink!; renderPanel(); return; }
   const ex = t.closest("[data-example]") as HTMLElement | null;
   if (ex) { e.preventDefault(); location.hash = ex.dataset.example!; }
+});
+$("panel").addEventListener("submit", (e) => {
+  const f = e.target as HTMLFormElement;
+  if (f.id !== "whyform") return;
+  e.preventDefault();
+  const q = (document.getElementById("whyq") as HTMLInputElement).value.trim();
+  if (q) openWhy({ src: q });
 });
 $("panel").addEventListener("input", (e) => {
   const t = e.target as HTMLInputElement;
@@ -469,7 +687,20 @@ $("console").addEventListener("submit", (e) => {
   input.value = "";
 });
 
+$("panel").addEventListener("click", (e) => {
+  const t = e.target as HTMLElement;
+  const pre = t.closest("[data-preset]") as HTMLElement | null;
+  if (pre) { setSyntax(PRESETS.find((p) => p.id === pre.dataset.preset)!.options); return; }
+  const f = t.closest("[data-feat]") as HTMLElement | null;
+  if (f) setSyntax({ ...syntax.options, [f.dataset.feat!]: JSON.parse(f.dataset.val!) });
+});
+$("panel").addEventListener("change", (e) => {
+  const t = e.target as HTMLSelectElement;
+  if (t.dataset.word) setSyntax({ ...syntax.options, words: { ...syntax.options.words, [t.dataset.word]: t.value } });
+});
+
 tab = store.get("floor:tab") ?? "tick";
+updatePlaceholder();
 const initial = location.hash.slice(1);
 loadExample(EXAMPLES.some((e) => e.id === initial) ? initial : DEFAULT);
 void display;

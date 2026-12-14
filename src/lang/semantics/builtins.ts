@@ -1,6 +1,6 @@
 // Built-in pure functions. Every builtin is pure: same inputs, same output.
 
-import { FloorError } from "./lexer.ts";
+import { FloorError } from "../core/errors.ts";
 import { Builtin, Ctor, Rec, compare, display, equals, isFn, key, show, typeName, type Value } from "./values.ts";
 
 type Call = (f: Value, args: Value[]) => Value;

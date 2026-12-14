@@ -1,14 +1,14 @@
 // Dataflow view: relations as nodes, rules as edges, coloured by what happened this tick.
 
-import type { BodyItem } from "../lang/ast.ts";
-import { exprRelations } from "../lang/interp.ts";
-import type { CompiledProgram } from "../lang/program.ts";
-import type { TickRecord } from "../lang/runtime.ts";
+import type { BodyItem } from "../lang/core/model.ts";
+import { exprRelations } from "../lang/semantics/interp.ts";
+import type { CompiledProgram } from "../lang/semantics/checker.ts";
+import type { TickRecord } from "../lang/semantics/runtime.ts";
 
 interface Node {
   id: string;
   label: string;
-  kind: "base" | "state" | "kind" | "clock" | "derived" | "never" | "warn" | "when" | "watch";
+  kind: "base" | "state" | "kind" | "clock" | "prev" | "derived" | "never" | "warn" | "when" | "watch";
   col: number;
   row: number;
   sub: string;
@@ -34,6 +34,7 @@ export function renderFlow(prog: CompiledProgram, rec: TickRecord): string {
   const edges: { from: string; to: string; neg: boolean }[] = [];
   const sinks: { id: string; label: string; kind: Node["kind"]; active: boolean }[] = [];
   for (const r of prog.rules) {
+    if (prog.rels.get(r.head.rel)?.view) continue; // drawn below as the check's, reaction's or watch's sink
     for (const { rel } of r.posAtoms) edges.push({ from: rel, to: r.head.rel, neg: false });
     for (const rel of r.nonPos) edges.push({ from: rel, to: r.head.rel, neg: true });
   }
@@ -43,10 +44,10 @@ export function renderFlow(prog: CompiledProgram, rec: TickRecord): string {
     for (const n of neg) if (!pos.has(n)) edges.push({ from: n, to: id, neg: true });
     sinks.push({ id, label, kind, active });
   };
-  prog.checks.forEach((c, i) => addSink(`check#${i}`, `${c.level} ${c.message}`, c.level, c.body,
+  prog.checks.forEach((c, i) => addSink(`check#${i}`, `${prog.frontend?.word(c.level) ?? c.level} ${c.text}`, c.level, c.body,
     rec.violations.some((v) => v.loc === c.loc)));
-  prog.whens.forEach((w, i) => addSink(`when#${i}`, `when #${i + 1}`, "when", w.body, rec.reactions.some((r) => r.when === w.id)));
-  prog.watches.forEach((w, i) => addSink(`watch#${i}`, `watch ${w.src}`, "watch", w.body, false));
+  prog.whens.forEach((w, i) => addSink(`when#${i}`, `${prog.frontend?.word("when") ?? "when"} #${i + 1}`, "when", w.body, rec.reactions.some((r) => r.when === w.id)));
+  prog.watches.forEach((w, i) => addSink(`watch#${i}`, `${prog.frontend?.word("watch") ?? "watch"} ${w.src}`, "watch", w.body, false));
 
   // dedupe edges
   const seen = new Set<string>();
@@ -67,6 +68,7 @@ export function renderFlow(prog: CompiledProgram, rec: TickRecord): string {
   }
   const used = new Set(E.flatMap((e) => [e.from, e.to]));
   for (const r of prog.rels.values()) if (r.kind === "derived") used.add(r.name);
+  for (const r of prog.rels.values()) if (r.view) used.delete(r.name);
   const maxD = Math.max(0, ...[...used].map((u) => depth.get(u) ?? 0));
   const modeOf = new Map<string, string>();
   for (const s of rec.stats) for (const r of s.rels) modeOf.set(r, s.mode);
@@ -84,7 +86,7 @@ export function renderFlow(prog: CompiledProgram, rec: TickRecord): string {
     else if (chg) stroke = "var(--obj)";
     const fill = info.kind === "derived" ? "var(--pure-bg)" : info.kind === "state" ? "var(--obj-bg)" : "var(--panel2)";
     nodes.set(name, {
-      id: name, label: name, kind: info.kind, col: depth.get(name) ?? 0, row: 0,
+      id: name, label: info.kind === "prev" ? `prev ${info.of}` : name, kind: info.kind, col: depth.get(name) ?? 0, row: 0,
       sub: `${set?.size ?? 0} facts${chg}${info.kind === "derived" && mode ? ` · ${mode}` : ""}`,
       stroke, fill,
     });
@@ -116,6 +118,7 @@ export function renderFlow(prog: CompiledProgram, rec: TickRecord): string {
 
   const W = 178, H = 42, GX = 64, GY = 12, PAD = 8;
   const colCount = cols.length;
+  if (!colCount) return `<p class="muted">This program has no relations, rules, checks or reactions to draw.</p>`;
   const rowsMax = Math.max(1, ...cols.map((c) => c?.length ?? 0));
   const width = PAD * 2 + colCount * W + (colCount - 1) * GX;
   const height = PAD * 2 + rowsMax * (H + GY);

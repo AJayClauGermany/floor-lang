@@ -1,0 +1,1164 @@
+// Recursive-descent parser: source text in any syntax → the semantic model.
+//
+// Everything notational is decided here and nowhere else: which keywords and
+// operators exist, how blocks are delimited, and how sugar (pipes, method calls,
+// `<=`, `!=`, `self.field`) becomes plain model nodes.
+
+import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, Expr, Handler, Lattice, MessageSig, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
+import { lex, FloorError, type Lexed, type Loc, type Token } from "./lexer.ts";
+import { activeWords, type SyntaxOptions, type Word } from "./options.ts";
+import { desugarSelf } from "./sugar.ts";
+
+/** Words that are keywords only in certain places, so they stay usable as names elsewhere. */
+const CONTEXTUAL: Word[] = ["show", "watch", "state", "private", "on", "implements"];
+
+export function reservedWords(o: SyntaxOptions): Set<string> {
+  const out = new Set<string>(["in", "if"]);
+  for (const [word, cs] of activeWords(o)) {
+    if (cs.some((c) => !CONTEXTUAL.includes(c as Word))) out.add(word);
+  }
+  if (o.blocks === "end") { out.add("do"); out.add("end"); }
+  if (o.blocks === "indent") out.add("pass");
+  if (o.lambda === "python") out.add("lambda");
+  return out;
+}
+
+type Ctx = { o: SyntaxOptions; reserved: Set<string> };
+
+function lexWith(src: string, c: Ctx, base?: Loc, layout = true): Lexed {
+  return lex(src, c.o, { reserved: c.reserved, layout, base });
+}
+
+export function parseProgram(src: string, o: SyntaxOptions): Program {
+  const c = { o, reserved: reservedWords(o) };
+  return new Parser(lexWith(src, c), c).program();
+}
+
+export function parseQuery(src: string, o: SyntaxOptions): BodyItem[] {
+  const c = { o, reserved: reservedWords(o) };
+  const p = new Parser(lexWith(src, c), c);
+  p.skipSeps();
+  const body = p.body();
+  p.skipSeps();
+  p.expectEof();
+  return body;
+}
+
+export function parseExpr(src: string, o: SyntaxOptions): Expr {
+  const c = { o, reserved: reservedWords(o) };
+  const p = new Parser(lexWith(src, c), c);
+  p.skipSeps();
+  const e = p.expr();
+  p.skipSeps();
+  p.expectEof();
+  return e;
+}
+
+export function parseStmts(src: string, o: SyntaxOptions): Stmt[] {
+  const c = { o, reserved: reservedWords(o) };
+  const p = new Parser(lexWith(src, c), c);
+  const out: Stmt[] = [];
+  while (true) {
+    p.skipSeps();
+    if (p.atEof()) break;
+    out.push(p.stmt());
+  }
+  return out;
+}
+
+const LAYOUT = new Set(["newline", "indent", "dedent"]);
+const CMP = 5;
+
+type OpInfo = { op: BinOp | "|>" | "!=" | "<=" | ">="; prec: number };
+
+class Parser {
+  i = 0;
+  private ci = 0; // next unclaimed comment
+  private nest = 0; // bracket nesting, for python-style conditionals inside for-comprehensions
+  private noCondAt = -1;
+  private parens = new WeakSet<Expr>();
+  private methods = new WeakSet<Expr>();
+  private toks: Token[];
+  private o: SyntaxOptions;
+
+  constructor(private lx: Lexed, private c: Ctx) {
+    this.toks = lx.toks;
+    this.o = c.o;
+  }
+
+  // ----- tokens -----
+  get t(): Token { return this.toks[this.i]; }
+  peek(n = 1): Token { return this.toks[Math.min(this.i + n, this.toks.length - 1)]; }
+  atEof() { return this.t.kind === "eof"; }
+  /** The current token's kind (a method, so checks aren't narrowed across next()). */
+  tk(): Token["kind"] { return this.toks[this.i].kind; }
+  next(): Token { const t = this.t; if (t.kind !== "eof") this.i++; return t; }
+  isP(v: string, tok = this.t) { return tok.kind === "punct" && tok.value === v; }
+  isK(kind: Token["kind"], tok = this.t) { return tok.kind === kind; }
+  /** A fixed word (in, if, at, of, do, end, pass, lambda). */
+  isFixed(v: string, tok = this.t) { return (tok.kind === "kw" || tok.kind === "ident") && tok.value === v; }
+  w(c: Word): string { return this.o.words[c]; }
+  isWord(c: Word, tok = this.t) {
+    const word = this.o.words[c];
+    return !!word && (tok.kind === "kw" || tok.kind === "ident") && tok.value === word;
+  }
+  err(msg: string, tok = this.t): never { throw new FloorError(msg, tok.loc, "syntax"); }
+  describe(t: Token) {
+    if (t.kind === "eof") return "end of input";
+    if (t.kind === "string") return "a string";
+    if (t.kind === "newline") return "a line break";
+    if (t.kind === "indent") return "an indented line";
+    if (t.kind === "dedent") return "the end of the block";
+    return `'${t.value}'`;
+  }
+  expectP(v: string, what?: string): Token {
+    if (!this.isP(v)) this.err(`Expected '${v}'${what ? " " + what : ""} but found ${this.describe(this.t)}`);
+    return this.next();
+  }
+  expectFixed(v: string, what?: string): Token {
+    if (!this.isFixed(v)) this.err(`Expected '${v}'${what ? " " + what : ""} but found ${this.describe(this.t)}`);
+    return this.next();
+  }
+  expectWord(c: Word): Token {
+    if (!this.isWord(c)) this.err(`Expected '${this.w(c)}' but found ${this.describe(this.t)}`);
+    return this.next();
+  }
+  expectIdent(what = "a name"): Token {
+    if (this.t.kind !== "ident") {
+      if (this.t.kind === "kw") this.err(`'${this.t.value}' is a keyword in this syntax, so it can't be used as ${what}`);
+      this.err(`Expected ${what} but found ${this.describe(this.t)}`);
+    }
+    return this.next();
+  }
+  expectUpper(what = "a capitalised name"): Token {
+    if (this.t.kind !== "upper") this.err(`Expected ${what} but found ${this.describe(this.t)}`);
+    return this.next();
+  }
+  expectEof() { if (!this.atEof()) this.err(`Unexpected ${this.describe(this.t)}`); }
+  /** Skip separators: ';' and line breaks. */
+  skipSeps() { while (this.isP(";") || this.t.kind === "newline") this.next(); }
+  prevReal(): Token | null {
+    for (let k = this.i - 1; k >= 0; k--) if (!LAYOUT.has(this.toks[k].kind)) return this.toks[k];
+    return null;
+  }
+  span(start: Loc): Loc {
+    const prev = this.prevReal();
+    return { ...start, end: prev ? prev.loc.end : start.end };
+  }
+  commaList<T>(close: string, item: () => T): T[] {
+    const out: T[] = [];
+    this.nest++;
+    try {
+      if (this.isP(close)) { this.next(); return out; }
+      while (true) {
+        out.push(item());
+        if (this.isP(",")) { this.next(); if (this.isP(close)) break; continue; }
+        break;
+      }
+      this.expectP(close);
+      return out;
+    } finally {
+      this.nest--;
+    }
+  }
+  params(): string[] {
+    this.expectP("(");
+    return this.commaList(")", () => this.expectIdent("a parameter name").value);
+  }
+
+  /** `(a: T, b)`: names, and their annotations if any is annotated. `keys`: allow the key modifier. */
+  typedParams(what = "a parameter name", keys = false): { names: string[]; types?: Annotations; keys?: number[]; lattice?: Lattice } {
+    this.expectP("(");
+    const types: Annotations = [];
+    const keyCols: number[] = [];
+    let lattice: Lattice | undefined;
+    const names = this.commaList(")", () => {
+      const n = this.expectIdent(what).value;
+      let ty: TypeExpr | null = null;
+      if (this.isP(":")) {
+        this.next();
+        // `d: min` / `d: max` on a relation column: a lattice column (min and max are never types)
+        if (keys && this.t.kind === "ident" && (this.t.value === "min" || this.t.value === "max")) {
+          if (lattice) this.err(`A relation can have only one min or max column`);
+          lattice = { col: types.length, fn: this.t.value };
+          this.next();
+        } else ty = this.typeExpr();
+      }
+      if (keys && this.t.kind !== "punct" && this.t.value === this.o.words.key) { this.next(); keyCols.push(types.length); }
+      types.push(ty);
+      return n;
+    });
+    return { names, ...(types.some((t) => t) ? { types } : {}), ...(keyCols.length ? { keys: keyCols } : {}), ...(lattice ? { lattice } : {}) };
+  }
+
+  /** A type: `Number`, `[String]`, `{name: String}`, `Option(Number)`, `Shape | Number`. */
+  typeExpr(): TypeExpr {
+    const start = this.t.loc;
+    const first = this.typeAtom();
+    if (!this.isP("|")) return first;
+    const alts = [first];
+    while (this.isP("|")) { this.next(); alts.push(this.typeAtom()); }
+    return { k: "tunion", alts, loc: this.span(start) };
+  }
+
+  typeAtom(): TypeExpr {
+    const start = this.t.loc;
+    if (this.isP("[")) {
+      this.next();
+      this.nest++;
+      const elem = this.typeExpr();
+      this.nest--;
+      this.expectP("]");
+      return { k: "tlist", elem, loc: this.span(start) };
+    }
+    if (this.isP("{")) {
+      this.next();
+      const fields = this.commaList("}", () => {
+        const name = this.expectIdent("a field name").value;
+        this.expectP(":");
+        return { name, ty: this.typeExpr() };
+      });
+      return { k: "trec", fields, open: false, loc: this.span(start) };
+    }
+    if (this.isP("(")) {
+      this.next();
+      this.nest++;
+      const t = this.typeExpr();
+      this.nest--;
+      this.expectP(")");
+      return t;
+    }
+    if (this.t.kind !== "upper") this.err(`Expected a type, like Number, String, [Number] or a type's name, but found ${this.describe(this.t)}`);
+    const name = this.next().value;
+    const args = this.isP("(") ? (this.next(), this.commaList(")", () => this.typeExpr())) : [];
+    return { k: "tname", name, args, loc: this.span(start) };
+  }
+
+  // ----- comments -----
+  private endLine(t: Token | null) { return t ? this.lx.lineOf(Math.max(t.loc.offset, t.loc.end - 1)) : 0; }
+
+  /** Claim the comments before the current token as a node's leading trivia. */
+  leading(): Trivia | undefined {
+    const start = this.t.loc.offset;
+    const startLine = this.t.kind === "eof" ? this.lx.lineOf(start) : this.t.loc.line;
+    let last = this.endLine(this.prevReal());
+    const before: (string | null)[] = [];
+    const cs = this.lx.comments;
+    while (this.ci < cs.length && cs[this.ci].loc.offset < start) {
+      const cm = cs[this.ci++];
+      if (last && cm.loc.line - last > 1) before.push(null);
+      before.push(cm.text);
+      last = cm.endLine;
+    }
+    if (last && startLine - last > 1 && this.t.kind !== "eof") before.push(null);
+    return before.length ? { before } : undefined;
+  }
+
+  /** Comments before the current token, at or right of `minCol` (any column if 0). */
+  rest(minCol = 0): (string | null)[] {
+    const out: (string | null)[] = [];
+    const cs = this.lx.comments;
+    const start = this.t.loc.offset;
+    let last = this.endLine(this.prevReal());
+    while (this.ci < cs.length && cs[this.ci].loc.offset < start && cs[this.ci].loc.col >= minCol) {
+      const cm = cs[this.ci++];
+      if (last && cm.loc.line - last > 1) out.push(null);
+      out.push(cm.text);
+      last = cm.endLine;
+    }
+    return out;
+  }
+
+  /** Attach leading trivia and a same-line trailing comment to a node. */
+  trivia<T extends { c?: Trivia }>(node: T, lead: Trivia | undefined, claimAfter = true): T {
+    const c: Trivia = { ...(node.c ?? {}), ...(lead ?? {}) };
+    const end = this.prevReal();
+    const cs = this.lx.comments;
+    if (claimAfter && end && this.ci < cs.length) {
+      const cm = cs[this.ci];
+      if (cm.loc.line === this.endLine(end) && cm.loc.offset >= end.loc.end && cm.loc.offset < this.t.loc.offset) {
+        c.after = cm.text;
+        this.ci++;
+      }
+    }
+    if (c.before || c.after !== undefined || c.trailing) node.c = c;
+    return node;
+  }
+
+  // ----- blocks -----
+  /**
+   * A delimited sequence of items: `{ … }`, `do … end`, or an indented block after ':'.
+   * `opener` replaces the opening token (`case e of …`).
+   */
+  block<T extends { c?: Trivia }>(item: () => T | null, opener?: "of" | "consumed"): T[] {
+    const out: T[] = [];
+    const o = this.o;
+    // In a one-line block a comment at the end of the line belongs to the enclosing node.
+    const add = (claimAfter = true) => {
+      const lead = this.leading();
+      const it = item();
+      if (it) out.push(this.trivia(it, lead, claimAfter));
+    };
+    const finish = (minCol = 0) => {
+      const rest = this.rest(minCol);
+      if (rest.length && out.length) {
+        const last = out[out.length - 1];
+        last.c = { ...(last.c ?? {}), trailing: [...(last.c?.trailing ?? []), ...rest] };
+      }
+    };
+    if (o.blocks === "braces") {
+      if (opener === "of") this.expectFixed(opener);
+      this.expectP("{");
+      this.nest++;
+      while (true) {
+        while (this.isP(";") || this.isP(",")) this.next();
+        if (this.isP("}")) break;
+        if (this.atEof()) this.err("Unclosed block: expected '}'");
+        add();
+      }
+      finish();
+      this.nest--;
+      this.next();
+      return out;
+    }
+    if (o.blocks === "end") {
+      this.expectFixed(opener === "of" ? "of" : "do");
+      while (true) {
+        while (this.isP(";") || this.isP(",")) this.next();
+        if (this.isFixed("end")) break;
+        if (this.atEof()) this.err("Unclosed block: expected 'end'");
+        add();
+      }
+      finish();
+      this.next();
+      return out;
+    }
+    // indentation
+    if (opener === "of") this.expectFixed(opener); else if (opener !== "consumed") this.expectP(":", "to start a block");
+    if (this.t.kind === "indent") {
+      this.next();
+      const col = this.t.loc.col;
+      while (true) {
+        while (this.isP(";") || this.isP(",") || this.tk() === "newline") this.next();
+        if (this.tk() === "dedent") break;
+        if (this.atEof()) this.err("Unclosed block");
+        if (this.isFixed("pass")) { this.next(); continue; }
+        add();
+      }
+      finish(col);
+      this.next();
+      return out;
+    }
+    // inline: `if c: a; b` up to the end of the line or a closing bracket
+    const ends = () => this.t.kind === "newline" || this.t.kind === "dedent" || this.atEof() || this.isP(")") || this.isP("]") || this.isP("}");
+    while (!ends()) {
+      if (this.isFixed("pass")) { this.next(); } else add(false);
+      if (this.isP(";") || this.isP(",")) { this.next(); continue; }
+      break;
+    }
+    return out;
+  }
+
+  /** Whether the current token opens a block. */
+  atBlock(): boolean {
+    const b = this.o.blocks;
+    return b === "braces" ? this.isP("{") : b === "end" ? this.isFixed("do") : this.isP(":");
+  }
+
+  // ----- program -----
+  program(): Program {
+    const decls: Decl[] = [];
+    while (true) {
+      this.skipSeps();
+      if (this.t.kind === "indent") this.err("Unexpected indentation");
+      if (this.atEof()) break;
+      const lead = this.leading();
+      const d = this.decl();
+      decls.push(this.trivia(d, lead));
+    }
+    const rest = this.rest();
+    const prog: Program = { decls };
+    if (rest.length) prog.c = { trailing: rest };
+    return prog;
+  }
+
+  neck(what: string) {
+    if (this.o.rules === "neck") this.expectP(":-", what);
+    else this.expectFixed("if", what);
+  }
+  isNeck(tok = this.t) { return this.o.rules === "neck" ? this.isP(":-", tok) : this.isFixed("if", tok); }
+
+  /** For bare declarations: what follows `name(...)`? */
+  afterParens(): Token {
+    let j = this.i + 1;
+    if (!this.isP("(", this.toks[j])) return this.toks[j];
+    let depth = 0;
+    for (; j < this.toks.length; j++) {
+      const tk = this.toks[j];
+      if (tk.kind === "punct" && (tk.value === "(" || tk.value === "[" || tk.value === "{")) depth++;
+      if (tk.kind === "punct" && (tk.value === ")" || tk.value === "]" || tk.value === "}")) { depth--; if (depth === 0) return this.toks[j + 1]; }
+      if (tk.kind === "eof") break;
+    }
+    return this.toks[this.toks.length - 1];
+  }
+
+  decl(): Decl {
+    const t = this.t;
+    const start = t.loc;
+    const o = this.o;
+    const bare = o.clauseKeywords === false || o.words.fn === "";
+    const ctxWord = (c: Word) => this.isWord(c) && !(bare && this.isP("(", this.peek()));
+    if (this.isWord("type")) {
+      this.next();
+      const name = this.expectUpper("a type name").value;
+      this.expectP("=");
+      const ctors: { name: string; fields: string[]; types?: Annotations }[] = [];
+      if (this.isP("|")) this.next();
+      do {
+        const c = this.expectUpper("a constructor name").value;
+        const f = this.isP("(") ? this.typedParams("a field name") : { names: [] };
+        ctors.push({ name: c, fields: f.names, ...(f.types ? { types: f.types } : {}) });
+      } while (this.isP("|") && this.next());
+      return { k: "type", name, ctors, loc: this.span(start) };
+    }
+    if (o.words.fn && this.isWord("fn")) {
+      this.next();
+      return this.fnRest(start);
+    }
+    if (this.isWord("rel")) {
+      this.next();
+      const name = this.expectIdent("a relation name").value;
+      const cols = this.typedParams("a column name", true);
+      return { k: "rel", name, cols: cols.names, ...(cols.types ? { types: cols.types } : {}), ...(cols.keys ? { keys: cols.keys } : {}), ...(cols.lattice ? { lattice: cols.lattice } : {}), loc: this.span(start) };
+    }
+    if (o.clauseKeywords && this.isWord("fact")) { this.next(); return this.factRest(start); }
+    if (o.clauseKeywords && this.isWord("rule")) { this.next(); return this.ruleRest(start); }
+    if (this.isWord("never") || this.isWord("warn")) {
+      const level = this.isWord("never") ? "never" : "warn";
+      this.next();
+      if (this.t.kind !== "string") this.err(`Expected a message string after '${t.value}', e.g. ${t.value} "no one is in two places" ${o.rules === "neck" ? ":-" : "if"} ...`);
+      const message = this.primary();
+      this.neck("after the message");
+      return { k: "check", level, message, body: this.body(), loc: this.span(start) };
+    }
+    if (this.isWord("when") && !this.isP("(", this.peek())) {
+      this.next();
+      const body = this.body();
+      return { k: "when", body, block: this.stmtBlock(), loc: this.span(start) };
+    }
+    if (this.isWord("interface")) {
+      this.next();
+      const name = this.expectUpper("an interface name").value;
+      const msgs = this.block<MessageSig>(() => {
+        const m = this.expectIdent("a message name").value;
+        const ps = this.typedParams();
+        return { name: m, params: ps.names, ...(ps.types ? { types: ps.types } : {}) };
+      });
+      return { k: "interface", name, msgs, loc: this.span(start) };
+    }
+    if (this.isWord("actor")) return this.actor();
+    if (o.spawn === "decl" && this.isWord("spawn")) {
+      this.next();
+      if (this.t.kind !== "ref") this.err(`Expected an actor name like @ana after '${t.value}'`);
+      const name = this.next().value;
+      this.expectP("=");
+      return { k: "spawn", ...this.spawnRest(), name, loc: this.span(start) };
+    }
+    if (o.spawn === "assign" && t.kind === "ref" && this.isP("=", this.peek())) {
+      const name = this.next().value;
+      this.next();
+      this.expectWord("spawn");
+      return { k: "spawn", ...this.spawnRest(), name, loc: this.span(start) };
+    }
+    if (this.isFixed("at") && this.peek().kind === "number") {
+      this.next();
+      const tickTok = this.next();
+      const tick = tickTok.num!;
+      if (!Number.isInteger(tick) || tick < 1) this.err("'at' needs a whole tick number of 1 or more (tick 0 is the initial state)", tickTok);
+      let label: string | undefined;
+      if (this.t.kind === "string") label = this.next().parts!.filter((p) => typeof p === "string").join("");
+      return { k: "at", tick, label, block: this.stmtBlock(), loc: this.span(start) };
+    }
+    if (ctxWord("show")) { this.next(); return { k: "show", e: this.expr(), loc: this.span(start) }; }
+    if (ctxWord("watch")) { this.next(); return { k: "watch", body: this.body(), loc: this.span(start) }; }
+    if (t.kind === "ident" && t.value === o.words.test && this.peek().kind === "string") {
+      this.next();
+      const name = this.next().parts!.filter((p) => typeof p === "string").join("");
+      return { k: "test", name, items: this.block(() => this.testItem()), loc: this.span(start) };
+    }
+    if (bare && (t.kind === "ident" || this.isWord("now")) && this.isP("(", this.peek())) {
+      const after = this.afterParens();
+      if (o.words.fn === "" && (this.isP("=", after) || this.isP(":", after))) return this.fnRest(start);
+      if (!o.clauseKeywords) return this.isNeck(after) ? this.ruleRest(start) : this.factRest(start);
+    }
+    const kinds = [o.words.fn, o.words.type, o.words.rel, o.clauseKeywords ? o.words.fact : "", o.clauseKeywords ? o.words.rule : "",
+      o.words.never, o.words.warn, o.words.when, o.words.actor, o.words.interface, o.words.spawn, "at", o.words.show, o.words.watch].filter(Boolean);
+    this.err(`Expected a declaration (${kinds.join(", ")}) but found ${this.describe(t)}`);
+  }
+
+  /** A whole tick number of 1 or more, after `at` or `by`. */
+  private tickNumber(what: string): number {
+    const tok = this.t;
+    if (tok.kind !== "number" || !Number.isInteger(tok.num!) || tok.num! < 0) this.err(`'${what}' needs a whole tick number`, tok);
+    this.next();
+    return tok.num!;
+  }
+
+  testItem(): TestItem {
+    const start = this.t.loc;
+    const w = this.o.words;
+    if (this.t.kind === "ident" && this.t.value === w.expect) {
+      this.next();
+      const neg = this.isNot();
+      if (neg) this.next();
+      const body = this.body();
+      if (this.isFixed("at")) { this.next(); return { k: "expect", neg, body, at: this.tickNumber("at"), loc: this.span(start) }; }
+      if (this.t.kind === "ident" && this.t.value === "by" && this.peek().kind === "number") {
+        this.next();
+        return { k: "expect", neg, body, by: this.tickNumber("by"), loc: this.span(start) };
+      }
+      return { k: "expect", neg, body, loc: this.span(start) };
+    }
+    if (this.t.kind === "ident" && this.t.value === w.without) {
+      this.next();
+      this.expectFixed("at");
+      const tick = this.tickNumber("at");
+      return { k: "without", tick, items: this.block(() => this.testItem()), loc: this.span(start) };
+    }
+    this.err(`Expected '${w.expect}' or '${w.without}' in a test, but found ${this.describe(this.t)}`);
+  }
+
+  fnRest(start: Loc): Decl {
+    const name = this.expectIdent("a function name").value;
+    const ps = this.typedParams();
+    let ret: TypeExpr | undefined;
+    if (this.isP(":")) { this.next(); ret = this.typeExpr(); }
+    this.expectP("=", "before the function body");
+    return { k: "fn", name, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(ret ? { ret } : {}), body: this.expr(), loc: this.span(start) };
+  }
+  factRest(start: Loc): Decl {
+    const atoms: Atom[] = [this.atom()];
+    while (this.isP(",")) { this.next(); atoms.push(this.atom()); }
+    return { k: "fact", atoms, loc: this.span(start) };
+  }
+  ruleRest(start: Loc): Decl {
+    const head = this.atom();
+    this.neck("between the rule head and its body");
+    return { k: "rule", head, body: this.body(), loc: this.span(start) };
+  }
+  spawnRest(): { cls: string; args: Expr[] } {
+    const cls = this.expectUpper("an actor class").value;
+    this.expectP("(");
+    return { cls, args: this.commaList(")", () => this.expr()) };
+  }
+
+  actor(): Decl {
+    const start = this.next().loc;
+    const o = this.o;
+    const name = this.expectUpper("an actor class name").value;
+    const ps = this.isP("(") ? this.typedParams() : { names: [] as string[], types: undefined };
+    const params = ps.names;
+    const impls: string[] = [];
+    const hasImpl = o.implements === "colon" ? this.isP(":") && this.peek().kind === "upper" : this.isWord("implements");
+    if (hasImpl) {
+      this.next();
+      impls.push(this.expectUpper("an interface name").value);
+      while (this.isP(",")) { this.next(); impls.push(this.expectUpper("an interface name").value); }
+    }
+    const state: StateField[] = [];
+    const handlers: Handler[] = [];
+    const order: ("s" | "h")[] = [];
+    type Member = { c?: Trivia; m: StateField | Handler; kind: "s" | "h" };
+    const members = this.block<Member>(() => {
+      const mstart = this.t.loc;
+      let priv = false;
+      if (this.isWord("private")) { this.next(); priv = true; }
+      const stateKw = o.words.state ? this.isWord("state") : this.t.kind === "ident" && (this.isP("=", this.peek()) || this.isP(":", this.peek()));
+      if (stateKw) {
+        if (o.words.state) this.next();
+        const f = this.expectIdent("a state field name").value;
+        let ty: TypeExpr | undefined;
+        if (this.isP(":")) { this.next(); ty = this.typeExpr(); }
+        this.expectP("=", "(state fields need an initial value)");
+        const init = this.expr();
+        return { kind: "s", m: { name: f, ...(ty ? { ty } : {}), init, priv, loc: this.span(mstart) } };
+      }
+      if (priv) this.err(`Only state fields can be ${o.words.private}`);
+      const onKw = o.words.on ? this.isWord("on") : this.t.kind === "ident";
+      if (onKw) {
+        if (o.words.on) this.next();
+        const m = this.expectIdent("a message name").value;
+        const ps = this.isP("(") ? this.typedParams() : { names: [] as string[], types: undefined };
+        const body = this.stmtBlock();
+        return { kind: "h", m: { name: m, params: ps.names, ...(ps.types ? { types: ps.types } : {}), body, loc: this.span(mstart) } };
+      }
+      const st = o.words.state ? `'${o.words.state}'` : "a field";
+      const on = o.words.on ? `'${o.words.on}'` : "a handler";
+      this.err(`Inside an actor, expected ${st} or ${on} but found ${this.describe(this.t)}`);
+    });
+    for (const mem of members) {
+      mem.m.c = mem.c;
+      if (!mem.m.c) delete mem.m.c;
+      if (mem.kind === "s") state.push(mem.m as StateField); else handlers.push(mem.m as Handler);
+      order.push(mem.kind);
+    }
+    if (o.assign === "self") {
+      const fields = new Set([...params, ...state.map((s) => s.name)]);
+      for (const h of handlers) h.body = desugarSelf(h.body, fields, h.params);
+    }
+    return { k: "actor", name, params, ...(ps.types ? { types: ps.types } : {}), implements: impls, state, handlers, order, loc: this.span(start) };
+  }
+
+  // ----- atoms & queries -----
+  relName(): string {
+    const t = this.t;
+    if (t.kind === "upper" && this.isP(".", this.peek()) && this.peek(2).kind === "ident") {
+      this.next(); this.next();
+      return `${t.value}.${this.next().value}`;
+    }
+    if (this.isWord("now")) { this.next(); return "now"; }
+    if (t.kind === "ident") { this.next(); return t.value; }
+    this.err(`Expected a relation name but found ${this.describe(t)}`);
+  }
+
+  atom(): Atom {
+    const start = this.t.loc;
+    const name = this.relName();
+    this.expectP("(", `after relation name '${name}'`);
+    return { rel: name, args: this.commaList(")", () => this.expr()), loc: this.span(start) };
+  }
+
+  body(): BodyItem[] {
+    const items: BodyItem[] = [this.bodyItem()];
+    while (this.isP(",")) { this.next(); items.push(this.bodyItem()); }
+    return items;
+  }
+
+  isNot(tok = this.t) {
+    return this.o.logicOps === "words" ? tok.kind === "kw" && tok.value === "not" : this.isP("!", tok);
+  }
+
+  /** The contextual `prev`: followed by the name of a relation, not by `(`, `,` or an operator. */
+  private isPrev(at = 0): boolean {
+    const t = this.peek(at), n = this.peek(at + 1);
+    return t.kind === "ident" && t.value === this.o.words.prev && (n.kind === "ident" || n.kind === "upper");
+  }
+
+  bodyItem(): BodyItem {
+    const start = this.t.loc;
+    if (this.isPrev() || (this.isNot() && this.isPrev(1))) {
+      const neg = !this.isPrev();
+      if (neg) this.next();
+      this.next();
+      const it = this.bodyItem();
+      // a kind (Character(c)) parses as a constructor
+      const atom = it.k === "atom" ? it.atom : it.k === "guard" && it.e.k === "ctor" ? { rel: it.e.name, args: it.e.args, loc: it.e.loc } : null;
+      if (!atom) throw new FloorError(`'${this.o.words.prev}' must be followed by a relation, like ${this.o.words.prev} place(c, p)`, it.loc);
+      return { k: neg ? "not" : "atom", atom, prev: true, loc: this.span(start) };
+    }
+    if (this.isNot() && (this.peek().kind === "ident" || this.peek().kind === "upper" || this.isWord("now", this.peek()))) {
+      // `not rel(...)` is negation; `not expr` (e.g. not (a > b)) is a condition.
+      const save = this.i;
+      this.next();
+      const e = this.postfix(this.primary());
+      const followed = this.binOp() || this.isP("=") || this.isFixed("in") || this.isP("?");
+      if (!followed) {
+        if (e.k === "call" && e.fn.k === "var" && !this.methods.has(e)) return { k: "not", atom: { rel: e.fn.name, args: e.args, loc: e.loc }, loc: this.span(start) };
+        if (e.k === "qcall") return { k: "not", atom: { rel: `${e.cls}.${e.name}`, args: e.args, loc: e.loc }, loc: this.span(start) };
+        if (e.k === "ctor") return { k: "not", atom: { rel: e.name, args: e.args, loc: e.loc }, loc: this.span(start) };
+      }
+      this.i = save;
+    }
+    const e = this.expr();
+    if (this.o.equality === "double" && this.isP("=")) {
+      this.next();
+      return { k: "bind", pat: e, e: this.expr(), loc: this.span(start) };
+    }
+    if (this.o.equality === "single" && e.k === "binary" && e.op === "==" && !this.parens.has(e)) {
+      return { k: "bind", pat: e.l, e: e.r, loc: this.span(start) };
+    }
+    if (this.isFixed("in")) {
+      this.next();
+      return { k: "in", pat: e, e: this.expr(), loc: this.span(start) };
+    }
+    // A bare call of a lowercase name is (tentatively) an atom; the checker turns it
+    // back into a condition if the name is a function rather than a relation.
+    if (e.k === "call" && e.fn.k === "var" && !this.methods.has(e) && !this.parens.has(e)) {
+      return { k: "atom", atom: { rel: e.fn.name, args: e.args, loc: e.loc }, loc: e.loc };
+    }
+    if (e.k === "qcall" && !this.parens.has(e)) {
+      return { k: "atom", atom: { rel: `${e.cls}.${e.name}`, args: e.args, loc: e.loc }, loc: e.loc };
+    }
+    return { k: "guard", e, loc: this.span(start) };
+  }
+
+  // ----- statements -----
+  stmtBlock(): Stmt[] { return this.block<Stmt>(() => this.stmt()); }
+
+  stmt(): Stmt {
+    const t = this.t;
+    const start = t.loc;
+    const o = this.o;
+    if (this.isWord("let")) {
+      this.next();
+      const pat = this.pattern();
+      this.expectP("=");
+      return this.letRest(pat, start);
+    }
+    if (o.updates === "words" && (this.isWord("insert") || this.isWord("retract"))) {
+      const k = this.isWord("insert") ? "insert" : "retract";
+      this.next();
+      return { k, atom: this.atom(), loc: this.span(start) };
+    }
+    if (o.updates === "signs" && (this.isP("+") || this.isP("-"))) {
+      const k = this.isP("+") ? "insert" : "retract";
+      this.next();
+      return { k, atom: this.atom(), loc: this.span(start) };
+    }
+    if (this.isWord("emit")) {
+      this.next();
+      const name = this.expectIdent("an effect name").value;
+      this.expectP("(");
+      return { k: "emit", name, args: this.commaList(")", () => this.expr()), loc: this.span(start) };
+    }
+    if (this.isFixed("if")) {
+      this.next();
+      const c = this.expr();
+      const then = this.stmtBlock();
+      let els: Stmt[] | undefined;
+      if (this.isWord("else") || (o.blocks === "indent" && this.t.kind === "newline" && this.isWord("else", this.peek()))) {
+        if (this.t.kind === "newline") this.next();
+        this.next();
+        els = this.isFixed("if") ? [this.stmt()] : this.stmtBlock();
+      }
+      return { k: "if", cond: c, then, else: els, loc: this.span(start) };
+    }
+    if (this.isWord("for")) {
+      this.next();
+      const body = this.body();
+      return { k: "for", body, block: this.stmtBlock(), loc: this.span(start) };
+    }
+    if ((o.match !== "haskell" && this.isWord("match")) || (o.match === "haskell" && this.isWord("case"))) {
+      this.next();
+      const e = this.binary(0);
+      const arms = this.block<Arm<Stmt[]>>(() => this.arm(() => this.armStmts()), o.match === "haskell" ? "of" : undefined);
+      return { k: "match", e, arms, loc: this.span(start) };
+    }
+    if (o.assign === "walrus" && t.kind === "ident" && this.isP(":=", this.peek())) {
+      this.next(); this.next();
+      return { k: "assign", name: t.value, e: this.expr(), loc: this.span(start) };
+    }
+    if (o.assign === "equals" && t.kind === "ident" && this.isP("=", this.peek())) {
+      this.next(); this.next();
+      return { k: "assign", name: t.value, e: this.expr(), loc: this.span(start) };
+    }
+    const target = this.postfix(this.primary());
+    if (o.assign === "self" && this.isP("=")) {
+      this.next();
+      if (target.k === "field" && target.obj.k === "self") return { k: "assign", name: target.name, e: this.expr(), loc: this.span(start) };
+      return this.letRest(target, start);
+    }
+    if ((o.send === "arrow" && this.isP("<-")) || (o.send === "bang" && this.isP("!"))) {
+      this.next();
+      const msg = this.expectIdent("a message name").value;
+      const args = this.isP("(") ? (this.next(), this.commaList(")", () => this.expr())) : [];
+      return { k: "send", target, msg, args, loc: this.span(start) };
+    }
+    if (o.send === "dot" && target.k === "call") {
+      if (this.methods.has(target) && target.fn.k === "var") {
+        return { k: "send", target: target.args[0], msg: target.fn.name, args: target.args.slice(1), loc: this.span(start) };
+      }
+      if (target.fn.k === "field") return { k: "send", target: target.fn.obj, msg: target.fn.name, args: target.args, loc: this.span(start) };
+    }
+    if (this.isP("=") || this.isP(":=")) {
+      const hint = o.assign === "walrus" ? `'${this.w("let")} x = ...' for a local name, or 'field := ...' to update actor state`
+        : o.assign === "equals" ? `'${this.w("let")} x = ...' for a local name, or 'field = ...' to update actor state`
+        : `'x = ...' for a local name, or '${this.w("self")}.field = ...' to update actor state`;
+      this.err(`Use ${hint}`);
+    }
+    const send = o.send === "arrow" ? "target <- message(...)" : o.send === "bang" ? "target ! message(...)" : "target.message(...)";
+    this.err(`Expected a statement (${[this.w("let"), o.updates === "words" ? this.w("insert") : "+fact", send, this.w("emit"), "if", this.w("for"), this.w("match")].join(", ")}). ` +
+      "Bare expressions do nothing because expressions are pure.", t);
+  }
+
+  letRest(pat: Expr, start: Loc): Stmt {
+    if (this.isWord("spawn")) {
+      this.next();
+      if (pat.k !== "var") this.err(`'${this.w("spawn")}' must be bound to a simple name`);
+      return { k: "spawn", name: pat.name, ...this.spawnRest(), loc: this.span(start) };
+    }
+    return { k: "let", pat, e: this.expr(), loc: this.span(start) };
+  }
+
+  /** A statement match arm's body: a block, or one statement. */
+  armStmts(): Stmt[] {
+    if (this.o.blocks === "indent" && this.t.kind === "indent") return this.block<Stmt>(() => this.stmt(), "consumed");
+    return this.atBlock() ? this.stmtBlock() : [this.stmt()];
+  }
+
+  /** One match arm. `body` parses what follows the arrow (or ':'). */
+  arm<B>(body: () => B): Arm<B> {
+    const o = this.o;
+    if (o.match === "python" && o.words.case) this.expectWord("case");
+    const pat = this.pattern();
+    let guard: Expr | undefined;
+    if (this.isFixed("if")) { this.next(); guard = this.binary(0); }
+    if (o.match === "rust") this.expectP("=>");
+    else if (o.match === "haskell") this.expectP("->");
+    else if (!(o.blocks === "indent" && this.isP(":") && this.peek().kind === "indent")) this.expectP(":");
+    return { pat, guard, body: body() };
+  }
+
+  pattern(): Expr { return this.binary(CMP); }
+
+  // ----- expressions -----
+  expr(): Expr {
+    const t = this.t;
+    const start = t.loc;
+    const o = this.o;
+    // lambdas
+    if (o.lambda === "arrow") {
+      if (t.kind === "ident" && this.isP("=>", this.peek())) {
+        this.next(); this.next();
+        return { k: "lambda", params: [t.value], body: this.expr(), loc: this.span(start) };
+      }
+      if (this.isP("(") && this.looksLikeParams()) {
+        const params = this.params();
+        this.expectP("=>");
+        return { k: "lambda", params, body: this.expr(), loc: this.span(start) };
+      }
+    }
+    if (o.lambda === "backslash" && this.isP("\\")) {
+      this.next();
+      const params: string[] = [];
+      if (this.isP("(") && this.isP(")", this.peek())) { this.next(); this.next(); }
+      else while (this.t.kind === "ident") params.push(this.next().value);
+      this.expectP("->");
+      return { k: "lambda", params, body: this.expr(), loc: this.span(start) };
+    }
+    if (o.lambda === "python" && this.isFixed("lambda")) {
+      this.next();
+      const params: string[] = [];
+      while (this.t.kind === "ident") {
+        params.push(this.next().value);
+        if (this.isP(",")) this.next(); else break;
+      }
+      this.expectP(":");
+      return { k: "lambda", params, body: this.expr(), loc: this.span(start) };
+    }
+    if (o.lambda === "bars" && (this.isP("|") || this.isP("||"))) {
+      const params: string[] = [];
+      if (this.isP("||")) this.next();
+      else {
+        this.next();
+        while (this.t.kind === "ident") {
+          params.push(this.next().value);
+          if (this.isP(",")) this.next(); else break;
+        }
+        this.expectP("|", "after the parameters");
+      }
+      return { k: "lambda", params, body: this.expr(), loc: this.span(start) };
+    }
+    if (o.conditional === "then" && this.isFixed("if")) {
+      this.next();
+      const c = this.expr();
+      this.expectWord("then");
+      const th = this.expr();
+      this.expectWord("else");
+      return { k: "if", cond: c, t: th, e: this.expr(), loc: this.span(start) };
+    }
+    if (this.isWord("let")) {
+      this.next();
+      const pat = this.pattern();
+      this.expectP("=");
+      const value = this.expr();
+      if (o.blocks === "indent" && this.t.kind === "newline" && this.isFixed("in", this.peek())) this.next();
+      this.expectFixed("in");
+      return { k: "let", pat, value, body: this.expr(), loc: this.span(start) };
+    }
+    if ((o.match !== "haskell" && this.isWord("match")) || (o.match === "haskell" && this.isWord("case"))) {
+      this.next();
+      const e = this.binary(0);
+      const arms = this.block<Arm<Expr>>(() => this.arm(() => this.expr()), o.match === "haskell" ? "of" : undefined);
+      return { k: "match", e, arms, loc: this.span(start) };
+    }
+    return this.cond();
+  }
+
+  /** Ternary and Python-style conditionals, around the binary operators. */
+  cond(): Expr {
+    const start = this.t.loc;
+    const e = this.binary(0);
+    const o = this.o;
+    if (o.conditional === "ternary" && this.isP("?")) {
+      this.next();
+      this.nest++;
+      const th = this.expr();
+      this.nest--;
+      this.expectP(":");
+      return { k: "if", cond: e, t: th, e: this.expr(), loc: this.span(start) };
+    }
+    if (o.conditional === "python" && this.isFixed("if") && this.nest !== this.noCondAt) {
+      this.next();
+      const c = this.binary(0);
+      this.expectWord("else");
+      return { k: "if", cond: c, t: e, e: this.expr(), loc: this.span(start) };
+    }
+    return e;
+  }
+
+  looksLikeParams(): boolean {
+    let j = this.i + 1;
+    while (true) {
+      const tk = this.toks[j];
+      if (this.isP(")", tk)) return this.isP("=>", this.toks[j + 1]);
+      if (tk.kind !== "ident") return false;
+      j++;
+      if (this.isP(",", this.toks[j])) { j++; continue; }
+      if (this.isP(")", this.toks[j])) return this.isP("=>", this.toks[j + 1]);
+      return false;
+    }
+  }
+
+  binOp(): OpInfo | null {
+    const t = this.t;
+    const o = this.o;
+    if (t.kind === "kw" && o.logicOps === "words") {
+      if (t.value === "or") return { op: "or", prec: 2 };
+      if (t.value === "and") return { op: "and", prec: 3 };
+    }
+    if (t.kind !== "punct") return null;
+    switch (t.value) {
+      case "|>": return { op: "|>", prec: 1 };
+      case "||": return o.logicOps === "c" ? { op: "or", prec: 2 } : null;
+      case "&&": return o.logicOps === "c" ? { op: "and", prec: 3 } : null;
+      case "|": return o.logicOps === "single" ? { op: "or", prec: 2 } : null;
+      case "&": return o.logicOps === "single" ? { op: "and", prec: 3 } : null;
+      case "==": return { op: "==", prec: CMP };
+      case "=": return o.equality === "single" ? { op: "==", prec: CMP } : null;
+      case "!=": return { op: "!=", prec: CMP };
+      case "<": case ">": return { op: t.value, prec: CMP };
+      case "<=": case ">=": return { op: t.value, prec: CMP };
+      case "++": return { op: "++", prec: 6 };
+      case "^": return o.concat === "caret" ? { op: "++", prec: 6 } : null;
+      case "+": case "-": return { op: t.value, prec: 7 };
+      case "*": case "/": case "%": return { op: t.value, prec: 8 };
+    }
+    return null;
+  }
+
+  binary(minPrec: number): Expr {
+    let left = this.unary();
+    while (true) {
+      const info = this.binOp();
+      if (!info || info.prec <= minPrec) break;
+      this.next();
+      const right = this.binary(info.prec);
+      if (info.prec === CMP) {
+        const nxt = this.binOp();
+        if (nxt && nxt.prec === CMP) this.err(`Comparisons can't be chained; use '${this.o.logicOps === "words" ? "and" : this.o.logicOps === "c" ? "&&" : "&"}'`);
+      }
+      left = this.mkBinary(info.op, left, right);
+    }
+    return left;
+  }
+
+  /** Build a binary node, desugaring notation (pipes and derived comparisons). */
+  mkBinary(op: OpInfo["op"], l: Expr, r: Expr): Expr {
+    const loc = { ...l.loc, end: r.loc.end };
+    const not = (e: Expr): Expr => ({ k: "unary", op: "not", e, loc });
+    switch (op) {
+      case "|>":
+        if (r.k === "call" && !this.parens.has(r)) return { k: "call", fn: r.fn, args: [l, ...r.args], loc };
+        return { k: "call", fn: r, args: [l], loc };
+      case "!=": return not({ k: "binary", op: "==", l, r, loc });
+      case "<=": return not({ k: "binary", op: ">", l, r, loc });
+      case ">=": return not({ k: "binary", op: "<", l, r, loc });
+      default: return { k: "binary", op, l, r, loc };
+    }
+  }
+
+  unary(): Expr {
+    const start = this.t.loc;
+    if (this.isP("-")) {
+      this.next();
+      return { k: "unary", op: "-", e: this.unary(), loc: this.span(start) };
+    }
+    if (this.o.logicOps === "words" && this.t.kind === "kw" && this.t.value === "not") {
+      this.next();
+      return { k: "unary", op: "not", e: this.binary(3), loc: this.span(start) }; // looser than comparisons
+    }
+    if (this.o.logicOps !== "words" && this.isP("!")) {
+      this.next();
+      return { k: "unary", op: "not", e: this.unary(), loc: this.span(start) }; // tight, as in C
+    }
+    return this.postfix(this.primary());
+  }
+
+  postfix(e: Expr): Expr {
+    while (true) {
+      if (this.isP("(")) {
+        this.next();
+        const args = this.commaList(")", () => this.expr());
+        e = { k: "call", fn: e, args, loc: { ...e.loc, end: this.prevReal()!.loc.end } };
+        continue;
+      }
+      if (this.isP(".") && (this.peek().kind === "ident")) {
+        this.next();
+        const nameTok = this.next();
+        if (this.o.chains === "method" && this.isP("(")) {
+          this.next();
+          const args = this.commaList(")", () => this.expr());
+          const call: Expr = { k: "call", fn: { k: "var", name: nameTok.value, loc: nameTok.loc }, args: [e, ...args], loc: { ...e.loc, end: this.prevReal()!.loc.end } };
+          this.methods.add(call);
+          e = call;
+          continue;
+        }
+        e = { k: "field", obj: e, name: nameTok.value, loc: { ...e.loc, end: nameTok.loc.end } };
+        continue;
+      }
+      break;
+    }
+    return e;
+  }
+
+  primary(): Expr {
+    const t = this.t;
+    const start = t.loc;
+    switch (t.kind) {
+      case "number":
+        this.next();
+        return { k: "num", v: t.num!, loc: t.loc };
+      case "string": {
+        this.next();
+        const parts: (string | Expr)[] = t.parts!.map((p) => {
+          if (typeof p === "string") return p;
+          const sub = new Parser(lexWith(p.src, this.c, p.loc, false), this.c);
+          const e = sub.expr();
+          sub.expectEof();
+          return e;
+        });
+        return { k: "str", parts, loc: t.loc };
+      }
+      case "ref":
+        this.next();
+        return { k: "ref", name: t.value, loc: t.loc };
+      case "ident":
+        this.next();
+        if (this.isP("[") && this.t.loc.offset === t.loc.end) {
+          // rel[key]: a lookup in a relation with key columns (the bracket touches the name)
+          this.next();
+          const keys = this.commaList("]", () => this.expr());
+          return { k: "lookup", rel: t.value, keys, loc: this.span(start) };
+        }
+        return { k: "var", name: t.value, loc: t.loc };
+      case "upper": {
+        this.next();
+        if (this.isP(".") && this.peek().kind === "ident" && this.isP("(", this.peek(2))) {
+          this.next();
+          const f = this.next().value;
+          this.expectP("(");
+          const args = this.commaList(")", () => this.expr());
+          return { k: "qcall", cls: t.value, name: f, args, loc: this.span(start) };
+        }
+        let args: Expr[] = [];
+        if (this.isP("(")) { this.next(); args = this.commaList(")", () => this.expr()); }
+        return { k: "ctor", name: t.value, args, loc: this.span(start) };
+      }
+      case "kw":
+        if (this.isWord("true") || this.isWord("false")) { this.next(); return { k: "bool", v: this.isWord("true", t), loc: t.loc }; }
+        if (this.isWord("self")) { this.next(); return { k: "self", loc: t.loc }; }
+        if (this.isWord("now")) {
+          this.next();
+          if (this.isP("(")) return { k: "var", name: "now", loc: t.loc }; // now(t) as a relation in a query
+          return { k: "now", loc: t.loc };
+        }
+        break;
+      case "punct":
+        if (t.value === "_") { this.next(); return { k: "wild", loc: t.loc }; }
+        if (t.value === "(") {
+          this.next();
+          this.nest++;
+          const e = this.expr();
+          this.nest--;
+          this.expectP(")");
+          this.parens.add(e);
+          return e;
+        }
+        if (t.value === "[") return this.listOrComp();
+        if (t.value === "{") return this.record();
+        break;
+    }
+    if (this.isWord("spawn")) this.err(`'${this.w("spawn")}' is only allowed when naming a new actor`);
+    if (t.kind === "kw") this.err(`'${t.value}' is a keyword in this syntax and can't start an expression`);
+    this.err(`Expected an expression but found ${this.describe(t)}`);
+  }
+
+  isSpread(tok = this.t) { return this.o.spread === "dots" ? this.isP("...", tok) : this.isP("*", tok); }
+
+  listOrComp(): Expr {
+    const start = this.next().loc; // [
+    const o = this.o;
+    this.nest++;
+    try {
+      if (this.isP("]")) { this.next(); return { k: "list", items: [], loc: this.span(start) }; }
+      const first = o.comprehension === "bar" && o.logicOps === "single" ? this.binary(2) : this.expr();
+      if (o.comprehension === "bar" && this.isP("|")) {
+        this.next();
+        const body = this.body();
+        this.expectP("]", "to close the comprehension");
+        return { k: "comp", head: first, body, loc: this.span(start) };
+      }
+      if (o.comprehension === "for" && this.isWord("for")) {
+        const saved = this.noCondAt;
+        this.noCondAt = this.nest;
+        const body: BodyItem[] = [];
+        while (this.isWord("for") || this.isP(",") || (body.length && this.isFixed("if"))) {
+          this.next();
+          body.push(this.bodyItem());
+        }
+        this.noCondAt = saved;
+        this.expectP("]", "to close the comprehension");
+        return { k: "comp", head: first, body, loc: this.span(start) };
+      }
+      const items = [first];
+      let rest: Expr | undefined;
+      while (this.isP(",")) {
+        this.next();
+        if (this.isP("]")) break;
+        if (this.isSpread()) { this.next(); rest = this.expr(); break; }
+        items.push(this.expr());
+      }
+      this.expectP("]");
+      return { k: "list", items, rest, loc: this.span(start) };
+    } finally {
+      this.nest--;
+    }
+  }
+
+  record(): Expr {
+    const start = this.next().loc; // {
+    this.nest++;
+    let spread: Expr | undefined;
+    const fields: { name: string; value: Expr }[] = [];
+    if (this.isSpread()) {
+      this.next();
+      spread = this.expr();
+      if (this.isP(",")) this.next();
+    }
+    while (!this.isP("}")) {
+      const name = this.expectIdent("a field name").value;
+      if (this.isP(":")) {
+        this.next();
+        fields.push({ name, value: this.expr() });
+      } else {
+        fields.push({ name, value: { k: "var", name, loc: this.prevReal()!.loc } }); // {x} shorthand
+      }
+      if (this.isP(",")) this.next();
+      else break;
+    }
+    this.expectP("}");
+    this.nest--;
+    return { k: "record", spread, fields, loc: this.span(start) };
+  }
+}

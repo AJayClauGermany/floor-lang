@@ -11,8 +11,8 @@ fact born("Ada", 1950), born("Ben", 1975), born("Cleo", 1978)
 fact born("Dan", 2001), born("Eve", 2003), born("Finn", 2024)
 
 // Rules: ancestor is the transitive closure of parent (recursion).
-rule ancestor(a, d) :- parent(a, d)
-rule ancestor(a, d) :- parent(a, m), ancestor(m, d)
+rule ancestor(a, d) if parent(a, d)
+rule ancestor(a, d) if parent(a, m), ancestor(m, d)
 
 // Relations run in any direction: the same rule answers
 // "whose ancestor is Ada?" and "who are Finn's ancestors?"
@@ -20,30 +20,39 @@ watch ancestor("Ada", descendant)
 watch ancestor(who, "Finn")
 
 // Joins and conditions. Body order doesn't matter: Floor plans it.
-rule sibling(a, b) :- parent(p, a), parent(p, b), a != b
-rule cousin(a, b) :- parent(pa, a), parent(pb, b), sibling(pa, pb)
+rule sibling(a, b) if parent(p, a), parent(p, b), a != b
+rule cousin(a, b) if parent(pa, a), parent(pb, b), sibling(pa, pb)
 watch cousin(a, b)
 
 // Pure functions can be called from rules.
 fn age(year, now_year) = now_year - year
-rule adult(p) :- born(p, y), age(y, 2026) >= 18
+rule adult(p) if born(p, y), age(y, 2026) >= 18
 
 // Negation: someone with no children. Negation is stratified: `leaf`
 // is computed only after `parent` is complete, so it can't flip-flop.
-rule leaf(p) :- born(p, _), not parent(p, _)
+rule leaf(p) if born(p, _), not parent(p, _)
 watch leaf(p)
 
-// Aggregation with comprehensions: [value | query] collects a list.
-rule descendants(a, n) :- born(a, _), n = len([d | ancestor(a, d)])
-rule oldest(p) :- born(p, y), y == min([x | born(_, x)])
+// Aggregation with comprehensions: [value for query] collects a list.
+rule descendants(a, n) if born(a, _), n = len([d for ancestor(a, d)])
+rule oldest(p) if born(p, y), y == min([x for born(_, x)])
 watch descendants(who, n), n > 0
 watch oldest(p)
 
 // Generations, computed with arithmetic in a recursive rule.
-rule generation(p, 0) :- born(p, _), not parent(_, p)
-rule generation(c, g + 1) :- generation(p, g), parent(p, c)
+rule generation(p, 0) if born(p, _), not parent(_, p)
+rule generation(c, g + 1) if generation(p, g), parent(p, c)
 watch generation(person, g)
 
 // Checks: a `warn` flags facts that contradict each other.
-warn "{c} was born before their parent {p}" :-
+warn "{c} was born before their parent {p}" if
   parent(p, c), born(p, yp), born(c, yc), yc <= yp
+
+// Lattice columns: `d: min` keeps one row per node, with the smallest d.
+// The rule may find many routes (recursion through the minimum is fine),
+// so this is shortest paths in two rules.
+fact road("Ada", "Ben", 4), road("Ada", "Cleo", 1), road("Cleo", "Ben", 2), road("Ben", "Dan", 5)
+relation trip(to, d: min)
+rule trip("Ada", 0) if born("Ada", _)
+rule trip(b, d + km) if trip(a, d), road(a, b, km)
+watch trip(to, d)

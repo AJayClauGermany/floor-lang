@@ -6,7 +6,7 @@ Each paradigm gets the one job it does best, and they all share one model of sta
 
 | Paradigm | Its job in Floor | What Floor takes | What Floor leaves out |
 |---|---|---|---|
-| Functional | The maths, and the glue | Immutable values, pure functions, algebraic data types, pattern matching, pipes, closures | Laziness; functions that read state or time |
+| Functional | The maths, and the glue | Immutable values, pure functions, algebraic data types, pattern matching, method-style call chains, closures | Laziness; functions that read state or time |
 | Logic | State and knowledge | Facts in relations, Datalog-style rules, negation and aggregation (stratified), queries in any direction | Prolog's cut, clause order, assert/retract during search |
 | Object-oriented | Boundaries and side effects | Actors with encapsulated state, message passing, interfaces, polymorphism | Shared mutable fields, inheritance, object graphs as the data model |
 | Reactive | Time | Ticks, incremental re-derivation, edge-triggered `when` reactions, watches as signals | Callbacks and observers that run mid-update |
@@ -48,10 +48,10 @@ actor Character(name) {
 }
 
 // Logic: derived facts. Actor state is visible to rules, read-only.
-rule together(a, b) :- Character.place(a, p), Character.place(b, p), a != b
+rule together(a, b) if Character.place(a, p), Character.place(b, p), a != b
 
 // Logic: the story must not contradict itself (rolls the scene back).
-never "{who} walks after dying" :- died(c, t1), went(c, _, t2), t2 > t1, Character.name(c, who)
+never "{who} walks after dying" if died(c, t1), went(c, _, t2), t2 > t1, Character.name(c, who)
 
 // Reactive: secrets spread whenever people meet, scene after scene.
 when together(a, b), knows(a, s), not knows(b, s), Character.name(a, teller) {
@@ -73,15 +73,18 @@ npm install
 npm run dev
 ```
 
-The playground has an editor coloured by paradigm, a timeline of ticks you can scrub or play, and an inspector with five tabs:
+The playground has an editor coloured by paradigm, a timeline of ticks you can scrub or play, and an inspector with eight tabs:
 
 - **Tick**: messages delivered, effects emitted, checks, reactions that fired, what changed, and how much of the reactive core ran.
 - **State**: every actor and relation at that tick, with additions and removals highlighted.
 - **Watches**: live queries (signals), with rows that became true or stopped being true.
+- **Why**: why a fact holds at the selected tick, as a tree: the rule, its bindings, and the facts it used, down to the facts the program declared and the messages that inserted or changed them. If the fact doesn't hold, each rule that could give it shows the first part of its body that ruled it out, and why. Click any row in State, Watches or Tick to open it here, or type a fact or a query.
 - **Dataflow**: relations as a graph, coloured by which rule groups were skipped, extended incrementally or recomputed.
-- **Guide**: the whole language on one page.
+- **Tests**: the program's `test` blocks, passed or failed, with the reason for each failed `expect` and a link to its line.
+- **Syntax**: how the language looks. Pick a preset (Recommended, which is the default, Classic, Python-like, JavaScript-like, Ruby/Elixir-like, Haskell/ML-like, Two-letter) or switch single features: blocks, lambdas, pattern matching, rule necks, message sends, keyword spellings and more. The code in the editor is rewritten, and Floor checks it is still the same program. Each choice names the languages it comes from.
+- **Guide**: the whole language on one page, in the chosen syntax.
 
-The console under the editor runs queries (`knows(who, s)`) and expressions against the selected tick, or sends a message (`@ana <- go("cave")`) that runs one more tick. When you edit the code, the program re-runs, your console messages are replayed, and ticks whose outcome changed are marked.
+The console under the editor runs queries (`knows(who, s)`) and expressions against the selected tick, explains them (`why knows(@ana, s)`), or sends a message (`@ana <- go("cave")`) that runs one more tick. When you edit the code, the program re-runs, your console messages are replayed, and ticks whose outcome changed are marked.
 
 To build a static site run `npm run build` (output in `dist/`). For one self-contained HTML file run `npm run build:single` (output in `dist-single/index.html`). `.github/workflows/pages.yml` deploys `dist/` to GitHub Pages.
 
@@ -89,6 +92,24 @@ To build a static site run `npm run build` (output in `dist/`). For one self-con
 
 ```bash
 npm run floor -- examples/05-story.floor --ticks
+```
+
+Read a file written in another syntax with `--syntax <preset>`, or print a program in another syntax with `--convert <preset>`:
+
+```bash
+npm run floor -- examples/05-story.floor --convert python
+```
+
+Ask why a fact holds, or why nothing matches it, at the last tick:
+
+```bash
+npm run floor -- examples/02-logic.floor --why 'generation("Finn", g)'
+```
+
+Run the program's `test` blocks (the exit code is 1 if one fails):
+
+```bash
+npm run floor -- examples/05-story.floor --test
 ```
 
 ## Embedding
@@ -99,11 +120,22 @@ import { Floor } from "./src/lang/index.ts";
 const rt = Floor.start(source, {
   effects: { print: ([msg]) => console.log(msg) }, // effects run after each tick commits
 });
-rt.watch("total(t)", ({ rows }) => render(rows));  // a signal: called when the answer changes
+rt.watch("total(t)", ({ rows }, tick, { added, removed }) => render(rows)); // called when the answer changes
 rt.send("@me", "add", ["apple", 3]);              // an event from the outside world
 rt.step();                                         // advance one tick
 rt.query("line(item, cost)");                      // query any tick: rt.query(q, tick)
+rt.why("line(item, cost)");                        // why each answer holds; rt.whyNot(q) when there is none
 rt.history;                                        // every tick: messages, effects, changes, state
+```
+
+Programs can be written in any syntax. Pass one to `Floor.start`, `Floor.run` or `compile`; the runtime then reads queries and messages in it too:
+
+```ts
+import { Floor, Syntax, preset, convert, DEFAULT_SYNTAX } from "./src/lang/index.ts";
+
+const python = new Syntax(preset("python"));
+const rt = Floor.start(pythonSource, { syntax: python });
+const text = convert(source, DEFAULT_SYNTAX, python);   // same program, other notation
 ```
 
 ## Tests
@@ -112,23 +144,28 @@ rt.history;                                        // every tick: messages, effe
 npm test
 ```
 
-The suite covers each paradigm, the tick semantics (snapshot reads, next-tick delivery, rollback, edge-triggered reactions) and the checker's errors. For every example it also checks, at every tick, that incremental evaluation gives exactly the same result as evaluating from scratch.
+`npm run bench` reports how much work the reactive core does on the examples and on a larger synthetic program.
+
+The suite covers each paradigm, the tick semantics (snapshot reads, next-tick delivery, rollback, edge-triggered reactions) and the checker's errors. For every example it also checks, at every tick, that incremental evaluation gives exactly the same result as evaluating from scratch. `tests/syntax.test.ts` checks that the semantic layers never import the syntax layer, and that every example, written in every preset and in random combinations of options, reads back as the same program, keeps its comments, prints stably and runs with the same history.
 
 ## Layout
 
 | Path | What it is |
 |---|---|
-| `src/lang/lexer.ts`, `parser.ts`, `ast.ts` | Syntax |
-| `src/lang/values.ts`, `builtins.ts` | Immutable values and the pure standard library |
-| `src/lang/interp.ts` | Expressions, patterns, and the query planner/solver shared by every part of the language |
-| `src/lang/program.ts` | Checker: names, arities, purity, safety, stratification |
-| `src/lang/engine.ts` | Reactive core: semi-naive, incremental Datalog evaluation |
-| `src/lang/runtime.ts` | Ticks, actors, messages, checks, reactions, effects, history |
+| `src/lang/core/` | The semantic model (`model.ts`), errors, the `Frontend` interface the semantics uses to read and print code, and structural comparison |
+| `src/lang/semantics/values.ts`, `builtins.ts` | Immutable values and the pure standard library |
+| `src/lang/semantics/interp.ts` | Expressions, patterns, and the query planner/solver shared by every part of the language |
+| `src/lang/semantics/checker.ts` | Checker: names, arities, purity, safety, stratification |
+| `src/lang/semantics/engine.ts` | Reactive core: semi-naive, incremental Datalog evaluation |
+| `src/lang/semantics/runtime.ts` | Ticks, actors, messages, checks, reactions, effects, history |
+| `src/lang/syntax/` | Notations: options and presets, lexer, parser (desugars), printer (re-sugars, keeps comments) |
 | `src/playground/` | The web playground |
 | `examples/` | Five tutorial programs, one per paradigm, then all four together |
 | `docs/language.md` | Language reference |
 | `docs/design.md` | Design notes: semantics, trade-offs, prior art, open questions |
+| `docs/design-next.md` | Second design pass: gradual types, incremental updates, and other ideas, with measurements and a suggested order |
+| `docs/syntax-survey.md` | How 40 other languages write Floor's concepts, what Floor took from them, and the two-letter challenge |
 
 ## Status
 
-Floor is a prototype for exploring the design, not a production language. It's dynamically typed, interpreted, and keeps every tick in memory. See [docs/design.md](docs/design.md) for the known limits and what could come next.
+Floor is a prototype for exploring the design, not a production language. It's interpreted and keeps every tick in memory. Type annotations are optional: types are inferred, mistakes that will certainly fail (or joins that can never match) are reported before the program runs, and annotated code is checked strictly. See [docs/design.md](docs/design.md) for the known limits and what could come next.
