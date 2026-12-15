@@ -195,7 +195,7 @@ The checker lost about 40 lines of special cases. `effects.ts` is about 400 line
 
 Writing every context's row in one place made three things visible.
 
-1. **`at` blocks and console input disagree.** Both are "input from the outside world", but an `at` block may insert, delete and spawn, while the console may only send and emit (it says "facts change through actors"). One of them should change. Making `at` blocks match the console would make the rule "only actors change facts" true everywhere, but tests and scenarios use `at N { insert … }` to set the scene. The prototype keeps both and records the difference in the table.
+1. **`at` blocks and console input disagree.** Both are "input from the outside world", but an `at` block may insert, delete and spawn, while the console may only send and emit (it says "facts change through actors"). The options were to make `at` blocks match the console (so "only actors change facts" holds everywhere, but scenes set with `at N { insert … }` would have to go through an actor), to let the console insert too, or to keep both. **Decision for now: keep both, and name the difference.** An `at` block is scene setup written by the program's author, so it may change facts directly; console and host input is live input from a user, so it may only ask, like a reaction. To revisit once the effect system has been used more.
 2. **The clock has two spellings.** A rule may read the clock as the relation `now(t)` but not as the expression `now`, while checks and watches may use both. The effect is the same (`reads` of the clock), so `now` in a rule could simply mean a read of the `now` relation; the engine would then re-run such a rule each tick, as it already does for `now(t)`. That would remove a rule rather than explain it.
 3. **A bug (fixed): a function value stored in state read an old snapshot.** A lambda made in a handler captured that handler's context (`Closure.ctx`). Stored in a state field and called in a later tick, it still read the database of the tick it was made in:
 
@@ -231,7 +231,7 @@ Writing every context's row in one place made three things visible.
 
 Smallest first. Each step is independent.
 
-1. **Settle the two inconsistencies**: decide whether `at` blocks may write facts, and let `now` in a rule mean `now(t)`.
+1. **Let `now` in a rule mean `now(t)`**, removing the clock's second spelling. (Whether `at` blocks may write facts is decided for now: they may. Revisit after more use.)
 2. **Key reads through function arguments.** `loans_of(who)` reads `loan(_, who, _)`: the engine could key that read by the rule variable passed as `who`, as it does for `not` and aggregates, and stop re-running the whole rule.
 3. **Effects in interfaces.** `interface Account { deposit(amount) ! state }` would let a send to *any* account be checked against what accounts may do, as handler parameter types already come from interfaces.
 4. **Declared host effects.** Today any `emit name(...)` is accepted. Declaring them (`effect print(msg: String)`, like Unison's abilities or a Roc platform) would let the checker catch typos and wrong arguments, and let tests and hosts *handle* them: `expect emitted print(_) at 5`, or a host that replaces `print` in a test. This is the first place Floor would gain real algebraic-effect *handlers*, and the most useful one.

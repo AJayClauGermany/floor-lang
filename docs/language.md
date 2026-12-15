@@ -330,8 +330,8 @@ An *effect* is anything code does besides compute a value. Code never changes th
 | functions, state initial values, facts, `show` | nothing | pure |
 | rules | `reads` (the clock only as the relation `now(t)`) | reads |
 | `never`, `warn`, `watch`, `expect` | `reads`, `time` | reads |
-| `when` reactions, input from outside (console, host) | `reads`, `time`, `sends`, `emits` | requests |
-| `at` blocks | everything but `state` | changes |
+| `when` reactions, live input from outside (console, host) | `reads`, `time`, `sends`, `emits` | requests |
+| `at` blocks (scene setup, written by the program's author) | everything but `state` | changes |
 | handlers | everything | changes |
 
 Using an effect where it isn't allowed is an error that names the place, the effect and what to do instead:
