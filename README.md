@@ -162,7 +162,7 @@ console.log(formatContract(hostContract(rt.prog)));  // what this program needs 
 useWasm(rt.prog);                                    // run its functions as WebAssembly
 ```
 
-`npm run component` builds the whole runtime as a WebAssembly component (`component/wit/runtime.wit`) for hosts in other languages; `-- --check` runs every example through it and compares the effects. [docs/embedding.md](docs/embedding.md) has the research behind all of this.
+`npm run component` builds the whole runtime as a WebAssembly component (`component/wit/runtime.wit`) for hosts in other languages. `npm run component -- examples/07-embedding.floor` builds one program as a typed component, whose world is the one `--wit` prints and whose only imports are the program's effects; `component/hosts/thermostat.py` drives it from Python. Add `--check` to either to compare the component with the runtime run directly. [docs/embedding.md](docs/embedding.md) has the research behind all of this.
 
 Programs can be written in any syntax. Pass one to `Floor.start`, `Floor.run` or `compile`; the runtime then reads queries and messages in it too:
 
@@ -197,9 +197,9 @@ npm test
 | `src/lang/semantics/engine.ts` | Reactive core: semi-naive, incremental Datalog evaluation |
 | `src/lang/semantics/runtime.ts` | Ticks, actors, messages, checks, reactions, effects, history |
 | `src/lang/syntax/` | Notations: options and presets, lexer, parser (desugars), printer (re-sugars, keeps comments) |
-| `src/lang/host/` | Embedding: the host contract (`contract.ts`: what a program needs and offers, as text or WIT) and tick drivers (`drive.ts`) |
+| `src/lang/host/` | Embedding: the host contract (`contract.ts`: what a program needs and offers, as text or a WIT world), its implementation for a typed component (`typed.ts`), and tick drivers (`drive.ts`) |
 | `src/lang/wasm/` | Functions compiled to WebAssembly: a binary encoder, and a compiler whose imports are the functions' effects |
-| `component/` | The whole runtime as a WebAssembly component: its WIT world and the glue; built by `scripts/component.ts` |
+| `component/` | The whole runtime as a WebAssembly component (its WIT world and glue), and a Python host for a program's typed component; built by `scripts/component.ts` |
 | `src/playground/` | The web playground (`lessons.ts` is the tutorial's content and checks, `tutorial.ts` its pane, `layout.ts` the resizable panels) |
 | `examples/` | Tutorial programs, one per paradigm, then all four together, then effects, then a program driven by its host |
 | `docs/language.md` | Language reference |

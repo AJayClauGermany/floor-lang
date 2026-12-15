@@ -14,6 +14,7 @@
 //
 // Two more layers are about embedding (docs/embedding.md):
 //   host/       what a program needs from its host and offers it (hostContract, toWit),
+//               that world implemented for a typed component (typedExports),
 //               and ways to decide when ticks happen (onInput, every, manual)
 //   wasm/       functions compiled to WebAssembly, whose imports are their effects
 
@@ -44,8 +45,10 @@ export { runTests, formatTests } from "./semantics/testing.ts";
 export type { TestResult, ExpectResult, TestOptions } from "./semantics/testing.ts";
 export type { Why, WhyNot, How, Premise, Miss, Pattern, ExplainLimits } from "./semantics/explain.ts";
 export { TupleSet } from "./semantics/tuples.ts";
-export { hostContract, formatContract, toWit, witName, GUARANTEES } from "./host/contract.ts";
-export type { HostContract, Param } from "./host/contract.ts";
+export { hostContract, formatContract, toWit, witName, witPlan, camel, GUARANTEES } from "./host/contract.ts";
+export type { HostContract, Param, WitPlan, WitType, WitParam } from "./host/contract.ts";
+export { typedExports, intoFloor, outOfFloor } from "./host/typed.ts";
+export type { TypedExports } from "./host/typed.ts";
 export { onInput, every, manual } from "./host/drive.ts";
 export type { Driver, OnInputOptions, EveryOptions } from "./host/drive.ts";
 export { compileFunctions, useWasm, WasmFunctions } from "./wasm/functions.ts";

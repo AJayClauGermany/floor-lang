@@ -365,6 +365,8 @@ export interface TypeInfo {
   fns: Map<string, Ty>;
   /** constructor name -> the declared type it belongs to, for printing */
   ctorOwner: Map<string, string>;
+  /** effect name -> the type of each argument, over every `emit` of it: what the host's handler receives */
+  emits: Map<string, Ty[]>;
 }
 
 export interface TypeReport {
@@ -384,6 +386,7 @@ class Typer {
   private rels = new Map<string, Ty[]>();
   private fields = new Map<string, Ty>();
   private fns = new Map<string, Ty>();
+  private emits = new Map<string, Ty[]>();
   private nextRels = new Map<string, Ty[]>();
   private nextFields = new Map<string, Ty>();
   private nextFns = new Map<string, Ty>();
@@ -509,7 +512,7 @@ class Typer {
     this.exhaustiveness();
     const byLoc = (a: FloorError, b: FloorError) => (a.loc?.offset ?? 0) - (b.loc?.offset ?? 0);
     return {
-      info: { rels: this.rels, fields: this.fields, fns: this.fns, ctorOwner: this.ctorOwner },
+      info: { rels: this.rels, fields: this.fields, fns: this.fns, ctorOwner: this.ctorOwner, emits: this.emits },
       errors: [...this.errors.values()].sort(byLoc),
       warnings: [...this.warnings.values()].sort(byLoc),
     };
@@ -1086,7 +1089,15 @@ class Typer {
         for (const a of s.atom.args) if (a.k !== "wild") this.expr(a, c);
         return;
       case "send": this.send(s, c); return;
-      case "emit": for (const a of s.args) this.expr(a, c); return;
+      case "emit": {
+        const tys = s.args.map((a) => this.expr(a, c));
+        if (this.final) {
+          // once types have settled: what each argument can be, wherever the effect is emitted
+          const old = this.emits.get(s.name) ?? [];
+          this.emits.set(s.name, Array.from({ length: Math.max(old.length, tys.length) }, (_, i) => join(old[i] ?? BOT, tys[i] ?? BOT)));
+        }
+        return;
+      }
       case "if": {
         const t = this.expr(s.cond, c);
         if (isEmpty(t)) return;

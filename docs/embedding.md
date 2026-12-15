@@ -12,7 +12,7 @@ It covers the research, the prototype that came out of it, what the prototype ex
 
 - The line already exists: it is Floor's effect table. Everything a program *requires* from its context (`reads`, `time`) and everything it *asks for* that leaves the tick (`emits`) crosses the boundary; everything else (writes, sends, spawns, state, rollback) is handled inside the tick and never reaches the host. The prototype names the five things that cross (ticks, effects, inputs, signals, functions), derives them from any program (`--host`), and prints them as a WIT world (`--wit`), the interface language of WebAssembly components.
 - Ticks are already the host's: `rt.step()` is the only way time moves. The prototype adds three drivers (by hand, on input, on a timer) and a test that the same inputs give the same history whichever one is used.
-- WebAssembly fits Floor unusually well. A module's imports are listed in its binary and are its only way to affect anything, so **a function's imports are its effect row**: a pure Floor function compiles to a module that imports nothing, a `! time` function imports the clock, a `! reads` function imports a way to count rows. The prototype compiles functions over numbers, booleans and strings this way, and checks on every example that the imports equal the checker's effects and that the history is unchanged. It also packages the **whole runtime** as a WebAssembly component (16 MB, most of it a JavaScript engine) that gives the same effects as the runtime run directly on every example.
+- WebAssembly fits Floor unusually well. A module's imports are listed in its binary and are its only way to affect anything, so **a function's imports are its effect row**: a pure Floor function compiles to a module that imports nothing, a `! time` function imports the clock, a `! reads` function imports a way to count rows. The prototype compiles functions over numbers, booleans and strings this way, and checks on every example that the imports equal the checker's effects and that the history is unchanged. It also packages the **whole runtime** as a WebAssembly component (16 MB, most of it a JavaScript engine) that gives the same effects as the runtime run directly on every example, and builds a **typed component for one program**, whose only imports are that program's effects: no clock, randomness, files or network. A Python host drives it through typed functions such as `room_reading("@hall", 16.0)`.
 - Recommendation: keep the JavaScript runtime as the reference, make the host contract (and its WIT form) the stable boundary now, offer the runtime component to non-JavaScript hosts, and grow compilation to WebAssembly one construct at a time, guarded by the "same history" law. Values beyond numbers and strings (constructors, lists, records) are the next step, and WasmGC is the natural way to do them.
 
 ## Contents
@@ -88,7 +88,7 @@ The language guarantees:
   ...
 ```
 
-`--wit` prints the same contract as a [WIT](https://component-model.bytecodealliance.org/design/wit.html) world: the effects become an imported interface, and the inputs, clock, signals and pure functions become exported ones. It is what a WebAssembly component of the program would declare to a host in any language. All seven examples' worlds parse with the reference WIT parser (jco), which generates typed bindings from them, such as `deskLend(actor: string, title: string, who: string): void`.
+`--wit` prints the same contract as a [WIT](https://component-model.bytecodealliance.org/design/wit.html) world: the effects become an imported interface, and the inputs, clock, signals and pure functions become exported ones. It is what a WebAssembly component of the program declares to a host in any language ([below](#one-program-as-a-typed-component)). All seven examples' worlds parse with the reference WIT parser (jco), which generates typed bindings from them, such as `deskLend(actor: string, title: string, who: string)`. Types come from declarations and inference: an effect's arguments are typed as the type checker infers them over every `emit` of it, so `when heat(room, pct) { emit heater(room, pct) }` gives `heater: func(room: string, arg2: f64)` (the second argument is named by position, because another `emit heater` passes `0`). A value with no WIT type (a constructor, a list, an actor) crosses as JSON.
 
 ## Bring your own ticks
 
@@ -205,6 +205,52 @@ same  07-embedding.floor: 2 effects, at tick 0
 
 Compile errors, query errors, and messages refused by a handler's declared types (with the sender blamed) all cross the boundary as they should. The component is 16 MB; the bundled runtime is 366 KB of that, the rest is the engine. jco is fetched with `npx` rather than added as a dependency, since it is large and only this script needs it.
 
+### One program as a typed component
+
+`npm run component -- examples/07-embedding.floor` builds the program's own component, `dist-component/embedding/embedding.wasm`, whose world is the one `--wit` prints:
+
+```wit
+interface effects {                       // imported: the host's side
+  heater: func(room: string, arg2: f64);
+  notify: func(arg1: string);
+}
+interface inputs {                        // one function per message of each class
+  room-reading: func(actor: string, c: f64) -> result<_, string>;
+  room-set-target: func(actor: string, c: f64) -> result<_, string>;
+}
+interface clock { step: func() -> tick; idle: func() -> bool; now: func() -> s32; }
+interface signals { heat: func() -> list<tuple<string, f64>>; feels: func() -> list<tuple<string, string>>; }
+interface functions { fahrenheit: func(c: f64) -> result<f64, string>; ... }
+```
+
+- **One plan, two outputs.** `witPlan` lists every function of the world with what it stands for in the program (an effect, a class's message, a watch, a function) and its WIT types. `toWit` prints it; `host/typed.ts` implements it over the runtime. The build bundles that with the program, compiled while the component is made, so a host never waits for the compiler.
+- **Nothing reaches the host before it asks.** The runtime starts at the first `clock.step()`, which runs tick 0, so the component makes no calls to its host while it is being made (componentize-js snapshots initialisation) or loaded.
+- **Inputs are checked at the boundary.** A message's argument types are its handler's declared types, so a Rust or Python host can't send a string where a Number is declared. An actor that doesn't exist, or is of another class, is the input's `result` error.
+- **No capabilities the program doesn't use.** The components are built with every WASI feature disabled. `jco wit` on the component lists its imports: `floor:embedding/types` and `floor:embedding/effects`, nothing else. The sandbox enforces the [boundary](#the-boundary-language-and-host) for the whole program: it can compute and ask its host to act, and nothing more. The generic runtime component is built the same way, and imports only `floor:runtime/host`.
+
+`-- --check` loads the component through jco, runs the program's own script (its `at` blocks) and reads every watch, and compares effects and answers with the same world implemented in-process. All seven examples match.
+
+`component/hosts/thermostat.py` is a host in Python, using wasmtime. It links two Python functions as the `effects` interface, and nothing else, then drives the thermostat:
+
+```
+$ python component/hosts/thermostat.py dist-component/embedding/embedding.wasm
+  host: heater in the hall set to 50%
+  host: heater in the study set to 0%
+tick 0: start
+  host: notify 'study: 23°C (73°F)'
+  host: heater in the hall set to 100%
+  host: heater in the study set to 50%
+  host: notify '2 rooms are heating'
+tick 1: the hall cools to 16°C, the study asks for 23°C
+  program: heat = [('hall', 100.0), ('study', 50.0)]
+  program refused a reading for @cellar: @cellar is not a Room
+tick 2: a broken sensor reads 75°C (rejected by a check)
+  program: heat = [('hall', 100.0), ('study', 50.0)]  fahrenheit(21) = 70.0
+host's heaters: {'hall': 100.0, 'study': 50.0}
+```
+
+The Python file knows nothing about Floor, and the component nothing about Python: they meet at the WIT world.
+
 ### Tests
 
 - `tests/wasm.test.ts`:
@@ -212,7 +258,8 @@ Compile errors, query errors, and messages refused by a handler's declared types
   - **Imports are the effect row.** For every compiled function in every example, the import modules it reaches equal the checker's inferred effects; a module of pure functions has an empty import section.
   - **A differential fuzz**: 300 random functions over numbers and booleans, each called at 50 inputs drawn from `0, -0, ±0.5, ±2.5, 1e308, ±Infinity, NaN, 0.49999999999999994, …`. Over 10,000 answers are compared with `Object.is`; every trap must be a case where the interpreter reports an error.
   - Fuel, the recursion limit at the same depth, contexts without a clock or facts, and the reasons for skipping.
-- `tests/host.test.ts`: the contract of two examples, WIT names and output, batching and settling in `onInput`, the loop cap, `every` with fake timers, and the same history whichever driver is used.
+- `tests/host.test.ts`: the contract of two examples, WIT names and output, batching and settling in `onInput`, the loop cap, `every` with fake timers, the same history whichever driver is used, and the typed world in-process: its plan, tick 0 at the first step, typed and checked inputs, signals, functions and their errors, and JSON for values with no WIT type.
+- `npm run component -- --check` (with or without a program): the components themselves, as described above. Not part of `npm test`, since it fetches and runs componentize-js.
 
 ## What the prototype exposed
 
@@ -222,15 +269,17 @@ Compile errors, query errors, and messages refused by a handler's declared types
 4. **Strings want a better boundary.** Interning gives `==` for free, but the table grows with every distinct string the host sends. Building strings (interpolation) needs a real representation: WasmGC arrays, or the component model's `string` type at the boundary.
 5. **`at` blocks and host-driven time are different things.** In a program driven by input, `at 3` means "after the third burst of input", which is rarely what anyone means. The contract now reports scheduled ticks so a host can see them; a later step could let a program say it is host-driven and warn on `at`.
 6. **A checker gap, found while testing the component.** `fn f(x) = y` compiles: an unknown name in a function body is reported only when the function runs. Rules report unknown relations at compile time, so functions should report unknown names too.
-7. **Values cross as JSON.** The component's boundary uses `toJS`/`fromJS` JSON because WIT types can't be recursive. It is simple and debuggable, and it is what OPA does, but a typed boundary (the generated per-program WIT) needs a value type, and Floor's values are recursive. WIT `resource` handles, or a flat encoding of a value as a list of nodes, are the options.
-8. **History is unbounded.** A host embedding Floor in a long-running service needs to choose how many ticks to keep. `why` explanations and `prev`, `once` and `historically` need different amounts, which makes this a real design question rather than a setting.
+7. **Values without a WIT type cross as JSON.** The typed world gives numbers, strings and booleans their WIT types, and everything else is JSON, because WIT types can't be recursive and Floor's values can be. In the story example most columns are actors or constructors, so most of its world is JSON strings. Declared types could do better: a type declared with `type Mood = Calm | Afraid | Angry(at)` maps onto a WIT `variant`, as long as it doesn't contain itself; actors could cross as their id.
+8. **Bindings differ in how strict they are.** jco's JavaScript bindings turn a string passed for an `f64` into NaN instead of refusing it, and return a list of numbers as a `Float64Array`. wasmtime's Python bindings return a `result`'s error as a value (`None` or the error) rather than raising it. The WIT world is the contract; each host language's bindings decide how it feels, which is worth a line in each host's guide.
+9. **The sandbox is complete only if the build says so.** componentize-js adds WASI imports (clocks, random, stdio, HTTP for `fetch`) by default, and the first component imported `wasi:http`: a Floor program could not use it, but a host had to provide it. Disabling them all costs nothing, and makes the component's import list exactly the program's effects.
+10. **History is unbounded.** A host embedding Floor in a long-running service needs to choose how many ticks to keep. `why` explanations and `prev`, `once` and `historically` need different amounts, which makes this a real design question rather than a setting.
 
 ## Ways to ship the implementation
 
 | Option | What it is | Size and speed | Effort | When |
 |---|---|---|---|---|
 | **A. The JavaScript runtime, as is** | `import { Floor }`, in Node, Deno, Bun and browsers | 366 KB bundled, JIT speed | Done | JavaScript hosts: today |
-| **B. The runtime as a component** | componentize-js packages the same code with SpiderMonkey | 16 MB, interpreted JS (startup is snapshotted) | Built | Hosts in other languages, plugins, servers and edge runtimes: now, while the design moves |
+| **B. The runtime as a component** | componentize-js packages the same code with SpiderMonkey, for any program or, typed, for one | 16–18 MB, interpreted JS (startup is snapshotted) | Built, both | Hosts in other languages, plugins, servers and edge runtimes: now, while the design moves |
 | **C. Compile programs to Wasm** | Functions first (built), then structured values with WasmGC, then rules as specialised loops | Hundreds of bytes to kilobytes, native speed | Incremental | Untrusted or hot code; a step at a time, each step guarded by the "same history" law |
 | **D. Port the runtime to Rust (or Zig), compiled to Wasm** | One small, fast implementation for every host | ~1 MB, fast | Large | Once the semantics settle; the laws and examples become its conformance suite |
 
@@ -245,10 +294,11 @@ Smallest first. Each is independent unless it says otherwise.
 | 1 | Report unknown names in function bodies at compile time | Fixes the gap found in 6 | S |
 | 2 | Compile `%` and `pow` into the module instead of importing them; export an ABI version global | Determinism across hosts (2); OPA-style versioning | S |
 | 3 | Wall-clock time and randomness as documented inputs, with an example | Clear guidance for hosts | S |
-| 4 | Per-program typed components: generate the glue from `--wit` so each message and effect is a typed function | A host in Rust or Python gets `desk_lend(actor, title, who)` instead of `send(...)` | M |
+| 4 ✓ | Per-program typed components: each message, watch, function and effect a typed function | A host in Python gets `room_reading("@hall", 16.0)` instead of `send(...)` | M |
+| 4b | Declared types as WIT variants and records; actors as their id | Less JSON at the boundary (7) | S–M |
 | 5 | Constructors, lists and records with WasmGC | Most real functions compile (3) | M |
 | 6 | Declared host effects (`effect print(msg: String)`, [effects.md step 4](effects.md#next-steps)) | The `effects` interface gets real types; tests can handle effects | S–M |
-| 7 | History retention as a host budget | Long-running hosts (8) | M |
+| 7 | History retention as a host budget | Long-running hosts (10) | M |
 | 8 | Fuel for the interpreter too, so both backends share one termination budget | The termination law stated in one place | S–M |
 | 9 | Rules compiled to Wasm: a stratum's semi-naive loop over indexes in linear memory | Small, fast, sandboxed programs, the OPA model | L |
 | 10 | A Rust runtime, against the laws as a conformance suite | Option D | L |
@@ -261,6 +311,7 @@ Smallest first. Each is independent unless it says otherwise.
 - [Wasmtime: deterministic execution](https://docs.wasmtime.dev/examples-deterministic-wasm-execution.html) and [interrupting execution with fuel or epochs](https://docs.wasmtime.dev/examples-interrupting-wasm.html).
 - [Open Policy Agent: WebAssembly](https://openpolicyagent.org/docs/wasm): Rego compiled to Wasm, host built-ins as imports, ABI versions.
 - [jco](https://github.com/bytecodealliance/jco) and [ComponentizeJS](https://github.com/bytecodealliance/ComponentizeJS): JavaScript to and from components.
+- [wasmtime-py](https://github.com/bytecodealliance/wasmtime-py): the Python embedding of wasmtime, with the component model.
 - [Roc](https://www.roc-lang.org/) (platforms and applications), [Elm ports](https://guide.elm-lang.org/interop/ports.html), [Extism](https://extism.org/).
 - Gérard Berry, *The Esterel v5 Language Primer* (2000), on the reactive kernel and its host.
 - Herbert Jordan, Bernhard Scholz and Pavle Subotić, *Soufflé: On Synthesis of Program Analyzers* (CAV 2016), on compiling Datalog to specialised code; see [souffle-lang.github.io](https://souffle-lang.github.io/).

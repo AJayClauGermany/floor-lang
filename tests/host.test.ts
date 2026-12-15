@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { compile, every, Floor, hostContract, manual, onInput, show, toWit, witName, type TickRecord } from "../src/lang/index.ts";
+import { camel, compile, every, Floor, hostContract, manual, onInput, outOfFloor, show, toWit, typedExports, witName, witPlan, type TickRecord } from "../src/lang/index.ts";
 
 const example = (f: string) => readFileSync(new URL(`../examples/${f}`, import.meta.url), "utf8");
 const embedding = example("07-embedding.floor");
@@ -38,8 +38,9 @@ describe("the host contract", () => {
     const wit = toWit(hostContract(compile(example("06-effects.floor"))), "library");
     expect(wit).toContain("package floor:library;");
     expect(wit).toContain("  print: func(arg1: string);");
-    expect(wit).toContain("  desk-lend: func(actor: string, title: string, who: string);");
-    expect(wit).toContain("  fee: func(days-late: f64) -> value;");
+    expect(wit).toContain("  desk-lend: func(actor: string, title: string, who: string) -> result<_, string>;");
+    expect(wit).toContain("  fee: func(days-late: f64) -> result<f64, string>;");
+    expect(wit).toContain("  loan: func() -> list<tuple<string, string, f64>>;");
     expect(wit).toMatch(/world program \{\n  import effects;\n  export inputs;\n  export clock;\n  export signals;\n  export functions;\n\}/);
   });
 
@@ -120,5 +121,62 @@ spawn @r = Relay(1)`);
     const text = (r: TickRecord) => `${r.rejected} ${r.effects.map((e) => e.name + e.args.map(show)).join(";")} ${[...r.derived.get("heat")!.sorted()].map((t) => t.map(show)).join(";")}`;
     expect(live.history.map(text)).toEqual(byHand.history.map(text));
     expect(live.history[3].rejected).toBe(true); // 70°C: the check rolled it back
+  });
+});
+
+describe("a program's typed world", () => {
+  const world = () => {
+    const seen: string[] = [];
+    const c = typedExports(compile(embedding), {
+      heater: (room: string, pct: number) => { seen.push(`heater ${room} ${pct}`); },
+      notify: (msg: string) => { seen.push(`notify ${msg}`); },
+    });
+    return { c, seen };
+  };
+
+  it("plans one WIT function per effect, message, watch and pure function", () => {
+    const plan = witPlan(hostContract(compile(embedding)), "embedding");
+    expect(plan.effects.map((e) => `${e.name}(${e.params.map((p) => `${p.name}: ${p.type}`).join(", ")})`)).toEqual(["heater(room: string, arg2: f64)", "notify(arg1: string)"]);
+    expect(plan.inputs.map((i) => `${camel(i.name)}(${i.params.map((p) => p.type).join(", ")})`)).toEqual(["roomReading(string, f64)", "roomSetTarget(string, f64)"]);
+    expect(plan.signals.map((s) => `${s.name}: ${s.cols.join(", ")}`)).toEqual(["heat: string, f64", "feels: string, string"]);
+    expect(plan.functions.map((f) => `${f.name} -> ${f.result}`)).toEqual(["fahrenheit -> f64", "demand -> f64", "band -> string"]);
+  });
+
+  it("nothing reaches the host before the first step, which runs tick 0", () => {
+    const { c, seen } = world();
+    expect(c.clock.now()).toBe(-1);
+    expect(c.clock.idle()).toBe(false);
+    expect(c.signals.heat()).toEqual([]);
+    expect(seen).toEqual([]);
+    expect(c.clock.step()).toEqual({ number: 0, rejected: false, errors: [] });
+    expect(seen).toEqual(["heater hall 50", "heater study 0"]);
+  });
+
+  it("inputs are typed, checked against the actor's class, and delivered at the next tick", () => {
+    const { c, seen } = world();
+    c.inputs.roomReading("@hall", 16); // before tick 0: queued for tick 1
+    c.clock.step();
+    seen.length = 0;
+    c.inputs.roomSetTarget("study", 23);
+    expect(() => c.inputs.roomReading("@cellar", 1)).toThrow("@cellar is not a Room");
+    expect(c.clock.step().number).toBe(1);
+    expect(seen).toEqual(["notify study: 23°C (73°F)", "heater hall 100", "heater study 50", "notify 2 rooms are heating"]);
+    expect(c.signals.heat()).toEqual([["hall", 100], ["study", 50]]);
+    c.inputs.roomReading("hall", 75);
+    expect(c.clock.step()).toMatchObject({ number: 2, rejected: true });
+  });
+
+  it("pure functions are callable, and their errors are results", () => {
+    const { c } = world();
+    expect(c.functions.fahrenheit(21)).toBe(70);
+    expect(c.functions.band(22)).toBe("comfortable");
+    const div = typedExports(compile("fn ratio(a: Number, b: Number): Number = a / b"), {});
+    expect(() => div.functions.ratio(1, 0)).toThrow("Division by zero");
+  });
+
+  it("values with no WIT type cross as JSON", () => {
+    const c = typedExports(compile("type Shape = Circle(r) | Square(s)\nfn grow(s) = match s { Circle(r) => Circle(r * 2), Square(s) => Square(s * 2) }"), {});
+    expect(JSON.parse(c.functions.grow(JSON.stringify({ tag: "Square", args: [4] })) as string)).toEqual({ tag: "Square", args: [8] });
+    expect(() => outOfFloor("x", "f64", "it")).toThrow("it should be a number");
   });
 });

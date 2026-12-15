@@ -711,7 +711,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
     shows: ast.decls.filter((d): d is Extract<Decl, { k: "show" }> => d.k === "show"),
     tests: ast.decls.filter((d): d is Extract<Decl, { k: "test" }> => d.k === "test"),
     fns, types,
-    typing: { rels: new Map(), fields: new Map(), fns: new Map(), ctorOwner: new Map() },
+    typing: { rels: new Map(), fields: new Map(), fns: new Map(), ctorOwner: new Map(), emits: new Map() },
     warnings: [],
     effects,
   };
