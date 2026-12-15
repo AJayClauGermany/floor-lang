@@ -106,6 +106,12 @@ Ask why a fact holds, or why nothing matches it, at the last tick:
 npm run floor -- examples/02-logic.floor --why 'generation("Finn", g)'
 ```
 
+List what each declaration can do besides compute a value, from *pure* through *reads* and *requests* to *changes* (see [Effects](docs/effects.md)):
+
+```bash
+npm run floor -- examples/05-story.floor --effects
+```
+
 Run the program's `test` blocks (the exit code is 1 if one fails):
 
 ```bash
@@ -155,15 +161,17 @@ The suite covers each paradigm, the tick semantics (snapshot reads, next-tick de
 | `src/lang/core/` | The semantic model (`model.ts`), errors, the `Frontend` interface the semantics uses to read and print code, and structural comparison |
 | `src/lang/semantics/values.ts`, `builtins.ts` | Immutable values and the pure standard library |
 | `src/lang/semantics/interp.ts` | Expressions, patterns, and the query planner/solver shared by every part of the language |
-| `src/lang/semantics/checker.ts` | Checker: names, arities, purity, safety, stratification |
+| `src/lang/semantics/checker.ts` | Checker: names, arities, safety, stratification |
+| `src/lang/semantics/effects.ts` | Effects: what each declaration does, checked against one table of what each context allows |
 | `src/lang/semantics/engine.ts` | Reactive core: semi-naive, incremental Datalog evaluation |
 | `src/lang/semantics/runtime.ts` | Ticks, actors, messages, checks, reactions, effects, history |
 | `src/lang/syntax/` | Notations: options and presets, lexer, parser (desugars), printer (re-sugars, keeps comments) |
 | `src/playground/` | The web playground |
-| `examples/` | Five tutorial programs, one per paradigm, then all four together |
+| `examples/` | Tutorial programs, one per paradigm, then all four together, then effects |
 | `docs/language.md` | Language reference |
 | `docs/design.md` | Design notes: semantics, trade-offs, prior art, open questions |
 | `docs/design-next.md` | Second design pass: gradual types, incremental updates, and other ideas, with measurements and a suggested order |
+| `docs/effects.md` | Effects: how other languages track and handle them, and Floor's prototype |
 | `docs/syntax-survey.md` | How 40 other languages write Floor's concepts, what Floor took from them, and the two-letter challenge |
 
 ## Status

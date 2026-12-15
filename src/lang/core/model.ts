@@ -85,6 +85,15 @@ export type TypeExpr =
 /** Annotations of a parameter list, by position; absent when nothing is annotated. */
 export type Annotations = (TypeExpr | null)[];
 
+// ---------- effects ----------
+
+/**
+ * What code can do besides compute a value (see semantics/effects.ts). Functions and
+ * handlers may declare theirs, `fn f(p) ! reads = ...`; everything else is inferred.
+ */
+export type EffectKind = "reads" | "time" | "state" | "writes" | "spawns" | "sends" | "emits";
+export const EFFECTS: readonly EffectKind[] = ["reads", "time", "state", "writes", "spawns", "sends", "emits"];
+
 // ---------- queries (rule bodies, comprehensions, for, when, checks, watch) ----------
 
 export interface Atom {
@@ -131,6 +140,8 @@ export interface Handler {
   name: string;
   params: string[];
   types?: Annotations;
+  /** Declared effects (`on go(to) ! state, writes`); absent when not declared. */
+  effects?: EffectKind[];
   body: Stmt[];
   loc: Loc;
   c?: Trivia;
@@ -157,7 +168,8 @@ export interface Lattice { col: number; fn: "min" | "max" }
 
 export type Decl = (
   | { k: "type"; name: string; ctors: { name: string; fields: string[]; types?: Annotations }[]; loc: Loc }
-  | { k: "fn"; name: string; params: string[]; types?: Annotations; ret?: TypeExpr; body: Expr; loc: Loc }
+  /** `effects`: declared with `!`; a function without them is pure. */
+  | { k: "fn"; name: string; params: string[]; types?: Annotations; ret?: TypeExpr; effects?: EffectKind[]; body: Expr; loc: Loc }
   /** `keys`: the indexes of the key columns: at most one row per key, and inserting replaces. */
   /** `lattice`: a `min`/`max` column: one row per value of the other columns, keeping the best. */
   | { k: "rel"; name: string; cols: string[]; types?: Annotations; keys?: number[]; lattice?: Lattice; loc: Loc }

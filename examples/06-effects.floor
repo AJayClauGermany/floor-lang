@@ -1,0 +1,74 @@
+// Effects: what code can do besides compute a value.
+//
+// Each place you write code allows some effects and not others, so you can
+// see where the program moves from computing to changing the world:
+//
+//   pure       fn               computes a value, nothing else
+//   reads      rule, never      + reads this tick's facts (and the clock)
+//   requests   when             + sends messages, emits effects
+//   changes    on (handlers)    + changes state and facts at the end of the tick
+//
+// A function is pure unless it declares more with `!`. A handler can declare
+// what it does too, and Floor checks it. Run with --effects to see every row:
+//   npm run floor -- examples/06-effects.floor --effects
+
+relation book(title: String key, author: String)
+relation loan(title: String key, who: String, due: Number)
+fact book("Dune", "Herbert"), book("Emma", "Austen"), book("Ubik", "Dick")
+
+// pure: the same inputs always give the same output.
+fn fee(days_late: Number): Number = max(0, days_late) * 2
+
+// reads: a function that reads facts says so. Rules, reactions and handlers
+// can call it; a pure function can't.
+fn loans_of(who) ! reads = len([t for loan(t, who, _)])
+fn available(title) ! reads = book[title] != None and loan[title] == None
+
+// time: so does a function that reads the clock. Rules can't call it (they
+// read the clock as a relation, now(t)); handlers and reactions can.
+fn due_date() ! time = now + 3
+
+rule overdue(who, title, days) if loan(title, who, due), now(t), t > due, days = t - due
+rule busy_reader(who) if loan(_, who, _), loans_of(who) >= 2
+
+// changes: only handlers change facts. These say which effects they use;
+// an `insert` in a handler declared `! reads, emits` would be an error.
+actor Desk() {
+  on lend(title: String, who: String) ! reads, time, writes, emits {
+    if available(title) {
+      insert loan(title, who, due_date())
+      emit print("{who} borrows {title}, due at tick {due_date()}")
+    } else {
+      emit print("{title} can't be lent to {who} now")
+    }
+  }
+  on give_back(title: String) ! reads, time, writes, emits {
+    for loan(title, who, due) {
+      delete loan(title, _, _)
+      emit print("{who} returns {title}, fee {fee(now - due)}")
+    }
+  }
+}
+spawn @desk = Desk()
+
+// requests: a reaction may read, send and emit, but not insert, delete or
+// spawn. It asks; the actor that owns the change makes it.
+when overdue(who, title, 1) {
+  emit print("Reminder for {who}: {title} is overdue")
+}
+
+watch loan(title, who, due)
+watch busy_reader(who)
+
+at 1 { @desk <- lend("Dune", "Ana") }
+at 2 {
+  @desk <- lend("Dune", "Ben")
+  @desk <- lend("Emma", "Ana")
+}
+at 7 { @desk <- give_back("Dune") }
+
+test "Dune is lent to one reader at a time" {
+  expect loan("Dune", "Ana", _) at 2
+  expect not loan("Dune", "Ben", _)
+  expect busy_reader("Ana") at 3
+}

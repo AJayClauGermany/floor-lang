@@ -120,9 +120,16 @@ function itemRefs(it: BodyItem, out: Set<string>, shadow: ReadonlySet<string>) {
 }
 
 /** Atoms (relation names) mentioned anywhere inside an expression. */
-export function exprRelations(e: Expr, isRel: (n: string) => boolean, out = new Set<string>()): Set<string> {
-  const walk = (x: Expr) => exprRelations(x, isRel, out);
+export function exprRelations(
+  e: Expr,
+  isRel: (n: string) => boolean,
+  out = new Set<string>(),
+  /** Functions declared `! reads`, and the relations each one reads: naming one reads them. */
+  fnReads?: ReadonlyMap<string, ReadonlySet<string>>,
+): Set<string> {
+  const walk = (x: Expr) => exprRelations(x, isRel, out, fnReads);
   switch (e.k) {
+    case "var": fnReads?.get(e.name)?.forEach((r) => out.add(r)); break;
     case "str": e.parts.forEach((p) => typeof p !== "string" && walk(p)); break;
     case "ctor": if (isRel(e.name)) out.add(e.name); e.args.forEach(walk); break;
     case "list": e.items.forEach(walk); if (e.rest) walk(e.rest); break;
@@ -163,6 +170,10 @@ export class Interp {
   readonly kinds = new Set<string>();
   /** alias -> the relation it stands for (see aliases.ts) */
   aliases = new Map<string, Alias>();
+  /** Lambdas whose bodies read facts or the clock (see effects.ts): they can't be kept in public state. */
+  readonly openLambdas = new WeakSet<Expr>();
+  /** Functions declared `! reads` -> every relation they read (see effects.ts). */
+  fnReads: ReadonlyMap<string, ReadonlySet<string>> = new Map();
   private depth = 0;
   private planCache = new WeakMap<BodyItem[], Map<string, Plan>>();
   private normCache = new WeakMap<BodyItem, BodyItem>();
@@ -262,7 +273,7 @@ export class Interp {
           throw new FloorError(`Unknown function or relation '${e.fn.name}'`, e.fn.loc);
         }
         const f = this.eval(e.fn, env, ctx);
-        return this.call(f, e.args.map((a) => this.eval(a, env, ctx)), e.loc);
+        return this.call(f, e.args.map((a) => this.eval(a, env, ctx)), e.loc, ctx);
       }
       case "qcall":
         return this.atomTest({ rel: `${e.cls}.${e.name}`, args: e.args, loc: e.loc }, env, ctx);
@@ -292,7 +303,13 @@ export class Interp {
         }
         throw new FloorError(`No match arm fits ${show(v)}`, e.loc);
       }
-      case "lambda": return new Closure("lambda", e.params, e.body, env, ctx.db ? ctx : undefined);
+      case "lambda": {
+        // A lambda keeps the actor it was written in (self), but reads facts and the
+        // clock of whoever calls it, so one kept for later never reads an old tick.
+        const f = new Closure("lambda", e.params, e.body, env, ctx.self ? ({ self: ctx.self } satisfies Ctx) : undefined);
+        if (this.openLambdas.has(e)) f.open = true;
+        return f;
+      }
       case "comp": {
         const sols = this.solutions(e.body, env, ctx, e.loc);
         return sols.map((s) => this.eval(e.head, s, ctx));
@@ -349,14 +366,18 @@ export class Interp {
     throw new FloorError(`Unknown operator ${op}`, loc);
   }
 
-  call(f: Value, args: Value[], loc?: Loc): Value {
+  /**
+   * Call a function value. `ctx` is the caller's: a function reads the facts and the
+   * clock of the code that calls it, never those of the tick it was made in.
+   */
+  call(f: Value, args: Value[], loc?: Loc, ctx: Ctx = {}): Value {
     if (f instanceof Builtin) {
       const [lo, hi] = typeof f.arity === "number" ? [f.arity, f.arity] : f.arity;
       if (args.length < lo || args.length > hi) {
         throw new FloorError(`${f.name} takes ${lo === hi ? lo : `${lo} to ${hi}`} argument${hi === 1 ? "" : "s"} but got ${args.length}`, loc);
       }
       try {
-        return f.impl(args, (g, a) => this.call(g, a, loc));
+        return f.impl(args, (g, a) => this.call(g, a, loc, ctx));
       } catch (err) {
         if (err instanceof FloorError && !err.loc) err.loc = loc;
         throw err;
@@ -372,7 +393,8 @@ export class Interp {
       }
       try {
         const env = f.env.extend(new Map(f.params.map((p, i) => [p, args[i]])));
-        return this.eval(f.body, env, (f.ctx as Ctx | undefined) ?? {});
+        const own = f.ctx as Ctx | undefined;
+        return this.eval(f.body, env, { db: ctx.db, now: ctx.now, self: own?.self });
       } finally {
         this.depth--;
       }

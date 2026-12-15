@@ -20,9 +20,11 @@ export class Closure {
     public readonly params: string[],
     public readonly body: Expr,
     public readonly env: Env,
-    /** Query context captured by lambdas created inside handlers; undefined = pure. */
+    /** The actor (`self`) a lambda was written in, if any. Facts and the clock always come from the caller. */
     public readonly ctx?: unknown,
   ) {}
+  /** Reads facts or the clock (a function declared `! reads`/`! time`, or such a lambda). */
+  open = false;
 }
 
 export class Builtin {

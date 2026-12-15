@@ -209,6 +209,7 @@ tr.del td { background: var(--del); text-decoration: line-through; opacity: 0.8;
 .guide h3 { color: var(--ink); font-size: 16px; }
 .guide .p-fun { color: var(--fun); } .guide .p-logic { color: var(--logic); }
 .guide .p-obj { color: var(--obj); } .guide .p-react { color: var(--react); }
+.guide table.effects { font-family: inherit; font-size: 13px; } .guide table.effects td, .guide table.effects th { padding: 3px 10px 3px 0; text-align: left; vertical-align: top; white-space: normal; }
 .diagram { display: grid; gap: 8px; margin: 10px 0 16px; max-width: 560px; }
 .diagram .box { border-radius: 10px; padding: 8px 12px; text-align: center; font-size: 14px; }
 .diagram .world { background: var(--panel2); }

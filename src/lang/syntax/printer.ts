@@ -131,7 +131,7 @@ export class Printer {
       case "type":
         return [`${p}${w.type} ${d.name} = ${d.ctors.map((c) => c.name + (c.fields.length ? this.params(c.fields, c.types) : "")).join(" | ")}`];
       case "fn":
-        return [`${p}${this.kw(w.fn, `${d.name}${this.params(d.params, d.types)}`)}${d.ret ? `: ${this.type(d.ret)}` : ""} = ${this.ex(d.body, { lvl, min: 0, tail: true, oneLine: false })}`];
+        return [`${p}${this.kw(w.fn, `${d.name}${this.params(d.params, d.types)}`)}${d.ret ? `: ${this.type(d.ret)}` : ""}${effectList(d.effects)} = ${this.ex(d.body, { lvl, min: 0, tail: true, oneLine: false })}`];
       case "rel":
         return [`${p}${w.rel} ${d.name}${this.params(d.cols, d.types, d.keys, d.lattice)}`];
       case "alias":
@@ -214,7 +214,7 @@ export class Printer {
       }
       const h = m.h!;
       const body = o.assign === "self" ? sugarSelf(h.body, fields, h.params) : h.body;
-      return this.block(this.kw(w.on, `${h.name}${this.params(h.params, h.types)}`), this.stmts(body, lvl + 2), lvl + 1, this.simpleStmts(body));
+      return this.block(this.kw(w.on, `${h.name}${this.params(h.params, h.types)}${effectList(h.effects)}`), this.stmts(body, lvl + 2), lvl + 1, this.simpleStmts(body));
     });
     return this.block(header, inner, lvl, members.length === 1 && !!members[0].s && !this.hasTrivia(members[0]));
   }
@@ -545,4 +545,9 @@ export function numText(v: number): string {
   if (point <= 0) return `${sign}0.${"0".repeat(-point)}${digits}`.replace(/0+$/, "");
   if (point >= digits.length) return sign + digits + "0".repeat(point - digits.length);
   return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
+}
+
+/** ` ! reads, time`, or nothing when no effects are declared. */
+function effectList(effects: readonly string[] | undefined): string {
+  return effects ? ` ! ${effects.join(", ")}` : "";
 }

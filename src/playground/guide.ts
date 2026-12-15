@@ -68,7 +68,7 @@ export function guideHtml(syntax: Syntax): string {
 
 <h3 class="p-fun">Functional: values and pure functions</h3>
 ${code("functional")}
-<p>Functions can't read relations, see the time or touch actors. The checker enforces it.</p>
+<p>Functions can't read relations, see the time or touch actors unless they say so (see Effects below). The checker enforces it.</p>
 
 <h3 class="p-logic">Logic: facts, rules, queries</h3>
 ${code("logic")}
@@ -80,6 +80,17 @@ ${code("objects")}
 
 <h3 class="p-react">Reactive: ticks and reactions</h3>
 ${code("reactive")}
+
+<h3>Effects: what each place may do</h3>
+<p>Code never changes the world while it runs: it asks, and the tick decides. So each place you write code allows some effects and not others, and you can see where a program moves from computing to changing things.</p>
+<table class="effects">
+  <tr><th>Tier</th><th>Where</th><th>May</th></tr>
+  <tr><td>pure</td><td>functions, initial values</td><td>compute a value</td></tr>
+  <tr><td>reads</td><td>rules, checks, watches</td><td>+ read this tick's facts (<code>reads</code>) and, except rules, the clock (<code>time</code>)</td></tr>
+  <tr><td>requests</td><td><code>when</code> reactions, the console</td><td>+ send messages (<code>sends</code>), emit effects (<code>emits</code>)</td></tr>
+  <tr><td>changes</td><td>handlers (and <code>at</code> blocks)</td><td>+ insert and delete facts (<code>writes</code>), create actors (<code>spawns</code>), change their own state (<code>state</code>)</td></tr>
+</table>
+<p>A function can declare <code>! reads</code> or <code>! time</code> to read facts or the clock; it can then only be used where that is allowed. A handler can declare what it does, <code>on lend(t) ! reads, writes { … }</code>, and Floor checks it. See the <a href="#effects" data-example="effects">Effects example</a>.</p>
 
 <h3>What happens in one tick</h3>
 <ol>
@@ -99,7 +110,7 @@ ${code("reactive")}
 <p>Click any row in the State, Watches or Tick tab, or type <code>why knows(@ana, s)</code> in the console, to see why it holds at the selected tick: the rule, its bindings and the facts it used, down to the facts the program started with and the messages that changed them. If nothing matches, the Why tab shows, for each rule, the first part of its body that ruled it out.</p>
 
 <h3>Examples</h3>
-<p><a href="#functions" data-example="functions">Functional</a> · <a href="#logic" data-example="logic">Logic</a> · <a href="#reactive" data-example="reactive">Reactive</a> · <a href="#objects" data-example="objects">Objects</a> · <a href="#story" data-example="story">Story: all four together</a></p>
+<p><a href="#functions" data-example="functions">Functional</a> · <a href="#logic" data-example="logic">Logic</a> · <a href="#reactive" data-example="reactive">Reactive</a> · <a href="#objects" data-example="objects">Objects</a> · <a href="#story" data-example="story">Story: all four together</a> · <a href="#effects" data-example="effects">Effects</a></p>
 </div>
 `;
 }

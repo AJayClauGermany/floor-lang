@@ -20,6 +20,8 @@ import { DEFAULT_SYNTAX, Syntax } from "./syntax/index.ts";
 
 export { compileProgram, CompileErrors, columnTypes, relLabel } from "./semantics/checker.ts";
 export { printType } from "./semantics/types.ts";
+export { CONTEXTS, EFFECTS, EFFECT_MEANING, TIERS, tierOf } from "./semantics/effects.ts";
+export type { Context as EffectContext, EffectResult, EffectRow, Use as EffectUse } from "./semantics/effects.ts";
 export type { Ty, TypeInfo } from "./semantics/types.ts";
 export type { CompiledProgram, RelInfo, Stratum, RuleInfo } from "./semantics/checker.ts";
 export { Runtime } from "./semantics/runtime.ts";
