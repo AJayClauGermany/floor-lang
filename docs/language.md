@@ -351,6 +351,7 @@ actor Desk() {
 
 - A function may declare `reads` and `time`. It can then be used only where those are allowed: a rule can call `loans_of` but not `due_date`, and a pure function can call neither. Naming it counts as using it, so `["Ana", "Ben"].map(loans_of)` reads too.
 - A handler that declares its effects may only do those. Without a declaration it may do anything.
+- A function value reads the facts and clock of the code that calls it, not of the tick it was made in, so a lambda kept in private state or sent in a message never reads an old tick. One that reads facts or the clock can't be kept in public state, because rules read public state and couldn't see what it reads.
 - Declarations are optional and never change what a program does. `npm run floor -- file.floor --effects` lists each declaration's effects, declared or inferred. See [effects.md](effects.md) for the design and how other languages do it.
 
 ## Why and why not

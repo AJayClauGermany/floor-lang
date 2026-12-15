@@ -449,7 +449,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
   });
   for (const [name, effs] of effects.fnEffects) {
     const f = interp.globals.get(name);
-    if (effs.length && f instanceof Closure) f.open = true; // takes the caller's reads and clock
+    if (effs.length && f instanceof Closure) f.open = true; // reads facts or the clock (of whoever calls it)
   }
   interp.fnReads = effects.fnReads;
 

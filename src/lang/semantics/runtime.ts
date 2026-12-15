@@ -24,7 +24,7 @@ import { FloorError, type Loc } from "../core/errors.ts";
 import type { Frontend } from "../core/frontend.ts";
 import type { ActorClass, CompiledProgram, RelInfo } from "./checker.ts";
 import { TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
-import { Env, Ref, display, isFn, key, show, tupleKey, type Value } from "./values.ts";
+import { Closure, Ctor, Env, Rec, Ref, display, isFn, key, show, tupleKey, type Value } from "./values.ts";
 
 export interface Message {
   to: Ref;
@@ -615,9 +615,19 @@ export class Runtime {
     const I = this.interp;
     for (const s of stmts) {
       switch (s.k) {
-        case "assign":
-          actor!.draft.set(s.name, I.eval(s.e, env, ctx));
+        case "assign": {
+          const v = I.eval(s.e, env, ctx);
+          const field = actor!.cls.state.find((f) => f.name === s.name);
+          if (field && !field.priv && holdsOpenFn(v)) {
+            // rules read public state, and can't see what a function value inside it reads
+            throw new FloorError(
+              `'${s.name}' is public state, which rules can read, so it can't hold a function that reads facts or the clock. Make it ${I.q("private")} state, or keep the data instead.`,
+              s.loc,
+            );
+          }
+          actor!.draft.set(s.name, v);
           break;
+        }
         case "let": {
           const v = I.eval(s.e, env, ctx);
           const env2 = I.match(s.pat, v, env, true);
@@ -870,3 +880,12 @@ export interface QueryChange {
 }
 
 export type WatchCallback = (rows: QueryResult, tick: number, change: QueryChange) => void;
+
+/** Whether a value is, or contains, a function that reads facts or the clock. */
+function holdsOpenFn(v: Value): boolean {
+  if (v instanceof Closure) return v.open;
+  if (Array.isArray(v)) return v.some(holdsOpenFn);
+  if (v instanceof Rec) return Object.values(v.fields).some(holdsOpenFn);
+  if (v instanceof Ctor) return v.args.some(holdsOpenFn);
+  return false;
+}

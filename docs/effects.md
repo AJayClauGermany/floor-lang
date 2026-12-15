@@ -10,7 +10,7 @@ This note asks whether an **effect system** can replace those rules with one ide
 - what it simplified, what it exposed, and what it costs;
 - what could come next.
 
-**Short answer.** Yes. The prototype replaces the special cases with one table and one check, gives every context the same kind of error message, catches one error earlier (`now` in a rule), relaxes one rule safely (functions may read facts if they say so), and shows each declaration's place on a ladder from *pure* to *changes*. It needs no effect polymorphism and no change to how programs run. It also found two inconsistencies and one bug.
+**Short answer.** Yes. The prototype replaces the special cases with one table and one check, gives every context the same kind of error message, catches one error earlier (`now` in a rule), relaxes one rule safely (functions may read facts if they say so), and shows each declaration's place on a ladder from *pure* to *changes*. It needs no effect polymorphism and no change to how programs run. It also found two inconsistencies and one bug, which is now fixed.
 
 ## Contents
 
@@ -139,14 +139,23 @@ An effect is charged **where code is written, or where a function is named**, ne
 - `xs.map(x => len([c for parent(x, c)]))` reads where the lambda is written;
 - `["Ada", "Ben"].map(kids)` reads because `kids` is named there.
 
-So `map`, `filter` and every user function that takes a function stay pure, with no effect variables. This is Effekt's trade-off, and it is sound for Floor because function values can't be stored in relations and are called in the tick they were made in (with one exception, below).
+So `map`, `filter` and every user function that takes a function stay pure, with no effect variables. This is Effekt's trade-off, and it is sound for Floor because function values can't be stored in relations, every function value reads the facts and clock of the code that *calls* it, and one that reads can't be kept where rules would call it (see [Function values](#function-values-read-the-callers-tick)).
 
 ### Running reading functions
 
-A function declared `! reads` or `! time` is an *open* closure: when it is named in a context that has a database or a clock, it takes that context with it (`interp.ts`, the `var` case). The engine treats the relations it reads (followed through other reading functions, `EffectResult.fnReads`) as read inside an expression of every rule that names it. So:
+A function declared `! reads` or `! time` runs with the facts and clock of the code that calls it, like every function value (below). The engine treats the relations it reads (followed through other reading functions, `EffectResult.fnReads`) as read inside an expression of every rule that names it. So:
 
 - stratification sees them, and a rule that reads its own result through a function is rejected as a cycle;
 - incremental evaluation re-runs the rule when one of them changes, because the read isn't keyed by a rule variable (the Dataflow tab says so). A test drives 25 ticks of random inserts and deletes through rules that use reading functions, including through `map`, and checks every tick against evaluation from scratch.
+
+### Function values read the caller's tick
+
+A function value never keeps the facts or the clock of the tick it was made in. `Interp.call` runs it with the caller's database and clock, and keeps only the actor it was written in, so `self` still means that actor. Builtins such as `map` pass their caller's context on. So:
+
+- a lambda kept in an actor's private state and called ticks later reads that later tick;
+- a lambda sent in a message reads the receiver's tick when the receiver calls it.
+
+Rules read actors' public state, and the engine only tracks what a rule reads *as written*. A function value inside public state could read facts behind the engine's back. So a lambda whose body reads facts or the clock (the checker marks these as it infers effects), or a function declared `! reads` or `! time`, can't be assigned to public state, alone or inside a list, record or constructor. The handler is refused with `'f' is public state, which rules can read, so it can't hold a function that reads facts or the clock. Make it private state, or keep the data instead.` Pure function values can still go anywhere.
 
 ### Seeing the rows
 
@@ -188,14 +197,14 @@ Writing every context's row in one place made three things visible.
 
 1. **`at` blocks and console input disagree.** Both are "input from the outside world", but an `at` block may insert, delete and spawn, while the console may only send and emit (it says "facts change through actors"). One of them should change. Making `at` blocks match the console would make the rule "only actors change facts" true everywhere, but tests and scenarios use `at N { insert … }` to set the scene. The prototype keeps both and records the difference in the table.
 2. **The clock has two spellings.** A rule may read the clock as the relation `now(t)` but not as the expression `now`, while checks and watches may use both. The effect is the same (`reads` of the clock), so `now` in a rule could simply mean a read of the `now` relation; the engine would then re-run such a rule each tick, as it already does for `now(t)`. That would remove a rule rather than explain it.
-3. **A bug: a function value stored in state reads an old snapshot.** A lambda made in a handler captures that handler's context (`Closure.ctx`). Stored in a state field and called in a later tick, it still reads the database of the tick it was made in:
+3. **A bug (fixed): a function value stored in state read an old snapshot.** A lambda made in a handler captured that handler's context (`Closure.ctx`). Stored in a state field and called in a later tick, it still read the database of the tick it was made in:
 
    ```floor
    on make() { f := (y => len([x for p(x)])) }   // tick 1: p is empty
-   on use() { emit print("{f(0)}") }              // tick 4, p has 2 rows: prints 0
+   on use() { emit print("{f(0)}") }              // tick 4, p has 2 rows: printed 0
    ```
 
-   In effect terms, the closure's `reads` escaped the context that handled it. The fix the effect view suggests: make lambdas *open*, like declared reading functions, so they read the context of the code that calls them; or reject storing a closure with effects in state. Not fixed in this prototype.
+   In effect terms, the closure's `reads` escaped the context that handled it. The fix follows the effect view: a function value's reads are handled by whoever calls it, and one that reads can't be kept in public state, where rules would call it untracked ([above](#function-values-read-the-callers-tick)). It now prints 2.
 
 ## Is it useful and usable?
 
@@ -222,12 +231,11 @@ Writing every context's row in one place made three things visible.
 
 Smallest first. Each step is independent.
 
-1. **Fix stale closures**: make lambdas open, so they take the caller's context (the bug above).
-2. **Settle the two inconsistencies**: decide whether `at` blocks may write facts, and let `now` in a rule mean `now(t)`.
-3. **Key reads through function arguments.** `loans_of(who)` reads `loan(_, who, _)`: the engine could key that read by the rule variable passed as `who`, as it does for `not` and aggregates, and stop re-running the whole rule.
-4. **Effects in interfaces.** `interface Account { deposit(amount) ! state }` would let a send to *any* account be checked against what accounts may do, as handler parameter types already come from interfaces.
-5. **Declared host effects.** Today any `emit name(...)` is accepted. Declaring them (`effect print(msg: String)`, like Unison's abilities or a Roc platform) would let the checker catch typos and wrong arguments, and let tests and hosts *handle* them: `expect emitted print(_) at 5`, or a host that replaces `print` in a test. This is the first place Floor would gain real algebraic-effect *handlers*, and the most useful one.
-6. **Handlers inside programs, for choice.** [design.md](design.md#open-questions-and-next-steps) lists "find *a* plan" as an open question. A `choose` effect with a handler that backtracks (or one that collects every choice) is the classic algebraic-effects answer, and would fit inside a test or a planning query without touching the tick.
+1. **Settle the two inconsistencies**: decide whether `at` blocks may write facts, and let `now` in a rule mean `now(t)`.
+2. **Key reads through function arguments.** `loans_of(who)` reads `loan(_, who, _)`: the engine could key that read by the rule variable passed as `who`, as it does for `not` and aggregates, and stop re-running the whole rule.
+3. **Effects in interfaces.** `interface Account { deposit(amount) ! state }` would let a send to *any* account be checked against what accounts may do, as handler parameter types already come from interfaces.
+4. **Declared host effects.** Today any `emit name(...)` is accepted. Declaring them (`effect print(msg: String)`, like Unison's abilities or a Roc platform) would let the checker catch typos and wrong arguments, and let tests and hosts *handle* them: `expect emitted print(_) at 5`, or a host that replaces `print` in a test. This is the first place Floor would gain real algebraic-effect *handlers*, and the most useful one.
+5. **Handlers inside programs, for choice.** [design.md](design.md#open-questions-and-next-steps) lists "find *a* plan" as an open question. A `choose` effect with a handler that backtracks (or one that collects every choice) is the classic algebraic-effects answer, and would fit inside a test or a planning query without touching the tick.
 
 Full user-defined effects with handlers everywhere (Koka's model) are not recommended yet: the tick already handles everything a program does, and the gains above come from naming and checking effects, not from letting programs reinterpret them.
 

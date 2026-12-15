@@ -287,7 +287,12 @@ class Ctxt {
             walk(a.body, sh);
           }
           return;
-        case "lambda": walk(x.body, plus(x.params)); return;
+        case "lambda": {
+          const before = out.length;
+          walk(x.body, plus(x.params));
+          if (out.slice(before).some((u) => u.effect === "reads" || u.effect === "time")) this.interp.openLambdas.add(x);
+          return;
+        }
         case "lookup": out.push(this.reads(x.rel, x.loc)); x.keys.forEach((k) => walk(k, b)); return;
         case "comp": {
           const inner = new Set(b);

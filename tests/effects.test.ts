@@ -150,6 +150,65 @@ rule lonely(a) if w(a, _), not hub(a), deg(a) == 0
   });
 });
 
+describe("function values read the caller's tick", () => {
+  const printed = (src: string) => {
+    const out: string[] = [];
+    Floor.run(src, { effects: { print: ([m]) => out.push(show(m)) } });
+    return out;
+  };
+
+  it("a lambda kept in private state reads the facts and clock of the tick it is called in", () => {
+    expect(printed(`
+relation p(x)
+actor A() {
+  private state f = 0
+  on make() { f := (y => "{len([x for p(x)])} at {now}") }
+  on add(v) { insert p(v) }
+  on use() { emit print(f(0)) }
+}
+spawn @a = A()
+at 1 { @a <- make() }
+at 2 { @a <- add(1) }
+at 3 { @a <- add(2) }
+at 4 { @a <- use() }
+`)).toEqual(['"2 at 4"']);
+  });
+
+  it("a lambda sent in a message reads the receiver's tick, and keeps its own self", () => {
+    expect(printed(`
+relation p(x)
+actor A() {
+  on start(b) { b <- take(y => [self, len([x for p(x)])]) }
+  on add(v) { insert p(v) }
+}
+actor B() { on take(f) { emit print(f(0)) } }
+spawn @a = A()
+spawn @b = B()
+at 1 { @a <- add(1)  @a <- start(@b) }
+`)).toEqual(["[@a, 1]"]);
+  });
+
+  it("refuses a reading function in public state, where rules would read through it", () => {
+    const rt = Floor.run(`
+relation p(x)
+fn n() ! reads = len([x for p(x)])
+actor A() {
+  state f = 0
+  private state g = 0
+  state h = 0
+  on make() { f := (y => len([x for p(x)])) }
+  on keep() { g := (y => len([x for p(x)]))  h := [n, (y => y + 1)].take(1) }
+}
+spawn @a = A()
+at 1 { @a <- make() }
+at 2 { @a <- keep() }
+`);
+    expect(rt.history[1].errors.map((e) => e.message).join()).toMatch(/'f' is public state, which rules can read, so it can't hold a function that reads facts or the clock/);
+    expect(rt.history[2].errors.map((e) => e.message).join()).toMatch(/'h' is public state/);
+    expect(() => compile(`actor A() { state f = 0  on make() { f := (y => y + 1) } }`)).not.toThrow();
+  });
+});
+
 describe("inferred rows", () => {
   it("places every declaration of the story on the ladder from pure to changes", () => {
     const prog = compile(readFileSync(new URL("../examples/05-story.floor", import.meta.url), "utf8"));
