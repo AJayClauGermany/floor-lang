@@ -113,7 +113,7 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
     const rels = new Set<string>();
     for (const it of items) {
       if (it.k === "not") return null;
-      const exprs = it.k === "atom" ? it.atom.args.filter((a) => !isPattern(a)) : it.k === "guard" ? [it.e] : [it.pat, it.e];
+      const exprs = it.k === "atom" ? it.atom.args.filter((a) => !isPattern(a)) : it.k === "guard" ? [it.e] : it.k === "forall" ? [] : [it.pat, it.e];
       if (exprs.some((e) => exprRelations(e, isRel, undefined, interp.fnReads).size)) return null;
       if (it.k === "atom") rels.add(it.atom.rel);
     }
@@ -171,7 +171,7 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
             if (isRel(itemRel(it))) key(it.atom.args, itemRel(it));
             it.atom.args.forEach((a) => walk(a, shadow));
           } else if (it.k === "guard") walk(it.e, shadow);
-          else { walk(it.pat, shadow); walk(it.e, shadow); }
+          else if (it.k !== "forall") { walk(it.pat, shadow); walk(it.e, shadow); }
         }
         walk(e.head, shadow);
         return;
@@ -208,7 +208,7 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
       it.atom.args.forEach((a) => !isPattern(a) && walk(a, new Set()));
     } else if (it.k === "atom") it.atom.args.forEach((a) => !isPattern(a) && walk(a, new Set()));
     else if (it.k === "guard") walk(it.e, new Set());
-    else { walk(it.pat, new Set()); walk(it.e, new Set()); }
+    else if (it.k !== "forall") { walk(it.pat, new Set()); walk(it.e, new Set()); }
   }
   for (const h of rule.head.args) walk(h, new Set());
   return { rule, vars, reads, sites };

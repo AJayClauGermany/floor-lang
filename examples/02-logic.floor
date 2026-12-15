@@ -33,6 +33,12 @@ rule adult(p) if born(p, y), age(y, 2026) >= 18
 rule leaf(p) if born(p, _), not parent(p, _)
 watch leaf(p)
 
+// `or`, and `forall` for "every ...": parents all of whose children are
+// grown up, and people with no parent or child here (none, in this family).
+rule grown_family(p) if parent(p, _), forall parent(p, c) { adult(c) }
+rule alone(p) if born(p, _), not (parent(p, _) or parent(_, p))
+watch grown_family(p)
+
 // Aggregation with comprehensions: [value for query] collects a list.
 rule descendants(a, n) if born(a, _), n = len([d for ancestor(a, d)])
 rule oldest(p) if born(p, y), y == min([x for born(_, x)])

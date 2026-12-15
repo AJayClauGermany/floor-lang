@@ -149,7 +149,7 @@ export function exprRelations(
       for (const it of e.body) {
         if (it.k === "atom" || it.k === "not") { if (isRel(itemRel(it))) out.add(itemRel(it)); it.atom.args.forEach(walk); }
         else if (it.k === "guard") walk(it.e);
-        else { walk(it.pat); walk(it.e); }
+        else if (it.k !== "forall") { walk(it.pat); walk(it.e); }
       }
       break;
   }
@@ -175,6 +175,9 @@ export class Interp {
   /** Functions declared `! reads` -> every relation they read (see effects.ts). */
   fnReads: ReadonlyMap<string, ReadonlySet<string>> = new Map();
   private depth = 0;
+  private tooDeep(name: string, loc?: Loc): FloorError {
+    return new FloorError(`Recursion too deep in ${name}: does it call itself forever, or on an argument that never gets smaller?`, loc);
+  }
   private planCache = new WeakMap<BodyItem[], Map<string, Plan>>();
   private normCache = new WeakMap<BodyItem, BodyItem>();
   private atomItems = new WeakMap<Atom, BodyItem[]>();
@@ -387,14 +390,18 @@ export class Interp {
       if (args.length !== f.params.length) {
         throw new FloorError(`${f.name} takes ${f.params.length} argument${f.params.length === 1 ? "" : "s"} but got ${args.length}`, loc);
       }
-      if (++this.depth > 3000) {
-        this.depth = 0;
-        throw new FloorError(`Recursion too deep in ${f.name}`, loc);
-      }
+      if (this.depth >= 3000) throw this.tooDeep(f.name, loc);
+      this.depth++;
       try {
         const env = f.env.extend(new Map(f.params.map((p, i) => [p, args[i]])));
         const own = f.ctx as Ctx | undefined;
         return this.eval(f.body, env, { db: ctx.db, now: ctx.now, self: own?.self });
+      } catch (err) {
+        // The host's stack can run out before the depth limit. Report it as a Floor
+        // error, so a looping function fails its rule or handler, not the whole runtime.
+        // Deep frames have no stack left to build an error, so the outermost call does.
+        if (this.depth === 1 && err instanceof RangeError && err.message.includes("call stack")) throw this.tooDeep(f.name, loc);
+        throw err;
       } finally {
         this.depth--;
       }
@@ -512,7 +519,7 @@ export class Interp {
     // unknown names in expressions (outside comprehensions, which are checked when they run)
     for (const it of items) {
       const exprs: Expr[] = it.k === "atom" || it.k === "not" ? it.atom.args.filter((a) => !isPattern(a))
-        : it.k === "guard" ? [it.e] : isPattern(it.pat) ? [it.e] : [it.pat, it.e];
+        : it.k === "guard" ? [it.e] : it.k === "forall" ? [] : isPattern(it.pat) ? [it.e] : [it.pat, it.e];
       for (const e of exprs) for (const n of refs(e)) this.checkName(n, vars, e.loc, e);
     }
 

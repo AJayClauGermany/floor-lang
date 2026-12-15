@@ -4,9 +4,9 @@
 // same model. Sugar is chosen here (pipes or method chains, <= and !=, self.field),
 // and comments and blank lines are put back where they were.
 
-import type { Annotations, Arm, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
+import type { Annotations, Arm, Atom, BodyItem, Decl, Expr, Handler, Lattice, Past, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
 import type { SyntaxOptions } from "./options.ts";
-import { sugarSelf } from "./sugar.ts";
+import { handlerNames, sugarSelf, sugarSelfExpr } from "./sugar.ts";
 
 /** Builtins printed as methods (`xs.map(f)`) when chains are "method". */
 export const METHOD_NAMES = new Set([
@@ -213,8 +213,14 @@ export class Printer {
         return [`${p}${kw ? kw + " " : ""}${s.name}${s.ty ? `: ${this.type(s.ty)}` : ""} = ${this.ex(s.init, { lvl: lvl + 1, min: 0, tail: true, oneLine: false })}`];
       }
       const h = m.h!;
-      const body = o.assign === "self" ? sugarSelf(h.body, fields, h.params) : h.body;
-      return this.block(this.kw(w.on, `${h.name}${this.params(h.params, h.types)}${effectList(h.effects)}`), this.stmts(body, lvl + 2), lvl + 1, this.simpleStmts(body));
+      const names = handlerNames(h);
+      const body = o.assign === "self" ? sugarSelf(h.body, fields, names) : h.body;
+      const params = h.pats
+        ? `(${h.pats.map((pat, i) => (pat.k === "var" && h.types?.[i] ? `${pat.name}: ${this.type(h.types[i]!)}` : this.ex(pat, { lvl, min: 6, tail: false, oneLine: false }))).join(", ")})`
+        : this.params(h.params, h.types);
+      const g = h.guard && (o.assign === "self" ? sugarSelfExpr(h.guard, fields, names) : h.guard);
+      const guard = g ? ` if ${this.ex(g, { lvl, min: 1, tail: false, oneLine: false })}` : "";
+      return this.block(this.kw(w.on, `${h.name}${params}${effectList(h.effects)}${guard}`), this.stmts(body, lvl + 2), lvl + 1, this.simpleStmts(body));
     });
     return this.block(header, inner, lvl, members.length === 1 && !!members[0].s && !this.hasTrivia(members[0]));
   }
@@ -330,15 +336,21 @@ export class Printer {
     return body.map((it) => this.item(it, lvl, oneLine, inFor)).join(", ");
   }
 
+  /** `prev`, `once` or `historically` before an atom. */
+  private temporal(it: { prev?: true; past?: Past }) {
+    return it.prev ? `${this.o.words.prev} ` : it.past ? `${this.o.words[it.past]} ` : "";
+  }
+
   private notWord() { return this.o.logicOps === "words" ? "not " : "!"; }
 
   item(it: BodyItem, lvl: number, oneLine = false, inFor = false): string {
     const c = { lvl, min: inFor ? 1 : 0, tail: false, oneLine };
     switch (it.k) {
-      case "atom": return (it.prev ? `${this.o.words.prev} ` : "") + this.atom(it.atom, lvl, oneLine);
-      case "not": return this.notWord() + (it.prev ? `${this.o.words.prev} ` : "") + this.atom(it.atom, lvl, oneLine);
+      case "atom": return this.temporal(it) + this.atom(it.atom, lvl, oneLine) + (it.since ? ` ${this.o.words.since} ${this.atom(it.since, lvl, oneLine)}` : "");
+      case "not": return this.notWord() + this.temporal(it) + this.atom(it.atom, lvl, oneLine);
       case "bind": return `${this.ex(it.pat, { ...c, min: CMP + 1 })} = ${this.ex(it.e, { ...c, min: this.o.equality === "single" ? CMP + 1 : c.min })}`;
       case "in": return `${this.ex(it.pat, { ...c, min: CMP + 1 })} in ${this.ex(it.e, c)}`;
+      case "forall": return `${this.o.words.forall} ${this.query(it.cond, lvl, true)} { ${this.query(it.then, lvl, true)} }`;
       case "guard": {
         const e = it.e;
         // Forms the parser would read as something else get parentheses.

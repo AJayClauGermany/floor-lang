@@ -12,8 +12,12 @@
 //      messages (delivered next tick) and emit effects
 //   7. effects are handed to the host, after the tick is committed
 
+import { SENDER } from "./clauses.ts";
+import { NONE, SOME } from "./builtins.ts";
 import { checkInputEffects } from "./effects.ts";
 import { reorder, resolveAliases } from "./aliases.ts";
+import { resolvePast } from "./temporal.ts";
+import { resolveFormulas } from "./formulas.ts";
 import type { Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
 import { evaluate, type StratumStat } from "./engine.ts";
 import type { AggState } from "./aggregates.ts";
@@ -102,6 +106,12 @@ export interface RuntimeOptions {
   effects?: Record<string, (args: Value[], e: Effect) => void>;
   /** Safety cap for run(). */
   maxTicks?: number;
+  /**
+   * For tests of the language's laws: reorder a tick's messages before they are
+   * delivered. Floor delivers them in the order they were sent; messages to different
+   * actors commute, so a reordering that keeps each actor's own order gives the same tick.
+   */
+  deliveryOrder?: (messages: readonly Message[], tick: number) => Message[];
 }
 
 type Op =
@@ -303,7 +313,8 @@ export class Runtime {
     // 2. deliver messages
     const working = new Map<string, Map<string, Value>>(); // actor id -> draft fields
     const messages: MessageLog[] = [];
-    for (const m of [...inbox, ...atSends]) {
+    const arriving = [...inbox, ...atSends];
+    for (const m of this.opts.deliveryOrder ? this.opts.deliveryOrder(arriving, t) : arriving) {
       const actor = this.actors.get(m.to.id);
       if (!actor) { messages.push({ ...m, status: "no such actor" }); continue; }
       const cls = p.actors.get(actor.cls)!;
@@ -324,7 +335,9 @@ export class Runtime {
       const draft = new Map(working.get(actor.id) ?? actor.fields);
       const local = newBuffer();
       try {
-        const env = new Env(draft).extend(new Map(h.params.map((pn, i) => [pn, m.args[i]])));
+        // `sender`: the actor that sent the message, if one did; fields and parameters of that name hide it
+        const sender = m.from.startsWith("@") ? SOME(new Ref(m.from.slice(1))) : NONE;
+        const env = new Env(draft, new Env(new Map([[SENDER, sender]]))).extend(new Map(h.params.map((pn, i) => [pn, m.args[i]])));
         this.exec(h.body, env, { db: snapshot, now: t, self: m.to }, local, `@${actor.id}`, { cls, draft });
         working.set(actor.id, draft);
         for (const op of local.ops) op.by = { from: `@${actor.id}`, message: messages.length };
@@ -655,7 +668,10 @@ export class Runtime {
         case "send": {
           const target = I.eval(s.target, env, ctx);
           const targets = Array.isArray(target) ? target : [target];
-          for (const tg of targets) {
+          for (let tg of targets) {
+            // an Option, like sender: Some's actor, or no one
+            if (tg instanceof Ctor && tg.name === "None" && !tg.args.length) continue;
+            if (tg instanceof Ctor && tg.name === "Some" && tg.args.length === 1) tg = tg.args[0];
             if (!(tg instanceof Ref)) throw new FloorError(`Messages go to actors like @ana, not ${show(tg)}`, s.target.loc);
             buf.sends.push({ to: tg, name: s.msg, args: s.args.map((a) => I.eval(a, env, ctx)), from, at: s.loc });
           }
@@ -714,13 +730,23 @@ export class Runtime {
   }
 
   private resolved = new WeakMap<object, unknown>();
-  /** Input from outside (the console, a host) with the program's aliases resolved, as the checker does for the program. */
+  /**
+   * Input from outside (the console, a host) with the program's aliases resolved and its
+   * temporal operators reading the program's hidden relations and its formulas compiled, as the checker does for the program.
+   */
   private resolve<T extends object>(x: T): T {
-    const aliases = this.prog.interp.aliases;
-    if (!aliases.size) return x;
     let r = this.resolved.get(x) as T | undefined;
-    if (!r) { r = resolveAliases(x, aliases); this.resolved.set(x, r); }
+    if (!r) {
+      const aliases = this.prog.interp.aliases;
+      const interp = this.prog.interp;
+      r = resolvePast(aliases.size ? resolveAliases(x, aliases) : x, this.hidden, (w) => this.prog.frontend?.word(w) ?? w) as T;
+      r = resolveFormulas(r, { isRel: (n) => interp.relations.has(n), isFn: (n) => interp.globals.has(n), isKind: (n) => interp.kinds.has(n) });
+      this.resolved.set(x, r);
+    }
     return r;
+  }
+  private get hidden() {
+    return new Map([...this.prog.rels].flatMap(([name, info]) => (info.past ? [[name, info.past] as const] : [])));
   }
 
   /** The program's notation; needed by the methods that take source text. */

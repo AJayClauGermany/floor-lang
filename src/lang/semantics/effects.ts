@@ -25,6 +25,7 @@
 // *named*, not where a function value is finally called, so no effect polymorphism is
 // needed: `xs.map(x => len([c for parent(x, c)]))` reads where the lambda is written.
 
+import { SENDER } from "./clauses.ts";
 import type { BodyItem, Decl, EffectKind, Expr, Stmt } from "../core/model.ts";
 import { EFFECTS } from "../core/model.ts";
 import { FloorError, NOWHERE, type Loc } from "../core/errors.ts";
@@ -206,7 +207,7 @@ export function checkEffects(decls: Decl[], interp: Interp, frontend: Frontend |
             const unknown = h.effects.find((e) => !EFFECTS.includes(e));
             if (unknown) { fail(new FloorError(`Unknown effect '${unknown}'. Effects are ${EFFECTS.join(", ")}`, h.loc), d); break; }
           }
-          const r = row(d, `on ${d.name}.${h.name}`, "handler", h.loc, ctx.stmts(h.body, new Set([...h.params, ...d.params, ...d.state.map((s) => s.name)])), h.effects ? order(h.effects) : undefined);
+          const r = row(d, `on ${d.name}.${h.name}`, "handler", h.loc, ctx.stmts(h.body, new Set([SENDER, ...h.params, ...d.params, ...d.state.map((s) => s.name)])), h.effects ? order(h.effects) : undefined);
           if (ctx.judge(r)) break;
         }
         break;

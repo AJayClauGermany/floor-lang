@@ -26,13 +26,20 @@ actor Savings(owner) : Account {
 actor Checking(owner) : Account {
   state balance = 0
   private state fee = 1          // private: not visible to rules
-  on deposit(amount) { balance := balance + amount }
+  // Clauses, as in Erlang: the first whose pattern and guard fit runs.
+  // `sender` is the actor that sent the message (None from outside one).
+  on deposit(amount) if amount > 0 {
+    balance := balance + amount
+    sender <- receipt(amount)
+  }
+  on deposit(amount) { emit print("{owner} refuses a deposit of {amount}") }
   on withdraw(amount) { balance := balance - amount - fee }
   on transfer(amount, to) {
     balance := balance - amount
     to <- deposit(amount)        // delivered on the next tick
     emit print("{owner} sends {amount} to {to}")
   }
+  on receipt(amount) { emit print("{owner}'s {amount} arrived") }
 }
 
 spawn @alice = Savings("Alice")
@@ -59,5 +66,5 @@ at 1 "Pay day" {
 }
 at 2 "Bob pays Carol" { @bob <- transfer(30, @carol) }
 at 3 "Interest" { @alice <- add_interest(0.05) }
-at 4 "Carol overdraws" { @carol <- withdraw(500) }      // rejected by `never`
-at 5 "Nobody taught Alice to fly" { @alice <- fly() }   // not understood (the checker warns)
+at 5 "Carol overdraws" { @carol <- withdraw(500) }      // rejected by `never`
+at 6 "Nobody taught Alice to fly" { @alice <- fly() }   // not understood (the checker warns)

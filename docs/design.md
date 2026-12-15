@@ -43,6 +43,8 @@ One query language is used everywhere: rule bodies, checks, reactions, watches, 
 
 **Objects draw the boundaries.** Actors encapsulate state and talk by asynchronous messages, in Alan Kay's sense of objects, close to actors. Interfaces give polymorphism, and are relations too (`Account(a)`), so logic can range over "everything that behaves like an account". There's no inheritance and no shared mutable fields.
 
+A handler can be several **clauses**, as in Erlang: `on go(Home) { … }`, `on go(Shop(n)) if n != "closed" { … }`. `semantics/clauses.ts` merges them before anything else reads the program into one handler whose body is a `match` on the arguments, ending in an arm that fails with "No clause of 'go' handles go(Cave)", so the runtime, interfaces and effects see one handler, and the type checker's exhaustiveness check warns about the cases no clause covers. Handlers also see **`sender`**, `Some(@actor)` or `None` for a message from outside any actor, and a send to an `Option` goes to Some's actor or nowhere.
+
 Rules need to see across objects, so encapsulation is **read-public, write-private**: an actor's public state is exposed to rules as read-only facts (`Character.mood(@ana, Calm)`), only the actor's own handlers can change it, and `private state` hides a field from rules altogether. Reading `@ana.mood` directly is an error that points you at both options.
 
 **Reactive handles time**, as the evaluation strategy rather than a library. A "signal" is just a query whose answer changes (`watch`); a reaction is a query whose answer *becomes* true (`when`). Time advances in ticks, so everything derived within a tick is consistent, and nothing observes a half-finished update.
@@ -95,6 +97,10 @@ A removed fact that is still derivable, but not in one step from what is left, h
 
 **`prev`.** For each relation read as `prev rel`, the checker adds a hidden input relation `%prev.rel`. When a tick commits, the runtime sets it to `rel`'s committed contents from the tick before: the persistent set itself, so this costs nothing, and the engine sees the change as an ordinary diff of an input. Stratification needs no change, and a rule may read its own relation with `prev`, since it is an input from the engine's point of view.
 
+**Past-time operators.** `semantics/temporal.ts` compiles `once`, `historically` and `since` away right after aliases are resolved. Each becomes a hidden derived relation (`%once.rel`, `%historically.rel`, `%since1`) and two rules: one where the answer starts (`rel` holds now; at tick 0; `r` holds now) and one that carries it over a tick by reading itself with `prev`. These are the one-tick monitors of past-time temporal logic (Havelund and Roşu 2002), and they cost one relation per operator, shared between uses. Everything after the rewrite (stratification, the engine, types, explanations) sees ordinary rules; the program as written is kept as `prog.source` for printing and for the test runner's recompiles.
+
+**First-order queries.** `semantics/formulas.ts` runs next and compiles `forall` and `and`/`or`/`not` over relations to queries the engine already runs, after Lloyd and Topor (1984). An `or` at the top of a rule body splits the rule into one rule per side, so recursion through it stays positive. Every other formula becomes a comprehension: `forall q { r }` is `%empty([0 for q, not r])`, `not (a and b)` is `%empty([0 for a, b])`, and a nested `a or b` is `v̄ in [v̄ for a] ++ [v̄ for b]` over the variables both sides bind (renamed inside each list, so the planner computes the list first). `%empty` is the builtin `empty` under a name programs can't shadow. Comprehensions are already read as negative dependencies, so stratification and incremental maintenance need nothing new, and `prog.shown` maps each compiled item back to the formula as written for explanations.
+
 ### Checks, reactions and watches are views
 
 The checker turns each `never`, `warn`, `when` and `watch` into a hidden derived relation, named `%check1`, `%when1`, `%watch1` and so on, whose columns are the query's variables. The engine maintains these views like any other rule, so they are skipped or updated incrementally, and the playground's Tick tab counts them with the other rule groups. Then:
@@ -119,6 +125,8 @@ Query planning: each body is ordered greedily. Conditions run as soon as their v
 - **Why not.** For each rule that could give the fact, run the body with the head's values bound, one item at a time in evaluation order, keeping every candidate binding. The first item that leaves none is the answer, with its reason: which row is missing (and whether the value is anywhere in that column, or could be, from the inferred types), which fact blocks a `not`, which condition is false for which values, what a computed value came to instead. From there the learner can ask the next question: why that blocking fact holds, or why that missing derived fact doesn't. A whole query works the same way, which answers "why didn't my `when` fire?".
 - **Views.** Checks, reactions and watches are views (above), so their answers are explained like any derived fact.
 - **Keys.** A row of a keyed relation that an insert replaced is explained as replaced, naming the row that took its key and who inserted it.
+- **Temporal operators.** `once rel`, `historically rel` and `q since r` are hidden relations computed by rules, so their facts are explained like any derived fact: through `prev`, back to the tick they started. Their rules and items are printed as written.
+- **Formulas.** A `forall`, `or` or `not (…)` shows as written, with the values it was tested with; a rule split at its `or` lists each side's miss in "why not".
 - **`prev` and lattices.** A `prev rel` fact is explained by `rel`'s explanation at the tick before. A missing value of a `min`/`max` column is explained by the row that beat it.
 
 ## Tests
@@ -162,10 +170,10 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 
 ## Open questions and next steps
 
-[design-next.md](design-next.md) works through the first and third of these (types and incremental maintenance) in detail, with measurements and a suggested order of work. All nine of its steps are done.
+[foundations.md](foundations.md) looks at the theory under each paradigm and proposes what to bring in next, in order: laws with tests, past-time temporal operators, first-order queries, Erlang-style handlers, failure as facts, and more. [design-next.md](design-next.md) works through the first and third of these (types and incremental maintenance) in detail, with measurements and a suggested order of work. All nine of its steps are done.
 
 - **Static types**: inference that reports certain errors, optional annotations checked strictly, and messages from outside checked against them with blame, are done.
-- **Time-travel queries**: `prev` reads the last tick, and tests check any tick; rules over arbitrary history (`was(rel(...), t)`) would let a story ask "what did Ana know in scene 3?" from inside the program.
+- **Time-travel queries**: `prev` reads the last tick, `once`, `historically` and `since` read all of history so far, and tests check any tick; a query at an absolute tick (`was(rel(...), 3)`) would let a story ask "what did Ana know in scene 3?" from inside the program.
 - **Better incremental maintenance**: non-recursive rules, `not`, aggregates and recursive deletions (DRed) are incremental; Backward/Forward for dense graphs, and counting for min/max columns, are next.
 - **Choice and search**: Datalog can't express "find *a* plan"; a bounded answer-set or constraint layer would fit story planning (does any order of scenes satisfy every `never`?).
 - **Persistence and distribution**: actors and ticks map naturally onto event sourcing; Dedalus suggests how to spread ticks across machines.

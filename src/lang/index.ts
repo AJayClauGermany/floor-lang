@@ -25,7 +25,7 @@ export type { Context as EffectContext, EffectResult, EffectRow, Use as EffectUs
 export type { Ty, TypeInfo } from "./semantics/types.ts";
 export type { CompiledProgram, RelInfo, Stratum, RuleInfo } from "./semantics/checker.ts";
 export { Runtime } from "./semantics/runtime.ts";
-export type { TickRecord, Origin, Effect, Violation, MessageLog, QueryResult, QueryChange, WatchCallback, RuntimeOptions, ActorSnap } from "./semantics/runtime.ts";
+export type { Message, TickRecord, Origin, Effect, Violation, MessageLog, QueryResult, QueryChange, WatchCallback, RuntimeOptions, ActorSnap } from "./semantics/runtime.ts";
 export { FloorError } from "./core/errors.ts";
 export type { Loc } from "./core/errors.ts";
 export type * from "./core/model.ts";

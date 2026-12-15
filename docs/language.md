@@ -111,6 +111,10 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`,
 | `Class.field(x, v)` | Actor `x` has public state `field` equal to `v` |
 | `now(t)` | The current tick |
 | `prev rel(a, b)`, `not prev rel(…)` | Match `rel` as it was at the end of the last tick (empty at tick 0) |
+| `once rel(a, b)`, `historically rel(a, b)` | `rel` matched at some tick so far, or at every tick so far (this one included) |
+| `q(x) since r(x, y)` | `r` matched at some tick so far, and `q` at every tick after it |
+| `p(x) or q(x)`, `not (p(x) and q(x))` | Either query, or no solution of both: `and`, `or` and `not` combine relations like conditions |
+| `forall q(x) { r(x) }` | Every solution of `q` is also a solution of `r` |
 
 **Order doesn't matter.** Floor plans each query so every variable is bound before an item needs it, and reports a query it can't plan ("'y' is never bound").
 
@@ -119,6 +123,35 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`,
 **Stratification.** A rule may use `not` or an aggregate only over relations that don't depend on its own result. The checker rejects cycles through negation or aggregation, so results never flip back and forth.
 
 **Time travel.** `prev rel(...)` reads a relation as it was at the end of the last tick, so rules can see change: `rule moved(c, from, to) if place(c, to), prev place(c, from), from != to`, or an edge `rule turned_on() if lamp(true), not prev lamp(true)`. A rule may read its own relation with `prev` (`rule count(n + 1) if prev count(n)`): that is a step per tick, not recursion. "Why" follows a `prev` fact back to the tick before. `prev` is only a keyword before a relation in a query.
+
+**Over all of history.** Three more operators, from past-time temporal logic, look further back than one tick:
+
+```floor
+rule grudge(name, against) if once Character.mood(c, Angry(a)), Character.name(c, name), Character.name(a, against)
+rule loyal(a, b) if historically friends(a, b)
+rule home_since(c, t) if home(c) since arrived(c, t)
+never "{c} came back without the key" if Character.place(c, "village"), once went(c, "cave"), not has(c, "key")
+```
+
+- `once rel(...)` matches every row `rel` has had at any tick so far, this one included. `not once rel(...)`: it never has.
+- `historically rel(...)` matches the rows `rel` has had at *every* tick so far, from tick 0.
+- `q since r` holds when `r` holds now, or when `q` holds now and `q since r` held at the last tick: `r` happened, and `q` has held at every tick after it. `r` must name every variable `q` does, and both sides take names, values and `_` as arguments. Because `r` holding restarts it, the right side is usually something that holds briefly, such as an arrival that is deleted when the actor settles in.
+- Each is compiled to a hidden relation and two rules over `prev` (`semantics/temporal.ts`), so it is kept up to date incrementally, and "why" walks back to the tick it started. They are only keywords in these positions.
+- The console can ask `once rel(...)` and `historically rel(...)` of relations the program reads that way, since their history is kept from tick 0. `since` is only for the program.
+
+**First-order queries.** `and`, `or` and `not` combine relations as they combine conditions, and `forall` says "every":
+
+```floor
+rule friend(a, b) if friends(a, b) or friends(b, a)
+rule alone(p) if born(p, _), not (parent(p, _) or parent(_, p))
+rule grown_family(p) if parent(p, _), forall parent(p, c) { adult(c) }
+rule done(s) if student(s), forall course(c), required(c) { took(s, c), passed(s, c) }
+```
+
+- `a or b` has the answers of either side. At the top of a rule body it makes one rule per side, so it can recurse like two rules can (`rule r(x, z) if r(x, y), (e(y, z) or f(y, z))`). Elsewhere the variables *both* sides bind come out of it; any other variable it uses must be bound before it, like a condition's.
+- `not (a and b)`, `not (a or b)`: the formula has no solution. Like `not rel(...)`, its outside variables must be bound elsewhere.
+- `forall q { r }` holds when every solution of `q` is a solution of `r`, and also when `q` has none. Variables of `q` bound outside it are inputs (`forall team(t, m)` for a given `t`); the others range over `q`'s answers. Both sides are full queries, and it can nest. It is a query item, so a handler uses it through `for` or a comprehension, not `if`.
+- They are compiled to queries Floor already runs (the Lloyd–Topor transformation, `semantics/formulas.ts`): `forall q { r }` is `empty([0 for q, not r])`, and an `or` away from a rule's top is `x in [x for a] ++ [x for b]`. So stratification treats them as negation, they update incrementally, and "why" shows them as written. `forall` is only a keyword before a query.
 
 A relation name can also be used as a boolean expression in handlers and blocks: `if knows(self, other) { ... }`.
 
@@ -189,6 +222,16 @@ spawn @bob = Checking("Bob")
 - `actor Name(params) [: Interface, ...] { members }`. Members are `state field = expr` (initial value, a pure expression of the parameters), `private state ...`, and `on message(params) { statements }`.
 - Constructor parameters are immutable. Public state and parameters are visible to queries as `Name.field(actor, value)`; private state is not. No other code can write an actor's state, and `@ana.mood` is an error: send a message or query its public state.
 - `spawn @name = Class(args)` creates an actor at tick 0. Inside handlers, `let x = spawn Class(args)` creates one at the end of the tick.
+- **Clauses.** Several handlers for one message are clauses, tried in order as in Erlang: the first whose patterns match the arguments and whose guard holds runs.
+
+  ```floor
+  on go(Home) { at := Home }
+  on go(Shop(name)) if name != "closed" { at := Shop(name) }
+  on go(_) { sender <- cant_go(self) }
+  ```
+
+  A parameter is a name (optionally typed), or any pattern a `match` arm takes; `if` after the parameters (and any `!` effects) is the guard, which can read the actor's state. All clauses take the same number of arguments, and declare effects on all or none. A clause after one that matches everything is an error, and the checker warns about messages no clause handles ("No clause of 'go' handles go(Cave)"). Such a message fails like any handler error: it is logged with the error and the actor's state is unchanged. The checker merges the clauses into one handler whose body is a `match` (`semantics/clauses.ts`), so interfaces and effects see one handler.
+- **`sender`** in a handler is the actor that sent the message, `Some(@actor)`, or `None` when it came from an `at` block, a `when` block or the host. `sender <- reply(...)` sends to an `Option`: to Some's actor, or to no one for `None`. A field or parameter named `sender` hides it.
 - An interface lists messages; the checker verifies implementing classes handle them with the right arity. Different classes can handle the same message differently. A message an actor doesn't handle is logged as *not understood*; one whose arguments don't fit the handler's annotations is *refused* (see [Annotations](#annotations)).
 
 ### Statements
@@ -201,7 +244,7 @@ Used in handlers, `at` blocks and `when` blocks.
 | `let pat = expr` | Local name | all |
 | `insert rel(args)` | Add a fact at the end of the tick; in a keyed relation it replaces the row with its key | handlers, `at` |
 | `delete rel(args)` | Remove matching facts (`_` allowed) at the end of the tick | handlers, `at` |
-| `target <- msg(args)` | Send a message (to an actor or a list of actors), delivered next tick | all |
+| `target <- msg(args)` | Send a message (to an actor, a list of actors, or an `Option` such as `sender`), delivered next tick | all |
 | `emit name(args)` | Send an effect to the host after the tick commits | all |
 | `let x = spawn Class(args)` | Create an actor | handlers, `at` |
 | `if c { } else { }`, `match e { pat => { } }` | Branching | all |
@@ -365,6 +408,6 @@ Any fact can be explained at any tick: in the playground's Why tab, with `why fa
 
 ## Reserved words
 
-`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor; `key` only after a relation column; `prev` only before a relation in a query; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`) can't be used for your own types.
+`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor; `key` only after a relation column; `prev`, `once` and `historically` only before a relation in a query, `since` only between two, and `forall` only before a query; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`) can't be used for your own types.
 
 These are the default syntax's reserved words. Other syntaxes reserve their own spellings (`rel` and `retract` in classic Floor, `def` and `class` in the Python-like preset), and converting a program into a syntax where one of its names is a keyword is refused with a message naming it.

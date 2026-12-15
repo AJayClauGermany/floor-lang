@@ -156,7 +156,7 @@ npm test
 
 `npm run bench` reports how much work the reactive core does on the examples and on a larger synthetic program.
 
-The suite covers each paradigm, the tick semantics (snapshot reads, next-tick delivery, rollback, edge-triggered reactions) and the checker's errors. For every example it also checks, at every tick, that incremental evaluation gives exactly the same result as evaluating from scratch. `tests/tutorial.test.ts` runs every tutorial lesson in every syntax preset. It checks that the starter code runs, that no task starts out done, and that each task's answer completes it, so a language change that breaks a lesson fails the suite. `tests/syntax.test.ts` checks that the semantic layers never import the syntax layer, and that every example, written in every preset and in random combinations of options, reads back as the same program, keeps its comments, prints stably and runs with the same history.
+`tests/laws.test.ts` states the properties Floor promises (determinism, atomic ticks, messages to different actors commute, termination, and more; see [docs/foundations.md](docs/foundations.md#part-5-laws)) and checks each one. The suite also covers each paradigm, the tick semantics (snapshot reads, next-tick delivery, rollback, edge-triggered reactions) and the checker's errors. For every example it also checks, at every tick, that incremental evaluation gives exactly the same result as evaluating from scratch. `tests/tutorial.test.ts` runs every tutorial lesson in every syntax preset. It checks that the starter code runs, that no task starts out done, and that each task's answer completes it, so a language change that breaks a lesson fails the suite. `tests/syntax.test.ts` checks that the semantic layers never import the syntax layer, and that every example, written in every preset and in random combinations of options, reads back as the same program, keeps its comments, prints stably and runs with the same history.
 
 ## Layout
 
@@ -166,6 +166,7 @@ The suite covers each paradigm, the tick semantics (snapshot reads, next-tick de
 | `src/lang/semantics/values.ts`, `builtins.ts` | Immutable values and the pure standard library |
 | `src/lang/semantics/interp.ts` | Expressions, patterns, and the query planner/solver shared by every part of the language |
 | `src/lang/semantics/checker.ts` | Checker: names, arities, safety, stratification |
+| `src/lang/semantics/temporal.ts`, `formulas.ts`, `clauses.ts` | Compiled away before checking: `once`, `historically` and `since` to rules over `prev`; `forall`, `or` and `not (…)` to ordinary queries; handler clauses to one handler with a `match` |
 | `src/lang/semantics/effects.ts` | Effects: what each declaration does, checked against one table of what each context allows |
 | `src/lang/semantics/engine.ts` | Reactive core: semi-naive, incremental Datalog evaluation |
 | `src/lang/semantics/runtime.ts` | Ticks, actors, messages, checks, reactions, effects, history |
@@ -177,6 +178,7 @@ The suite covers each paradigm, the tick semantics (snapshot reads, next-tick de
 | `docs/design-next.md` | Second design pass: gradual types, incremental updates, and other ideas, with measurements and a suggested order |
 | `docs/effects.md` | Effects: how other languages track and handle them, and Floor's prototype |
 | `docs/syntax-survey.md` | How 40 other languages write Floor's concepts, what Floor took from them, and the two-letter challenge |
+| `docs/foundations.md` | The theory under each paradigm (lambda calculus, first-order and higher-order logic, synchronous languages and temporal logic, actors and Erlang), what Floor has of it, and what to bring in |
 
 ## Status
 

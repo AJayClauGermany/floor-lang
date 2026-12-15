@@ -14,7 +14,7 @@ export type Word =
   | "actor" | "interface" | "implements" | "state" | "private" | "on" | "spawn" | "self"
   | "insert" | "retract" | "emit" | "when" | "now" | "key"
   // contextual: only keywords where nothing else could go, so they can still be names
-  | "prev" | "test" | "expect" | "without";
+  | "prev" | "test" | "expect" | "without" | "once" | "historically" | "since" | "forall";
 
 export interface SyntaxOptions {
   // general
@@ -54,6 +54,7 @@ export const CLASSIC_WORDS: Record<Word, string> = {
   state: "state", private: "private", on: "on", spawn: "spawn", self: "self", insert: "insert",
   retract: "retract", emit: "emit", when: "when", now: "now", key: "key",
   prev: "prev", test: "test", expect: "expect", without: "without",
+  once: "once", historically: "historically", since: "since", forall: "forall",
 };
 
 export const CLASSIC: SyntaxOptions = {
@@ -147,7 +148,7 @@ export const PRESETS: Preset[] = [
         show: "sh", rel: "rl", fact: "ft", rule: "ru", never: "no", warn: "nb", watch: "lo", for: "ea",
         actor: "ac", interface: "tr", implements: "is", state: "st", private: "pv", on: "on", spawn: "mk",
         self: "me", insert: "ad", retract: "rm", emit: "io", when: "on", now: "nw", key: "ky",
-        prev: "pv", test: "ts", expect: "ex", without: "wo",
+        prev: "pv", test: "ts", expect: "ex", without: "wo", once: "oc", historically: "hs", since: "sn", forall: "fa",
       },
     },
   },
@@ -430,9 +431,10 @@ export function validate(o: SyntaxOptions): string[] {
   if (o.clauseKeywords && (!o.words.fact || !o.words.rule)) errs.push("fact and rule need keywords");
   if (o.updates === "words" && (!o.words.insert || !o.words.retract)) errs.push("insert and retract need keywords");
   if (o.implements === "keyword" && !o.words.implements) errs.push("implements needs a keyword");
-  // contextual words (key after a column, prev before an atom, test at the start of a
+  // contextual words (key after a column, prev, once and historically before an atom,
+  // since between two, forall at the start of a query item, test at the start of a
   // declaration, expect and without inside a test) may share a spelling with names
-  for (const k of ["key", "prev", "test", "expect", "without"] as const) {
+  for (const k of ["key", "prev", "test", "expect", "without", "once", "historically", "since", "forall"] as const) {
     if (!o.words[k]) errs.push(`${k} needs a keyword`);
     else if (!/^[a-z_][A-Za-z0-9_]*$/.test(o.words[k])) errs.push(`'${o.words[k]}' is not a lowercase word`);
   }

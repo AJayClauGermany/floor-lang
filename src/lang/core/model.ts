@@ -111,10 +111,23 @@ export interface Atom {
  * The parser reads `name(args)` as an atom; the checker turns it into a function
  * call if `name` is a function (name resolution is semantic, not syntactic).
  */
-/** `prev`: the atom reads the relation as it was at the end of the previous tick. */
+/**
+ * Past-time temporal operators over one relation: `once q` (at some tick so far, this
+ * one included) and `historically q` (at every tick so far). See semantics/temporal.ts.
+ */
+export type Past = "once" | "historically";
+
+/**
+ * `prev`: the atom reads the relation as it was at the end of the previous tick.
+ * `past`: a past-time operator applies to the atom.
+ * `since`: `atom since other`: `other` held at some tick so far, and `atom` has held at
+ * every tick after that one. Only positive atoms take it, and only one of the three.
+ */
 export type BodyItem =
-  | { k: "atom"; atom: Atom; prev?: true; loc: Loc }
-  | { k: "not"; atom: Atom; prev?: true; loc: Loc }
+  | { k: "atom"; atom: Atom; prev?: true; past?: Past; since?: Atom; loc: Loc }
+  | { k: "not"; atom: Atom; prev?: true; past?: Past; loc: Loc }
+  /** `forall cond { then }`: every solution of `cond` is also a solution of `then` (see semantics/formulas.ts). */
+  | { k: "forall"; cond: BodyItem[]; then: BodyItem[]; loc: Loc }
   | { k: "bind"; pat: Expr; e: Expr; loc: Loc } // unify a pattern with a value
   | { k: "in"; pat: Expr; e: Expr; loc: Loc } // one solution per list element
   | { k: "guard"; e: Expr; loc: Loc }; // a condition
@@ -136,12 +149,22 @@ export type Stmt = (
 
 // ---------- declarations ----------
 
+/**
+ * A message handler, or one clause of one. Handlers that share a name are clauses, tried
+ * in order (as in Erlang): the first whose patterns match the arguments and whose guard
+ * holds runs. The checker merges them into one handler (semantics/clauses.ts).
+ */
 export interface Handler {
   name: string;
+  /** Parameter names; with `pats`, the names of the plain-name parameters and `_` for the others. */
   params: string[];
   types?: Annotations;
   /** Declared effects (`on go(to) ! state, writes`); absent when not declared. */
   effects?: EffectKind[];
+  /** A clause's argument patterns (`on go(Place(p), _)`), when not every parameter is a plain name. */
+  pats?: Expr[];
+  /** A clause's guard (`on go(to) if to != "cave"`). */
+  guard?: Expr;
   body: Stmt[];
   loc: Loc;
   c?: Trivia;
