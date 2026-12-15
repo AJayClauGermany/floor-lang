@@ -52,6 +52,7 @@ export function guideHtml(syntax: Syntax): string {
   return /* html */ `
 <div class="guide">
 <h2>Floor in one page</h2>
+<p class="tut-cta">New to Floor? The <a href="#learn-welcome" data-example="learn-welcome">tutorial</a> walks through the language one idea at a time, with code to change and tasks that check themselves.</p>
 <p>Floor gives each paradigm the one job it does best, and they all share one model of state: <strong>immutable facts that change only between ticks</strong>.</p>
 
 <div class="diagram" aria-label="How the parts fit together">

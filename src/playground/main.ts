@@ -3,6 +3,9 @@ import { createEditor } from "./editor.ts";
 import { renderFlow } from "./dataflow.ts";
 import { renderWhy, type WhyTarget } from "./why.ts";
 import { guideHtml } from "./guide.ts";
+import { setupLayout } from "./layout.ts";
+import { LESSONS, answerText, inSyntax, makeCtx, type Lesson } from "./lessons.ts";
+import { LESSON_PREFIX, allDone, lessonProgramId, taskStates, tutorialHtml, updateTasks } from "./tutorial.ts";
 import {
   compile, CompileErrors, FloorError, Runtime, show, display, key, Ref, Ctor, columnTypes, relLabel,
   Syntax, CLASSIC, CLASSIC_SYNTAX, DEFAULT_SYNTAX, PRESETS, FEATURES, VOCABULARY, validate, samePrograms, convert, runTests,
@@ -21,6 +24,12 @@ const EXAMPLES = Object.entries(raw)
   })
   .sort((a, b) => a.file.localeCompare(b.file));
 const DEFAULT = "story";
+/** Everything the editor can load: the examples, and each lesson's code. */
+const PROGRAMS = [
+  ...EXAMPLES,
+  ...LESSONS.map((l) => ({ id: lessonProgramId(l), file: "", title: l.title, src: l.code })),
+];
+const lessonOf = (programId: string) => LESSONS.find((l) => lessonProgramId(l) === programId);
 
 // ---------- helpers ----------
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -49,6 +58,7 @@ let prevPrints: string[] | null = null;
 let rippled = new Set<number>();
 let consoleInputs: string[] = []; // sends typed into the console, replayed after edits
 let consoleLog: string[] = [];
+let typed: string[] = []; // every line typed into the console since the program was loaded, for the tutorial's checks
 let filter = "";
 let whyTarget: WhyTarget | null = null;
 let whyBack: (WhyTarget | null)[] = [];
@@ -132,6 +142,7 @@ function runProgram(fresh: boolean) {
       editor.markErrors(errors.map((x) => x.loc?.line ?? 0));
       renderStatus(0);
       renderPanel();
+      updateTutorial();
       return;
     }
     throw e;
@@ -157,15 +168,26 @@ function runProgram(fresh: boolean) {
   if (sel < 0 || fresh || sel > last) sel = last;
   renderStatus(performance.now() - t0);
   renderAll();
+  updateTutorial();
 }
 
 function loadExample(id: string, fresh = true) {
-  const ex = EXAMPLES.find((e) => e.id === id) ?? EXAMPLES.find((e) => e.id === DEFAULT)!;
+  const ex = PROGRAMS.find((e) => e.id === id) ?? EXAMPLES.find((e) => e.id === DEFAULT)!;
   exampleId = ex.id;
   ($("example") as HTMLSelectElement).value = ex.id;
   src = savedSource(ex.id) ?? exampleSource(ex.src);
   consoleInputs = [];
   consoleLog = [];
+  typed = [];
+  const lesson = lessonOf(ex.id);
+  if (lesson) {
+    const changed = lesson !== currentLesson || !tutorialOpen;
+    currentLesson = lesson;
+    store.set("floor:lesson", lesson.id);
+    if (lesson.tab) { tab = lesson.tab; store.set("floor:tab", tab); }
+    if (!tutorialOpen) setTutorial(true, false);
+    else if (changed) renderTutorial();
+  }
   prevPrints = null;
   sel = -1;
   editor.setDoc(src);
@@ -504,6 +526,7 @@ function setSyntax(next: SyntaxOptions) {
     : { ok: false, text: "The rewritten code reads back as a different program. This is a bug in the printer; please report it." };
   editor.setSyntax(syntax);
   updatePlaceholder();
+  renderTutorial();
   editor.setDoc(text);
   clearTimeout(timer);
   runProgram(false);
@@ -553,11 +576,13 @@ function runConsole(input: string) {
   const line = input.trim();
   if (!line) return;
   const srcHtml = `<div class="o-q"><div class="src">${esc(line)}</div>`;
+  typed.push(line);
   const ask = /^why(\s+not)?\s+(.+)$/.exec(line);
   if (ask) {
     openWhy({ src: ask[2] });
     consoleLog.push(`${srcHtml}<div class="muted">explained in the Why tab, at tick ${sel}</div></div>`);
     renderOutput();
+    updateTutorial();
     return;
   }
   try {
@@ -589,19 +614,21 @@ function runConsole(input: string) {
     consoleLog.push(`${srcHtml}<div class="o-err">${esc(msg)}</div></div>`);
   }
   renderAll();
+  updateTutorial();
   const out = $("out");
   out.scrollTop = out.scrollHeight;
 }
 
 // ---------- wiring ----------
 const exSel = $("example") as HTMLSelectElement;
-exSel.innerHTML = EXAMPLES.map((e) => `<option value="${e.id}">${esc(e.title)}</option>`).join("");
+exSel.innerHTML = `<optgroup label="Examples">${EXAMPLES.map((e) => `<option value="${e.id}">${esc(e.title)}</option>`).join("")}</optgroup>` +
+  `<optgroup label="Tutorial">${LESSONS.map((l, i) => `<option value="${lessonProgramId(l)}">${i + 1}. ${esc(l.title)}</option>`).join("")}</optgroup>`;
 exSel.addEventListener("change", () => {
   location.hash = exSel.value;
 });
 window.addEventListener("hashchange", () => {
   const id = location.hash.slice(1);
-  if (id && id !== exampleId && EXAMPLES.some((e) => e.id === id)) loadExample(id);
+  if (id && id !== exampleId && PROGRAMS.some((e) => e.id === id)) loadExample(id);
 });
 $("reset").addEventListener("click", () => {
   store.del(`floor:src:${exampleId}`);
@@ -699,9 +726,124 @@ $("panel").addEventListener("change", (e) => {
   if (t.dataset.word) setSyntax({ ...syntax.options, words: { ...syntax.options.words, [t.dataset.word]: t.value } });
 });
 
+// ---------- tutorial ----------
+let currentLesson: Lesson = LESSONS.find((l) => l.id === store.get("floor:lesson")) ?? LESSONS[0];
+let tutorialOpen = false;
+const done = new Set<string>((store.get("floor:tut:done") ?? "").split(",").filter(Boolean));
+const layout = setupLayout(store);
+
+function setTutorial(on: boolean, loadLesson = true) {
+  tutorialOpen = on;
+  store.set("floor:tut", on ? "open" : "closed");
+  $("tut-toggle").setAttribute("aria-pressed", String(on));
+  layout.showTutorial(on);
+  if (on) {
+    renderTutorial();
+    if (loadLesson && exampleId !== lessonProgramId(currentLesson)) location.hash = lessonProgramId(currentLesson);
+  } else $("tutorial").innerHTML = "";
+}
+
+function renderTutorial() {
+  if (!tutorialOpen) return;
+  $("tutorial").innerHTML = tutorialHtml(currentLesson, syntax, done);
+  updateTutorial();
+}
+
+/** Tick off the lesson's tasks against the program as it runs now. */
+function updateTutorial() {
+  if (!tutorialOpen) return;
+  const away = exampleId !== lessonProgramId(currentLesson);
+  const ctx = away ? null : makeCtx(errors.length ? null : prog, errors.length ? null : rt, errors.length === 0, typed, syntax);
+  const states = taskStates(currentLesson, ctx);
+  updateTasks($("tutorial"), states, away);
+  if (!away && allDone(states) && !done.has(currentLesson.id)) {
+    done.add(currentLesson.id);
+    store.set("floor:tut:done", [...done].join(","));
+    const opt = document.querySelector(`#tut-lesson option[value="${currentLesson.id}"]`);
+    if (opt) opt.textContent += " ✓";
+  }
+}
+
+function useAnswer(task: number, k: number) {
+  const a = currentLesson.tasks[task]?.answer?.[k];
+  if (!a) return;
+  if (exampleId !== lessonProgramId(currentLesson)) loadExample(lessonProgramId(currentLesson), false);
+  const { kind, text } = answerText(a, syntax);
+  const doc = editor.view.state.doc.toString();
+  if (kind === "add") {
+    const end = doc.length;
+    const sep = doc.endsWith("\n\n") ? "" : doc.endsWith("\n") ? "\n" : "\n\n";
+    editor.edit(end, end, sep + text + "\n");
+  } else if (kind === "console") {
+    const input = $("cin") as HTMLInputElement;
+    input.value = text;
+    input.focus();
+  } else if ("replace" in a) {
+    const old = inSyntax(syntax, a.replace, "program");
+    const at = doc.indexOf(old);
+    if (at < 0) {
+      consoleLog.push(`<p class="o-line o-err">The tutorial couldn't find that code in the editor, because it has changed. Change it by hand, or use Start over.</p>`);
+      renderOutput();
+      return;
+    }
+    let to = at + old.length;
+    if (!text) while (doc[to] === "\n" && doc[to + 1] === "\n") to++; // deleting: don't leave a gap
+    editor.edit(at, to, text);
+  }
+}
+
+$("tut-toggle").addEventListener("click", () => setTutorial(!tutorialOpen));
+$("tutorial").addEventListener("click", (e) => {
+  const t = e.target as HTMLElement;
+  if (t.closest("#tut-close")) { setTutorial(false); return; }
+  const go = t.closest("[data-tut-go]") as HTMLElement | null;
+  if (go) {
+    currentLesson = LESSONS.find((l) => l.id === go.dataset.tutGo) ?? currentLesson;
+    store.set("floor:lesson", currentLesson.id);
+    renderTutorial();
+    location.hash = lessonProgramId(currentLesson);
+    $("tut-body").scrollTop = 0;
+    return;
+  }
+  if (t.closest("[data-tut-back]")) { location.hash = lessonProgramId(currentLesson); return; }
+  if (t.closest("[data-tut-reset]")) {
+    store.del(`floor:src:${lessonProgramId(currentLesson)}`);
+    loadExample(lessonProgramId(currentLesson));
+    return;
+  }
+  const ans = t.closest("[data-answer]") as HTMLElement | null;
+  if (ans) { const [task, k] = ans.dataset.answer!.split(":").map(Number); useAnswer(task, k); return; }
+  const cin = t.closest("[data-console]") as HTMLElement | null;
+  if (cin) {
+    const input = $("cin") as HTMLInputElement;
+    input.value = cin.dataset.console!;
+    input.focus();
+    return;
+  }
+  const link = t.closest("[data-tab-link]") as HTMLElement | null;
+  if (link) { e.preventDefault(); tab = link.dataset.tabLink!; store.set("floor:tab", tab); renderPanel(); return; }
+  const ex = t.closest("[data-example]") as HTMLElement | null;
+  if (ex) { e.preventDefault(); location.hash = ex.dataset.example!; }
+});
+$("tutorial").addEventListener("change", (e) => {
+  const t = e.target as HTMLSelectElement;
+  if (t.id !== "tut-lesson") return;
+  currentLesson = LESSONS.find((l) => l.id === t.value) ?? currentLesson;
+  store.set("floor:lesson", currentLesson.id);
+  renderTutorial();
+  location.hash = lessonProgramId(currentLesson);
+});
+
 tab = store.get("floor:tab") ?? "tick";
 updatePlaceholder();
 const initial = location.hash.slice(1);
-loadExample(EXAMPLES.some((e) => e.id === initial) ? initial : DEFAULT);
+const firstVisit = store.get("floor:tut") === null;
+if (store.get("floor:tut") === "open" || firstVisit) {
+  // a first visit starts with the tutorial, unless the link names an example
+  if (!(firstVisit && initial && !initial.startsWith(LESSON_PREFIX) && PROGRAMS.some((e) => e.id === initial))) setTutorial(true, false);
+}
+const start = PROGRAMS.some((e) => e.id === initial) ? initial : tutorialOpen ? lessonProgramId(currentLesson) : DEFAULT;
+if (start !== initial && tutorialOpen) history.replaceState(null, "", "#" + start);
+loadExample(start);
 void display;
 (window as unknown as { floorEditor: unknown }).floorEditor = editor.view;

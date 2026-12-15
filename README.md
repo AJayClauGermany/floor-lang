@@ -73,6 +73,10 @@ npm install
 npm run dev
 ```
 
+New to Floor? Click **Tutorial** at the top of the playground. It's a walkthrough of fifteen short lessons, from values and functions through facts and rules, actors and ticks, reactions and checks, to keys, effects, tests and syntax. Each lesson puts runnable code in the editor and gives you tasks that tick themselves off as your program starts doing the right thing, with a hint and an answer for each. Lessons are shown in whichever syntax you choose. It opens on your first visit, and `#learn-<lesson>` links to a lesson (e.g. `#learn-facts`).
+
+You can resize the panels by dragging the bars between them, or with the arrow keys once a bar has focus. Double-click a bar to put it back. **Write** gives you a big editor, **Run** a big inspector and output, and **Balanced** splits them evenly. The playground remembers your sizes.
+
 The playground has an editor coloured by paradigm, a timeline of ticks you can scrub or play, and an inspector with eight tabs:
 
 - **Tick**: messages delivered, effects emitted, checks, reactions that fired, what changed, and how much of the reactive core ran.
@@ -152,7 +156,7 @@ npm test
 
 `npm run bench` reports how much work the reactive core does on the examples and on a larger synthetic program.
 
-The suite covers each paradigm, the tick semantics (snapshot reads, next-tick delivery, rollback, edge-triggered reactions) and the checker's errors. For every example it also checks, at every tick, that incremental evaluation gives exactly the same result as evaluating from scratch. `tests/syntax.test.ts` checks that the semantic layers never import the syntax layer, and that every example, written in every preset and in random combinations of options, reads back as the same program, keeps its comments, prints stably and runs with the same history.
+The suite covers each paradigm, the tick semantics (snapshot reads, next-tick delivery, rollback, edge-triggered reactions) and the checker's errors. For every example it also checks, at every tick, that incremental evaluation gives exactly the same result as evaluating from scratch. `tests/tutorial.test.ts` runs every tutorial lesson in every syntax preset. It checks that the starter code runs, that no task starts out done, and that each task's answer completes it, so a language change that breaks a lesson fails the suite. `tests/syntax.test.ts` checks that the semantic layers never import the syntax layer, and that every example, written in every preset and in random combinations of options, reads back as the same program, keeps its comments, prints stably and runs with the same history.
 
 ## Layout
 
@@ -166,7 +170,7 @@ The suite covers each paradigm, the tick semantics (snapshot reads, next-tick de
 | `src/lang/semantics/engine.ts` | Reactive core: semi-naive, incremental Datalog evaluation |
 | `src/lang/semantics/runtime.ts` | Ticks, actors, messages, checks, reactions, effects, history |
 | `src/lang/syntax/` | Notations: options and presets, lexer, parser (desugars), printer (re-sugars, keeps comments) |
-| `src/playground/` | The web playground |
+| `src/playground/` | The web playground (`lessons.ts` is the tutorial's content and checks, `tutorial.ts` its pane, `layout.ts` the resizable panels) |
 | `examples/` | Tutorial programs, one per paradigm, then all four together, then effects |
 | `docs/language.md` | Language reference |
 | `docs/design.md` | Design notes: semantics, trade-offs, prior art, open questions |
