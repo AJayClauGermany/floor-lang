@@ -102,6 +102,12 @@ export interface RuntimeOptions {
   effects?: Record<string, (args: Value[], e: Effect) => void>;
   /** Safety cap for run(). */
   maxTicks?: number;
+  /**
+   * For tests of the language's laws: reorder a tick's messages before they are
+   * delivered. Floor delivers them in the order they were sent; messages to different
+   * actors commute, so a reordering that keeps each actor's own order gives the same tick.
+   */
+  deliveryOrder?: (messages: readonly Message[], tick: number) => Message[];
 }
 
 type Op =
@@ -303,7 +309,8 @@ export class Runtime {
     // 2. deliver messages
     const working = new Map<string, Map<string, Value>>(); // actor id -> draft fields
     const messages: MessageLog[] = [];
-    for (const m of [...inbox, ...atSends]) {
+    const arriving = [...inbox, ...atSends];
+    for (const m of this.opts.deliveryOrder ? this.opts.deliveryOrder(arriving, t) : arriving) {
       const actor = this.actors.get(m.to.id);
       if (!actor) { messages.push({ ...m, status: "no such actor" }); continue; }
       const cls = p.actors.get(actor.cls)!;
