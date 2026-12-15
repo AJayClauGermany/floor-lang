@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compile, FloorError, Runtime, show, type TickRecord } from "../src/lang/index.ts";
-import { Closure, type Value } from "../src/lang/semantics/values.ts";
+import { Closure, Ctor, Ref, type Value } from "../src/lang/semantics/values.ts";
 import { compileFunctions, useWasm, WasmFunctions } from "../src/lang/wasm/functions.ts";
 
 const dir = new URL("../examples/", import.meta.url);
@@ -69,9 +69,43 @@ at 4 { @b <- read(10) @a <- oops(1) }
 at 5 { @a <- read(-5) }
 `;
 
+const constructors = `
+type Shape = Circle(r) | Rect(w, h) | Empty
+type Mood = Calm | Afraid | Angry(at)
+type Event = Storm | Threat(by) | Kindness(by)
+
+fn area(s) = match s { Circle(r) => 3 * r * r, Rect(w, h) => w * h, Empty => 0 }
+fn grow(s: Shape): Shape = match s { Circle(r) => Circle(r * 2), Rect(w, h) if w == h => Circle(w), Rect(w, h) => Rect(h, w), Empty => Empty }
+fn biggest(a, b) = if area(a) > area(b) then a else b
+fn name(o) = match o { Some(Circle(0)) => "dot", Some(Circle(r)) if r > 10 => "big", Some(Rect(_, 1)) => "strip", Some(_) => "shape", None => "none" }
+fn same(a: Shape, b: Shape) = a == b
+fn feel(mood, event) = match event { Storm => if mood == Calm then Afraid else mood, Threat(by) => Angry(by), Kindness(_) => Calm }
+fn same_mood(a, b) = match a { Calm => b == Calm, _ => a == b }
+fn half(a, b) = if b == 0 then None else Some(a / b)
+
+relation shape(name: String key, s: Shape)
+fact shape("a", Circle(1)), shape("b", Rect(2, 2)), shape("c", Rect(3, 1)), shape("d", Empty), shape("e", Circle(0)), shape("f", Circle(1))
+rule big(n, biggest(s, Circle(1.5))) if shape(n, s)
+rule called(n, name(Some(grow(s)))) if shape(n, s)
+rule twin(a, b) if shape(a, s), shape(b, t), a < b, same(s, t)
+rule halved(n, half(area(s), area(t))) if shape(n, s), shape("e", t)
+rule alike(a, b) if Person.mood(a, m), Person.mood(b, k), a != b, same_mood(m, k)
+
+actor Person(name) {
+  state mood = Calm
+  on hear(e) { mood := feel(mood, e) }
+}
+spawn @ana = Person("Ana")
+spawn @ben = Person("Ben")
+at 1 { @ana <- hear(Storm)  @ben <- hear(Threat(@ana)) }
+at 2 { @ana <- hear(Threat(@ben))  @ben <- hear(Storm) }
+at 3 { @ana <- hear(Threat(@ana))  @ben <- hear(Threat(@ana)) }
+at 4 { @ana <- hear(Kindness(@ben)) }
+`;
+
 describe("law: compiled functions give the same history", () => {
   // Compiling a function to WebAssembly must never change what a program does.
-  for (const [f, src] of [...examples, ["numeric functions", numeric] as const]) {
+  for (const [f, src] of [...examples, ["numeric functions", numeric] as const, ["constructors", constructors] as const]) {
     it(f, () => {
       const { plain, fast } = bothWays(src);
       expect(fast.history.length).toBe(plain.history.length);
@@ -84,6 +118,18 @@ describe("law: compiled functions give the same history", () => {
     expect(wasm.build.skipped.get("too_hot")).toMatch(/lookup other than/);
     expect(wasm.build.fns.map((f) => f.name)).toEqual(expect.arrayContaining(["c_to_f", "band", "hot", "over", "readings", "known", "fib", "late"]));
     expect(wasm.stats.calls).toBeGreaterThan(20);
+  });
+
+  it("the constructor program really runs its functions in WebAssembly", () => {
+    const { wasm } = bothWays(constructors);
+    expect(wasm.build.skipped).toEqual(new Map());
+    expect(wasm.build.fns.map((f) => `${f.name}(${f.params.join(", ")}) -> ${f.result}`)).toEqual([
+      "area(ctor) -> num", "grow(ctor) -> ctor", "biggest(ctor, ctor) -> ctor", "name(ctor) -> str", "same(ctor, ctor) -> bool",
+      "feel(ctor, ctor) -> ctor", "same_mood(ctor, ctor) -> bool", "half(num, num) -> ctor",
+    ]);
+    // Angry(@ana) == Angry(@ana) compares two actors, which the module can't see: those calls fall back
+    expect(wasm.stats.calls).toBeGreaterThan(50);
+    expect(wasm.stats.fallbacks).toBeGreaterThan(0);
   });
 });
 
@@ -169,6 +215,108 @@ describe("exactly the interpreter's answers", () => {
     expect(fellBack).toBeGreaterThan(100);
   });
 
+  it("on constructor values: matched, built and compared as the interpreter does", () => {
+    // Inside a constructor, NaN equals NaN and -0 equals 0 (values.ts key); outside, not.
+    const prog = compile(`type T = Leaf | One(n) | Two(a, b) | Wrap(inner)
+fn eq(x, y) = if x == Leaf then y == Leaf else x == y
+fn score(t) = match t {
+  Leaf => 0, One(0) => -1, One(n) => n, Two(a, b) if a < b => a - b, Two(a, b) => a + b,
+  Wrap(Leaf) => 100, Wrap(One(n)) => n * 2, Wrap(w) => score(w) + 1,
+}
+fn swap(t) = match t { Two(a, b) => Two(b, a), Wrap(w) => Wrap(swap(w)), x => x }
+fn deep(t) = match t { Wrap(Wrap(Two(a, _))) => One(a), _ => Leaf }`);
+    const w = new WasmFunctions(compileFunctions(prog));
+    expect(w.build.skipped.size).toBe(0);
+    const tree = (d: number): Value => {
+      const r = rand(d > 0 ? 4 : 3);
+      return r === 0 ? new Ctor("Leaf", []) : r === 1 ? new Ctor("One", [pick(values)]) : r === 2 ? new Ctor("Two", [pick(values), pick(values)]) : new Ctor("Wrap", [tree(d - 1)]);
+    };
+    const copy = (v: Value): Value => (v instanceof Ctor ? new Ctor(v.name, v.args.map(copy)) : v);
+    const same = (a: Value, b: Value): boolean =>
+      a instanceof Ctor ? b instanceof Ctor && a.name === b.name && a.args.every((x, i) => same(x, b.args[i])) : Object.is(a, b);
+    let compared = 0;
+    for (let i = 0; i < 2000; i++) {
+      const x = tree(3), y = rand(2) ? copy(x) : tree(3);
+      const calls: [string, Value[]][] = [["eq", [x, y]], ["score", [x]], ["swap", [x]], ["deep", [x]]];
+      for (const [fn, args] of calls) {
+        const want = prog.interp.call(prog.interp.globals.get(fn) as Closure, args);
+        const got = w.call(fn, args, {});
+        expect(got === undefined ? "fell back" : same(got, want), `${fn}(${args.map(show)}): wasm ${got === undefined ? "-" : show(got)}, interpreter ${show(want)}`).toBe(true);
+        compared++;
+      }
+    }
+    expect(compared).toBe(8000);
+    expect(w.stats.fallbacks).toBe(0);
+    expect(w.call("eq", [new Ctor("One", [NaN]), new Ctor("One", [NaN])], {})).toBe(true);
+    expect(w.call("eq", [new Ctor("One", [-0]), new Ctor("One", [0])], {})).toBe(true);
+    // a value that doesn't have the kinds the module was compiled for goes back to the interpreter
+    expect(w.call("score", [new Ctor("One", ["x"])], {})).toBeUndefined();
+    expect(w.call("score", [new Ctor("Some", [1])], {})).toBeUndefined();
+  });
+
+  it("on fields of every kind: literal patterns, and == across kinds", () => {
+    const prog = compile(`type T = Leaf | One(x) | Two(a, b)
+fn label(t) = match t {
+  One("a") => 1, One(true) => 2, One(0) => 3, One(Leaf) => 4, One(One(_)) => 5, One(_) => 6,
+  Two(One(x), y) if x == y => 7, Two(x, y) => if x == y then 8 else 9, Leaf => 10,
+}
+fn eq(x, y) = if x == Leaf then y == Leaf else x == y`);
+    const w = new WasmFunctions(compileFunctions(prog));
+    expect(w.build.skipped.size).toBe(0);
+    const leaves: Value[] = [0, -0, 1, NaN, "a", "b", "", true, false];
+    const tree = (d: number): Value => {
+      const r = rand(d > 0 ? 4 : 2);
+      return r === 0 ? new Ctor("Leaf", []) : r === 1 ? new Ctor("One", [pick(leaves)]) : r === 2 ? new Ctor("One", [tree(d - 1)]) : new Ctor("Two", [rand(2) ? pick(leaves) : tree(d - 1), rand(2) ? pick(leaves) : tree(d - 1)]);
+    };
+    const copy = (v: Value): Value => (v instanceof Ctor ? new Ctor(v.name, v.args.map(copy)) : v);
+    for (let i = 0; i < 3000; i++) {
+      const x = tree(3), y = rand(2) ? copy(x) : tree(3);
+      for (const [fn, args] of [["label", [x]], ["eq", [x, y]]] as [string, Value[]][]) {
+        const want = prog.interp.call(prog.interp.globals.get(fn) as Closure, args);
+        expect(w.call(fn, args, {}), `${fn}(${args.map(show)})`).toBe(want);
+      }
+    }
+    expect(w.stats.fallbacks).toBe(0);
+  });
+
+  it("a field holds any kind of value; one the module can't open is the host's, untouched", () => {
+    const prog = compile(`type Mood = Calm | Angry(at)
+fn anger(by) = Angry(by)
+fn calm(m: Mood) = m == Calm
+fn same(a: Mood, b: Mood) = a == b
+fn half(a, b) = if b == 0 then None else Some(a / b)
+fn get(o, d) = match o { Some(Calm) => d, Some(x) => x, None => d }
+fn inc(o) = match o { Some(n) => n + 1, None => 0 }`);
+    const w = new WasmFunctions(compileFunctions(prog));
+    expect(w.build.skipped.size).toBe(0);
+    const ana = new Ref("ana");
+    const angry = w.call("anger", [ana], {}) as Ctor;
+    expect(angry).toBeInstanceOf(Ctor);
+    expect(angry.args[0]).toBe(ana); // the very same object
+    expect(w.call("calm", [angry], {})).toBe(false);
+    expect(w.call("same", [angry, new Ctor("Calm", [])], {})).toBe(false);
+    expect(w.call("same", [angry, new Ctor("Angry", [5])], {})).toBe(false);
+    expect(w.stats.fallbacks).toBe(0);
+    // two Angry values: equal only if their actors are, which only the interpreter can tell
+    expect(w.call("same", [angry, new Ctor("Angry", [new Ref("ana")])], {})).toBeUndefined();
+    expect(w.stats.fallbacks).toBe(1);
+    // Some holds a number here, a constructor there, a string elsewhere
+    expect(show(w.call("half", [1, 4], {})!)).toBe("Some(0.25)");
+    expect(w.call("get", [new Ctor("Some", [new Ctor("Calm", [])]), 1], {})).toBe(1);
+    expect(w.call("get", [new Ctor("Some", [7]), 1], {})).toBe(7);
+    expect(w.call("get", [new Ctor("Some", ["x"]), 1], {})).toBe("x");
+    expect(w.call("inc", [new Ctor("Some", [1])], {})).toBe(2);
+    // n + 1 needs a number: Some("x") is the interpreter's to report
+    expect(w.call("inc", [new Ctor("Some", ["x"])], {})).toBeUndefined();
+    expect(w.stats.fallbacks).toBe(2);
+  });
+
+  it("a module with no constructors uses nothing beyond WebAssembly 1.0", () => {
+    const b = compileFunctions(compile("fn sq(x) = x * x"));
+    expect(b.ctors).toEqual([]);
+    expect(b.bytes.includes(0xfb)).toBe(false);
+  });
+
   it("strings are compared, matched and returned", () => {
     const prog = compile(`fn grade(n) = if n >= 90 then "A" else if n >= 80 then "B" else "C"
 fn pass(g) = match g { "A" => true, "B" => true, _ => false }
@@ -222,15 +370,17 @@ describe("limits and errors", () => {
     const b = compileFunctions(compile(`type Shape = Circle(r) | Square(s)
 fn area(s) = match s { Circle(r) => 3 * r * r, Square(s) => s * s }
 fn uses_area(x) = area(Circle(x))
+fn first(xs) = match xs { [x, ...rest] => x, _ => 0 }
+fn radius(c) = c.r
 fn greet(n) = "hi {n}"
 fn twice(f, x) = f(f(x))
 fn ok(x) = x + 1`));
     expect(Object.fromEntries(b.skipped)).toEqual({
-      area: "matches lists, records or constructors",
-      uses_area: "calls area, which isn't compiled",
+      first: "matches lists or records",
+      radius: "reads a field by name",
       greet: "builds strings",
       twice: "calls a function value",
     });
-    expect(b.fns.map((f) => f.name)).toEqual(["ok"]);
+    expect(b.fns.map((f) => f.name)).toEqual(["area", "uses_area", "ok"]);
   });
 });
