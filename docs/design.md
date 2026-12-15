@@ -165,7 +165,7 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 - Comprehensions have set semantics over their own variables (standard for Datalog, but a common surprise when summing).
 - Arithmetic in rule heads can make a relation infinite; the engine stops at 200,000 facts per relation.
 - A query passed to `rt.watch` at run time is not part of the compiled program, so it is evaluated from scratch every tick (the callback still runs only on a change). So is a check, reaction or watch that reads `now`.
-- Every tick is kept in memory, which is right for a playground and wrong for a long-running service.
+- Every tick is kept in memory, which is right for a playground and wrong for a long-running service (a budget a host should set; see [embedding.md](embedding.md#what-the-prototype-exposed)).
 - Message order within a tick is first-in, first-out. It only matters for messages to the same actor, and for the order of `insert`/`delete` of the same fact.
 
 ## Open questions and next steps
@@ -177,3 +177,4 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 - **Better incremental maintenance**: non-recursive rules, `not`, aggregates and recursive deletions (DRed) are incremental; Backward/Forward for dense graphs, and counting for min/max columns, are next.
 - **Choice and search**: Datalog can't express "find *a* plan"; a bounded answer-set or constraint layer would fit story planning (does any order of scenes satisfy every `never`?).
 - **Persistence and distribution**: actors and ticks map naturally onto event sourcing; Dedalus suggests how to spread ticks across machines.
+- **Embedding**: [embedding.md](embedding.md) draws the line between the language and its host (the host brings ticks and effect handlers; facts, rules and the tick are the language's), adds drivers for host-driven ticks, and prototypes WebAssembly as a target: functions whose imports are their effects, and the whole runtime as a component.

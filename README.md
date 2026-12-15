@@ -116,6 +116,18 @@ List what each declaration can do besides compute a value, from *pure* through *
 npm run floor -- examples/05-story.floor --effects
 ```
 
+See what the program needs from the program that embeds it (ticks, effect handlers) and what it offers it (messages, watches, functions), or the same as a WIT world for WebAssembly components (see [Embedding](docs/embedding.md)):
+
+```bash
+npm run floor -- examples/07-embedding.floor --host
+```
+
+Compile the functions it can to WebAssembly, see what each imports (a pure function imports nothing), and run with them (`--wasm-out file.wasm` writes the module):
+
+```bash
+npm run floor -- examples/06-effects.floor --wasm
+```
+
 Run the program's `test` blocks (the exit code is 1 if one fails):
 
 ```bash
@@ -138,6 +150,20 @@ rt.why("line(item, cost)");                        // why each answer holds; rt.
 rt.history;                                        // every tick: messages, effects, changes, state
 ```
 
+Time moves only when the host says so. A host can step by hand, or let a driver decide: `onInput` runs a tick when input arrives (inputs sent together share a tick, and the ticks they cause run until quiet), `every` runs one on a timer:
+
+```ts
+import { Floor, onInput, hostContract, formatContract, useWasm } from "./src/lang/index.ts";
+
+const rt = Floor.start(source, { effects: { heater: ([room, pct]) => setHeater(room, pct) } });
+const host = onInput(rt);
+sensor.on("reading", (room, c) => host.send(`@${room}`, "reading", [c]));  // a tick per burst of input
+console.log(formatContract(hostContract(rt.prog)));  // what this program needs from its host
+useWasm(rt.prog);                                    // run its functions as WebAssembly
+```
+
+`npm run component` builds the whole runtime as a WebAssembly component (`component/wit/runtime.wit`) for hosts in other languages; `-- --check` runs every example through it and compares the effects. [docs/embedding.md](docs/embedding.md) has the research behind all of this.
+
 Programs can be written in any syntax. Pass one to `Floor.start`, `Floor.run` or `compile`; the runtime then reads queries and messages in it too:
 
 ```ts
@@ -156,7 +182,7 @@ npm test
 
 `npm run bench` reports how much work the reactive core does on the examples and on a larger synthetic program.
 
-`tests/laws.test.ts` states the properties Floor promises (determinism, atomic ticks, messages to different actors commute, termination, and more; see [docs/foundations.md](docs/foundations.md#part-5-laws)) and checks each one. The suite also covers each paradigm, the tick semantics (snapshot reads, next-tick delivery, rollback, edge-triggered reactions) and the checker's errors. For every example it also checks, at every tick, that incremental evaluation gives exactly the same result as evaluating from scratch. `tests/tutorial.test.ts` runs every tutorial lesson in every syntax preset. It checks that the starter code runs, that no task starts out done, and that each task's answer completes it, so a language change that breaks a lesson fails the suite. `tests/syntax.test.ts` checks that the semantic layers never import the syntax layer, and that every example, written in every preset and in random combinations of options, reads back as the same program, keeps its comments, prints stably and runs with the same history.
+`tests/laws.test.ts` states the properties Floor promises (determinism, atomic ticks, messages to different actors commute, termination, and more; see [docs/foundations.md](docs/foundations.md#part-5-laws)) and checks each one. The suite also covers each paradigm, the tick semantics (snapshot reads, next-tick delivery, rollback, edge-triggered reactions) and the checker's errors. For every example it also checks, at every tick, that incremental evaluation gives exactly the same result as evaluating from scratch. `tests/wasm.test.ts` checks that functions compiled to WebAssembly give every example the same history, that their imports are exactly their effects, and, on random functions and awkward numbers (NaN, -0, infinities), that they give exactly the interpreter's answers. `tests/host.test.ts` covers the host contract and the tick drivers. `tests/tutorial.test.ts` runs every tutorial lesson in every syntax preset. It checks that the starter code runs, that no task starts out done, and that each task's answer completes it, so a language change that breaks a lesson fails the suite. `tests/syntax.test.ts` checks that the semantic layers never import the syntax layer, and that every example, written in every preset and in random combinations of options, reads back as the same program, keeps its comments, prints stably and runs with the same history.
 
 ## Layout
 
@@ -171,13 +197,17 @@ npm test
 | `src/lang/semantics/engine.ts` | Reactive core: semi-naive, incremental Datalog evaluation |
 | `src/lang/semantics/runtime.ts` | Ticks, actors, messages, checks, reactions, effects, history |
 | `src/lang/syntax/` | Notations: options and presets, lexer, parser (desugars), printer (re-sugars, keeps comments) |
+| `src/lang/host/` | Embedding: the host contract (`contract.ts`: what a program needs and offers, as text or WIT) and tick drivers (`drive.ts`) |
+| `src/lang/wasm/` | Functions compiled to WebAssembly: a binary encoder, and a compiler whose imports are the functions' effects |
+| `component/` | The whole runtime as a WebAssembly component: its WIT world and the glue; built by `scripts/component.ts` |
 | `src/playground/` | The web playground (`lessons.ts` is the tutorial's content and checks, `tutorial.ts` its pane, `layout.ts` the resizable panels) |
-| `examples/` | Tutorial programs, one per paradigm, then all four together, then effects |
+| `examples/` | Tutorial programs, one per paradigm, then all four together, then effects, then a program driven by its host |
 | `docs/language.md` | Language reference |
 | `docs/design.md` | Design notes: semantics, trade-offs, prior art, open questions |
 | `docs/design-next.md` | Second design pass: gradual types, incremental updates, and other ideas, with measurements and a suggested order |
 | `docs/effects.md` | Effects: how other languages track and handle them, and Floor's prototype |
 | `docs/syntax-survey.md` | How 40 other languages write Floor's concepts, what Floor took from them, and the two-letter challenge |
+| `docs/embedding.md` | Embedding: what the host brings and what the language keeps, host-driven ticks, and WebAssembly as a target, with the prototype and next steps |
 | `docs/foundations.md` | The theory under each paradigm (lambda calculus, first-order and higher-order logic, synchronous languages and temporal logic, actors and Erlang), what Floor has of it, and what to bring in |
 
 ## Status

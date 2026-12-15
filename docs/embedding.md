@@ -1,0 +1,266 @@
+# Embedding Floor: what the host brings, and WebAssembly as a target
+
+Floor is meant to be a core you can embed in another program. This note asks three questions:
+
+1. **Where is the line** between the language and the program that embeds it (the *host*)? Today the host steps ticks by hand; what else does it decide, and what must it never decide?
+2. **Can the host bring its own ticks**, so a program can be driven by input (a click, a request, a sensor reading) rather than by a script?
+3. **Is WebAssembly a useful target**, both as a way to ship the implementation to hosts in other languages, and as a way to compile parts of a program, given that a WebAssembly module can only affect the world through the imports it is given?
+
+It covers the research, the prototype that came out of it, what the prototype exposed, and what to do next.
+
+**Short answer.**
+
+- The line already exists: it is Floor's effect table. Everything a program *requires* from its context (`reads`, `time`) and everything it *asks for* that leaves the tick (`emits`) crosses the boundary; everything else (writes, sends, spawns, state, rollback) is handled inside the tick and never reaches the host. The prototype names the five things that cross (ticks, effects, inputs, signals, functions), derives them from any program (`--host`), and prints them as a WIT world (`--wit`), the interface language of WebAssembly components.
+- Ticks are already the host's: `rt.step()` is the only way time moves. The prototype adds three drivers (by hand, on input, on a timer) and a test that the same inputs give the same history whichever one is used.
+- WebAssembly fits Floor unusually well. A module's imports are listed in its binary and are its only way to affect anything, so **a function's imports are its effect row**: a pure Floor function compiles to a module that imports nothing, a `! time` function imports the clock, a `! reads` function imports a way to count rows. The prototype compiles functions over numbers, booleans and strings this way, and checks on every example that the imports equal the checker's effects and that the history is unchanged. It also packages the **whole runtime** as a WebAssembly component (16 MB, most of it a JavaScript engine) that gives the same effects as the runtime run directly on every example.
+- Recommendation: keep the JavaScript runtime as the reference, make the host contract (and its WIT form) the stable boundary now, offer the runtime component to non-JavaScript hosts, and grow compilation to WebAssembly one construct at a time, guarded by the "same history" law. Values beyond numbers and strings (constructors, lists, records) are the next step, and WasmGC is the natural way to do them.
+
+## Contents
+
+- [The boundary: language and host](#the-boundary-language-and-host)
+- [Bring your own ticks](#bring-your-own-ticks)
+- [Why WebAssembly fits](#why-webassembly-fits)
+- [Mapping Floor onto WebAssembly](#mapping-floor-onto-webassembly)
+- [What other systems do](#what-other-systems-do)
+- [The prototype](#the-prototype)
+- [What the prototype exposed](#what-the-prototype-exposed)
+- [Ways to ship the implementation](#ways-to-ship-the-implementation)
+- [Next steps](#next-steps)
+- [Sources](#sources)
+
+## The boundary: language and host
+
+Floor's [effects](effects.md) split into two groups ([foundations.md 3.4](foundations.md#34-effects-and-coeffects)): **coeffects** are what code *requires* from its context (facts, the clock, an actor), and **effects** are what it *asks for* afterwards (writes, spawns, messages, host effects). The tick handles all of them. Only some of them involve the host:
+
+| What | Effect | Who handles it | Crosses to the host? |
+|---|---|---|---|
+| Facts as of the start of the tick | `reads` (coeffect) | The tick's snapshot | No: facts are the program's |
+| The clock | `time` (coeffect) | The tick number | Only *when* a tick happens: the host decides |
+| An actor's own state | `state` (coeffect) | The handler's draft | No |
+| Insert, delete | `writes` | Buffered, applied at the end of the tick | No |
+| Create actors | `spawns` | Buffered | No |
+| Messages between actors | `sends` | Queued for the next tick | No (but the host can send them too) |
+| `emit name(args)` | `emits` | Handed over after the tick commits | **Yes**: the host runs it |
+| A failed `never` | (abort) | Throws the tick's requests away | Only as "this tick was rejected" |
+
+So five things cross the boundary, and each belongs to one side:
+
+| The host brings | The program offers |
+|---|---|
+| **Ticks**: when time moves | **Inputs**: the messages its actors understand |
+| **Effects**: a handler for each `emit` name | **Signals**: watches, whose answers change from tick to tick |
+| (optional) **Budgets**: fuel, ticks per input, history kept | **Functions**: pure ones the host may call directly |
+
+And the language makes five promises to every host, whatever the program:
+
+1. A tick runs only when the host asks for one; between ticks nothing happens.
+2. Messages from the host are delivered at the next tick, in the order they were sent.
+3. Effects are handed over after their tick commits, never during it; a rejected tick hands over none.
+4. The same program, given the same messages at the same ticks, makes the same history.
+5. Facts, rules, checks and reactions are the program's: a host reads them (query, watch, why), never writes them.
+
+Some things are deliberately **not** in the language, because only the host knows them:
+
+- **Wall-clock time.** `now` is a tick count, not a time of day. A host that needs real time sends it in a message (`@thermostat <- reading(19.5, 1734300000)`), so it is an input like any other, recorded in the history and replayable. Making it an implicit effect would break promise 4.
+- **Randomness.** Same reason: a host that wants dice sends the roll, or a seed.
+- **I/O of any kind.** Floor programs `emit` requests; the host decides what `print`, `heater` or `save` mean. In a test the host can simply record them.
+- **How long history is kept.** The runtime keeps every tick, which the playground and `why` need. A long-running service would keep a window, or write ticks to storage (ticks are already an event log). That is a budget the host should set.
+
+`hostContract(prog)` derives the contract from a compiled program. `npm run floor -- examples/06-effects.floor --host` prints:
+
+```
+The host brings:
+  ticks: call step() when time should move; at blocks run at ticks 1, 2, 7; the program reads the clock, so what a tick means shows in its answers
+  effects: a handler for each
+    print(arg1: String)   from Desk.lend, Desk.give_back, when
+The program offers:
+  inputs: messages, each delivered at the next tick
+    @desk: lend(title: String, who: String), give_back(title: String)
+  signals: watches, whose answers the host can subscribe to
+    loan(title, who, due)
+    busy_reader(who)
+  functions:
+    fee(days_late: Number)
+    loans_of(who) ! reads
+    available(title) ! reads
+    due_date() ! time
+The language guarantees:
+  ...
+```
+
+`--wit` prints the same contract as a [WIT](https://component-model.bytecodealliance.org/design/wit.html) world: the effects become an imported interface, and the inputs, clock, signals and pure functions become exported ones. It is what a WebAssembly component of the program would declare to a host in any language. All seven examples' worlds parse with the reference WIT parser (jco), which generates typed bindings from them, such as `deskLend(actor: string, title: string, who: string): void`.
+
+## Bring your own ticks
+
+Floor's tick is the *synchrony hypothesis* of Esterel and Lustre ([foundations.md Part 3](foundations.md#part-3-reactive-systems-time-and-effects)): computation within an instant takes no time, and an instant is whatever the environment says it is. For Esterel that is one activation of the reactive kernel by its host; for a UI framework it is one event; for a game it is a frame. Floor's runtime has always been shaped this way (`step()` is the only thing that advances time), so "bring your own ticks" needs no change to the runtime, only a few common answers to *when* to call `step()`:
+
+| Driver | A tick happens… | Good for |
+|---|---|---|
+| `manual(rt)` | when the host calls `step()` | tests, scripted scenes, the playground's timeline |
+| `onInput(rt)` | when input arrives; everything sent in one turn of the event loop shares a tick, then the ticks it causes run until no message is in flight | UIs, servers, devices: input-driven programs |
+| `every(rt, ms)` | every `ms` milliseconds (idle ticks skipped unless asked) | games, simulations, polling |
+
+Two choices in `onInput` matter:
+
+- **Batching.** Inputs sent together are one tick, as React batches the state updates of one event. Two sensor readings that arrive together are seen together by every rule, and can't produce a flicker of half-updated state.
+- **Settling.** A tick's messages are delivered at the next tick, so one input can cause a cascade. With `settle` (the default), the driver runs ticks until nothing is in flight before the host hears back, which is a synchronous language's "reaction runs to completion" and Stateflow's super-step. A cap (100 ticks per input) stops message loops, reported as an error like `run()`'s.
+
+`at` blocks are scripted input tied to the tick count. In a host-driven program the tick count depends on how much input arrived, so `at` is for scenes and tests; [examples/07-embedding.floor](../examples/07-embedding.floor) has none, and its contract says it schedules nothing. Its readings come from the host; in the playground, the console is the host.
+
+`tests/host.test.ts` checks that the same inputs give the same history whether they are stepped by hand or delivered by `onInput`, including a reading of 70°C that a `never` check rejects.
+
+## Why WebAssembly fits
+
+WebAssembly (Wasm) is a portable, sandboxed instruction format with engines in browsers, Node, Deno, and standalone runtimes embedded from Rust, C, Go, Python, .NET and more. Five of its properties line up with promises Floor already makes:
+
+| Wasm property | Floor promise it matches |
+|---|---|
+| **A module can only act through its imports**, and the imports are listed in the binary. There is no ambient I/O, clock or randomness. | Effects are tracked: what code can do is what it was given (`Ctx` in `interp.ts`). The import list *is* an effect row, checked by the sandbox instead of by the checker. |
+| **No clock or scheduler of its own.** A module runs when its host calls an export. | Time moves only when the host calls `step()`. |
+| **A deterministic profile** (Wasm 3.0): every instruction whose result could vary (NaN bit patterns, relaxed SIMD) has a specified deterministic default, for replay and consensus systems. | Determinism: same inputs, same history. |
+| **Fuel**: an engine can charge a unit per instruction and stop a module that runs out. In wasmtime, fuel is deterministic, unlike time-based interruption. | Termination: a looping function fails its tick, not the host. Fuel turns "the interpreter's recursion limit" into a budget the host chooses. |
+| **The component model and WIT**: typed interfaces between components and hosts in different languages, with imports and exports grouped into a *world*. WASI 0.3 (ratified June 2026) adds native `async`, streams and futures. | The host contract: what a program imports (effect handlers) and exports (inputs, clock, signals, functions). |
+
+It does not fit everything. Wasm 1.0 has only numbers, so structured values need either linear memory and an encoding, or **WasmGC** (in Wasm 3.0, shipped in every major browser), whose immutable structs and arrays match Floor's immutable values closely. And a JavaScript host can already run Floor directly, so Wasm mainly helps hosts in *other* languages, untrusted programs, and anything that needs fuel or byte-for-byte determinism.
+
+## Mapping Floor onto WebAssembly
+
+Each construct has a natural place. The "status" column says what the prototype does.
+
+| Floor | In WebAssembly | Status |
+|---|---|---|
+| Pure function | A function in a module with **no imports** | Built, for numbers, booleans and strings |
+| `! time` function | Imports `floor:time now() -> f64`: the coeffect is provided by the host | Built |
+| `! reads` function | Imports `floor:reads count <rel>(bound, counted, args…) -> f64`: the runtime answers from the snapshot | Built for `p(x)`, `rel[k] == None`, `len([x for p(…)])` |
+| Builtins with no instruction (`%`, `pow`) | Imports from `floor:math`: pure, but supplied by the host | Built (and a determinism risk, below) |
+| Recursion limit, termination | A call-depth global matching the interpreter's limit; fuel per call | Built |
+| Constructors, lists, records, closures | WasmGC structs and arrays, or a heap in linear memory | Not yet: the main gap |
+| Relations, rules | Either answered by the host (as `floor:reads` today), or compiled to loops over indexes in linear memory, the way Soufflé compiles Datalog to C++ | Not yet |
+| `emit name(args)` | An import per effect name: the `effects` interface of the WIT world | Declared (`--wit`); built in the runtime component as one generic import |
+| Inputs (messages) | Exported functions, one per message, or one generic `send` | Declared (`--wit`); built generically in the component |
+| The tick | An exported `step()` the host calls | Built in the component |
+| Watches | Exported functions returning the current answers | Declared (`--wit`); generic `query` built |
+| `writes`, `spawns`, `sends`, `state`, rollback | Never leave the module: buffers the tick drains | Inside the component's runtime |
+
+The last row is the point of the design: of Floor's seven effects, only `emits` ever leaves the sandbox. Writes, spawns and messages are requests the tick itself handles, so a compiled Floor program needs **one** outward import per effect name and nothing else.
+
+## What other systems do
+
+| System | What it does | What Floor can take |
+|---|---|---|
+| **Open Policy Agent** | Compiles Rego (a Datalog-like policy language) to Wasm with `opa build -t wasm`. The module exports entrypoints and an ABI version; built-ins with no Wasm version are imported from the host, which is told at load time which ones a policy needs. Data crosses as JSON in linear memory. | The closest precedent: a declarative logic language compiled to Wasm, with host built-ins as imports. Floor's `floor:reads` and `floor:math` follow the same shape; an ABI version export should too. |
+| **Roc** | An application is pure; a *platform* (written in another language) provides every effect and drives the main loop. | Floor's host contract is a platform: the host provides ticks and effect handlers, the program stays deterministic. |
+| **Elm** | `update` returns commands; ports carry values to and from JavaScript, as JSON. | `emit` is a command; the component's JSON boundary is a port. |
+| **Extism, Shopify Functions, proxy-wasm** | Plugins as Wasm modules with a small host API, run under instruction or time budgets. | Per-call fuel set by the host; a plugin that can only compute and return requests. |
+| **wasmtime** | Deterministic fuel, NaN canonicalization, and guidance for deterministic execution. | Fuel for the termination law; deterministic imports for the determinism law. |
+| **Lua, SQLite** | Embedded through a small C API: the host owns the event loop, I/O and memory limits. | Keep the runtime's API small and the host in control of time and budgets. |
+| **Esterel, Lustre** | The environment calls the reactive kernel once per instant. | The tick as an exported `step()`; the host decides what an instant is. |
+
+## The prototype
+
+Everything below is in the repository and tested.
+
+### Host contract and drivers (`src/lang/host/`)
+
+- `contract.ts`: `hostContract(prog)` derives the clock, inputs (per actor, and per class for actors made at run time, with declared types), effects (every `emit`, where it is written, and its arguments' types when they are literals), signals (watches with column types), functions (with their effects), and whether a tick can be rejected. `formatContract` prints it, `toWit` prints a WIT world. CLI: `--host`, `--wit`.
+- `drive.ts`: `manual`, `onInput` and `every`, each a few lines over the public API, so a host with other needs can write its own.
+
+### Functions compiled to WebAssembly (`src/lang/wasm/`)
+
+- `encode.ts`: a dependency-free encoder for the Wasm binary format, so modules can be built wherever Floor runs, the browser included.
+- `functions.ts`: `compileFunctions(prog)` compiles every function it can and says why it skipped the rest; `useWasm(prog)` instantiates the module and makes the interpreter call it. CLI: `--wasm`, `--wasm-out file.wasm`.
+
+```
+$ npm run floor -- examples/06-effects.floor --wasm
+WebAssembly: 670 bytes, 4 functions compiled
+  fn fee(num) -> num   imports nothing: pure
+  fn loans_of(str) -> num   imports floor:reads
+  fn available(str) -> bool   imports floor:reads
+  fn due_date() -> num   imports floor:time
+  the host provides: floor:reads count loan(_,str,_); floor:reads count book(str,_); floor:reads count loan(str,_,_); floor:time now
+```
+
+How it works:
+
+- **Kinds, not types.** A small unification pass gives each parameter, local and result a kind: number (`f64`), boolean (`i32`) or string (`i32`, the index of an interned string, which only supports `==`). Annotations, literals, operators and relation column types all constrain it. Anything else (lists, records, constructors, function values, building strings) is reported: `area: matches lists, records or constructors`, `greet: builds strings`, `twice: calls a function value`.
+- **Exactly the interpreter's answers.** Floor orders numbers totally with NaN first, so `<` compiles to `a < b or (a is NaN and b isn't)`, not to `f64.lt`. `min`/`max` follow the same order, `round` follows `Math.round` (including `-0`), and `clamp` uses `f64.min`/`f64.max`, which match `Math.min`/`Math.max` exactly.
+- **Errors are the interpreter's.** A compiled function runs only when its arguments have the kinds it was compiled for. Anything that would be an error (division by zero, no match arm, too-deep recursion, `now` where there is no clock) traps, and the call is run again in the interpreter, which reports it in its own words at its own location. The only new error is running out of fuel, a budget the host sets.
+- **Hooked in at one point.** `Interp.native` maps a function to its implementation elsewhere; `Interp.call` tries it first and falls back when it answers `undefined`. Rules, handlers, reactions and checks all call functions through it, so nothing else changed.
+
+Measured on the examples: modules are 69 bytes (nothing compiled) to 701 bytes. `01-functions` compiles 2 of 8 functions, `05-story` 0 of 2 (both match constructors), `06-effects` 4 of 4, `07-embedding` 4 of 4.
+
+### The whole runtime as a component (`component/`)
+
+`component/wit/runtime.wit` is a program-agnostic world: the host imports `effect(name, args, tick)`; the component exports `load`, `contract`, `send`, `step`, `idle`, `now` and `query`, with values as JSON. `component/runtime.ts` adapts the embedding API to it. `npm run component` bundles the runtime with rolldown and builds a component with componentize-js, which compiles it together with SpiderMonkey. `npm run component -- --check` then loads the component as another host would (through jco's transpiler, so it runs through its imports and exports) and runs every example through it:
+
+```
+same  01-functions.floor: 0 effects, at tick 0
+same  02-logic.floor: 0 effects, at tick 0
+same  03-reactive.floor: 6 effects, at tick 7
+same  04-objects.floor: 3 effects, at tick 6
+same  05-story.floor: 20 effects, at tick 8
+same  06-effects.floor: 6 effects, at tick 7
+same  07-embedding.floor: 2 effects, at tick 0
+```
+
+Compile errors, query errors, and messages refused by a handler's declared types (with the sender blamed) all cross the boundary as they should. The component is 16 MB; the bundled runtime is 366 KB of that, the rest is the engine. jco is fetched with `npx` rather than added as a dependency, since it is large and only this script needs it.
+
+### Tests
+
+- `tests/wasm.test.ts`:
+  - **Law: compiled functions give the same history.** Every example, plus a program built to exercise the compiler (reads, time, strings, recursion, division by zero), runs with and without WebAssembly, and every tick's facts, actors, messages, effects and errors must match.
+  - **Imports are the effect row.** For every compiled function in every example, the import modules it reaches equal the checker's inferred effects; a module of pure functions has an empty import section.
+  - **A differential fuzz**: 300 random functions over numbers and booleans, each called at 50 inputs drawn from `0, -0, ±0.5, ±2.5, 1e308, ±Infinity, NaN, 0.49999999999999994, …`. Over 10,000 answers are compared with `Object.is`; every trap must be a case where the interpreter reports an error.
+  - Fuel, the recursion limit at the same depth, contexts without a clock or facts, and the reasons for skipping.
+- `tests/host.test.ts`: the contract of two examples, WIT names and output, batching and settling in `onInput`, the loop cap, `every` with fake timers, and the same history whichever driver is used.
+
+## What the prototype exposed
+
+1. **The sandbox can check the effect system.** Imports and inferred effects agree on every example. That makes the effect checker's claims independently checkable: whatever the checker says about a function, a module that imports nothing *cannot* read facts or the clock.
+2. **Host math is a determinism risk.** `%` and `pow` have no Wasm instruction, so the prototype imports them from the host. `%` (fmod) is exact everywhere, but ECMAScript leaves `Math.pow` implementation-approximated, and other hosts' `pow` differ in the last bit. For byte-for-byte determinism across hosts (promise 4, where hosts differ), they should be compiled *into* the module from a fixed implementation rather than imported. The same question applies to `sqrt` (exact in IEEE, so safe) and any future trigonometry (not exact anywhere).
+3. **Most real functions need structured values.** `05-story.floor`'s `feel` and `describe` match constructors, as do most functions in the tutorial. Until constructors and lists compile, WebAssembly speeds up arithmetic and lookups, not the typical Floor function. WasmGC is the natural representation: immutable structs for constructors and records, arrays for lists, `ref.eq` plus a structural comparison for `==`.
+4. **Strings want a better boundary.** Interning gives `==` for free, but the table grows with every distinct string the host sends. Building strings (interpolation) needs a real representation: WasmGC arrays, or the component model's `string` type at the boundary.
+5. **`at` blocks and host-driven time are different things.** In a program driven by input, `at 3` means "after the third burst of input", which is rarely what anyone means. The contract now reports scheduled ticks so a host can see them; a later step could let a program say it is host-driven and warn on `at`.
+6. **A checker gap, found while testing the component.** `fn f(x) = y` compiles: an unknown name in a function body is reported only when the function runs. Rules report unknown relations at compile time, so functions should report unknown names too.
+7. **Values cross as JSON.** The component's boundary uses `toJS`/`fromJS` JSON because WIT types can't be recursive. It is simple and debuggable, and it is what OPA does, but a typed boundary (the generated per-program WIT) needs a value type, and Floor's values are recursive. WIT `resource` handles, or a flat encoding of a value as a list of nodes, are the options.
+8. **History is unbounded.** A host embedding Floor in a long-running service needs to choose how many ticks to keep. `why` explanations and `prev`, `once` and `historically` need different amounts, which makes this a real design question rather than a setting.
+
+## Ways to ship the implementation
+
+| Option | What it is | Size and speed | Effort | When |
+|---|---|---|---|---|
+| **A. The JavaScript runtime, as is** | `import { Floor }`, in Node, Deno, Bun and browsers | 366 KB bundled, JIT speed | Done | JavaScript hosts: today |
+| **B. The runtime as a component** | componentize-js packages the same code with SpiderMonkey | 16 MB, interpreted JS (startup is snapshotted) | Built | Hosts in other languages, plugins, servers and edge runtimes: now, while the design moves |
+| **C. Compile programs to Wasm** | Functions first (built), then structured values with WasmGC, then rules as specialised loops | Hundreds of bytes to kilobytes, native speed | Incremental | Untrusted or hot code; a step at a time, each step guarded by the "same history" law |
+| **D. Port the runtime to Rust (or Zig), compiled to Wasm** | One small, fast implementation for every host | ~1 MB, fast | Large | Once the semantics settle; the laws and examples become its conformance suite |
+
+They combine: B now (one implementation, every host, the reference semantics), C growing underneath it (compiled functions already plug into the same runtime through `Interp.native`), and D only if B's size or speed becomes the problem. The JavaScript runtime stays the reference, and the laws (`tests/laws.test.ts`, the compiled-function law, the component check) are what any other implementation has to pass.
+
+## Next steps
+
+Smallest first. Each is independent unless it says otherwise.
+
+| # | What | Gives | Cost |
+|---|---|---|---|
+| 1 | Report unknown names in function bodies at compile time | Fixes the gap found in 6 | S |
+| 2 | Compile `%` and `pow` into the module instead of importing them; export an ABI version global | Determinism across hosts (2); OPA-style versioning | S |
+| 3 | Wall-clock time and randomness as documented inputs, with an example | Clear guidance for hosts | S |
+| 4 | Per-program typed components: generate the glue from `--wit` so each message and effect is a typed function | A host in Rust or Python gets `desk_lend(actor, title, who)` instead of `send(...)` | M |
+| 5 | Constructors, lists and records with WasmGC | Most real functions compile (3) | M |
+| 6 | Declared host effects (`effect print(msg: String)`, [effects.md step 4](effects.md#next-steps)) | The `effects` interface gets real types; tests can handle effects | S–M |
+| 7 | History retention as a host budget | Long-running hosts (8) | M |
+| 8 | Fuel for the interpreter too, so both backends share one termination budget | The termination law stated in one place | S–M |
+| 9 | Rules compiled to Wasm: a stratum's semi-naive loop over indexes in linear memory | Small, fast, sandboxed programs, the OPA model | L |
+| 10 | A Rust runtime, against the laws as a conformance suite | Option D | L |
+
+## Sources
+
+- [WebAssembly 3.0 announcement](https://webassembly.org/news/2025-09-17-wasm-3.0/) (September 2025): GC, 64-bit memory, exception handling, the deterministic profile.
+- [WASI 0.3](https://bytecodealliance.org/articles/WASI-0.3) and [wasi.dev releases](https://wasi.dev/releases): native async in the component model, ratified June 2026.
+- [The component model and WIT](https://component-model.bytecodealliance.org/design/wit.html).
+- [Wasmtime: deterministic execution](https://docs.wasmtime.dev/examples-deterministic-wasm-execution.html) and [interrupting execution with fuel or epochs](https://docs.wasmtime.dev/examples-interrupting-wasm.html).
+- [Open Policy Agent: WebAssembly](https://openpolicyagent.org/docs/wasm): Rego compiled to Wasm, host built-ins as imports, ABI versions.
+- [jco](https://github.com/bytecodealliance/jco) and [ComponentizeJS](https://github.com/bytecodealliance/ComponentizeJS): JavaScript to and from components.
+- [Roc](https://www.roc-lang.org/) (platforms and applications), [Elm ports](https://guide.elm-lang.org/interop/ports.html), [Extism](https://extism.org/).
+- Gérard Berry, *The Esterel v5 Language Primer* (2000), on the reactive kernel and its host.
+- Herbert Jordan, Bernhard Scholz and Pavle Subotić, *Soufflé: On Synthesis of Program Analyzers* (CAV 2016), on compiling Datalog to specialised code; see [souffle-lang.github.io](https://souffle-lang.github.io/).
