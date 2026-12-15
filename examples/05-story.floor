@@ -143,6 +143,11 @@ watch together(a, b)
 rule moved(name, from, to) if Character.place(c, to), prev Character.place(c, from), from != to, Character.name(c, name)
 watch moved(name, from, to)
 
+// `once` asks whether something held at any tick so far, this one included.
+// A mood passes; a grudge, once held, is remembered.
+rule grudge(name, against) if once Character.mood(c, Angry(a)), Character.name(c, name), Character.name(a, against)
+watch grudge(name, against)
+
 // A test runs the story and checks its timeline. `without at 3` runs it again
 // without scene 3: the "what if Ben never came?" experiment, written down.
 test "Dov learns the secret only because Ben came to help" {

@@ -56,7 +56,7 @@ if (args.includes("--test")) {
 }
 if (args.includes("--types")) {
   for (const [name, info] of prog.rels) {
-    if (info.view) continue;
+    if (info.view || info.past) continue;
     if (info.kind === "prev") continue;
     const types = columnTypes(prog, name);
     console.log(`${name}(${info.cols.map((c, i) => `${c}: ${types[i]}${info.lattice ? (info.lattice.col === i ? ` ${info.lattice.fn}` : "") : info.keys?.includes(i) ? " key" : ""}`).join(", ")})`);

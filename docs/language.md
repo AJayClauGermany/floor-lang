@@ -111,6 +111,8 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`,
 | `Class.field(x, v)` | Actor `x` has public state `field` equal to `v` |
 | `now(t)` | The current tick |
 | `prev rel(a, b)`, `not prev rel(…)` | Match `rel` as it was at the end of the last tick (empty at tick 0) |
+| `once rel(a, b)`, `historically rel(a, b)` | `rel` matched at some tick so far, or at every tick so far (this one included) |
+| `q(x) since r(x, y)` | `r` matched at some tick so far, and `q` at every tick after it |
 
 **Order doesn't matter.** Floor plans each query so every variable is bound before an item needs it, and reports a query it can't plan ("'y' is never bound").
 
@@ -119,6 +121,21 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`,
 **Stratification.** A rule may use `not` or an aggregate only over relations that don't depend on its own result. The checker rejects cycles through negation or aggregation, so results never flip back and forth.
 
 **Time travel.** `prev rel(...)` reads a relation as it was at the end of the last tick, so rules can see change: `rule moved(c, from, to) if place(c, to), prev place(c, from), from != to`, or an edge `rule turned_on() if lamp(true), not prev lamp(true)`. A rule may read its own relation with `prev` (`rule count(n + 1) if prev count(n)`): that is a step per tick, not recursion. "Why" follows a `prev` fact back to the tick before. `prev` is only a keyword before a relation in a query.
+
+**Over all of history.** Three more operators, from past-time temporal logic, look further back than one tick:
+
+```floor
+rule grudge(name, against) if once Character.mood(c, Angry(a)), Character.name(c, name), Character.name(a, against)
+rule loyal(a, b) if historically friends(a, b)
+rule home_since(c, t) if home(c) since arrived(c, t)
+never "{c} came back without the key" if Character.place(c, "village"), once went(c, "cave"), not has(c, "key")
+```
+
+- `once rel(...)` matches every row `rel` has had at any tick so far, this one included. `not once rel(...)`: it never has.
+- `historically rel(...)` matches the rows `rel` has had at *every* tick so far, from tick 0.
+- `q since r` holds when `r` holds now, or when `q` holds now and `q since r` held at the last tick: `r` happened, and `q` has held at every tick after it. `r` must name every variable `q` does, and both sides take names, values and `_` as arguments. Because `r` holding restarts it, the right side is usually something that holds briefly, such as an arrival that is deleted when the actor settles in.
+- Each is compiled to a hidden relation and two rules over `prev` (`semantics/temporal.ts`), so it is kept up to date incrementally, and "why" walks back to the tick it started. They are only keywords in these positions.
+- The console can ask `once rel(...)` and `historically rel(...)` of relations the program reads that way, since their history is kept from tick 0. `since` is only for the program.
 
 A relation name can also be used as a boolean expression in handlers and blocks: `if knows(self, other) { ... }`.
 
@@ -365,6 +382,6 @@ Any fact can be explained at any tick: in the playground's Why tab, with `why fa
 
 ## Reserved words
 
-`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor; `key` only after a relation column; `prev` only before a relation in a query; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`) can't be used for your own types.
+`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor; `key` only after a relation column; `prev`, `once` and `historically` only before a relation in a query, and `since` only between two; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`) can't be used for your own types.
 
 These are the default syntax's reserved words. Other syntaxes reserve their own spellings (`rel` and `retract` in classic Floor, `def` and `class` in the Python-like preset), and converting a program into a syntax where one of its names is a keyword is refused with a message naming it.

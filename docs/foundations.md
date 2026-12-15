@@ -9,6 +9,12 @@
 
 As in design-next.md, each proposal says where the idea comes from, how it fits Floor's model (immutable facts that change between ticks), what it would cost, and what it would do for learners. Code uses Floor's default syntax; new notation would go through the syntax layer like everything else.
 
+**Progress.** Items 1–3 of the [suggested order](#suggested-order) are done:
+
+- **Runaway recursion** (`semantics/interp.ts`). A function that recurses until the host's stack runs out now fails with "Recursion too deep in f", at the outermost call, so the rule's tick rolls back or the handler fails, and the program carries on. The depth counter, which went negative after its limit tripped, unwinds correctly. In Node the stack runs out at about 700 nested calls of a simple function, below the 3,000 limit; raising that would need an interpreter that uses less stack per call, which is not part of this step.
+- **Laws** (`tests/laws.test.ts`). Each law in [Part 5](#part-5-laws) has its own test group. Message-order independence is checked on every example by reordering each tick's messages to different actors (a `deliveryOrder` runtime option for tests), with two tests showing the exceptions: an insert and a delete of the same fact, and two upserts of one key.
+- **Past-time operators** (`semantics/temporal.ts`, described in [language.md](language.md#queries) and [design.md](design.md#the-reactive-core)). `once rel(...)`, `historically rel(...)` and `q since r` work in every syntax preset, in rules, checks, reactions, watches, comprehensions and tests, and `once`/`historically` in the console. Each is a hidden relation computed by two rules over `prev`. 1,000 random programs that use them match evaluation from scratch at every tick, and the story example remembers a grudge with `once`. `within N` is not done: it needs a counter per row, and `once` with a tick column covers most of its uses.
+
 **Short answer.** Floor already sits on recognisable foundations: a call-by-value lambda calculus with data types, stratified Datalog (a fragment of first-order logic with fixed points), the synchronous hypothesis of Esterel and Lustre, and Agha's actor model, run in lockstep. Most of what is worth bringing in strengthens what is there rather than adding a fifth thing:
 
 1. **Past-time temporal logic** (`once`, `historically`, `since`): rules over history, compiled to `prev`. Small, and already expressible by hand.
@@ -60,7 +66,7 @@ Types are inferred by abstract interpretation and report only errors certain to 
 
 **From:** total functional programming (Turner 2004), Koka's `div` effect, Agda and Idris's termination checkers, Datalog's own guarantee.
 
-Datalog terminates because rules over a finite domain can only derive finitely many facts. Floor lets rules call functions, and a function may recurse forever. Today this program does not report an error, it crashes the runtime:
+Datalog terminates because rules over a finite domain can only derive finitely many facts. Floor lets rules call functions, and a function may recurse forever. Before step 1 below, this program didn't report an error, it crashed the runtime:
 
 ```floor
 fn f(x) = f(x + 1)
@@ -68,7 +74,7 @@ fact n(1)
 rule m(y) if n(x), y = f(x)
 ```
 
-`npm run floor` stops with an uncaught `RangeError: Maximum call stack size exceeded` from inside `values.ts`. In the playground the same thing would bring down the page's evaluation. So there are two steps:
+*(Fixed: step 1 below is done; see [Progress](#floors-foundations-the-theory-under-each-paradigm).)* `npm run floor` stopped with an uncaught `RangeError: Maximum call stack size exceeded` from inside `values.ts`. In the playground the same thing would have brought down the page's evaluation. So there are two steps:
 
 1. **Fix the crash.** Catch stack overflow in `Interp.call` and turn it into an ordinary Floor error ("`f` recursed too deeply"), so a looping function rolls back its tick like any other failing rule. This is a bug fix and should come first.
 2. **Track divergence as an effect.** Mark a function *total* when each recursive call is on a structurally smaller argument: a list's tail, a constructor's field, or a number that decreases towards a bound (the size-change principle of Lee, Jones and Ben-Amram 2001 covers mutual recursion). Anything else gets a `div` effect, the way Koka infers it. Rules, checks and views may only call total functions, or must name the effect (`fn search(x) ! div`). Handlers and reactions may call anything; a loop there fails one handler, which the tick already survives.
@@ -246,13 +252,14 @@ The proposal is to make them query operators that the checker compiles into hidd
 ```floor
 rule has_been_afraid(c) if once Character.mood(c, Afraid)
 rule loyal(a, b) if historically friends(a, b)
-rule scared_for(c, t) if Character.mood(c, Afraid) since went(c, "cave", t)
+rule home_since(c, t) if home(c) since arrived(c, t)
 never "{c} came back without the key" if Character.place(c, "village"), once went(c, "cave", _), not has(c, "key")
-watch knows(c, s) within 3          // true now or in one of the last 3 ticks
+watch knows(c, s) within 3          // true now or in one of the last 3 ticks (not built)
 ```
 
 - `once q`, `historically q`, `q since r` and `q within N` are each one or two hidden rules over `prev`. Stratification is unchanged because `prev` relations are inputs.
 - They cost one relation per use, maintained incrementally like any rule. `historically` needs a starting point: by convention it holds at tick 0 if `q` does.
+- `q since r` restarts whenever `r` holds, so `r` should be something that holds briefly (an arrival that is deleted when the actor settles in), not a fact that stays, such as a log entry.
 - Why explanations follow `prev`, so "why `has_been_afraid(@ana)`?" walks back to the tick she became afraid.
 - This covers [design.md's](design.md#open-questions-and-next-steps) time-travel question ("what did Ana know in scene 3?") for every question that can be phrased relative to now; `was q at 3` (an absolute tick) remains separate, and `once q` covers most of its uses.
 
@@ -478,29 +485,31 @@ Running Floor across machines for real would need what Dedalus adds to Datalog: 
 
 A foundation is a set of promises that can be checked. Floor keeps several but states them in different places, and tests some by accident (the syntax round-trips also check that histories match). Writing them as laws, with a test for each, would make them part of the language rather than properties of today's implementation:
 
-| Law | Statement | From | Tested today? |
+All of these are now tested in `tests/laws.test.ts`, one group per law; the last column says what was tested before it.
+
+| Law | Statement | From | Tested before |
 |---|---|---|---|
 | Determinism | The same program and the same inputs (at blocks, host and console messages) give the same history | Synchronous languages | Implicitly, by replay and round-trip tests |
 | Unique model | Each tick's derived facts are the perfect model of the rules over that tick's base facts | Stratified Datalog | Yes: incremental is compared with from-scratch at every tick |
 | Incremental = from scratch | For every program and every tick, the incremental engine gives the same relations as evaluating from nothing | DBSP, differential dataflow | Yes (`tests/incremental.test.ts`, random programs) |
 | Atomic ticks | A tick commits all of its writes, state changes, spawns, messages and effects, or none | Transactions | Partly (rollback tests) |
 | Snapshot reads | Every handler and reaction in a tick reads the facts of the start of the tick; an actor sees only its own earlier updates | Snapshot isolation | Partly |
-| Message order independence | Permuting a tick's messages to *different* actors gives the same next tick, unless two of them insert and delete the same fact | Actor model; confluence | **No.** A property test over the examples would check it, and would find any program that depends on delivery order |
+| Message order independence | Permuting a tick's messages to *different* actors gives the same next tick, unless two of them insert and delete the same fact, or upsert the same key | Actor model; confluence | **No.** Now checked on every example by reordering each tick's messages |
 | Delayed feedback | Nothing computed in a tick can change that tick's inputs; every cycle between actors crosses a tick | Lustre's `pre` rule; Esterel causality | By construction (effects table) |
-| Termination | Rule evaluation in a tick terminates if no head computes a new value and every function it calls is total | Datalog | **No**, and it doesn't hold today (1.1) |
+| Termination | Rule evaluation in a tick terminates if no head computes a new value and every function it calls is total | Datalog | **No**, and it didn't hold: a looping function crashed the runtime (1.1). Now a looping function fails its tick |
 | Purity | A pure function's call can be replaced by its value; calls can be cached | λ-calculus, referential transparency | By construction (effects table) |
 | Edge-triggering | A `when` fires once for each row added to its view, and never for a row that stayed | FRP `changes`; DBSP | Yes |
 | Notation independence | Every program means the same in every syntax | — | Yes (`tests/syntax.test.ts`) |
 
-A `tests/laws.test.ts` that states each law in its title and checks it on every example and on random programs would be the most direct form of "a more solid baseline". The two missing tests (message order and termination) are where the work is.
+Stating each law in a test's title, and checking it on every example, is the most direct form of "a more solid baseline": a change that breaks one fails a test named after it. Termination still depends on functions being total, which only item 10 (a `div` effect) would check before running.
 
 ## Suggested order
 
 | # | What | Part | Gives | Cost |
 |---|---|---|---|---|
-| 1 | Catch runaway recursion as a Floor error | 1.1 | No more runtime crash from a looping function | S |
-| 2 | Laws, with a test for each (including message-order independence) | 5 | The foundation, written down and checked | S |
-| 3 | Past-time operators: `once`, `historically`, `since`, `within` | 3.1 | Rules over history; most of "what did Ana know in scene 3?" | S |
+| 1 ✓ | Catch runaway recursion as a Floor error | 1.1 | No more runtime crash from a looping function | S |
+| 2 ✓ | Laws, with a test for each (including message-order independence) | 5 | The foundation, written down and checked | S |
+| 3 ✓ | Past-time operators: `once`, `historically`, `since` (`within` not done) | 3.1 | Rules over history; most of "what did Ana know in scene 3?" | S |
 | 4 | `forall`, `exists`, `or` in queries (Lloyd–Topor) | 2.1 | First-order logic as learners know it | S–M |
 | 5 | Handler clauses with patterns and guards; `sender` | 4.1, 4.3 | Erlang-style objects; simpler request–reply | S |
 | 6 | Event relations and the message log as facts | 3.3 | Logic sees events; `expect received`/`emitted` in tests | S–M |

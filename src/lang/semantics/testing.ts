@@ -48,7 +48,7 @@ export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestRes
     let rt = runs.get(k);
     if (!rt) {
       const p = ticks.length
-        ? compileProgram({ ...prog.ast, decls: prog.ast.decls.filter((d) => d.k !== "test" && !(d.k === "at" && ticks.includes(d.tick))) }, prog.frontend)
+        ? compileProgram({ ...prog.source, decls: prog.source.decls.filter((d) => d.k !== "test" && !(d.k === "at" && ticks.includes(d.tick))) }, prog.frontend)
         : prog;
       rt = new Runtime(p, { maxTicks: opts.maxTicks });
       rt.run(opts.maxTicks);

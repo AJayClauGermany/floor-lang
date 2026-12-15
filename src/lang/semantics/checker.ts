@@ -12,6 +12,7 @@ import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import { Closure, Env, isFn, key, show, tupleKey, type Value } from "./values.ts";
 import { inferTypes, printType, type TypeInfo } from "./types.ts";
 import { checkEffects, type EffectResult } from "./effects.ts";
+import { desugarPast, type Hidden } from "./temporal.ts";
 
 /** prev: a hidden input holding another relation as it was at the end of the previous tick */
 export type RelKind = "base" | "derived" | "state" | "kind" | "clock" | "prev";
@@ -34,6 +35,8 @@ export interface RelInfo {
   keys?: number[];
   /** a min/max column: one row per value of the other columns (its keys), holding the best value */
   lattice?: Lattice;
+  /** a hidden relation that holds a past-time operator's answers (`once q`, `q since r`; see temporal.ts) */
+  past?: Hidden;
 }
 
 /** Type names every program has. A declared type, class or interface can't reuse them. */
@@ -108,7 +111,10 @@ export interface WatchInfo {
 }
 
 export interface CompiledProgram {
+  /** The program the semantics runs: aliases resolved, temporal operators compiled to rules. */
   ast: Program;
+  /** The program as written. */
+  source: Program;
   /** The notation the program was written in: parses console input, prints display text, spells messages. */
   frontend: Frontend | null;
   interp: Interp;
@@ -139,7 +145,8 @@ export interface CompiledProgram {
 /** A relation's name for people: a view is named after its check, reaction or watch. */
 export function relLabel(prog: CompiledProgram, name: string): string {
   const info = prog.rels.get(name);
-  if (info?.kind === "prev") return `${prog.frontend?.word("prev") ?? "prev"} ${info.of}`;
+  if (info?.kind === "prev") return `${prog.frontend?.word("prev") ?? "prev"} ${relLabel(prog, info.of!)}`;
+  if (info?.past) return pastLabel(prog, info.past);
   const v = info?.view;
   if (!v) return name;
   const word = (c: Concept) => prog.frontend?.word(c) ?? c;
@@ -147,6 +154,15 @@ export function relLabel(prog: CompiledProgram, name: string): string {
   if (v.of === "when") return `${word("when")} #${v.id + 1}`;
   const w = prog.watches[v.id];
   return `${word("watch")} ${w.src || `#${v.id + 1}`}`;
+}
+
+/** A past-time operator as written: `once knows`, or a whole `q since r`. */
+function pastLabel(prog: CompiledProgram, h: Hidden): string {
+  const fe = prog.frontend;
+  if (h.op !== "since") return `${fe?.word(h.op) ?? h.op} ${h.of}`;
+  const item: BodyItem = { k: "atom", atom: h.hold, since: h.from, loc: h.hold.loc };
+  try { if (fe) return fe.printQuery([item]); } catch { /* fall through */ }
+  return `${h.hold.rel}(…) since ${h.from.rel}(…)`;
 }
 
 /** The inferred type of each column of a relation, printed, e.g. ["string", "number"]. */
@@ -191,8 +207,13 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
   interp.aliases = collectAliases(ast, aliasError);
   const source = ast;
   ast = resolveAliases(ast, interp.aliases, aliasError);
+  const resolved = ast;
+  // past-time operators (once, historically, since) become hidden relations computed by rules
+  const temporal = desugarPast(ast, new Set(ast.decls.flatMap((d) => (d.k === "fn" ? [d.name] : []))), aliasError, (w) => frontend?.word(w) ?? w);
+  ast = temporal.ast;
   if (errors.length) throw new CompileErrors(errors); // the rest would only repeat them
-  ast.decls.forEach((d, i) => { if (d !== source.decls[i]) written.set(d, source.decls[i]); });
+  resolved.decls.forEach((d, i) => { if (d !== source.decls[i]) written.set(d, source.decls[i]); });
+  for (const [d, w] of temporal.written) written.set(d, written.get(w) ?? w);
   const rels = new Map<string, RelInfo>();
   const actors = new Map<string, ActorClass>();
   const interfaces = new Map<string, { name: string; msgs: { name: string; params: string[] }[] }>();
@@ -398,6 +419,10 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
       errors.push(new FloorError(`'${info.name}' keeps the ${info.lattice.fn === "min" ? "smallest" : "largest"} ${info.cols[info.lattice.col]}, so rules must compute it: add a rule with '${info.name}' as its head`, info.loc!, "check"));
     }
   }
+  for (const [name, h] of temporal.hidden) {
+    const info = rels.get(name);
+    if (info) info.past = h;
+  }
   function baseOnly(info: RelInfo, loc: Loc, what: string) {
     if (info.kind === "derived") {
       throw new FloorError(
@@ -453,6 +478,17 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
   }
   interp.fnReads = effects.fnReads;
 
+  // what a rule made for a past-time operator says, in explanations
+  const generatedSrc = (g: { rel: string; step: "start" | "carry" }) => {
+    const h = temporal.hidden.get(g.rel)!;
+    const label = pastLabel({ frontend } as CompiledProgram, h);
+    const words = (c: Concept) => frontend?.word(c) ?? c;
+    if (h.op === "once") return g.step === "start" ? `${label}: it holds now` : `${label}: it held at an earlier tick`;
+    if (h.op === "historically") return g.step === "start" ? `${label}: it holds at tick 0` : `${label}: it holds now, and has held at every tick before`;
+    if (h.op !== "since") return label;
+    return g.step === "start" ? `${label}: ${h.from.rel} holds now` : `${label}: ${h.hold.rel} holds now, and the answer held at the last tick (${words("prev")})`;
+  };
+
   // ---- pass 4: rules ----
   const rules: RuleInfo[] = [];
   const compileRule = (d: Extract<Decl, { k: "rule" }>) => {
@@ -472,7 +508,8 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
       for (const h of d.head.args) {
         if (findExpr(h, (e) => e.k === "wild")) throw new FloorError(`${q("wild")} can't be used in a rule head: every column needs a value`, h.loc);
       }
-      rules.push({ id: rules.length, decl: d, head: d.head, plan, deltaPlans, posAtoms, nonPos, src: header(d) });
+      const gen = temporal.generated.get(d);
+      rules.push({ id: rules.length, decl: d, head: d.head, plan, deltaPlans, posAtoms, nonPos, src: gen ? generatedSrc(gen) : header(d) });
   };
   for (const d of ast.decls) {
     if (d.k !== "rule" || effectBad.has(d)) continue;
@@ -643,8 +680,11 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
     throw new CompileErrors(errors);
   }
 
+  // rules made for temporal operators are an implementation detail: list only what was written
+  effects.rows = effects.rows.filter((r) => !r.label.startsWith("rule %"));
+
   const prog: CompiledProgram = {
-    ast, frontend, interp, rels, strata, rules, facts, actors, interfaces,
+    ast, source, frontend, interp, rels, strata, rules, facts, actors, interfaces,
     spawns: ast.decls.filter((d): d is Extract<Decl, { k: "spawn" }> => d.k === "spawn"),
     ats: ast.decls.filter((d): d is Extract<Decl, { k: "at" }> => d.k === "at").sort((a, b) => a.tick - b.tick),
     whens, checks, watches,

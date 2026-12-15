@@ -330,7 +330,7 @@ function tickView(rec: TickRecord): string {
   const changed = [...rec.changes].filter(([n]) => n !== "now" && !prog!.rels.get(n)?.view);
   if (changed.length) {
     h += `<h3>What changed</h3><ul class="rows">` + changed.map(([n, d]) =>
-      `<li><span class="mono">${esc(n)}</span>${d.added.slice(0, 6).map((t) => `<button class="linkish mono" style="color:var(--fun)" data-why="${whyLink({ rel: n, pattern: t })}" title="Why?">+(${t.map(val).join(", ")})</button>`).join(" ")}` +
+      `<li><span class="mono">${esc(relLabel(prog!, n))}</span>${d.added.slice(0, 6).map((t) => `<button class="linkish mono" style="color:var(--fun)" data-why="${whyLink({ rel: n, pattern: t })}" title="Why?">+(${t.map(val).join(", ")})</button>`).join(" ")}` +
       `${d.removed.slice(0, 6).map((t) => `<button class="linkish mono" style="color:var(--err)" data-why="${whyLink({ rel: n, pattern: t })}" title="Why not, now?">−(${t.map(val).join(", ")})</button>`).join(" ")}` +
       `${d.added.length + d.removed.length > 12 ? `<span class="muted">…</span>` : ""}</li>`).join("") + `</ul>`;
   }
@@ -400,7 +400,7 @@ function stateView(rec: TickRecord, prev: TickRecord | null): string {
     h += `</div>`;
   }
   const rels = [...p.rels.values()].filter((r) => !filter || r.name.toLowerCase().includes(filter));
-  const derived = rels.filter((r) => r.kind === "derived" && !r.view);
+  const derived = rels.filter((r) => r.kind === "derived" && !r.view && !r.past); // views and temporal operators are hidden
   const base = rels.filter((r) => r.kind === "base");
   const other = rels.filter((r) => r.kind === "state" || r.kind === "kind" || r.kind === "clock");
   if (derived.length) h += `<h3>Derived by rules</h3>` + derived.map((r) => relTable(r.name, rec, prev, r.cols)).join("");

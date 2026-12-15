@@ -5,7 +5,7 @@
 // `<=`, `!=`, `self.field`) becomes plain model nodes.
 
 import { EFFECTS } from "../core/model.ts";
-import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, EffectKind, Expr, Handler, Lattice, MessageSig, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
+import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, EffectKind, Expr, Handler, Lattice, MessageSig, Past, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
 import { lex, FloorError, type Lexed, type Loc, type Token } from "./lexer.ts";
 import { activeWords, type SyntaxOptions, type Word } from "./options.ts";
 import { desugarSelf } from "./sugar.ts";
@@ -684,23 +684,45 @@ class Parser {
     return this.o.logicOps === "words" ? tok.kind === "kw" && tok.value === "not" : this.isP("!", tok);
   }
 
-  /** The contextual `prev`: followed by the name of a relation, not by `(`, `,` or an operator. */
-  private isPrev(at = 0): boolean {
+  /**
+   * A contextual word before an atom (`prev`, `once`, `historically`) or between two
+   * (`since`): followed by the name of a relation, not by `(`, `,` or an operator.
+   */
+  private ctxBefore(words: readonly ("prev" | Past | "since")[], at = 0): "prev" | Past | "since" | null {
     const t = this.peek(at), n = this.peek(at + 1);
-    return t.kind === "ident" && t.value === this.o.words.prev && (n.kind === "ident" || n.kind === "upper" || n.kind === "ref" || this.isWord("self", n));
+    if (t.kind !== "ident" || !(n.kind === "ident" || n.kind === "upper" || n.kind === "ref" || this.isWord("self", n))) return null;
+    return words.find((w) => t.value === this.o.words[w]) ?? null;
+  }
+  private temporal(at = 0) { return this.ctxBefore(["prev", "once", "historically"], at) as "prev" | Past | null; }
+
+  /** The atom of a body item, if it is a plain one: a kind (Character(c)) parses as a constructor. */
+  private plainAtom(it: BodyItem): Atom | null {
+    if (it.k === "atom") return it.prev || it.past || it.since ? null : it.atom;
+    return it.k === "guard" && it.e.k === "ctor" ? { rel: it.e.name, args: it.e.args, loc: it.e.loc } : null;
+  }
+
+  /** `atom since other`, if `since` follows. */
+  private since(atom: Atom, start: Loc): BodyItem {
+    if (!this.ctxBefore(["since"])) return { k: "atom", atom, loc: this.span(start) };
+    const word = this.o.words.since;
+    this.next();
+    const from = this.plainAtom(this.bodyItem());
+    if (!from) throw new FloorError(`'${word}' must be followed by a relation, like ${word} went(c, "cave", t)`, this.t.loc);
+    return { k: "atom", atom, since: from, loc: this.span(start) };
   }
 
   bodyItem(): BodyItem {
     const start = this.t.loc;
-    if (this.isPrev() || (this.isNot() && this.isPrev(1))) {
-      const neg = !this.isPrev();
+    const pre = this.temporal() ?? (this.isNot() ? this.temporal(1) : null);
+    if (pre) {
+      const neg = !this.temporal();
       if (neg) this.next();
+      const word = this.o.words[pre];
       this.next();
       const it = this.bodyItem();
-      // a kind (Character(c)) parses as a constructor
-      const atom = it.k === "atom" ? it.atom : it.k === "guard" && it.e.k === "ctor" ? { rel: it.e.name, args: it.e.args, loc: it.e.loc } : null;
-      if (!atom) throw new FloorError(`'${this.o.words.prev}' must be followed by a relation, like ${this.o.words.prev} place(c, p)`, it.loc);
-      return { k: neg ? "not" : "atom", atom, prev: true, loc: this.span(start) };
+      const atom = this.plainAtom(it);
+      if (!atom) throw new FloorError(`'${word}' must be followed by a relation, like ${word} place(c, p)`, it.loc);
+      return { k: neg ? "not" : "atom", atom, ...(pre === "prev" ? { prev: true as const } : { past: pre }), loc: this.span(start) };
     }
     if (this.isNot() && (["ident", "upper", "ref"].includes(this.peek().kind) || this.isWord("now", this.peek()) || this.isWord("self", this.peek()))) {
       // `not rel(...)` is negation; `not expr` (e.g. not (a > b)) is a condition.
@@ -731,10 +753,12 @@ class Parser {
     // A bare call of a lowercase name, `knows(a, b)` or `a.knows(b)`, is (tentatively) an
     // atom; the checker turns it back into a condition if the name is a function.
     const atom = this.callAtom(e);
-    if (atom) return { k: "atom", atom, loc: e.loc };
+    if (atom) return this.ctxBefore(["since"]) ? this.since(atom, start) : { k: "atom", atom, loc: e.loc };
     if (e.k === "qcall" && !this.parens.has(e)) {
-      return { k: "atom", atom: { rel: `${e.cls}.${e.name}`, args: e.args, loc: e.loc }, loc: e.loc };
+      const a = { rel: `${e.cls}.${e.name}`, args: e.args, loc: e.loc };
+      return this.ctxBefore(["since"]) ? this.since(a, start) : { k: "atom", atom: a, loc: e.loc };
     }
+    if (e.k === "ctor" && this.ctxBefore(["since"])) return this.since({ rel: e.name, args: e.args, loc: e.loc }, start);
     return { k: "guard", e, loc: this.span(start) };
   }
 

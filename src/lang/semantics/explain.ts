@@ -107,12 +107,29 @@ export class Explainer {
   factText(rel: string, t: Pattern): string {
     const info = this.prog.rels.get(rel);
     if (info?.view) return relLabel(this.prog, rel);
+    if (info?.kind === "prev" && this.prog.rels.get(info.of!)?.past?.op === "since") return `${relLabel(this.prog, rel)}${this.sinceVals(info.of!, t)}`;
     if (info?.kind === "prev") return `${relLabel(this.prog, rel)}(${t.map((v) => (v === null ? "_" : show(v))).join(", ")})`;
+    if (info?.past?.op === "since") return `${relLabel(this.prog, rel)}${this.sinceVals(rel, t)}`;
+    if (info?.past) return `${relLabel(this.prog, rel)}(${t.map((v) => (v === null ? "_" : show(v))).join(", ")})`;
     return `${rel}(${t.map((v) => (v === null ? "_" : show(v))).join(", ")})`;
+  }
+
+  /** The values of a `q since r` answer's variables: ` (c = @ana, t = 3)`. */
+  private sinceVals(rel: string, t: Pattern): string {
+    const h = this.prog.rels.get(rel)?.past;
+    if (h?.op !== "since" || !h.vars.length) return "";
+    return ` (${h.vars.map((n, i) => `${n} = ${t[i] === null ? "_" : show(t[i]!)}`).join(", ")})`;
   }
 
   private itemText(s: Step): string {
     const fe = this.prog.frontend;
+    const past = s.k === "atom" || s.k === "not" ? this.prog.rels.get(s.rel)?.past : undefined;
+    if (fe && past) {
+      const item: BodyItem = past.op === "since"
+        ? { k: "atom", atom: past.hold, since: past.from, loc: s.loc }
+        : { k: s.k as "atom" | "not", atom: { rel: past.of, args: (s as { args: Expr[] }).args, loc: s.loc }, past: past.op, loc: s.loc };
+      try { return fe.printQuery([item]); } catch { /* below */ }
+    }
     const prevOf = s.k === "atom" || s.k === "not" ? this.prog.rels.get(s.rel)?.of : undefined;
     const item: BodyItem = s.k === "atom" || s.k === "not"
       ? { k: s.k, atom: { rel: prevOf ?? s.rel, args: s.args, loc: s.loc }, ...(prevOf ? { prev: true as const } : {}), loc: s.loc }

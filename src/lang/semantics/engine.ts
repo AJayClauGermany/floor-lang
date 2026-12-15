@@ -25,7 +25,7 @@
 
 import { FloorError } from "../core/errors.ts";
 import { isPattern, patVars, type Ctx, type DbView, type Plan } from "./interp.ts";
-import type { CompiledProgram, RuleInfo, Stratum } from "./checker.ts";
+import { relLabel, type CompiledProgram, type RuleInfo, type Stratum } from "./checker.ts";
 import { TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
 import { Env, compare, isFn, show, tupleKey, type Value } from "./values.ts";
 import { build, groupKey, ruleReads, update, valueOf, type AggSite, type AggState } from "./aggregates.ts";
@@ -107,16 +107,16 @@ export function evaluate(
       const nonPos = changedInputs.find((r) => s.nonPosInputs.has(r));
       const fn = prog.rels.get(lattice)!.lattice!.fn;
       if (lost) { mode = "recomputed"; reason = `'${lost}' lost facts, and '${lattice}' keeps only its ${fn === "min" ? "smallest" : "largest"} values`; }
-      else if (nonPos) { mode = "recomputed"; reason = `'${nonPos}' is read under not / in an aggregate`; }
-      else { mode = "incremental"; reason = `new facts in ${changedInputs.map((r) => `'${r}'`).join(", ")}`; }
+      else if (nonPos) { mode = "recomputed"; reason = `'${relLabel(prog, nonPos)}' is read under not / in an aggregate`; }
+      else { mode = "incremental"; reason = `new facts in ${changedInputs.map((r) => `'${relLabel(prog, r)}'`).join(", ")}`; }
     }
     else if (!s.recursive) { mode = "incremental"; reason = ""; }
     else {
       const lost = changedInputs.find((r) => allChanges.get(r)!.removed.length > 0);
       const nonPos = changedInputs.find((r) => s.nonPosInputs.has(r));
-      if (nonPos) { mode = "recomputed"; reason = `'${nonPos}' is read under not / in an aggregate, and the rules are recursive`; }
+      if (nonPos) { mode = "recomputed"; reason = `'${relLabel(prog, nonPos)}' is read under not / in an aggregate, and the rules are recursive`; }
       else if (lost) { mode = "incremental"; reason = ""; }
-      else { mode = "incremental"; reason = `new facts in ${changedInputs.map((r) => `'${r}'`).join(", ")}`; }
+      else { mode = "incremental"; reason = `new facts in ${changedInputs.map((r) => `'${relLabel(prog, r)}'`).join(", ")}`; }
     }
 
     if (mode === "skipped") {
@@ -319,7 +319,7 @@ function incremental(
     for (const read of info.reads) {
       const d = changed.get(read.rel);
       if (!d) continue;
-      if (read.keyVar === undefined) { all ||= `'${read.rel}' is read without a key, so the rule ran again`; continue; }
+      if (read.keyVar === undefined) { all ||= `'${relLabel(prog, read.rel)}' is read without a key, so the rule ran again`; continue; }
       for (const t of [...d.removed, ...d.added]) affect([read.keyVar], groupKeyOne(t[read.col!]), [t[read.col!]]);
     }
     for (const site of info.sites) {
@@ -369,7 +369,7 @@ function incremental(
       if (!rederivable(prog, s, rel, t, newCtx)) set.delete(t);
     }
   }
-  const changedRels = [...changed.keys()].map((r) => `'${r}'`).join(", ");
+  const changedRels = [...changed.keys()].map((r) => `'${relLabel(prog, r)}'`).join(", ");
   return { cur, derivations, reason: `${changedRels} changed${notes.size ? `; ${[...notes].join("; ")}` : ""}` };
 }
 

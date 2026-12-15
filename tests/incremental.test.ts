@@ -51,6 +51,11 @@ rule best(x, v) if w(x, v)
 rule nearby(a) if near(a, d), d < 3
 rule tagged(a) if node(a), len([t for tag(a, t)]) > 1
 rule anytag(a) if node(a), tag(a, _), not w(a, _)
+rule seen(a, b) if once e(a, b)
+rule steady(a) if node(a), historically tag(a, 0)
+rule untouched(a) if node(a), not once w(a, _)
+rule held(a) if tag(a, 0) since tag(a, 1)
+rule seen_path(a) if path(0, a), once tag(a, _)
 warn "{a} has {n} edges" if deg(a, n), n > 2
 never "never fires {a}" if node(a), a > 100
 when sink(a), not tag(a, _) { emit quiet(a) }

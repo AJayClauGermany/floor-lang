@@ -2,7 +2,7 @@
 
 import type { BodyItem } from "../lang/core/model.ts";
 import { exprRelations } from "../lang/semantics/interp.ts";
-import type { CompiledProgram } from "../lang/semantics/checker.ts";
+import { relLabel, type CompiledProgram } from "../lang/semantics/checker.ts";
 import type { TickRecord } from "../lang/semantics/runtime.ts";
 
 interface Node {
@@ -86,7 +86,7 @@ export function renderFlow(prog: CompiledProgram, rec: TickRecord): string {
     else if (chg) stroke = "var(--obj)";
     const fill = info.kind === "derived" ? "var(--pure-bg)" : info.kind === "state" ? "var(--obj-bg)" : "var(--panel2)";
     nodes.set(name, {
-      id: name, label: info.kind === "prev" ? `prev ${info.of}` : name, kind: info.kind, col: depth.get(name) ?? 0, row: 0,
+      id: name, label: info.kind === "prev" || info.past ? relLabel(prog, name) : name, kind: info.kind, col: depth.get(name) ?? 0, row: 0,
       sub: `${set?.size ?? 0} facts${chg}${info.kind === "derived" && mode ? ` · ${mode}` : ""}`,
       stroke, fill,
     });
