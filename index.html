@@ -18,14 +18,23 @@
     </p>
   </div>
   <div class="controls">
+    <button id="tut-toggle" class="tut-toggle" aria-pressed="false" aria-controls="tutorial">Tutorial</button>
+    <div class="seg layout" role="group" aria-label="Panel layout">
+      <button data-layout="write" title="A big editor, for writing code">Write</button>
+      <button data-layout="balanced" title="Editor and inspector side by side">Balanced</button>
+      <button data-layout="run" title="A big inspector and output, for running code">Run</button>
+    </div>
     <label for="example" class="sr">Example</label>
     <select id="example"></select>
     <button id="reset" title="Restore the example's original code">Reset</button>
   </div>
 </header>
-<main class="app">
+<main class="app" id="app">
+  <aside id="tutorial" class="tutorial" aria-label="Tutorial" hidden></aside>
+  <div id="split-tut" class="split col" role="separator" aria-orientation="vertical" aria-label="Resize the tutorial" tabindex="0" hidden></div>
   <section class="left">
     <div id="editor" class="editor"></div>
+    <div id="split-ed" class="split row" role="separator" aria-orientation="horizontal" aria-label="Resize the editor and output" tabindex="0"></div>
     <div class="output">
       <div class="out-head"><h2>Output</h2><span id="status" class="status"></span></div>
       <div id="out" class="out-log"></div>
@@ -36,6 +45,7 @@
       </form>
     </div>
   </section>
+  <div id="split-main" class="split col" role="separator" aria-orientation="vertical" aria-label="Resize the code and inspector" tabindex="0"></div>
   <section class="right">
     <div class="timeline-wrap">
       <div class="tl-controls">

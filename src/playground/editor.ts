@@ -155,6 +155,10 @@ export function createEditor(parent: HTMLElement, doc: string, syntax: Syntax, o
     setDoc(text: string) {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
     },
+    /** Replace part of the document (an undoable edit), and show it. */
+    edit(from: number, to: number, insert: string) {
+      view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true });
+    },
     setSyntax(syntax: Syntax) { view.dispatch({ effects: lang.reconfigure(floorLang(syntax)) }); },
     markErrors(lines: number[]) { view.dispatch({ effects: setErrors.of(lines) }); },
     goto(line: number, col = 1) {
