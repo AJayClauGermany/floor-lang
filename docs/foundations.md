@@ -17,6 +17,17 @@ As in design-next.md, each proposal says where the idea comes from, how it fits 
 - **First-order queries** (`semantics/formulas.ts`, described in [language.md](language.md#queries)). `and`, `or` and `not` combine relations in any query, and `forall q { r }` says "every". `or` at the top of a rule body splits the rule, so recursion through it works; elsewhere, and for `forall` and `not (…)`, the formula becomes a comprehension under `empty` or `in`, which the engine already stratifies and maintains incrementally. No `exists` keyword was needed: a query's variables are already existential, and `not (a and b)` is `not exists`. Explanations print each formula as written; naming a `forall`'s counterexample in "why not" is not done.
 - **Handler clauses and `sender`** (`semantics/clauses.ts`, described in [language.md](language.md#objects)). Several `on go(...)` handlers are clauses with patterns and guards, tried in order, merged by the checker into one handler with a `match`; the type checker warns about messages no clause handles, and such a message fails with an error, as in Erlang. `sender` is `Some(@actor)` or `None`, and `sender <- reply()` sends to it. The objects example now replies to a transfer with a receipt.
 
+**Notes for later.** Limits of items 1–5, and what they leave open:
+
+- **Recursion depth.** In Node a simple function runs out of stack at about 700 nested calls, below the interpreter's 3,000 limit. It fails cleanly, but deep recursion (a long list walked by hand) needs an interpreter that uses less stack per call, or a trampoline for tail calls.
+- **`within N`** (3.1) is not done: it needs a counter per row. `once` with a tick column covers most uses.
+- **`forall` in "why not"** says the formula is false and for which values, but doesn't name the counterexample (the solution of `q` that fails `r`), as 2.1 suggests.
+- **`forall` is a query item**, not an expression: it can't follow `if` in a handler (use `for`, or a comprehension), and `not (forall …)` doesn't parse. Write the counterexample instead: `not (forall q { r })` is `q, not r` under `not (…)`.
+- **A rule split at its `or`** is two rules inside the engine. Explanations and effects show one rule, but "why not" lists each side's miss separately (deliberately).
+- **`sender`'s type** is an `Option` of an actor of unknown class, so the type checker can't check a reply against the receiver's handlers. Inferring which classes send each message would fix that.
+- **Merged clauses** take each parameter's name from the first clause that names it, and allow one type per position.
+- **Next in the suggested order** is item 6, event relations and the message log as facts, which item 12 (catch-all handlers) also needs.
+
 **Short answer.** Floor already sits on recognisable foundations: a call-by-value lambda calculus with data types, stratified Datalog (a fragment of first-order logic with fixed points), the synchronous hypothesis of Esterel and Lustre, and Agha's actor model, run in lockstep. Most of what is worth bringing in strengthens what is there rather than adding a fifth thing:
 
 1. **Past-time temporal logic** (`once`, `historically`, `since`): rules over history, compiled to `prev`. Small, and already expressible by hand.
