@@ -97,6 +97,8 @@ A removed fact that is still derivable, but not in one step from what is left, h
 
 **Past-time operators.** `semantics/temporal.ts` compiles `once`, `historically` and `since` away right after aliases are resolved. Each becomes a hidden derived relation (`%once.rel`, `%historically.rel`, `%since1`) and two rules: one where the answer starts (`rel` holds now; at tick 0; `r` holds now) and one that carries it over a tick by reading itself with `prev`. These are the one-tick monitors of past-time temporal logic (Havelund and Roşu 2002), and they cost one relation per operator, shared between uses. Everything after the rewrite (stratification, the engine, types, explanations) sees ordinary rules; the program as written is kept as `prog.source` for printing and for the test runner's recompiles.
 
+**First-order queries.** `semantics/formulas.ts` runs next and compiles `forall` and `and`/`or`/`not` over relations to queries the engine already runs, after Lloyd and Topor (1984). An `or` at the top of a rule body splits the rule into one rule per side, so recursion through it stays positive. Every other formula becomes a comprehension: `forall q { r }` is `%empty([0 for q, not r])`, `not (a and b)` is `%empty([0 for a, b])`, and a nested `a or b` is `v̄ in [v̄ for a] ++ [v̄ for b]` over the variables both sides bind (renamed inside each list, so the planner computes the list first). `%empty` is the builtin `empty` under a name programs can't shadow. Comprehensions are already read as negative dependencies, so stratification and incremental maintenance need nothing new, and `prog.shown` maps each compiled item back to the formula as written for explanations.
+
 ### Checks, reactions and watches are views
 
 The checker turns each `never`, `warn`, `when` and `watch` into a hidden derived relation, named `%check1`, `%when1`, `%watch1` and so on, whose columns are the query's variables. The engine maintains these views like any other rule, so they are skipped or updated incrementally, and the playground's Tick tab counts them with the other rule groups. Then:
@@ -122,6 +124,7 @@ Query planning: each body is ordered greedily. Conditions run as soon as their v
 - **Views.** Checks, reactions and watches are views (above), so their answers are explained like any derived fact.
 - **Keys.** A row of a keyed relation that an insert replaced is explained as replaced, naming the row that took its key and who inserted it.
 - **Temporal operators.** `once rel`, `historically rel` and `q since r` are hidden relations computed by rules, so their facts are explained like any derived fact: through `prev`, back to the tick they started. Their rules and items are printed as written.
+- **Formulas.** A `forall`, `or` or `not (…)` shows as written, with the values it was tested with; a rule split at its `or` lists each side's miss in "why not".
 - **`prev` and lattices.** A `prev rel` fact is explained by `rel`'s explanation at the tick before. A missing value of a `min`/`max` column is explained by the row that beat it.
 
 ## Tests

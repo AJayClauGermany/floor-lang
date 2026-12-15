@@ -713,6 +713,18 @@ class Parser {
 
   bodyItem(): BodyItem {
     const start = this.t.loc;
+    // `forall cond { then }`: contextual, so `forall` followed by `(` or an operator is a name
+    const n = this.peek();
+    if (this.t.kind === "ident" && this.t.value === this.o.words.forall && (n.kind === "ident" || n.kind === "upper" || n.kind === "ref" || this.isWord("self", n) || this.isNot(n))) {
+      this.next();
+      const cond = this.body();
+      if (!this.isP("{")) this.err(`Expected '{' after the query of '${this.o.words.forall}', like ${this.o.words.forall} friend(a, f) { knows(f, s) }`);
+      this.next();
+      const then = this.body();
+      if (!this.isP("}")) this.err(`Expected '}' to end '${this.o.words.forall}', but found ${this.describe(this.t)}`);
+      this.next();
+      return { k: "forall", cond, then, loc: this.span(start) };
+    }
     const pre = this.temporal() ?? (this.isNot() ? this.temporal(1) : null);
     if (pre) {
       const neg = !this.temporal();

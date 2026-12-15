@@ -256,7 +256,7 @@ const SIGS: Record<string, { args: Arg[]; ret: (a: Ty[], fnRet: Ty) => Ty; lambd
   upper: { args: ["s"], ret: () => STR }, lower: { args: ["s"], ret: () => STR }, trim: { args: ["s"], ret: () => STR },
   split: { args: ["s", "s"], ret: () => listOf(STR) }, join: { args: ["l", "s"], ret: () => STR },
   startsWith: { args: ["s", "s"], ret: () => BOOL },
-  len: { args: ["sl"], ret: () => NUM }, count: { args: ["l"], ret: () => NUM, lambda: 1 }, empty: { args: ["l"], ret: () => BOOL },
+  len: { args: ["sl"], ret: () => NUM }, count: { args: ["l"], ret: () => NUM, lambda: 1 }, empty: { args: ["l"], ret: () => BOOL }, "%empty": { args: ["l"], ret: () => BOOL },
   contains: { args: ["sl"], ret: () => BOOL },
   map: { args: ["l"], ret: (_, f) => listOf(f), lambda: 1 },
   filter: { args: ["l"], ret: (a) => sameList(a[0]), lambda: 1 },
@@ -1184,7 +1184,7 @@ function bodyMentions(body: BodyItem[], name: string): boolean {
   for (const it of body) {
     if (it.k === "atom" || it.k === "not") it.atom.args.forEach((a) => refs(a, out));
     else if (it.k === "guard") refs(it.e, out);
-    else { refs(it.pat, out); refs(it.e, out); }
+    else if (it.k !== "forall") { refs(it.pat, out); refs(it.e, out); }
   }
   return out.has(name);
 }

@@ -344,6 +344,7 @@ export class Printer {
       case "not": return this.notWord() + this.temporal(it) + this.atom(it.atom, lvl, oneLine);
       case "bind": return `${this.ex(it.pat, { ...c, min: CMP + 1 })} = ${this.ex(it.e, { ...c, min: this.o.equality === "single" ? CMP + 1 : c.min })}`;
       case "in": return `${this.ex(it.pat, { ...c, min: CMP + 1 })} in ${this.ex(it.e, c)}`;
+      case "forall": return `${this.o.words.forall} ${this.query(it.cond, lvl, true)} { ${this.query(it.then, lvl, true)} }`;
       case "guard": {
         const e = it.e;
         // Forms the parser would read as something else get parentheses.

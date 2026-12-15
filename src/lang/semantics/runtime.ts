@@ -15,6 +15,7 @@
 import { checkInputEffects } from "./effects.ts";
 import { reorder, resolveAliases } from "./aliases.ts";
 import { resolvePast } from "./temporal.ts";
+import { resolveFormulas } from "./formulas.ts";
 import type { Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
 import { evaluate, type StratumStat } from "./engine.ts";
 import type { AggState } from "./aggregates.ts";
@@ -724,13 +725,15 @@ export class Runtime {
   private resolved = new WeakMap<object, unknown>();
   /**
    * Input from outside (the console, a host) with the program's aliases resolved and its
-   * temporal operators reading the program's hidden relations, as the checker does for the program.
+   * temporal operators reading the program's hidden relations and its formulas compiled, as the checker does for the program.
    */
   private resolve<T extends object>(x: T): T {
     let r = this.resolved.get(x) as T | undefined;
     if (!r) {
       const aliases = this.prog.interp.aliases;
+      const interp = this.prog.interp;
       r = resolvePast(aliases.size ? resolveAliases(x, aliases) : x, this.hidden, (w) => this.prog.frontend?.word(w) ?? w) as T;
+      r = resolveFormulas(r, { isRel: (n) => interp.relations.has(n), isFn: (n) => interp.globals.has(n), isKind: (n) => interp.kinds.has(n) });
       this.resolved.set(x, r);
     }
     return r;

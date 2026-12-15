@@ -24,7 +24,7 @@ function bodyRels(prog: CompiledProgram, body: BodyItem[]): { pos: Set<string>; 
     const it = prog.interp.normalize(raw);
     if (it.k === "atom") pos.add(it.atom.rel);
     if (it.k === "not") neg.add(it.atom.rel);
-    const exprs = it.k === "atom" || it.k === "not" ? it.atom.args : it.k === "guard" ? [it.e] : [it.pat, it.e];
+    const exprs = it.k === "atom" || it.k === "not" ? it.atom.args : it.k === "guard" ? [it.e] : it.k === "forall" ? [] : [it.pat, it.e];
     for (const e of exprs) exprRelations(e, prog.interp.isRel, neg);
   }
   return { pos, neg };

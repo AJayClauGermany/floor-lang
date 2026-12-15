@@ -11,8 +11,9 @@ import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import { Closure, Env, isFn, key, show, tupleKey, type Value } from "./values.ts";
 import { inferTypes, printType, type TypeInfo } from "./types.ts";
-import { checkEffects, type EffectResult } from "./effects.ts";
+import { EFFECTS, checkEffects, type EffectResult } from "./effects.ts";
 import { desugarPast, type Hidden } from "./temporal.ts";
+import { desugarFormulas } from "./formulas.ts";
 
 /** prev: a hidden input holding another relation as it was at the end of the previous tick */
 export type RelKind = "base" | "derived" | "state" | "kind" | "clock" | "prev";
@@ -111,10 +112,12 @@ export interface WatchInfo {
 }
 
 export interface CompiledProgram {
-  /** The program the semantics runs: aliases resolved, temporal operators compiled to rules. */
+  /** The program the semantics runs: aliases resolved, temporal operators compiled to rules, formulas to queries. */
   ast: Program;
   /** The program as written. */
   source: Program;
+  /** Query items compiled from a formula (forall, or, not over and), by location: the formula as written. */
+  shown: Map<Loc, BodyItem>;
   /** The notation the program was written in: parses console input, prints display text, spells messages. */
   frontend: Frontend | null;
   interp: Interp;
@@ -211,9 +214,13 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
   // past-time operators (once, historically, since) become hidden relations computed by rules
   const temporal = desugarPast(ast, new Set(ast.decls.flatMap((d) => (d.k === "fn" ? [d.name] : []))), aliasError, (w) => frontend?.word(w) ?? w);
   ast = temporal.ast;
+  // forall, and or / not over relations, become queries the engine already runs (Lloyd–Topor)
+  const formulas = desugarFormulas(ast, new Set(interp.globals.keys()));
+  ast = formulas.ast;
   if (errors.length) throw new CompileErrors(errors); // the rest would only repeat them
   resolved.decls.forEach((d, i) => { if (d !== source.decls[i]) written.set(d, source.decls[i]); });
   for (const [d, w] of temporal.written) written.set(d, written.get(w) ?? w);
+  for (const [d, w] of formulas.written) written.set(d, written.get(w) ?? w);
   const rels = new Map<string, RelInfo>();
   const actors = new Map<string, ActorClass>();
   const interfaces = new Map<string, { name: string; msgs: { name: string; params: string[] }[] }>();
@@ -499,7 +506,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
       norm.forEach((it, index) => {
         if (it.k === "atom") posAtoms.push({ index, rel: it.atom.rel });
         else if (it.k === "not") nonPos.add(it.atom.rel);
-        const exprs = it.k === "atom" ? it.atom.args : it.k === "not" ? it.atom.args : it.k === "guard" ? [it.e] : [it.pat, it.e];
+        const exprs = it.k === "atom" ? it.atom.args : it.k === "not" ? it.atom.args : it.k === "guard" ? [it.e] : it.k === "forall" ? [] : [it.pat, it.e];
         for (const e of exprs) exprRelations(e, interp.isRel, nonPos, interp.fnReads);
       });
       for (const h of d.head.args) exprRelations(h, interp.isRel, nonPos, interp.fnReads);
@@ -682,9 +689,17 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
 
   // rules made for temporal operators are an implementation detail: list only what was written
   effects.rows = effects.rows.filter((r) => !r.label.startsWith("rule %"));
+  // a rule split at its `or` is still one rule: one row, with what either part does
+  const byLoc = new Map<Loc, (typeof effects.rows)[number]>();
+  effects.rows = effects.rows.filter((r) => {
+    const first = r.label.startsWith("rule ") ? byLoc.get(r.loc) : undefined;
+    if (!first) { byLoc.set(r.loc, r); return true; }
+    first.effects = EFFECTS.filter((e) => first.effects.includes(e) || r.effects.includes(e));
+    return false;
+  });
 
   const prog: CompiledProgram = {
-    ast, source, frontend, interp, rels, strata, rules, facts, actors, interfaces,
+    ast, source, shown: formulas.shown, frontend, interp, rels, strata, rules, facts, actors, interfaces,
     spawns: ast.decls.filter((d): d is Extract<Decl, { k: "spawn" }> => d.k === "spawn"),
     ats: ast.decls.filter((d): d is Extract<Decl, { k: "at" }> => d.k === "at").sort((a, b) => a.tick - b.tick),
     whens, checks, watches,
@@ -706,7 +721,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
 
 function bodyHas(body: BodyItem[], pred: (e: Expr) => boolean): boolean {
   return body.some((it) => {
-    const exprs = it.k === "atom" || it.k === "not" ? it.atom.args : it.k === "guard" ? [it.e] : [it.pat, it.e];
+    const exprs = it.k === "atom" || it.k === "not" ? it.atom.args : it.k === "guard" ? [it.e] : it.k === "forall" ? [] : [it.pat, it.e];
     return exprs.some((e) => findExpr(e, pred) !== null);
   });
 }

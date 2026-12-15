@@ -76,9 +76,9 @@ function floorLang(syntax: Syntax) {
         const g = words.get(m[0]);
         if (g) return g;
         const before = stream.string.slice(0, stream.start), after = stream.string.slice(stream.pos);
-        // contextual words: prev, once and historically before a relation, since between two; test, expect and without starting a line
+        // contextual words: prev, once, historically and forall before a relation, since between two; test, expect and without starting a line
         const beforeRel = /^\s+[A-Za-z_@]/.test(after) && !/^\s+(in|if|and|or)\b/.test(after);
-        if ((m[0] === o.words.prev || m[0] === o.words.once || m[0] === o.words.historically) && beforeRel) return "logicTag";
+        if ((m[0] === o.words.prev || m[0] === o.words.once || m[0] === o.words.historically || m[0] === o.words.forall) && beforeRel) return "logicTag";
         if (m[0] === o.words.since && beforeRel && /[)]\s*$/.test(before)) return "logicTag";
         if (m[0] === o.words.test && /^\s*$/.test(before) && /^\s*"/.test(after)) return "reactTag";
         if ((m[0] === o.words.expect || m[0] === o.words.without) && /^\s*$/.test(before) && /^\s+\S/.test(after)) return "reactTag";

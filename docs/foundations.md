@@ -9,11 +9,12 @@
 
 As in design-next.md, each proposal says where the idea comes from, how it fits Floor's model (immutable facts that change between ticks), what it would cost, and what it would do for learners. Code uses Floor's default syntax; new notation would go through the syntax layer like everything else.
 
-**Progress.** Items 1–3 of the [suggested order](#suggested-order) are done:
+**Progress.** Items 1–4 of the [suggested order](#suggested-order) are done:
 
 - **Runaway recursion** (`semantics/interp.ts`). A function that recurses until the host's stack runs out now fails with "Recursion too deep in f", at the outermost call, so the rule's tick rolls back or the handler fails, and the program carries on. The depth counter, which went negative after its limit tripped, unwinds correctly. In Node the stack runs out at about 700 nested calls of a simple function, below the 3,000 limit; raising that would need an interpreter that uses less stack per call, which is not part of this step.
 - **Laws** (`tests/laws.test.ts`). Each law in [Part 5](#part-5-laws) has its own test group. Message-order independence is checked on every example by reordering each tick's messages to different actors (a `deliveryOrder` runtime option for tests), with two tests showing the exceptions: an insert and a delete of the same fact, and two upserts of one key.
 - **Past-time operators** (`semantics/temporal.ts`, described in [language.md](language.md#queries) and [design.md](design.md#the-reactive-core)). `once rel(...)`, `historically rel(...)` and `q since r` work in every syntax preset, in rules, checks, reactions, watches, comprehensions and tests, and `once`/`historically` in the console. Each is a hidden relation computed by two rules over `prev`. 1,000 random programs that use them match evaluation from scratch at every tick, and the story example remembers a grudge with `once`. `within N` is not done: it needs a counter per row, and `once` with a tick column covers most of its uses.
+- **First-order queries** (`semantics/formulas.ts`, described in [language.md](language.md#queries)). `and`, `or` and `not` combine relations in any query, and `forall q { r }` says "every". `or` at the top of a rule body splits the rule, so recursion through it works; elsewhere, and for `forall` and `not (…)`, the formula becomes a comprehension under `empty` or `in`, which the engine already stratifies and maintains incrementally. No `exists` keyword was needed: a query's variables are already existential, and `not (a and b)` is `not exists`. Explanations print each formula as written; naming a `forall`'s counterexample in "why not" is not done.
 
 **Short answer.** Floor already sits on recognisable foundations: a call-by-value lambda calculus with data types, stratified Datalog (a fragment of first-order logic with fixed points), the synchronous hypothesis of Esterel and Lustre, and Agha's actor model, run in lockstep. Most of what is worth bringing in strengthens what is there rather than adding a fifth thing:
 
@@ -154,6 +155,8 @@ rule at_ease(c) if Character(c), (Character.mood(c, Calm) or not exists knows(c,
 - `a or b` in a body desugars to two rules, or to a hidden relation when it is nested.
 - Each nested formula becomes a hidden relation (`%forall1`, as checks already become `%check1`), so stratification, incremental maintenance and *why / why not* work unchanged. "Why not" for a `forall` can name the counterexample: "`all_friends_know(@ana, "t")` is false because `friend(@ana, @cy)` and `not knows(@cy, "t")`".
 - Range restriction still applies: the variables of `forall`'s condition must be bound outside or by `q`.
+
+**Done**, with two changes from the sketch above. Nested formulas became comprehensions (`forall q { r }` is `empty([0 for q, not r])`) rather than hidden relations: a comprehension already sees the variables bound around it, so no relation needs a column per outside variable. And `exists` was left out, since `not (q and r)` says the same.
 
 **For learners:** it is the bridge from the logic they meet in a discrete maths course (∀, ∃, ∨) to Datalog, and the Why tab shows the translation. **Cost:** S–M: parser, a desugaring pass in the checker, explanations of hidden relations named after what they came from.
 
@@ -510,7 +513,7 @@ Stating each law in a test's title, and checking it on every example, is the mos
 | 1 ✓ | Catch runaway recursion as a Floor error | 1.1 | No more runtime crash from a looping function | S |
 | 2 ✓ | Laws, with a test for each (including message-order independence) | 5 | The foundation, written down and checked | S |
 | 3 ✓ | Past-time operators: `once`, `historically`, `since` (`within` not done) | 3.1 | Rules over history; most of "what did Ana know in scene 3?" | S |
-| 4 | `forall`, `exists`, `or` in queries (Lloyd–Topor) | 2.1 | First-order logic as learners know it | S–M |
+| 4 ✓ | `forall`, `or` in queries (Lloyd–Topor; `exists` not needed) | 2.1 | First-order logic as learners know it | S–M |
 | 5 | Handler clauses with patterns and guards; `sender` | 4.1, 4.3 | Erlang-style objects; simpler request–reply | S |
 | 6 | Event relations and the message log as facts | 3.3 | Logic sees events; `expect received`/`emitted` in tests | S–M |
 | 7 | Failure as facts: `failed`, `stop`, `restart` | 4.4 | Supervision written as rules | M |

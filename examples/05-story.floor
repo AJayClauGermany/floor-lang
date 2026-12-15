@@ -73,8 +73,7 @@ relation died(who, tick)
 fact role(@cara, "keeper")
 fact friends(@ana, @cara), friends(@ben, @ana), friends(@ben, @cara)
 
-rule friend(a, b) if friends(a, b)
-rule friend(a, b) if friends(b, a)
+rule friend(a, b) if friends(a, b) or friends(b, a)
 rule alive(c) if Character.alive(c, true)
 
 // Two living characters in the same place are together.

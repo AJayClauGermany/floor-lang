@@ -149,7 +149,7 @@ export function exprRelations(
       for (const it of e.body) {
         if (it.k === "atom" || it.k === "not") { if (isRel(itemRel(it))) out.add(itemRel(it)); it.atom.args.forEach(walk); }
         else if (it.k === "guard") walk(it.e);
-        else { walk(it.pat); walk(it.e); }
+        else if (it.k !== "forall") { walk(it.pat); walk(it.e); }
       }
       break;
   }
@@ -519,7 +519,7 @@ export class Interp {
     // unknown names in expressions (outside comprehensions, which are checked when they run)
     for (const it of items) {
       const exprs: Expr[] = it.k === "atom" || it.k === "not" ? it.atom.args.filter((a) => !isPattern(a))
-        : it.k === "guard" ? [it.e] : isPattern(it.pat) ? [it.e] : [it.pat, it.e];
+        : it.k === "guard" ? [it.e] : it.k === "forall" ? [] : isPattern(it.pat) ? [it.e] : [it.pat, it.e];
       for (const e of exprs) for (const n of refs(e)) this.checkName(n, vars, e.loc, e);
     }
 

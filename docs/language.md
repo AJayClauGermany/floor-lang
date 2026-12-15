@@ -113,6 +113,8 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`,
 | `prev rel(a, b)`, `not prev rel(…)` | Match `rel` as it was at the end of the last tick (empty at tick 0) |
 | `once rel(a, b)`, `historically rel(a, b)` | `rel` matched at some tick so far, or at every tick so far (this one included) |
 | `q(x) since r(x, y)` | `r` matched at some tick so far, and `q` at every tick after it |
+| `p(x) or q(x)`, `not (p(x) and q(x))` | Either query, or no solution of both: `and`, `or` and `not` combine relations like conditions |
+| `forall q(x) { r(x) }` | Every solution of `q` is also a solution of `r` |
 
 **Order doesn't matter.** Floor plans each query so every variable is bound before an item needs it, and reports a query it can't plan ("'y' is never bound").
 
@@ -136,6 +138,20 @@ never "{c} came back without the key" if Character.place(c, "village"), once wen
 - `q since r` holds when `r` holds now, or when `q` holds now and `q since r` held at the last tick: `r` happened, and `q` has held at every tick after it. `r` must name every variable `q` does, and both sides take names, values and `_` as arguments. Because `r` holding restarts it, the right side is usually something that holds briefly, such as an arrival that is deleted when the actor settles in.
 - Each is compiled to a hidden relation and two rules over `prev` (`semantics/temporal.ts`), so it is kept up to date incrementally, and "why" walks back to the tick it started. They are only keywords in these positions.
 - The console can ask `once rel(...)` and `historically rel(...)` of relations the program reads that way, since their history is kept from tick 0. `since` is only for the program.
+
+**First-order queries.** `and`, `or` and `not` combine relations as they combine conditions, and `forall` says "every":
+
+```floor
+rule friend(a, b) if friends(a, b) or friends(b, a)
+rule alone(p) if born(p, _), not (parent(p, _) or parent(_, p))
+rule grown_family(p) if parent(p, _), forall parent(p, c) { adult(c) }
+rule done(s) if student(s), forall course(c), required(c) { took(s, c), passed(s, c) }
+```
+
+- `a or b` has the answers of either side. At the top of a rule body it makes one rule per side, so it can recurse like two rules can (`rule r(x, z) if r(x, y), (e(y, z) or f(y, z))`). Elsewhere the variables *both* sides bind come out of it; any other variable it uses must be bound before it, like a condition's.
+- `not (a and b)`, `not (a or b)`: the formula has no solution. Like `not rel(...)`, its outside variables must be bound elsewhere.
+- `forall q { r }` holds when every solution of `q` is a solution of `r`, and also when `q` has none. Variables of `q` bound outside it are inputs (`forall team(t, m)` for a given `t`); the others range over `q`'s answers. Both sides are full queries, and it can nest. It is a query item, so a handler uses it through `for` or a comprehension, not `if`.
+- They are compiled to queries Floor already runs (the Lloyd–Topor transformation, `semantics/formulas.ts`): `forall q { r }` is `empty([0 for q, not r])`, and an `or` away from a rule's top is `x in [x for a] ++ [x for b]`. So stratification treats them as negation, they update incrementally, and "why" shows them as written. `forall` is only a keyword before a query.
 
 A relation name can also be used as a boolean expression in handlers and blocks: `if knows(self, other) { ... }`.
 
@@ -382,6 +398,6 @@ Any fact can be explained at any tick: in the playground's Why tab, with `why fa
 
 ## Reserved words
 
-`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor; `key` only after a relation column; `prev`, `once` and `historically` only before a relation in a query, and `since` only between two; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`) can't be used for your own types.
+`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor; `key` only after a relation column; `prev`, `once` and `historically` only before a relation in a query, `since` only between two, and `forall` only before a query; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`) can't be used for your own types.
 
 These are the default syntax's reserved words. Other syntaxes reserve their own spellings (`rel` and `retract` in classic Floor, `def` and `class` in the Python-like preset), and converting a program into a syntax where one of its names is a keyword is refused with a message naming it.

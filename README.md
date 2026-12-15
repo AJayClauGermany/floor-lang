@@ -166,6 +166,7 @@ npm test
 | `src/lang/semantics/values.ts`, `builtins.ts` | Immutable values and the pure standard library |
 | `src/lang/semantics/interp.ts` | Expressions, patterns, and the query planner/solver shared by every part of the language |
 | `src/lang/semantics/checker.ts` | Checker: names, arities, safety, stratification |
+| `src/lang/semantics/temporal.ts`, `formulas.ts` | Compiled away before checking: `once`, `historically` and `since` to rules over `prev`; `forall`, `or` and `not (…)` to ordinary queries |
 | `src/lang/semantics/effects.ts` | Effects: what each declaration does, checked against one table of what each context allows |
 | `src/lang/semantics/engine.ts` | Reactive core: semi-naive, incremental Datalog evaluation |
 | `src/lang/semantics/runtime.ts` | Ticks, actors, messages, checks, reactions, effects, history |

@@ -62,6 +62,7 @@ function rewriteBody(body: BodyItem[], shadow: ReadonlySet<string>, f: Rewrite):
       case "atom": case "not": return { ...it, atom: { ...it.atom, args: it.atom.args.map(ex) } };
       case "bind": case "in": return { ...it, pat: ex(it.pat), e: ex(it.e) };
       case "guard": return { ...it, e: ex(it.e) };
+      case "forall": return { ...it, cond: rewriteBody(it.cond, shadow, f), then: rewriteBody(it.then, shadow, f) };
     }
   });
 }

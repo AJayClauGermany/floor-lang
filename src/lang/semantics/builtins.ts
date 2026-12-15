@@ -65,6 +65,8 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
   ["count", [1, 2], ([xs, f], call) =>
     f === undefined ? list(xs, "count").length : list(xs, "count").filter((x) => bool(call(fnv(f, "count"), [x]), "count")).length],
   ["empty", 1, ([xs]) => list(xs, "empty").length === 0],
+  // `empty` under a name programs can't write or shadow: what forall, or and not (a and b) compile to (formulas.ts)
+  ["%empty", 1, ([xs]) => list(xs, "empty").length === 0],
   ["contains", 2, ([xs, x]) =>
     typeof xs === "string" ? xs.includes(str(x, "contains")) : list(xs, "contains").some((y) => equals(x, y))],
   ["map", 2, ([xs, f], call) => list(xs, "map").map((x) => call(fnv(f, "map"), [x]))],

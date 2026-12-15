@@ -123,6 +123,10 @@ export class Explainer {
 
   private itemText(s: Step): string {
     const fe = this.prog.frontend;
+    const formula = this.prog.shown.get(s.loc);
+    if (fe && formula) {
+      try { return fe.printQuery([formula]); } catch { /* below */ }
+    }
     const past = s.k === "atom" || s.k === "not" ? this.prog.rels.get(s.rel)?.past : undefined;
     if (fe && past) {
       const item: BodyItem = past.op === "since"

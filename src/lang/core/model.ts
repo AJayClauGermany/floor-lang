@@ -126,6 +126,8 @@ export type Past = "once" | "historically";
 export type BodyItem =
   | { k: "atom"; atom: Atom; prev?: true; past?: Past; since?: Atom; loc: Loc }
   | { k: "not"; atom: Atom; prev?: true; past?: Past; loc: Loc }
+  /** `forall cond { then }`: every solution of `cond` is also a solution of `then` (see semantics/formulas.ts). */
+  | { k: "forall"; cond: BodyItem[]; then: BodyItem[]; loc: Loc }
   | { k: "bind"; pat: Expr; e: Expr; loc: Loc } // unify a pattern with a value
   | { k: "in"; pat: Expr; e: Expr; loc: Loc } // one solution per list element
   | { k: "guard"; e: Expr; loc: Loc }; // a condition
