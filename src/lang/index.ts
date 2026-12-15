@@ -11,6 +11,11 @@
 //   semantics/  checker, interpreter, incremental engine, runtime (core only)
 //   syntax/     notations: options, presets, lexer, parser, printer
 // Pass `syntax` to read and write a program in another notation.
+//
+// Two more layers are about embedding (docs/embedding.md):
+//   host/       what a program needs from its host and offers it (hostContract, toWit),
+//               and ways to decide when ticks happen (onInput, every, manual)
+//   wasm/       functions compiled to WebAssembly, whose imports are their effects
 
 import { CompileErrors, compileProgram, type CompiledProgram } from "./semantics/checker.ts";
 import { Runtime, type RuntimeOptions } from "./semantics/runtime.ts";
@@ -39,6 +44,12 @@ export { runTests, formatTests } from "./semantics/testing.ts";
 export type { TestResult, ExpectResult, TestOptions } from "./semantics/testing.ts";
 export type { Why, WhyNot, How, Premise, Miss, Pattern, ExplainLimits } from "./semantics/explain.ts";
 export { TupleSet } from "./semantics/tuples.ts";
+export { hostContract, formatContract, toWit, witName, GUARANTEES } from "./host/contract.ts";
+export type { HostContract, Param } from "./host/contract.ts";
+export { onInput, every, manual } from "./host/drive.ts";
+export type { Driver, OnInputOptions, EveryOptions } from "./host/drive.ts";
+export { compileFunctions, useWasm, WasmFunctions } from "./wasm/functions.ts";
+export type { WasmBuild, WasmFn, WasmOptions, Kind as WasmKind, WasmEffect } from "./wasm/functions.ts";
 export { Syntax, CLASSIC_SYNTAX, DEFAULT_SYNTAX, convert, PRESETS, FEATURES, VOCABULARY, CLASSIC, RECOMMENDED, preset, validate } from "./syntax/index.ts";
 export type { SyntaxOptions, Preset, Feature, Word, Group } from "./syntax/index.ts";
 

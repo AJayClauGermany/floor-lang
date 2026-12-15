@@ -1,0 +1,60 @@
+// Embedding: a program whose time comes from its host.
+//
+// Nothing here says when anything happens: there are no at blocks. The host
+// (a web page, a device, a server, a test) sends readings as they arrive,
+// decides when a tick runs, and handles the effects. In the playground the
+// console is the host: try `@hall <- reading(16)`, then `@study <- set_target(23)`.
+//
+// What this program needs from its host, and what it offers back:
+//   npm run floor -- examples/07-embedding.floor --host
+// Its functions compiled to WebAssembly, where imports are effects:
+//   npm run floor -- examples/07-embedding.floor --wasm
+
+relation reading(room: String key, celsius: Number)
+relation target(room: String key, celsius: Number)
+fact reading("hall", 18), reading("study", 21)
+fact target("hall", 20), target("study", 21)
+
+// pure: compiles to WebAssembly that imports nothing at all.
+fn fahrenheit(c: Number): Number = round(c * 9 / 5 + 32)
+fn demand(have: Number, want: Number): Number = clamp(round((want - have) * 25), 0, 100)
+fn band(c: Number): String = match floor(c / 5) {
+  3 => "cool",
+  4 => "comfortable",
+  n if n > 4 => "warm",
+  _ => "cold",
+}
+
+// reads: compiles to WebAssembly that imports one thing, a way to count rows.
+fn heating() ! reads = len([room for heat(room, _)])
+
+rule heat(room, pct) if reading(room, have), target(room, want), pct = demand(have, want), pct > 0
+rule feels(room, band(c)) if reading(room, c)
+rule busy(n) if now(_), n = heating(), n > 1
+
+// A reading no sensor could give rolls its tick back: the host never sees its effects.
+never "{room} reads {c}°C: is the sensor broken?" if reading(room, c), c > 60
+
+// The effects are requests to the host: turn a heater up or off, show a message.
+when heat(room, pct) { emit heater(room, pct) }
+when reading(room, _), not heat(room, _) { emit heater(room, 0) }
+when busy(n) { emit notify("{n} rooms are heating") }
+
+actor Room(name) {
+  on reading(c: Number) { insert reading(name, c) }
+  on set_target(c: Number) {
+    insert target(name, c)
+    emit notify("{name}: {c}°C ({fahrenheit(c)}°F)")
+  }
+}
+spawn @hall = Room("hall")
+spawn @study = Room("study")
+
+watch heat(room, pct)
+watch feels(room, how)
+
+test "the hall heats from the start" {
+  expect heat("hall", 50) at 0
+  expect not heat("study", _)
+  expect feels("hall", "cool")
+}
