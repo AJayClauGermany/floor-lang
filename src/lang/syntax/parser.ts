@@ -4,7 +4,8 @@
 // operators exist, how blocks are delimited, and how sugar (pipes, method calls,
 // `<=`, `!=`, `self.field`) becomes plain model nodes.
 
-import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, Expr, Handler, Lattice, MessageSig, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
+import { EFFECTS } from "../core/model.ts";
+import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, EffectKind, Expr, Handler, Lattice, MessageSig, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
 import { lex, FloorError, type Lexed, type Loc, type Token } from "./lexer.ts";
 import { activeWords, type SyntaxOptions, type Word } from "./options.ts";
 import { desugarSelf } from "./sugar.ts";
@@ -501,7 +502,7 @@ class Parser {
     }
     if (bare && (t.kind === "ident" || this.isWord("now")) && this.isP("(", this.peek())) {
       const after = this.afterParens();
-      if (o.words.fn === "" && (this.isP("=", after) || this.isP(":", after))) return this.fnRest(start);
+      if (o.words.fn === "" && (this.isP("=", after) || this.isP(":", after) || this.isP("!", after))) return this.fnRest(start);
       if (!o.clauseKeywords) return this.isNeck(after) ? this.ruleRest(start) : this.factRest(start);
     }
     const kinds = [o.words.fn, o.words.type, o.words.rel, o.clauseKeywords ? o.words.fact : "", o.clauseKeywords ? o.words.rule : "",
@@ -546,8 +547,22 @@ class Parser {
     const ps = this.typedParams();
     let ret: TypeExpr | undefined;
     if (this.isP(":")) { this.next(); ret = this.typeExpr(); }
+    const effects = this.effects();
     this.expectP("=", "before the function body");
-    return { k: "fn", name, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(ret ? { ret } : {}), body: this.expr(), loc: this.span(start) };
+    return { k: "fn", name, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(ret ? { ret } : {}), ...(effects ? { effects } : {}), body: this.expr(), loc: this.span(start) };
+  }
+  /** `! reads, time`: the effects a function or handler declares (checked in semantics/effects.ts). */
+  effects(): EffectKind[] | undefined {
+    if (!this.isP("!")) return undefined;
+    this.next();
+    const out: EffectKind[] = [];
+    do {
+      const t = this.t;
+      if (t.kind !== "ident" && t.kind !== "kw") this.err(`Expected an effect (${EFFECTS.join(", ")}) after '!' but found ${this.describe(t)}`);
+      this.next();
+      out.push(t.value as EffectKind);
+    } while (this.isP(",") && this.next());
+    return out;
   }
   factRest(start: Loc): Decl {
     const atoms: Atom[] = [this.atom()];
@@ -602,8 +617,9 @@ class Parser {
         if (o.words.on) this.next();
         const m = this.expectIdent("a message name").value;
         const ps = this.isP("(") ? this.typedParams() : { names: [] as string[], types: undefined };
+        const effects = this.effects();
         const body = this.stmtBlock();
-        return { kind: "h", m: { name: m, params: ps.names, ...(ps.types ? { types: ps.types } : {}), body, loc: this.span(mstart) } };
+        return { kind: "h", m: { name: m, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(effects ? { effects } : {}), body, loc: this.span(mstart) } };
       }
       const st = o.words.state ? `'${o.words.state}'` : "a field";
       const on = o.words.on ? `'${o.words.on}'` : "a handler";

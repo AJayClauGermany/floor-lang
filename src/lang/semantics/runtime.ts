@@ -12,6 +12,7 @@
 //      messages (delivered next tick) and emit effects
 //   7. effects are handed to the host, after the tick is committed
 
+import { checkInputEffects } from "./effects.ts";
 import { reorder, resolveAliases } from "./aliases.ts";
 import type { Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
 import { evaluate, type StratumStat } from "./engine.ts";
@@ -754,11 +755,10 @@ export class Runtime {
   /** Run statements of the model as input from the outside world, and advance one tick. */
   performStmts(stmts: Stmt[]): TickRecord {
     stmts = this.resolve(stmts);
+    // input from outside handles the same effects as a reaction: it can ask, not change
+    checkInputEffects(stmts, this.interp, this.prog.frontend, this.prog.effects.fnEffects);
     const local = newBuffer();
     this.exec(stmts, new Env(new Map()), { db: this.view(), now: this.tick + 1 }, local, "console", null);
-    if (local.ops.length || local.spawns.length) {
-      throw new FloorError("Input from outside can only send messages and emit effects; facts change through actors");
-    }
     this.pending.push(...local.sends.map(({ at: _, ...m }) => m)); // its locations are in the console's text, not the program
     const rec = this.step();
     rec.effects.unshift(...local.effects.map((e) => ({ ...e, tick: rec.tick })));

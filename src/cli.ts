@@ -1,10 +1,12 @@
 // Command-line runner:
-//   node --experimental-transform-types --no-warnings src/cli.ts file.floor [--ticks] [--types] [--why <fact or query>] [--syntax <preset>] [--convert <preset>] [--test]
+//   node --experimental-transform-types --no-warnings src/cli.ts file.floor [--ticks] [--types] [--effects] [--why <fact or query>] [--syntax <preset>] [--convert <preset>] [--test]
 // --syntax names the notation the file is written in (default: recommended).
 // --types prints the type of every relation column (declared or inferred), and marks key and min/max columns.
+// --effects prints what each declaration can do besides compute a value, from pure to changes.
 // --why explains, at the last tick, why a fact holds or why nothing matches it.
 // --convert prints the program in another notation instead of running it.
 // --test runs the program's test blocks instead, and exits with 1 if any fails.
+import { TIERS, tierOf } from "./lang/semantics/effects.ts";
 import { readFileSync } from "node:fs";
 import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, convert, FloorError, columnTypes, relLabel, formatWhy, formatWhyNot, runTests, formatTests } from "./lang/index.ts";
 
@@ -22,7 +24,7 @@ const presetSyntax = (id: string | undefined) => {
   return new Syntax(p.options);
 };
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--ticks] [--types] [--why <fact or query>] [--syntax <preset>] [--convert <preset>] [--test]");
+  console.error("usage: npm run floor -- <file.floor> [--ticks] [--types] [--effects] [--why <fact or query>] [--syntax <preset>] [--convert <preset>] [--test]");
   process.exit(2);
 }
 const src = readFileSync(file, "utf8");
@@ -58,6 +60,19 @@ if (args.includes("--types")) {
     if (info.kind === "prev") continue;
     const types = columnTypes(prog, name);
     console.log(`${name}(${info.cols.map((c, i) => `${c}: ${types[i]}${info.lattice ? (info.lattice.col === i ? ` ${info.lattice.fn}` : "") : info.keys?.includes(i) ? " key" : ""}`).join(", ")})`);
+  }
+}
+if (args.includes("--effects")) {
+  const rows = prog.effects.rows.filter((r) => r.label !== "fact" && r.context !== "init" && !r.label.startsWith("spawn"));
+  const width = Math.min(32, Math.max(...rows.map((r) => r.label.length + String(r.loc.line).length + 3)));
+  for (const t of TIERS) {
+    const mine = rows.filter((r) => tierOf(r.effects) === t.name);
+    if (!mine.length) continue;
+    console.log(`${t.name}: ${t.means}`);
+    for (const r of mine) {
+      const where = `${r.label} (${r.loc.line})`.padEnd(width);
+      console.log(`  ${where}  ${r.effects.join(", ") || "-"}${r.declared ? `   declared ! ${r.declared.join(", ")}` : ""}`);
+    }
   }
 }
 const rt = new Runtime(prog, {

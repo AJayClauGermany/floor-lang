@@ -120,9 +120,16 @@ function itemRefs(it: BodyItem, out: Set<string>, shadow: ReadonlySet<string>) {
 }
 
 /** Atoms (relation names) mentioned anywhere inside an expression. */
-export function exprRelations(e: Expr, isRel: (n: string) => boolean, out = new Set<string>()): Set<string> {
-  const walk = (x: Expr) => exprRelations(x, isRel, out);
+export function exprRelations(
+  e: Expr,
+  isRel: (n: string) => boolean,
+  out = new Set<string>(),
+  /** Functions declared `! reads`, and the relations each one reads: naming one reads them. */
+  fnReads?: ReadonlyMap<string, ReadonlySet<string>>,
+): Set<string> {
+  const walk = (x: Expr) => exprRelations(x, isRel, out, fnReads);
   switch (e.k) {
+    case "var": fnReads?.get(e.name)?.forEach((r) => out.add(r)); break;
     case "str": e.parts.forEach((p) => typeof p !== "string" && walk(p)); break;
     case "ctor": if (isRel(e.name)) out.add(e.name); e.args.forEach(walk); break;
     case "list": e.items.forEach(walk); if (e.rest) walk(e.rest); break;
@@ -163,6 +170,8 @@ export class Interp {
   readonly kinds = new Set<string>();
   /** alias -> the relation it stands for (see aliases.ts) */
   aliases = new Map<string, Alias>();
+  /** Functions declared `! reads` -> every relation they read (see effects.ts). */
+  fnReads: ReadonlyMap<string, ReadonlySet<string>> = new Map();
   private depth = 0;
   private planCache = new WeakMap<BodyItem[], Map<string, Plan>>();
   private normCache = new WeakMap<BodyItem, BodyItem>();
@@ -201,6 +210,10 @@ export class Interp {
         if (v === undefined) {
           if (this.relations.has(e.name)) throw new FloorError(`'${e.name}' is a relation; query it like ${e.name}(...)`, e.loc);
           throw new FloorError(`Unknown name '${e.name}'`, e.loc);
+        }
+        // A function declared `! reads` or `! time` reads the world of the code that names it.
+        if (v instanceof Closure && v.open && !v.ctx && (ctx.db || ctx.now !== undefined)) {
+          return new Closure(v.name, v.params, v.body, v.env, { db: ctx.db, now: ctx.now } satisfies Ctx);
         }
         return v;
       }

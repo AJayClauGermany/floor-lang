@@ -114,10 +114,10 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
     for (const it of items) {
       if (it.k === "not") return null;
       const exprs = it.k === "atom" ? it.atom.args.filter((a) => !isPattern(a)) : it.k === "guard" ? [it.e] : [it.pat, it.e];
-      if (exprs.some((e) => exprRelations(e, isRel).size)) return null;
+      if (exprs.some((e) => exprRelations(e, isRel, undefined, interp.fnReads).size)) return null;
       if (it.k === "atom") rels.add(it.atom.rel);
     }
-    if (exprRelations(comp.head, isRel).size || !rels.size) return null;
+    if (exprRelations(comp.head, isRel, undefined, interp.fnReads).size || !rels.size) return null;
     const bodyRefs = new Set<string>();
     for (const it of items) itemRefs(it, bodyRefs);
     const group = [...bodyRefs].filter((n) => vars.has(n)).sort();
@@ -192,6 +192,10 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
         }
         return;
       case "lambda": walk(e.body, plus(e.params)); return;
+      case "var":
+        // a function declared `! reads`: what it reads isn't keyed by any rule variable
+        if (!shadow.has(e.name)) interp.fnReads.get(e.name)?.forEach((rel) => reads.push({ rel }));
+        return;
       default: return;
     }
   };

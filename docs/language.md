@@ -37,7 +37,7 @@ show area(Rect(2, 3))
 - Operators, loosest first: `or`, `and`, `not`, comparisons `== != < <= > >=` (not chained), `++` (join strings or lists), `+ -` (`+` joins a string with anything), `* / %`, unary `-`.
 - Comprehensions: `[expr for query]` builds a list from every distinct solution of a query (see below). Over lists: `[x * 2 for x in xs if x > 1]`. The query's items can be separated by `for`, `,` or `if`, so the Python form reads as you'd expect.
 - `show expr` prints a value when the program loads.
-- Functions are **pure**: the checker rejects a function that reads a relation, uses `now` or uses `self`.
+- Functions are **pure**: the checker rejects a function that reads a relation, uses `now` or uses `self`, unless it declares `! reads` or `! time` (see [Effects](#effects)).
 
 ### Patterns
 
@@ -207,7 +207,7 @@ Used in handlers, `at` blocks and `when` blocks.
 | `if c { } else { }`, `match e { pat => { } }` | Branching | all |
 | `for query { }` | Run the block once per solution | all |
 
-`when` blocks can't insert, delete or spawn: rules only request actions, and actors make the changes.
+`when` blocks can't insert, delete or spawn: rules only request actions, and actors make the changes. [Effects](#effects) lists what each place may do.
 
 ## Reactive
 
@@ -310,6 +310,48 @@ Where the checker can't see what a value will be, the runtime checks it: every m
 > deposit("lots") to @acct from @f was refused: Savings.deposit expects a Number for amount, but got "lots"
 
 Values are checked all the way in: list elements, record fields (a record must have exactly the declared fields), `Some`'s value, constructor fields with declared types, and the class of an actor reference (an interface accepts any class that implements it).
+
+## Effects
+
+An *effect* is anything code does besides compute a value. Code never changes the world while it runs: it asks, and the tick decides when the change happens. Each place you write code allows some effects and not others:
+
+| Effect | Means | Comes from |
+|---|---|---|
+| `reads` | reads facts as of the start of the tick | queries, comprehensions over relations, `rel[k]`, `Class.field(a, v)` |
+| `time` | reads the clock | `now` |
+| `state` | is an actor: its identity and own state | `self`, `:=` |
+| `writes` | inserts or deletes facts at the end of the tick | `insert`, `delete` |
+| `spawns` | creates actors at the end of the tick | `spawn` |
+| `sends` | sends messages, delivered next tick | `<-` |
+| `emits` | sends effects to the host after the tick commits | `emit` |
+
+| Where | Allows | Tier |
+|---|---|---|
+| functions, state initial values, facts, `show` | nothing | pure |
+| rules | `reads` (the clock only as the relation `now(t)`) | reads |
+| `never`, `warn`, `watch`, `expect` | `reads`, `time` | reads |
+| `when` reactions, input from outside (console, host) | `reads`, `time`, `sends`, `emits` | requests |
+| `at` blocks | everything but `state` | changes |
+| handlers | everything | changes |
+
+Using an effect where it isn't allowed is an error that names the place, the effect and what to do instead:
+
+> A 'when' reaction can't insert into 'foo': it may only read facts, read the clock, send messages and emit effects. In Floor, rules only request actions: send a message to an actor that owns this change.
+
+**Declaring effects.** A function or handler may list its effects after its signature with `!`:
+
+```floor
+fn loans_of(who) ! reads = len([t for loan(t, who, _)])
+fn due_date() ! time = now + 3
+
+actor Desk() {
+  on lend(title: String, who: String) ! reads, time, writes, emits { … }
+}
+```
+
+- A function may declare `reads` and `time`. It can then be used only where those are allowed: a rule can call `loans_of` but not `due_date`, and a pure function can call neither. Naming it counts as using it, so `["Ana", "Ben"].map(loans_of)` reads too.
+- A handler that declares its effects may only do those. Without a declaration it may do anything.
+- Declarations are optional and never change what a program does. `npm run floor -- file.floor --effects` lists each declaration's effects, declared or inferred. See [effects.md](effects.md) for the design and how other languages do it.
 
 ## Why and why not
 

@@ -11,6 +11,7 @@ import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import { Closure, Env, isFn, key, show, tupleKey, type Value } from "./values.ts";
 import { inferTypes, printType, type TypeInfo } from "./types.ts";
+import { checkEffects, type EffectResult } from "./effects.ts";
 
 /** prev: a hidden input holding another relation as it was at the end of the previous tick */
 export type RelKind = "base" | "derived" | "state" | "kind" | "clock" | "prev";
@@ -131,6 +132,8 @@ export interface CompiledProgram {
   typing: TypeInfo;
   /** Problems that don't stop the program, such as a match that misses a case. */
   warnings: FloorError[];
+  /** What each declaration can do besides compute a value (semantics/effects.ts). */
+  effects: EffectResult;
 }
 
 /** A relation's name for people: a view is named after its check, reaction or watch. */
@@ -434,21 +437,21 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
     }
   }
 
-  // ---- pass 3: purity of functions ----
-  for (const d of ast.decls) {
-    if (d.k !== "fn") continue;
-    attempt(() => {
-      const used = exprRelations(d.body, interp.isRel);
-      if (used.size) {
-        throw new FloorError(
-          `Function '${d.name}' reads relation '${[...used][0]}', but functions are pure. Pass the data in as an argument, or write a rule.`,
-          d.loc,
-        );
-      }
-      const bad = findExpr(d.body, (e) => e.k === "now" || e.k === "self");
-      if (bad) throw new FloorError(`Function '${d.name}' uses ${q(bad.k as Concept)}, but functions are pure and don't know about time or actors`, bad.loc);
-    });
+  // ---- pass 3: effects ----
+  // One table says what each context may do (semantics/effects.ts): functions are
+  // pure unless they declare otherwise, rules only read, reactions only request, and
+  // only handlers change state. A declaration with an effect error is skipped below.
+  const effectBad = new Set<Decl>();
+  const effects = checkEffects(ast.decls, interp, frontend, (e, d) => {
+    e.phase = "check";
+    errors.push(e);
+    effectBad.add(d);
+  });
+  for (const [name, effs] of effects.fnEffects) {
+    const f = interp.globals.get(name);
+    if (effs.length && f instanceof Closure) f.open = true; // takes the caller's reads and clock
   }
+  interp.fnReads = effects.fnReads;
 
   // ---- pass 4: rules ----
   const rules: RuleInfo[] = [];
@@ -461,9 +464,9 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
         if (it.k === "atom") posAtoms.push({ index, rel: it.atom.rel });
         else if (it.k === "not") nonPos.add(it.atom.rel);
         const exprs = it.k === "atom" ? it.atom.args : it.k === "not" ? it.atom.args : it.k === "guard" ? [it.e] : [it.pat, it.e];
-        for (const e of exprs) exprRelations(e, interp.isRel, nonPos);
+        for (const e of exprs) exprRelations(e, interp.isRel, nonPos, interp.fnReads);
       });
-      for (const h of d.head.args) exprRelations(h, interp.isRel, nonPos);
+      for (const h of d.head.args) exprRelations(h, interp.isRel, nonPos, interp.fnReads);
       const deltaPlans = new Map<number, Plan>();
       for (const { index } of posAtoms) deltaPlans.set(index, interp.plan(d.body, new Set(), index, d.head.args));
       for (const h of d.head.args) {
@@ -472,7 +475,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
       rules.push({ id: rules.length, decl: d, head: d.head, plan, deltaPlans, posAtoms, nonPos, src: header(d) });
   };
   for (const d of ast.decls) {
-    if (d.k !== "rule") continue;
+    if (d.k !== "rule" || effectBad.has(d)) continue;
     attempt(() => {
       if (rels.get(d.head.rel)?.kind !== "derived") return;
       compileRule(d);
@@ -483,7 +486,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
   const facts: { rel: string; tuple: Value[]; loc: Loc }[] = [];
   const byKey = new Map<string, { tuple: Value[]; loc: Loc }>(); // keyed relations: rel and key -> its fact
   for (const d of ast.decls) {
-    if (d.k !== "fact") continue;
+    if (d.k !== "fact" || effectBad.has(d)) continue;
     for (const a of d.atoms) {
       attempt(() => {
         if (rels.get(a.rel)?.kind !== "base") return;
@@ -584,55 +587,37 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
     for (const s of stmts) {
       switch (s.k) {
         case "assign": {
-          if (c.where !== "actor") throw new FloorError(`${q("assign", "Assignment")} updates an actor's own state, so it only works inside an actor's handlers`, s.loc);
+          if (c.where !== "actor") break; // an effect error: only handlers have state
           const field = c.cls!.state.find((f) => f.name === s.name);
           if (!field) {
             if (c.cls!.params.includes(s.name)) throw new FloorError(`'${s.name}' is a constructor parameter of ${c.cls!.name} and can't change. Make it a 'state' field instead.`, s.loc);
             throw new FloorError(`${c.cls!.name} has no state field '${s.name}'`, s.loc);
           }
-          checkExpr(s.e, c);
           break;
         }
         case "insert": case "retract":
-          if (c.where === "when") {
-            throw new FloorError(
-              `A ${q("when")} reaction can't ${s.k} facts directly: rules only request actions. Send a message to an actor that owns this change.`,
-              s.loc,
-            );
-          }
           if (s.k === "insert") s.atom.args.forEach((a) => { if (a.k === "wild") throw new FloorError(`An insert needs a value for every column; ${q("wild")} is only allowed when retracting`, a.loc); });
           break;
         case "spawn": {
-          if (c.where === "when") throw new FloorError(`A ${q("when")} reaction can't create actors; send a message to an actor that does`, s.loc);
           const cls = actors.get(s.cls);
           if (!cls) throw new FloorError(`Unknown actor class '${s.cls}'`, s.loc);
           if (cls.params.length !== s.args.length) throw new FloorError(`${s.cls} takes ${cls.params.length} arguments but got ${s.args.length}`, s.loc);
           vars.add(s.name);
           break;
         }
-        case "let": patVars(s.pat, vars); checkExpr(s.e, c); break;
-        case "send": checkExpr(s.target, c); break;
-        case "if": checkExpr(s.cond, c); checkStmts(s.then, { ...c, vars }); if (s.else) checkStmts(s.else, { ...c, vars }); break;
+        case "let": patVars(s.pat, vars); break;
+        case "send": break;
+        case "if": checkStmts(s.then, { ...c, vars }); if (s.else) checkStmts(s.else, { ...c, vars }); break;
         case "for": checkStmts(s.block, { ...c, vars: new Set([...vars, ...bodyVars(s.body)]) }); break;
         case "match": s.arms.forEach((a) => checkStmts(a.body, { ...c, vars: new Set([...vars, ...patVars(a.pat)]) })); break;
         case "emit": break;
       }
     }
   }
-  function checkExpr(e: Expr, c: SCtx) {
-    if (c.where !== "actor") {
-      const bad = findExpr(e, (x) => x.k === "self");
-      if (bad) throw new FloorError(`${q("self")} only exists inside an actor's handlers`, bad.loc);
-    }
-  }
   for (const d of ast.decls) {
     attempt(() => {
       if (d.k === "actor") {
         const cls = actors.get(d.name)!;
-        for (const s of d.state) {
-          const bad = findExpr(s.init, (x) => x.k === "self" || x.k === "now" || x.k === "comp");
-          if (bad) throw new FloorError("A state field's initial value must be a pure expression of the constructor parameters", bad.loc);
-        }
         for (const h of d.handlers) checkStmts(h.body, { where: "actor", cls, vars: new Set([...h.params, ...d.params, ...d.state.map((s) => s.name)]) });
       }
       if (d.k === "at") checkStmts(d.block, { where: "at", vars: new Set() });
@@ -668,6 +653,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
     fns, types,
     typing: { rels: new Map(), fields: new Map(), fns: new Map(), ctorOwner: new Map() },
     warnings: [],
+    effects,
   };
 
   // ---- pass 9: types (reports only errors that will certainly happen) ----

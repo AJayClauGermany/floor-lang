@@ -23,6 +23,8 @@ export class Closure {
     /** Query context captured by lambdas created inside handlers; undefined = pure. */
     public readonly ctx?: unknown,
   ) {}
+  /** Declared with effects (`! reads`): takes its context from the code that names it. */
+  open = false;
 }
 
 export class Builtin {

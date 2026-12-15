@@ -192,9 +192,11 @@ Floor already has a natural checkpoint for the first two: **messages are values 
 
 This is Typed Racket's design (contracts with blame) at the one boundary Floor already has. It costs one check per message, not one per operation.
 
-#### Step 4: effects (later)
+#### Step 4: effects (prototyped)
 
-The checker already enforces these effect rules, each as its own special case:
+A prototype is in `semantics/effects.ts`; see [effects.md](effects.md). It uses fixed effect sets per context rather than Koka-style rows with polymorphism.
+
+Before the prototype, the checker enforced these effect rules, each as its own special case:
 
 - functions are pure;
 - rules can read relations but not `now`;
