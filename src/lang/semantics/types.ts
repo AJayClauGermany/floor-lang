@@ -86,6 +86,9 @@ export function join(a: Ty, b: Ty): Ty {
   return out;
 }
 
+/** Two rows of types, joined column by column. */
+const joinAll = (a: Ty[] = [], b: Ty[]): Ty[] => Array.from({ length: Math.max(a.length, b.length) }, (_, i) => join(a[i] ?? BOT, b[i] ?? BOT));
+
 /** The values two types have in common (over-approximated). */
 export function meet(a: Ty, b: Ty): Ty {
   if (a.any) return b;
@@ -367,6 +370,8 @@ export interface TypeInfo {
   ctorOwner: Map<string, string>;
   /** effect name -> the type of each argument, over every `emit` of it: what the host's handler receives */
   emits: Map<string, Ty[]>;
+  /** constructor name -> the type of each argument, over every place it is built */
+  ctors: Map<string, Ty[]>;
 }
 
 export interface TypeReport {
@@ -378,6 +383,33 @@ export interface TypeReport {
 const DEPTH = 4;
 const MAX_PASSES = 40;
 
+/** The type an annotation stands for. Recursive types are cut off at DEPTH, as inferred ones are. */
+export function declaredTy(p: CompiledProgram, t: TypeExpr, depth = DEPTH): Ty {
+  const sub = (x: TypeExpr) => (depth > 0 ? declaredTy(p, x, depth - 1) : ANY);
+  switch (t.k) {
+    case "tlist": return listOf(sub(t.elem));
+    case "trec": return { rec: { fields: new Map(t.fields.map((f) => [f.name, sub(f.ty)])), open: false } };
+    case "tunion": return t.alts.reduce((a, x) => join(a, declaredTy(p, x, depth)), BOT);
+    case "tname":
+      switch (t.name) {
+        case "Number": return NUM;
+        case "String": return STR;
+        case "Bool": return BOOL;
+        case "Any": return ANY;
+        case "Fn": return FN;
+        case "Option": return option(t.args[0] ? sub(t.args[0]) : ANY);
+      }
+      {
+        const adt = p.types.find((x) => x.name === t.name);
+        if (adt) return { ctors: new Map(adt.ctors.map((c) => [c.name, c.fields.map((_, i) => (c.types?.[i] ? sub(c.types[i]!) : ANY))])) };
+        if (p.actors.has(t.name)) return refsOf(t.name);
+        const impl = [...p.actors.values()].filter((a) => a.implements.includes(t.name)).map((a) => a.name);
+        if (p.interfaces.has(t.name)) return impl.length ? refsOf(...impl) : BOT;
+        return ANY;
+      }
+  }
+}
+
 export function inferTypes(prog: CompiledProgram): TypeReport {
   return new Typer(prog).run();
 }
@@ -387,6 +419,7 @@ class Typer {
   private fields = new Map<string, Ty>();
   private fns = new Map<string, Ty>();
   private emits = new Map<string, Ty[]>();
+  private ctors = new Map<string, Ty[]>();
   private nextRels = new Map<string, Ty[]>();
   private nextFields = new Map<string, Ty>();
   private nextFns = new Map<string, Ty>();
@@ -425,31 +458,9 @@ class Typer {
     this.declare();
   }
 
-  /** The type an annotation stands for. Recursive types are cut off at DEPTH, as inferred ones are. */
-  private tyOf(t: TypeExpr, depth = DEPTH): Ty {
-    const sub = (x: TypeExpr) => (depth > 0 ? this.tyOf(x, depth - 1) : ANY);
-    switch (t.k) {
-      case "tlist": return listOf(sub(t.elem));
-      case "trec": return { rec: { fields: new Map(t.fields.map((f) => [f.name, sub(f.ty)])), open: false } };
-      case "tunion": return t.alts.reduce((a, x) => join(a, this.tyOf(x, depth)), BOT);
-      case "tname":
-        switch (t.name) {
-          case "Number": return NUM;
-          case "String": return STR;
-          case "Bool": return BOOL;
-          case "Any": return ANY;
-          case "Fn": return FN;
-          case "Option": return option(t.args[0] ? sub(t.args[0]) : ANY);
-        }
-        {
-          const adt = this.p.types.find((x) => x.name === t.name);
-          if (adt) return { ctors: new Map(adt.ctors.map((c) => [c.name, c.fields.map((_, i) => (c.types?.[i] ? sub(c.types[i]!) : ANY))])) };
-          if (this.p.actors.has(t.name)) return refsOf(t.name);
-          const impl = [...this.p.actors.values()].filter((a) => a.implements.includes(t.name)).map((a) => a.name);
-          if (this.p.interfaces.has(t.name)) return impl.length ? refsOf(...impl) : BOT;
-          return ANY;
-        }
-    }
+  /** The type an annotation stands for. */
+  private tyOf(t: TypeExpr): Ty {
+    return declaredTy(this.p, t);
   }
 
   private declare() {
@@ -512,7 +523,7 @@ class Typer {
     this.exhaustiveness();
     const byLoc = (a: FloorError, b: FloorError) => (a.loc?.offset ?? 0) - (b.loc?.offset ?? 0);
     return {
-      info: { rels: this.rels, fields: this.fields, fns: this.fns, ctorOwner: this.ctorOwner, emits: this.emits },
+      info: { rels: this.rels, fields: this.fields, fns: this.fns, ctorOwner: this.ctorOwner, emits: this.emits, ctors: this.ctors },
       errors: [...this.errors.values()].sort(byLoc),
       warnings: [...this.warnings.values()].sort(byLoc),
     };
@@ -832,6 +843,7 @@ class Typer {
         const decl = this.declCtors.get(e.name);
         const names = this.p.interp.ctors.get(e.name) ?? [];
         decl?.forEach((t, i) => { if (t && args[i]) this.fit(args[i], t, `Field '${names[i]}' of ${e.name}`, e.args[i], c, e.args[i].loc); });
+        if (this.final) this.ctors.set(e.name, joinAll(this.ctors.get(e.name), args));
         return { ctors: new Map([[e.name, args]]) };
       }
       case "list": {
@@ -1093,8 +1105,7 @@ class Typer {
         const tys = s.args.map((a) => this.expr(a, c));
         if (this.final) {
           // once types have settled: what each argument can be, wherever the effect is emitted
-          const old = this.emits.get(s.name) ?? [];
-          this.emits.set(s.name, Array.from({ length: Math.max(old.length, tys.length) }, (_, i) => join(old[i] ?? BOT, tys[i] ?? BOT)));
+          this.emits.set(s.name, joinAll(this.emits.get(s.name), tys));
         }
         return;
       }

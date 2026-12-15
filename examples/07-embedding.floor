@@ -15,14 +15,18 @@ relation target(room: String key, celsius: Number)
 fact reading("hall", 18), reading("study", 21)
 fact target("hall", 20), target("study", 21)
 
+// Declared types cross to the host as its own types (a WIT enum and variant).
+type Band = Cold | Cool | Comfortable | Warm
+type Power = Off | On(pct: Number)
+
 // pure: compiles to WebAssembly that imports nothing at all.
 fn fahrenheit(c: Number): Number = round(c * 9 / 5 + 32)
 fn demand(have: Number, want: Number): Number = clamp(round((want - have) * 25), 0, 100)
-fn band(c: Number): String = match floor(c / 5) {
-  3 => "cool",
-  4 => "comfortable",
-  n if n > 4 => "warm",
-  _ => "cold",
+fn band(c: Number): Band = match floor(c / 5) {
+  3 => Cool,
+  4 => Comfortable,
+  n if n > 4 => Warm,
+  _ => Cold,
 }
 
 // reads: compiles to WebAssembly that imports one thing, a way to count rows.
@@ -36,8 +40,8 @@ rule busy(n) if now(_), n = heating(), n > 1
 never "{room} reads {c}°C: is the sensor broken?" if reading(room, c), c > 60
 
 // The effects are requests to the host: turn a heater up or off, show a message.
-when heat(room, pct) { emit heater(room, pct) }
-when reading(room, _), not heat(room, _) { emit heater(room, 0) }
+when heat(room, pct) { emit heater(room, On(pct)) }
+when reading(room, _), not heat(room, _) { emit heater(room, Off) }
 when busy(n) { emit notify("{n} rooms are heating") }
 
 actor Room(name) {
@@ -56,5 +60,5 @@ watch feels(room, how)
 test "the hall heats from the start" {
   expect heat("hall", 50) at 0
   expect not heat("study", _)
-  expect feels("hall", "cool")
+  expect feels("hall", Cool)
 }

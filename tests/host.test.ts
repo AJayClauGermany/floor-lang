@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { camel, compile, every, Floor, hostContract, manual, onInput, outOfFloor, show, toWit, typedExports, witName, witPlan, type TickRecord } from "../src/lang/index.ts";
+import { camel, compile, every, Floor, hostContract, manual, onInput, printWit, show, toWit, typedExports, witCodec, witName, witPlan, type TickRecord } from "../src/lang/index.ts";
 
 const example = (f: string) => readFileSync(new URL(`../examples/${f}`, import.meta.url), "utf8");
 const embedding = example("07-embedding.floor");
@@ -9,8 +9,8 @@ describe("the host contract", () => {
   it("says what the host brings and what the program offers", () => {
     const c = hostContract(compile(example("06-effects.floor")));
     expect(c.clock).toEqual({ scheduled: [1, 2, 7], readsClock: true });
-    expect(c.effects).toEqual([{ name: "print", params: [{ name: "arg1", type: "String" }], from: ["Desk.lend", "Desk.give_back", "when"] }]);
-    expect(c.inputs).toEqual([{
+    expect(c.effects).toMatchObject([{ name: "print", params: [{ name: "arg1", type: "String" }], from: ["Desk.lend", "Desk.give_back", "when"] }]);
+    expect(c.inputs).toMatchObject([{
       actor: "desk", cls: "Desk",
       messages: [
         { name: "lend", params: [{ name: "title", type: "String" }, { name: "who", type: "String" }] },
@@ -38,7 +38,7 @@ describe("the host contract", () => {
     const wit = toWit(hostContract(compile(example("06-effects.floor"))), "library");
     expect(wit).toContain("package floor:library;");
     expect(wit).toContain("  print: func(arg1: string);");
-    expect(wit).toContain("  desk-lend: func(actor: string, title: string, who: string) -> result<_, string>;");
+    expect(wit).toContain("  desk-lend: func(actor: actor, title: string, who: string) -> result<_, string>;");
     expect(wit).toContain("  fee: func(days-late: f64) -> result<f64, string>;");
     expect(wit).toContain("  loan: func() -> list<tuple<string, string, f64>>;");
     expect(wit).toMatch(/world program \{\n  import effects;\n  export inputs;\n  export clock;\n  export signals;\n  export functions;\n\}/);
@@ -65,7 +65,7 @@ describe("bring your own ticks", () => {
     expect(rt.tick).toBe(1);
     expect(ran).toHaveLength(1);
     expect(ran[0][0].messages.map((m) => m.to.id)).toEqual(["hall", "study"]);
-    expect(effects.sort()).toEqual(['heater("hall", 25)', 'heater("study", 100)', 'notify("2 rooms are heating")']);
+    expect(effects.sort()).toEqual(['heater("hall", On(25))', 'heater("study", On(100))', 'notify("2 rooms are heating")']);
   });
 
   it("onInput settles: the ticks one input causes run before the host hears back", () => {
@@ -128,7 +128,7 @@ describe("a program's typed world", () => {
   const world = () => {
     const seen: string[] = [];
     const c = typedExports(compile(embedding), {
-      heater: (room: string, pct: number) => { seen.push(`heater ${room} ${pct}`); },
+      heater: (room: string, power: { tag: string; val?: number }) => { seen.push(`heater ${room} ${power.val ?? power.tag}`); },
       notify: (msg: string) => { seen.push(`notify ${msg}`); },
     });
     return { c, seen };
@@ -136,10 +136,14 @@ describe("a program's typed world", () => {
 
   it("plans one WIT function per effect, message, watch and pure function", () => {
     const plan = witPlan(hostContract(compile(embedding)), "embedding");
-    expect(plan.effects.map((e) => `${e.name}(${e.params.map((p) => `${p.name}: ${p.type}`).join(", ")})`)).toEqual(["heater(room: string, arg2: f64)", "notify(arg1: string)"]);
-    expect(plan.inputs.map((i) => `${camel(i.name)}(${i.params.map((p) => p.type).join(", ")})`)).toEqual(["roomReading(string, f64)", "roomSetTarget(string, f64)"]);
-    expect(plan.signals.map((s) => `${s.name}: ${s.cols.join(", ")}`)).toEqual(["heat: string, f64", "feels: string, string"]);
-    expect(plan.functions.map((f) => `${f.name} -> ${f.result}`)).toEqual(["fahrenheit -> f64", "demand -> f64", "band -> string"]);
+    expect(plan.types).toEqual([
+      { name: "power", type: "Power", shown: "type Power = Off | On(pct: Number)", enum: false, cases: [{ name: "off", ctor: "Off", args: [] }, { name: "on", ctor: "On", args: ["f64"] }] },
+      { name: "band-type", type: "Band", shown: "type Band = Cold | Cool | Comfortable | Warm", enum: true, cases: ["Cold", "Cool", "Comfortable", "Warm"].map((c) => ({ name: c.toLowerCase(), ctor: c, args: [] })) },
+    ]);
+    expect(plan.effects.map((e) => `${e.name}(${e.params.map((p) => `${p.name}: ${printWit(p.type)}`).join(", ")})`)).toEqual(["heater(room: string, power: power)", "notify(arg1: string)"]);
+    expect(plan.inputs.map((i) => `${camel(i.name)}(${i.params.map((p) => printWit(p.type)).join(", ")})`)).toEqual(["roomReading(actor, f64)", "roomSetTarget(actor, f64)"]);
+    expect(plan.signals.map((s) => `${s.name}: ${s.cols.map(printWit).join(", ")}`)).toEqual(["heat: string, f64", "feels: string, band-type"]);
+    expect(plan.functions.map((f) => `${f.name} -> ${printWit(f.result)}`)).toEqual(["fahrenheit -> f64", "demand -> f64", "band -> band-type"]);
   });
 
   it("nothing reaches the host before the first step, which runs tick 0", () => {
@@ -149,7 +153,7 @@ describe("a program's typed world", () => {
     expect(c.signals.heat()).toEqual([]);
     expect(seen).toEqual([]);
     expect(c.clock.step()).toEqual({ number: 0, rejected: false, errors: [] });
-    expect(seen).toEqual(["heater hall 50", "heater study 0"]);
+    expect(seen).toEqual(["heater hall 50", "heater study off"]);
   });
 
   it("inputs are typed, checked against the actor's class, and delivered at the next tick", () => {
@@ -169,14 +173,52 @@ describe("a program's typed world", () => {
   it("pure functions are callable, and their errors are results", () => {
     const { c } = world();
     expect(c.functions.fahrenheit(21)).toBe(70);
-    expect(c.functions.band(22)).toBe("comfortable");
+    expect(c.functions.band(22)).toBe("comfortable"); // an enum case
     const div = typedExports(compile("fn ratio(a: Number, b: Number): Number = a / b"), {});
     expect(() => div.functions.ratio(1, 0)).toThrow("Division by zero");
   });
 
-  it("values with no WIT type cross as JSON", () => {
-    const c = typedExports(compile("type Shape = Circle(r) | Square(s)\nfn grow(s) = match s { Circle(r) => Circle(r * 2), Square(s) => Square(s * 2) }"), {});
-    expect(JSON.parse(c.functions.grow(JSON.stringify({ tag: "Square", args: [4] })) as string)).toEqual({ tag: "Square", args: [8] });
-    expect(() => outOfFloor("x", "f64", "it")).toThrow("it should be a number");
+  it("declared types cross as variants, with arguments as declared or inferred", () => {
+    const src = `type Shape = Circle(r: Number) | Rect(w: Number, h: Number)
+fn grow(s: Shape): Shape = match s { Circle(r) => Circle(r * 2), Rect(w, h) => Rect(w * 2, h * 2) }
+fn sizes(s: Shape) = match s { Circle(r) => [r], Rect(w, h) => [w, h] }
+fn biggest(xs: [Number]) = if len(xs) == 0 then None else Some(max(xs))`;
+    const prog = compile(src);
+    const wit = toWit(hostContract(prog));
+    expect(wit).toContain("  variant shape {\n    circle(f64),\n    rect(tuple<f64, f64>),\n  }");
+    expect(wit).toContain("  grow: func(s: shape) -> result<shape, string>;");
+    expect(wit).toContain("  sizes: func(s: shape) -> result<list<f64>, string>;");
+    expect(wit).toContain("  biggest: func(xs: list<f64>) -> result<option<f64>, string>;");
+    const c = typedExports(prog, {});
+    expect(c.functions.grow({ tag: "rect", val: [2, 3] })).toEqual({ tag: "rect", val: [4, 6] });
+    expect(c.functions.sizes({ tag: "circle", val: 5 })).toEqual([5]);
+    expect(c.functions.biggest([1, 7, 3])).toBe(7);
+    expect(c.functions.biggest([])).toBeUndefined();
+    expect(() => c.functions.grow({ tag: "square", val: 1 })).toThrow('"square" is not a Shape: it is one of circle, rect');
+  });
+
+  it("actors cross as their id", () => {
+    const prog = compile("actor Cat(name: String) { on chase(who: Cat) { insert chased(self, who) } }\nrelation chased(a: Cat, b: Cat)\nspawn @tom = Cat(\"Tom\")\nspawn @kit = Cat(\"Kit\")\nwatch chased(a, b)");
+    expect(toWit(hostContract(prog))).toContain("cat-chase: func(actor: actor, who: actor) -> result<_, string>;");
+    const c = typedExports(prog, {});
+    c.clock.step();
+    c.inputs.catChase("tom", "@kit");
+    c.clock.step();
+    expect(c.signals.chased()).toEqual([["tom", "kit"]]);
+  });
+
+  it("types with no single WIT type cross as JSON", () => {
+    const src = `type Tree = Leaf | Node(l, r)
+fn mirror(t) = match t { Leaf => Leaf, Node(l, r) => Node(mirror(r), mirror(l)) }
+fn either(x: Number) = if x > 0 then "yes" else 0`;
+    const prog = compile(src);
+    const plan = witPlan(hostContract(prog));
+    expect(plan.types).toEqual([]); // recursive: WIT types can't be
+    expect(plan.functions.map((f) => printWit(f.result))).toEqual(["value", "value"]);
+    const c = typedExports(prog, {});
+    const tree = { tag: "Node", args: [{ tag: "Leaf", args: [] }, { tag: "Node", args: [{ tag: "Leaf", args: [] }, { tag: "Leaf", args: [] }] }] };
+    expect(JSON.parse(c.functions.mirror(JSON.stringify(tree)) as string)).toEqual({ tag: "Node", args: [tree.args[1], tree.args[0]] });
+    expect(c.functions.either(1)).toBe(JSON.stringify("yes"));
+    expect(() => witCodec().out("x", "f64", "it")).toThrow("it should be a number");
   });
 });

@@ -11,7 +11,7 @@ the effects (heater, notify) and decides when ticks happen; the program brings t
 
 import sys
 from wasmtime import Config, Engine, Store
-from wasmtime.component import Component, Linker
+from wasmtime.component import Component, Linker, Variant
 
 PKG = "floor:embedding"
 
@@ -25,9 +25,11 @@ linker = Linker(engine)
 heaters = {}
 with linker.root() as root:
     with root.add_instance(f"{PKG}/effects") as effects:
-        def heater(_store, room, pct):
-            heaters[room] = pct
-            print(f"  host: heater in the {room} set to {pct:.0f}%")
+        # `power` is the WIT variant `power { off, on(f64) }`, from `type Power = Off | On(pct)`.
+        # Its cases differ in Python type, so wasmtime passes them untagged: None or the number.
+        def heater(_store, room, power):
+            heaters[room] = "off" if power is None else f"{power:.0f}%"
+            print(f"  host: heater in the {room} {'off' if power is None else f'set to {power:.0f}%'}")
         def notify(_store, message):
             print(f"  host: notify '{message}'")
         effects.add_func("heater", heater)
@@ -42,7 +44,17 @@ def export(iface, name):
 
 step, now = export("clock", "step"), export("clock", "now")
 reading, set_target = export("inputs", "room-reading"), export("inputs", "room-set-target")
-heat, fahrenheit = export("signals", "heat"), export("functions", "fahrenheit")
+heat, feels = export("signals", "heat"), export("signals", "feels")
+fahrenheit, band = export("functions", "fahrenheit"), export("functions", "band")
+
+def ok(result):
+    """A function's WIT result<T, string>. wasmtime passes it untagged (the value or the
+    error) when T and string differ in Python type, and as a Variant when they don't."""
+    if isinstance(result, Variant):
+        if result.tag == "err":
+            raise RuntimeError(result.payload)
+        return result.payload
+    return result
 
 def tick(why):
     t = step(store)
@@ -58,5 +70,7 @@ error = reading(store, "@cellar", 10.0)
 print("  program refused a reading for @cellar:", error)
 reading(store, "@hall", 75.0)
 tick("a broken sensor reads 75°C")
-print("  program: heat =", heat(store), " fahrenheit(21) =", fahrenheit(store, 21.0))
+print("  program: heat =", heat(store), " fahrenheit(21) =", ok(fahrenheit(store, 21.0)))
+# `band` returns the WIT enum `band-type`, from `type Band = Cold | Cool | Comfortable | Warm`
+print("  program: feels =", feels(store), " band(22) =", ok(band(store, 22.0)))
 print("host's heaters:", heaters)

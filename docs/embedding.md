@@ -88,7 +88,16 @@ The language guarantees:
   ...
 ```
 
-`--wit` prints the same contract as a [WIT](https://component-model.bytecodealliance.org/design/wit.html) world: the effects become an imported interface, and the inputs, clock, signals and pure functions become exported ones. It is what a WebAssembly component of the program declares to a host in any language ([below](#one-program-as-a-typed-component)). All seven examples' worlds parse with the reference WIT parser (jco), which generates typed bindings from them, such as `deskLend(actor: string, title: string, who: string)`. Types come from declarations and inference: an effect's arguments are typed as the type checker infers them over every `emit` of it, so `when heat(room, pct) { emit heater(room, pct) }` gives `heater: func(room: string, arg2: f64)` (the second argument is named by position, because another `emit heater` passes `0`). A value with no WIT type (a constructor, a list, an actor) crosses as JSON.
+`--wit` prints the same contract as a [WIT](https://component-model.bytecodealliance.org/design/wit.html) world: the effects become an imported interface, and the inputs, clock, signals and pure functions become exported ones. It is what a WebAssembly component of the program declares to a host in any language ([below](#one-program-as-a-typed-component)). All seven examples' worlds parse with the reference WIT parser (jco), which generates typed bindings from them, such as `deskLend(actor: string, title: string, who: string)`. Types come from declarations and inference. An effect's arguments are typed as the type checker infers them over every `emit` of it, and a constructor's arguments over every place it is built. Numbers, strings and booleans map onto `f64`, `string` and `bool`; an actor crosses as its id (`type actor = string`); lists and options map onto `list<T>` and `option<T>`. A declared type becomes a WIT `enum` or `variant`, documented with its declaration:
+
+```wit
+  /// type Power = Off | On(pct: Number)
+  variant power { off, on(f64) }
+  /// type Band = Cold | Cool | Comfortable | Warm
+  enum band-type { cold, cool, comfortable, warm }
+```
+
+WIT puts an interface's functions and the types it uses in one namespace, so a type takes a `-type` suffix where a function has its name (`band` the function returns `band-type`). A constructor with several arguments carries a tuple. What has no single WIT type crosses as JSON (`type value = string`): a record, a function, a value that can be of several kinds, an undeclared parameter, and a type that contains itself (`type Tree = Leaf | Node(l, r)`), since WIT types can't be recursive.
 
 ## Bring your own ticks
 
@@ -210,21 +219,23 @@ Compile errors, query errors, and messages refused by a handler's declared types
 `npm run component -- examples/07-embedding.floor` builds the program's own component, `dist-component/embedding/embedding.wasm`, whose world is the one `--wit` prints:
 
 ```wit
+interface types { variant power { off, on(f64) }  enum band-type { ... }  type actor = string; ... }
 interface effects {                       // imported: the host's side
-  heater: func(room: string, arg2: f64);
+  heater: func(room: string, power: power);
   notify: func(arg1: string);
 }
 interface inputs {                        // one function per message of each class
-  room-reading: func(actor: string, c: f64) -> result<_, string>;
-  room-set-target: func(actor: string, c: f64) -> result<_, string>;
+  room-reading: func(actor: actor, c: f64) -> result<_, string>;
+  room-set-target: func(actor: actor, c: f64) -> result<_, string>;
 }
 interface clock { step: func() -> tick; idle: func() -> bool; now: func() -> s32; }
-interface signals { heat: func() -> list<tuple<string, f64>>; feels: func() -> list<tuple<string, string>>; }
-interface functions { fahrenheit: func(c: f64) -> result<f64, string>; ... }
+interface signals { heat: func() -> list<tuple<string, f64>>; feels: func() -> list<tuple<string, band-type>>; }
+interface functions { fahrenheit: func(c: f64) -> result<f64, string>; band: func(c: f64) -> result<band-type, string>; ... }
 ```
 
 - **One plan, two outputs.** `witPlan` lists every function of the world with what it stands for in the program (an effect, a class's message, a watch, a function) and its WIT types. `toWit` prints it; `host/typed.ts` implements it over the runtime. The build bundles that with the program, compiled while the component is made, so a host never waits for the compiler.
 - **Nothing reaches the host before it asks.** The runtime starts at the first `clock.step()`, which runs tick 0, so the component makes no calls to its host while it is being made (componentize-js snapshots initialisation) or loaded.
+- **Declared types are the host's types.** `emit heater(room, On(pct))` reaches a JavaScript host as `{ tag: "on", val: 50 }` and a Python one as `50.0` (or `None` for `Off`); `band(22)` returns the enum case `"comfortable"`. A value going out that doesn't fit its type is an error, not a guess, and a case the host sends that the type doesn't have is refused by name.
 - **Inputs are checked at the boundary.** A message's argument types are its handler's declared types, so a Rust or Python host can't send a string where a Number is declared. An actor that doesn't exist, or is of another class, is the input's `result` error.
 - **No capabilities the program doesn't use.** The components are built with every WASI feature disabled. `jco wit` on the component lists its imports: `floor:embedding/types` and `floor:embedding/effects`, nothing else. The sandbox enforces the [boundary](#the-boundary-language-and-host) for the whole program: it can compute and ask its host to act, and nothing more. The generic runtime component is built the same way, and imports only `floor:runtime/host`.
 
@@ -235,7 +246,7 @@ interface functions { fahrenheit: func(c: f64) -> result<f64, string>; ... }
 ```
 $ python component/hosts/thermostat.py dist-component/embedding/embedding.wasm
   host: heater in the hall set to 50%
-  host: heater in the study set to 0%
+  host: heater in the study off
 tick 0: start
   host: notify 'study: 23°C (73°F)'
   host: heater in the hall set to 100%
@@ -246,7 +257,8 @@ tick 1: the hall cools to 16°C, the study asks for 23°C
   program refused a reading for @cellar: @cellar is not a Room
 tick 2: a broken sensor reads 75°C (rejected by a check)
   program: heat = [('hall', 100.0), ('study', 50.0)]  fahrenheit(21) = 70.0
-host's heaters: {'hall': 100.0, 'study': 50.0}
+  program: feels = [('hall', 'cool'), ('study', 'comfortable')]  band(22) = comfortable
+host's heaters: {'hall': '100%', 'study': '50%'}
 ```
 
 The Python file knows nothing about Floor, and the component nothing about Python: they meet at the WIT world.
@@ -258,7 +270,7 @@ The Python file knows nothing about Floor, and the component nothing about Pytho
   - **Imports are the effect row.** For every compiled function in every example, the import modules it reaches equal the checker's inferred effects; a module of pure functions has an empty import section.
   - **A differential fuzz**: 300 random functions over numbers and booleans, each called at 50 inputs drawn from `0, -0, ±0.5, ±2.5, 1e308, ±Infinity, NaN, 0.49999999999999994, …`. Over 10,000 answers are compared with `Object.is`; every trap must be a case where the interpreter reports an error.
   - Fuel, the recursion limit at the same depth, contexts without a clock or facts, and the reasons for skipping.
-- `tests/host.test.ts`: the contract of two examples, WIT names and output, batching and settling in `onInput`, the loop cap, `every` with fake timers, the same history whichever driver is used, and the typed world in-process: its plan, tick 0 at the first step, typed and checked inputs, signals, functions and their errors, and JSON for values with no WIT type.
+- `tests/host.test.ts`: the contract of two examples, WIT names and output, batching and settling in `onInput`, the loop cap, `every` with fake timers, the same history whichever driver is used, and the typed world in-process: its plan, tick 0 at the first step, typed and checked inputs, signals, functions and their errors; declared types as enums and variants in both directions, actors as ids, lists and options; and JSON for recursive types and values of several kinds.
 - `npm run component -- --check` (with or without a program): the components themselves, as described above. Not part of `npm test`, since it fetches and runs componentize-js.
 
 ## What the prototype exposed
@@ -269,10 +281,11 @@ The Python file knows nothing about Floor, and the component nothing about Pytho
 4. **Strings want a better boundary.** Interning gives `==` for free, but the table grows with every distinct string the host sends. Building strings (interpolation) needs a real representation: WasmGC arrays, or the component model's `string` type at the boundary.
 5. **`at` blocks and host-driven time are different things.** In a program driven by input, `at 3` means "after the third burst of input", which is rarely what anyone means. The contract now reports scheduled ticks so a host can see them; a later step could let a program say it is host-driven and warn on `at`.
 6. **A checker gap, found while testing the component.** `fn f(x) = y` compiles: an unknown name in a function body is reported only when the function runs. Rules report unknown relations at compile time, so functions should report unknown names too.
-7. **Values without a WIT type cross as JSON.** The typed world gives numbers, strings and booleans their WIT types, and everything else is JSON, because WIT types can't be recursive and Floor's values can be. In the story example most columns are actors or constructors, so most of its world is JSON strings. Declared types could do better: a type declared with `type Mood = Calm | Afraid | Angry(at)` maps onto a WIT `variant`, as long as it doesn't contain itself; actors could cross as their id.
-8. **Bindings differ in how strict they are.** jco's JavaScript bindings turn a string passed for an `f64` into NaN instead of refusing it, and return a list of numbers as a `Float64Array`. wasmtime's Python bindings return a `result`'s error as a value (`None` or the error) rather than raising it. The WIT world is the contract; each host language's bindings decide how it feels, which is worth a line in each host's guide.
+7. **A typed boundary needs typed programs.** Declared types now cross as variants and actors as ids, but the story example's world is still mostly JSON: its handlers and functions take undeclared parameters (`on experience(event)`, `fn feel(mood, event)`), and success typing can't say more than "anything" about those. Declaring them (`on experience(event: Event)`) is all it takes. A program meant to be embedded has a reason to declare its boundary that a script doesn't: the declarations become the host's API. Records could become WIT records the same way, with a name to give them.
+8. **Bindings differ in how strict they are.** jco's JavaScript bindings turn a string passed for an `f64` into NaN instead of refusing it, and return a list of numbers as a `Float64Array`. wasmtime's Python bindings return a `result`'s error as a value rather than raising it, and leave a variant or result untagged when its cases differ in Python type: `power` arrives as `None` or `50.0`, `result<f64, string>` as the number or the error, but `result<band-type, string>`, both strings, as `Variant(tag='ok', payload='comfortable')`. The host in `component/hosts/` has a two-line `ok()` for it. The WIT world is the contract; each host language's bindings decide how it feels, which is worth a line in each host's guide.
 9. **The sandbox is complete only if the build says so.** componentize-js adds WASI imports (clocks, random, stdio, HTTP for `fetch`) by default, and the first component imported `wasi:http`: a Floor program could not use it, but a host had to provide it. Disabling them all costs nothing, and makes the component's import list exactly the program's effects.
-10. **History is unbounded.** A host embedding Floor in a long-running service needs to choose how many ticks to keep. `why` explanations and `prev`, `once` and `historically` need different amounts, which makes this a real design question rather than a setting.
+10. **Recursive declared types don't check.** `type Tree = Leaf | Node(l: Tree, r: Tree)` with `fn mirror(t: Tree): Tree` fails to compile with "Argument 't' of mirror is declared Tree, but r could be Tree": declared types are cut off at a fixed depth (`DEPTH` in `types.ts`), so a value one level down no longer fits the declaration. Found while testing variants; present before this work.
+11. **History is unbounded.** A host embedding Floor in a long-running service needs to choose how many ticks to keep. `why` explanations and `prev`, `once` and `historically` need different amounts, which makes this a real design question rather than a setting.
 
 ## Ways to ship the implementation
 
@@ -291,14 +304,15 @@ Smallest first. Each is independent unless it says otherwise.
 
 | # | What | Gives | Cost |
 |---|---|---|---|
-| 1 | Report unknown names in function bodies at compile time | Fixes the gap found in 6 | S |
+| 1 | Report unknown names in function bodies at compile time; let recursive declared types check | Fixes the gaps found in 6 and 10 | S |
 | 2 | Compile `%` and `pow` into the module instead of importing them; export an ABI version global | Determinism across hosts (2); OPA-style versioning | S |
 | 3 | Wall-clock time and randomness as documented inputs, with an example | Clear guidance for hosts | S |
 | 4 ✓ | Per-program typed components: each message, watch, function and effect a typed function | A host in Python gets `room_reading("@hall", 16.0)` instead of `send(...)` | M |
-| 4b | Declared types as WIT variants and records; actors as their id | Less JSON at the boundary (7) | S–M |
+| 4b ✓ | Declared types as WIT enums and variants; actors as their id; lists and options | Less JSON at the boundary (7) | S–M |
+| 4c | Records as WIT records; declare the story example's boundary | The rest of the JSON (7) | S |
 | 5 | Constructors, lists and records with WasmGC | Most real functions compile (3) | M |
 | 6 | Declared host effects (`effect print(msg: String)`, [effects.md step 4](effects.md#next-steps)) | The `effects` interface gets real types; tests can handle effects | S–M |
-| 7 | History retention as a host budget | Long-running hosts (10) | M |
+| 7 | History retention as a host budget | Long-running hosts (11) | M |
 | 8 | Fuel for the interpreter too, so both backends share one termination budget | The termination law stated in one place | S–M |
 | 9 | Rules compiled to Wasm: a stratum's semi-naive loop over indexes in linear memory | Small, fast, sandboxed programs, the OPA model | L |
 | 10 | A Rust runtime, against the laws as a conformance suite | Option D | L |
