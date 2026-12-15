@@ -149,12 +149,22 @@ export type Stmt = (
 
 // ---------- declarations ----------
 
+/**
+ * A message handler, or one clause of one. Handlers that share a name are clauses, tried
+ * in order (as in Erlang): the first whose patterns match the arguments and whose guard
+ * holds runs. The checker merges them into one handler (semantics/clauses.ts).
+ */
 export interface Handler {
   name: string;
+  /** Parameter names; with `pats`, the names of the plain-name parameters and `_` for the others. */
   params: string[];
   types?: Annotations;
   /** Declared effects (`on go(to) ! state, writes`); absent when not declared. */
   effects?: EffectKind[];
+  /** A clause's argument patterns (`on go(Place(p), _)`), when not every parameter is a plain name. */
+  pats?: Expr[];
+  /** A clause's guard (`on go(to) if to != "cave"`). */
+  guard?: Expr;
   body: Stmt[];
   loc: Loc;
   c?: Trivia;

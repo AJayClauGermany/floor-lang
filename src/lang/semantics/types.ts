@@ -17,6 +17,7 @@
 //
 // It also warns about `match` expressions that don't handle every case.
 
+import { SENDER } from "./clauses.ts";
 import type { BodyItem, Expr, Stmt, TypeExpr } from "../core/model.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept } from "../core/frontend.ts";
@@ -256,7 +257,7 @@ const SIGS: Record<string, { args: Arg[]; ret: (a: Ty[], fnRet: Ty) => Ty; lambd
   upper: { args: ["s"], ret: () => STR }, lower: { args: ["s"], ret: () => STR }, trim: { args: ["s"], ret: () => STR },
   split: { args: ["s", "s"], ret: () => listOf(STR) }, join: { args: ["l", "s"], ret: () => STR },
   startsWith: { args: ["s", "s"], ret: () => BOOL },
-  len: { args: ["sl"], ret: () => NUM }, count: { args: ["l"], ret: () => NUM, lambda: 1 }, empty: { args: ["l"], ret: () => BOOL }, "%empty": { args: ["l"], ret: () => BOOL },
+  len: { args: ["sl"], ret: () => NUM }, count: { args: ["l"], ret: () => NUM, lambda: 1 }, empty: { args: ["l"], ret: () => BOOL }, "%empty": { args: ["l"], ret: () => BOOL }, "%noclause": { args: ["s", "l"], ret: () => BOT },
   contains: { args: ["sl"], ret: () => BOOL },
   map: { args: ["l"], ret: (_, f) => listOf(f), lambda: 1 },
   filter: { args: ["l"], ret: (a) => sameList(a[0]), lambda: 1 },
@@ -571,6 +572,7 @@ class Typer {
       }
       for (const h of cls.handlers.values()) {
         const henv = new Map(env);
+        if (!henv.has(SENDER)) henv.set(SENDER, { ty: option(refsOf("*")), from: "" });
         const decl = this.declHandlers.get(`${cls.name}.${h.name}`);
         h.params.forEach((pn, i) => henv.set(pn, { ty: decl?.[i] ?? ANY, from: decl?.[i] ? "" : `the message argument '${pn}'` }));
         this.stmts(h.body, { env: henv, cls, now: true });
@@ -1115,7 +1117,9 @@ class Typer {
   }
 
   private send(s: Extract<Stmt, { k: "send" }>, c: Ctx) {
-    const t = this.expr(s.target, c);
+    let t = this.expr(s.target, c);
+    // an Option of an actor, like sender: the message goes to Some's actor, and nowhere for None
+    if (t.ctors?.size && [...t.ctors.keys()].every((k) => k === "Some" || k === "None")) t = join({ ...t, ctors: undefined }, t.ctors.get("Some")?.[0] ?? BOT);
     const argTys = s.args.map((a) => this.expr(a, c));
     if (isEmpty(t) || t.any) return;
     const el = t.list;
@@ -1169,11 +1173,24 @@ class Typer {
     visit(this.p.ast.decls);
   }
 
-  private exhaustiveArms(arms: { pat: Expr; guard?: Expr }[], loc: Loc) {
+  private exhaustiveArms(arms: { pat: Expr; guard?: Expr; body?: unknown }[], loc: Loc) {
+    // handler clauses, merged into a match (semantics/clauses.ts), end in an arm that fails
+    const fails = arms.map((a) => noClause(a.body)).find((x) => x);
+    const wild = this.p.frontend?.word("wild") || "_";
+    if (fails) {
+      // one column per argument (with several, each clause's pattern is the list of them)
+      const [name, k] = fails;
+      const cols = (p: Expr) => (k === 1 ? [toPat(p)] : p.k === "list" ? p.items.map(toPat) : []);
+      const rows = arms.filter((a) => !a.guard && !noClause(a.body)).map((a) => cols(a.pat));
+      const w = missing(rows, k, (n) => this.families.get(n) ?? null);
+      if (!w) return;
+      if (w.every((p) => p.k === "_") && !rows.length) { this.warn(`Every clause of '${name}' has a guard, so a ${name} message that fails them all is an error: add a clause without one`, loc); return; }
+      this.warn(`No clause of '${name}' handles ${name}(${w.map((p) => printPat(p, wild)).join(", ")})`, loc);
+      return;
+    }
     const rows = arms.filter((a) => !a.guard).map((a) => [toPat(a.pat)]);
     const w = missing(rows, 1, (name) => this.families.get(name) ?? null);
     if (!w) return;
-    const wild = this.p.frontend?.word("wild") || "_";
     const what = w[0].k === "_" ? `every value: add an arm for ${wild}` : printPat(w[0], wild);
     this.warn(`This match doesn't handle ${what}`, loc);
   }
@@ -1187,4 +1204,13 @@ function bodyMentions(body: BodyItem[], name: string): boolean {
     else if (it.k !== "forall") { refs(it.pat, out); refs(it.e, out); }
   }
   return out.has(name);
+}
+
+/** The message name and arity of a clause match's last arm, which fails: `let _ = %noclause("go", [to])`. */
+function noClause(body: unknown): [string, number] | null {
+  if (!Array.isArray(body) || body.length !== 1) return null;
+  const s = body[0] as Stmt;
+  if (s.k !== "let" || s.e.k !== "call" || s.e.fn.k !== "var" || s.e.fn.name !== "%noclause") return null;
+  const [m, xs] = s.e.args;
+  return m?.k === "str" && typeof m.parts[0] === "string" && xs?.k === "list" ? [m.parts[0], xs.items.length] : null;
 }

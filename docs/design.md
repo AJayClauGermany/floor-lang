@@ -43,6 +43,8 @@ One query language is used everywhere: rule bodies, checks, reactions, watches, 
 
 **Objects draw the boundaries.** Actors encapsulate state and talk by asynchronous messages, in Alan Kay's sense of objects, close to actors. Interfaces give polymorphism, and are relations too (`Account(a)`), so logic can range over "everything that behaves like an account". There's no inheritance and no shared mutable fields.
 
+A handler can be several **clauses**, as in Erlang: `on go(Home) { … }`, `on go(Shop(n)) if n != "closed" { … }`. `semantics/clauses.ts` merges them before anything else reads the program into one handler whose body is a `match` on the arguments, ending in an arm that fails with "No clause of 'go' handles go(Cave)", so the runtime, interfaces and effects see one handler, and the type checker's exhaustiveness check warns about the cases no clause covers. Handlers also see **`sender`**, `Some(@actor)` or `None` for a message from outside any actor, and a send to an `Option` goes to Some's actor or nowhere.
+
 Rules need to see across objects, so encapsulation is **read-public, write-private**: an actor's public state is exposed to rules as read-only facts (`Character.mood(@ana, Calm)`), only the actor's own handlers can change it, and `private state` hides a field from rules altogether. Reading `@ana.mood` directly is an error that points you at both options.
 
 **Reactive handles time**, as the evaluation strategy rather than a library. A "signal" is just a query whose answer changes (`watch`); a reaction is a query whose answer *becomes* true (`when`). Time advances in ticks, so everything derived within a tick is consistent, and nothing observes a half-finished update.

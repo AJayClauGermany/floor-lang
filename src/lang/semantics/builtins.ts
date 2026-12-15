@@ -67,6 +67,8 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
   ["empty", 1, ([xs]) => list(xs, "empty").length === 0],
   // `empty` under a name programs can't write or shadow: what forall, or and not (a and b) compile to (formulas.ts)
   ["%empty", 1, ([xs]) => list(xs, "empty").length === 0],
+  // what a message no clause of its handler matches runs into (semantics/clauses.ts), as in Erlang
+  ["%noclause", 2, ([m, xs]) => fail(`No clause of '${str(m, "noclause")}' handles ${str(m, "noclause")}(${list(xs, "noclause").map(show).join(", ")})`)],
   ["contains", 2, ([xs, x]) =>
     typeof xs === "string" ? xs.includes(str(x, "contains")) : list(xs, "contains").some((y) => equals(x, y))],
   ["map", 2, ([xs, f], call) => list(xs, "map").map((x) => call(fnv(f, "map"), [x]))],

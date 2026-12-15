@@ -14,6 +14,7 @@ import { inferTypes, printType, type TypeInfo } from "./types.ts";
 import { EFFECTS, checkEffects, type EffectResult } from "./effects.ts";
 import { desugarPast, type Hidden } from "./temporal.ts";
 import { desugarFormulas } from "./formulas.ts";
+import { SENDER, mergeClauses } from "./clauses.ts";
 
 /** prev: a hidden input holding another relation as it was at the end of the previous tick */
 export type RelKind = "base" | "derived" | "state" | "kind" | "clock" | "prev";
@@ -217,10 +218,14 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
   // forall, and or / not over relations, become queries the engine already runs (Lloyd–Topor)
   const formulas = desugarFormulas(ast, new Set(interp.globals.keys()));
   ast = formulas.ast;
+  // handler clauses (patterns and guards) become one handler per message, a match on its arguments
+  const clauses = mergeClauses(ast, aliasError);
+  ast = clauses.ast;
   if (errors.length) throw new CompileErrors(errors); // the rest would only repeat them
   resolved.decls.forEach((d, i) => { if (d !== source.decls[i]) written.set(d, source.decls[i]); });
   for (const [d, w] of temporal.written) written.set(d, written.get(w) ?? w);
   for (const [d, w] of formulas.written) written.set(d, written.get(w) ?? w);
+  for (const [d, w] of clauses.written) written.set(d, written.get(w) ?? w);
   const rels = new Map<string, RelInfo>();
   const actors = new Map<string, ActorClass>();
   const interfaces = new Map<string, { name: string; msgs: { name: string; params: string[] }[] }>();
@@ -662,7 +667,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
     attempt(() => {
       if (d.k === "actor") {
         const cls = actors.get(d.name)!;
-        for (const h of d.handlers) checkStmts(h.body, { where: "actor", cls, vars: new Set([...h.params, ...d.params, ...d.state.map((s) => s.name)]) });
+        for (const h of d.handlers) checkStmts(h.body, { where: "actor", cls, vars: new Set([SENDER, ...h.params, ...d.params, ...d.state.map((s) => s.name)]) });
       }
       if (d.k === "at") checkStmts(d.block, { where: "at", vars: new Set() });
       if (d.k === "spawn") {

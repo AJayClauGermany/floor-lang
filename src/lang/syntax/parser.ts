@@ -8,7 +8,7 @@ import { EFFECTS } from "../core/model.ts";
 import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, EffectKind, Expr, Handler, Lattice, MessageSig, Past, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
 import { lex, FloorError, type Lexed, type Loc, type Token } from "./lexer.ts";
 import { activeWords, type SyntaxOptions, type Word } from "./options.ts";
-import { desugarSelf } from "./sugar.ts";
+import { desugarSelf, desugarSelfExpr, handlerNames } from "./sugar.ts";
 
 /** Words that are keywords only in certain places, so they stay usable as names elsewhere. */
 const CONTEXTUAL: Word[] = ["show", "watch", "state", "private", "on", "implements"];
@@ -190,6 +190,34 @@ class Parser {
       return n;
     });
     return { names, ...(types.some((t) => t) ? { types } : {}), ...(keyCols.length ? { keys: keyCols } : {}), ...(lattice ? { lattice } : {}) };
+  }
+
+  /**
+   * A handler's parameters: names, optionally typed, or patterns (`on go(Place(p), _)`).
+   * `pats` is set only when some parameter is not a plain name.
+   */
+  handlerParams(): { names: string[]; types?: Annotations; pats?: Expr[] } {
+    this.expectP("(");
+    const types: Annotations = [];
+    const pats: Expr[] = [];
+    const names = this.commaList(")", () => {
+      const n = this.peek();
+      if (this.t.kind === "ident" && !this.isWord("self") && (this.isP(",", n) || this.isP(")", n) || this.isP(":", n))) {
+        const tok = this.next();
+        let ty: TypeExpr | null = null;
+        if (this.isP(":")) { this.next(); ty = this.typeExpr(); }
+        types.push(ty);
+        pats.push({ k: "var", name: tok.value, loc: tok.loc });
+        return tok.value;
+      }
+      // a pattern, as in a match arm: anything else is compared by value
+      const p = this.pattern();
+      types.push(null);
+      pats.push(p);
+      return "_";
+    });
+    const plain = pats.every((p) => p.k === "var");
+    return { names, ...(types.some((t) => t) ? { types } : {}), ...(plain ? {} : { pats }) };
   }
 
   /** A type: `Number`, `[String]`, `{name: String}`, `Option(Number)`, `Shape | Number`. */
@@ -616,10 +644,12 @@ class Parser {
       if (onKw) {
         if (o.words.on) this.next();
         const m = this.expectIdent("a message name").value;
-        const ps = this.isP("(") ? this.typedParams() : { names: [] as string[], types: undefined };
+        const ps = this.isP("(") ? this.handlerParams() : { names: [] as string[], types: undefined };
         const effects = this.effects();
+        let guard: Expr | undefined;
+        if (this.isFixed("if")) { this.next(); guard = this.binary(0); }
         const body = this.stmtBlock();
-        return { kind: "h", m: { name: m, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(effects ? { effects } : {}), body, loc: this.span(mstart) } };
+        return { kind: "h", m: { name: m, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(effects ? { effects } : {}), ...(ps.pats ? { pats: ps.pats } : {}), ...(guard ? { guard } : {}), body, loc: this.span(mstart) } };
       }
       const st = o.words.state ? `'${o.words.state}'` : "a field";
       const on = o.words.on ? `'${o.words.on}'` : "a handler";
@@ -633,7 +663,11 @@ class Parser {
     }
     if (o.assign === "self") {
       const fields = new Set([...params, ...state.map((s) => s.name)]);
-      for (const h of handlers) h.body = desugarSelf(h.body, fields, h.params);
+      for (const h of handlers) {
+        const names = handlerNames(h);
+        h.body = desugarSelf(h.body, fields, names);
+        if (h.guard) h.guard = desugarSelfExpr(h.guard, fields, names);
+      }
     }
     return { k: "actor", name, params, ...(ps.types ? { types: ps.types } : {}), implements: impls, state, handlers, order, loc: this.span(start) };
   }

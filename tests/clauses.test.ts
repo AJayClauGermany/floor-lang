@@ -1,0 +1,176 @@
+import { describe, expect, it } from "vitest";
+import { CompileErrors, DEFAULT_SYNTAX, Floor, PRESETS, Syntax, compile, convert, preset, samePrograms, show, type Runtime } from "../src/lang/index.ts";
+
+// Handler clauses (semantics/clauses.ts): several handlers for one message, with
+// patterns and guards, tried in order as in Erlang; and `sender`, for replies.
+
+const rows = (rt: Runtime, q: string, tick?: number) => rt.query(q, tick).rows.map((r) => r.map(show).join(",")).sort();
+const errors = (src: string) => {
+  try { compile(src); return []; } catch (e) { if (e instanceof CompileErrors) return e.errors.map((x) => x.message); throw e; }
+};
+const statuses = (rt: Runtime) => rt.history.flatMap((r) => r.messages.map((m) => `${r.tick} ${m.name}(${m.args.map(show).join(", ")}) ${m.status}${m.error ? `: ${m.error}` : ""}`));
+
+const walker = `
+  type Place = Home | Shop(name) | Cave
+  actor Walker() {
+    state at = Home
+    state log = []
+    on go(Home) { at := Home  log := log ++ ["home"] }
+    on go(Shop(n)) if n != "closed" { at := Shop(n)  log := log ++ ["shop " ++ n] }
+    on go(Shop(n)) { log := log ++ ["closed " ++ n] }
+  }
+  spawn @w = Walker()
+`;
+
+describe("clauses", () => {
+  it("run the first clause whose patterns match and whose guard holds", () => {
+    const rt = Floor.run(`${walker}
+      at 1 { @w <- go(Shop("bakery")) }
+      at 2 { @w <- go(Shop("closed")) }
+      at 3 { @w <- go(Home) }
+    `);
+    expect(rows(rt, "Walker.log(@w, l)")).toEqual(['["shop bakery", "closed closed", "home"]']);
+    expect(rows(rt, "Walker.at(@w, p)")).toEqual(["Home"]);
+  });
+  it("fail a message no clause handles, leaving the actor as it was", () => {
+    const rt = Floor.run(`${walker}
+      at 1 { @w <- go(Shop("bakery")) }
+      at 2 { @w <- go(Cave) }
+    `);
+    expect(statuses(rt)).toEqual(['1 go(Shop("bakery")) handled', "2 go(Cave) error: No clause of 'go' handles go(Cave)"]);
+    expect(rows(rt, "Walker.at(@w, p)")).toEqual(['Shop("bakery")']);
+  });
+  it("match several arguments, and guards read the actor's state", () => {
+    const rt = Floor.run(`
+      actor Counter() {
+        state n = 0
+        on add(0, _) { }
+        on add(k, "up") if n + k <= 3 { n := n + k }
+        on add(k, "down") { n := n - k }
+        on add(_, _) { n := 100 }
+        on reset() if n > 50 { n := 0 }
+        on reset() { }
+      }
+      spawn @c = Counter()
+      at 1 { @c <- add(2, "up") }
+      at 2 { @c <- add(2, "up") }
+      at 3 { @c <- add(1, "down") }
+      at 4 { @c <- add(0, "down") }
+      at 5 { @c <- reset() }
+    `);
+    expect(rt.history.map((r) => rows(rt, "Counter.n(@c, n)", r.tick)[0])).toEqual(["0", "2", "100", "99", "99", "0"]);
+  });
+  it("can use a typed name, and the type is checked at the boundary", () => {
+    const rt = Floor.run(`
+      actor A() {
+        state seen = []
+        on take(n: Number) if n > 10 { seen := seen ++ ["big"] }
+        on take(n) { seen := seen ++ ["small"] }
+      }
+      spawn @a = A()
+      at 1 { @a <- take(20)  @a <- take(3) }
+    `);
+    expect(rows(rt, "A.seen(@a, s)")).toEqual(['["big", "small"]']);
+    expect(rt.prog.actors.get("A")!.handlers.get("take")!.params).toEqual(["n"]);
+  });
+  it("count as one handler for interfaces and effects", () => {
+    const prog = compile(`
+      interface Door { open(who) }
+      actor D() : Door {
+        state shut = true
+        on open(@admin) { shut := false }
+        on open(_) { emit refused() }
+      }
+    `);
+    expect(prog.effects.rows.filter((r) => r.context === "handler").map((r) => `${r.label}: ${r.effects.join(", ")}`)).toEqual(["on D.open: state, emits"]);
+  });
+  it("report clauses that can't be merged", () => {
+    expect(errors(`actor A() { on f(1) { } on f(x, y) { } }`)[0]).toMatch(/Every clause of A.f must take the same number of arguments: this one takes 2, the first takes 1/);
+    expect(errors(`actor A() { on f(x) { } on f(1) { } }`)[0]).toMatch(/This clause of A.f never runs: the clause at line 1 handles every f message/);
+    expect(errors(`actor A() { on f(_, y) { } on f(1, 2) { } }`)[0]).toMatch(/never runs/);
+    expect(errors(`actor A() { on f(x, x) { } on f(1, 2) { } }`)).toEqual([]);
+    expect(errors(`actor A() { on f(1) ! emits { emit a() } on f(x) { } }`)[0]).toMatch(/Declare effects \(!\) on every clause of A.f, or on none/);
+    expect(errors(`actor A() { on f(x: Number) if x > 1 { } on f(x: String) { } }`)[0]).toMatch(/give x different types/);
+  });
+  it("warn about messages no clause handles", () => {
+    const warnings = (src: string) => compile(src).warnings.map((w) => w.message);
+    expect(warnings(walker)).toEqual(["No clause of 'go' handles go(Cave)"]);
+    expect(warnings(`type T = A | B\nactor X() { on f(A, 1) { } on f(B, _) { } }`)).toEqual(["No clause of 'f' handles f(A, _)"]);
+    expect(warnings(`actor X() { state n = 0  on f() if n > 1 { } }`)[0]).toMatch(/Every clause of 'f' has a guard/);
+    expect(warnings(`type T = A | B\nactor X() { on f(A) { } on f(B) { } }`)).toEqual([]);
+  });
+  it("leave a single handler as it was", () => {
+    const src = `actor A() { state n = 0  on f(x) { n := x } }`;
+    const prog = compile(src);
+    expect(prog.ast).toBe(prog.source);
+  });
+});
+
+describe("sender", () => {
+  it("is the actor that sent the message, so a handler can reply", () => {
+    const rt = Floor.run(`
+      actor Server() { on ping() { sender <- pong(self) } }
+      actor Client() {
+        state got = []
+        on start(s) { s <- ping() }
+        on pong(s) { got := got ++ [s] }
+      }
+      spawn @s = Server()
+      spawn @c = Client()
+      at 1 { @c <- start(@s) }
+    `);
+    expect(rows(rt, "Client.got(@c, g)")).toEqual(['[@s]']);
+  });
+  it("is None for a message from outside any actor, and sending to None does nothing", () => {
+    const rt = Floor.run(`
+      actor Server() {
+        state asked = []
+        on ping() { asked := asked ++ [sender]  sender <- pong() }
+      }
+      spawn @s = Server()
+      at 1 { @s <- ping() }
+      when Server.asked(s, l), len(l) == 1 { s <- ping() }
+    `);
+    expect(rows(rt, "Server.asked(@s, l)")).toEqual(["[None, None]"]);
+    expect(statuses(rt)).toEqual(["1 ping() handled", "2 ping() handled"]);
+  });
+  it("is hidden by a field or parameter of that name", () => {
+    const rt = Floor.run(`
+      actor A() { state sender = "me"  state got = ""  on f() { got := sender } }
+      actor B() { state got = 0  on f(sender) { got := sender } }
+      spawn @a = A()  spawn @b = B()
+      at 1 { @a <- f()  @b <- f(7) }
+    `);
+    expect(rows(rt, "A.got(@a, g)")).toEqual(['"me"']);
+    expect(rows(rt, "B.got(@b, g)")).toEqual(["7"]);
+  });
+  it("is an Option to the type checker", () => {
+    const prog = compile(`actor A() { state last = None  on f() { last := sender  sender <- f() } }`);
+    expect(prog.warnings.map((w) => w.message)).toEqual([]);
+    expect(errors(`actor A() { on f() { emit e(sender + 1) } }`)[0]).toMatch(/Can't add Some or None and number/);
+  });
+});
+
+describe("notation", () => {
+  const src = `${walker}
+  actor Guarded() {
+    state limit = 3
+    state n = 0
+    on bump(k) if k < limit { n := n + k }
+    on bump(k: Number) { n := limit }
+    on reply() { sender <- bump(1) }
+  }
+  spawn @g = Guarded()
+  at 1 { @w <- go(Shop("bakery"))  @g <- bump(2) }
+  at 2 { @g <- bump(9) }`;
+  for (const p of PRESETS) {
+    it(`reads and prints in ${p.label}`, () => {
+      const syntax = new Syntax(preset(p.id));
+      const text = convert(src, DEFAULT_SYNTAX, syntax);
+      expect(samePrograms(syntax.parse(text), DEFAULT_SYNTAX.parse(src))).toBe(true);
+      const rt = Floor.run(text, { syntax });
+      expect(rows(rt, "Guarded.n(@g, n)")).toEqual(["3"]);
+      expect(rows(rt, "Walker.log(@w, l)")).toEqual(['["shop bakery"]']);
+    });
+  }
+});

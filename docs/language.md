@@ -222,6 +222,16 @@ spawn @bob = Checking("Bob")
 - `actor Name(params) [: Interface, ...] { members }`. Members are `state field = expr` (initial value, a pure expression of the parameters), `private state ...`, and `on message(params) { statements }`.
 - Constructor parameters are immutable. Public state and parameters are visible to queries as `Name.field(actor, value)`; private state is not. No other code can write an actor's state, and `@ana.mood` is an error: send a message or query its public state.
 - `spawn @name = Class(args)` creates an actor at tick 0. Inside handlers, `let x = spawn Class(args)` creates one at the end of the tick.
+- **Clauses.** Several handlers for one message are clauses, tried in order as in Erlang: the first whose patterns match the arguments and whose guard holds runs.
+
+  ```floor
+  on go(Home) { at := Home }
+  on go(Shop(name)) if name != "closed" { at := Shop(name) }
+  on go(_) { sender <- cant_go(self) }
+  ```
+
+  A parameter is a name (optionally typed), or any pattern a `match` arm takes; `if` after the parameters (and any `!` effects) is the guard, which can read the actor's state. All clauses take the same number of arguments, and declare effects on all or none. A clause after one that matches everything is an error, and the checker warns about messages no clause handles ("No clause of 'go' handles go(Cave)"). Such a message fails like any handler error: it is logged with the error and the actor's state is unchanged. The checker merges the clauses into one handler whose body is a `match` (`semantics/clauses.ts`), so interfaces and effects see one handler.
+- **`sender`** in a handler is the actor that sent the message, `Some(@actor)`, or `None` when it came from an `at` block, a `when` block or the host. `sender <- reply(...)` sends to an `Option`: to Some's actor, or to no one for `None`. A field or parameter named `sender` hides it.
 - An interface lists messages; the checker verifies implementing classes handle them with the right arity. Different classes can handle the same message differently. A message an actor doesn't handle is logged as *not understood*; one whose arguments don't fit the handler's annotations is *refused* (see [Annotations](#annotations)).
 
 ### Statements
@@ -234,7 +244,7 @@ Used in handlers, `at` blocks and `when` blocks.
 | `let pat = expr` | Local name | all |
 | `insert rel(args)` | Add a fact at the end of the tick; in a keyed relation it replaces the row with its key | handlers, `at` |
 | `delete rel(args)` | Remove matching facts (`_` allowed) at the end of the tick | handlers, `at` |
-| `target <- msg(args)` | Send a message (to an actor or a list of actors), delivered next tick | all |
+| `target <- msg(args)` | Send a message (to an actor, a list of actors, or an `Option` such as `sender`), delivered next tick | all |
 | `emit name(args)` | Send an effect to the host after the tick commits | all |
 | `let x = spawn Class(args)` | Create an actor | handlers, `at` |
 | `if c { } else { }`, `match e { pat => { } }` | Branching | all |

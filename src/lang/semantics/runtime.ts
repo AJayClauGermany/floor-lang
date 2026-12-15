@@ -12,6 +12,8 @@
 //      messages (delivered next tick) and emit effects
 //   7. effects are handed to the host, after the tick is committed
 
+import { SENDER } from "./clauses.ts";
+import { NONE, SOME } from "./builtins.ts";
 import { checkInputEffects } from "./effects.ts";
 import { reorder, resolveAliases } from "./aliases.ts";
 import { resolvePast } from "./temporal.ts";
@@ -333,7 +335,9 @@ export class Runtime {
       const draft = new Map(working.get(actor.id) ?? actor.fields);
       const local = newBuffer();
       try {
-        const env = new Env(draft).extend(new Map(h.params.map((pn, i) => [pn, m.args[i]])));
+        // `sender`: the actor that sent the message, if one did; fields and parameters of that name hide it
+        const sender = m.from.startsWith("@") ? SOME(new Ref(m.from.slice(1))) : NONE;
+        const env = new Env(draft, new Env(new Map([[SENDER, sender]]))).extend(new Map(h.params.map((pn, i) => [pn, m.args[i]])));
         this.exec(h.body, env, { db: snapshot, now: t, self: m.to }, local, `@${actor.id}`, { cls, draft });
         working.set(actor.id, draft);
         for (const op of local.ops) op.by = { from: `@${actor.id}`, message: messages.length };
@@ -664,7 +668,10 @@ export class Runtime {
         case "send": {
           const target = I.eval(s.target, env, ctx);
           const targets = Array.isArray(target) ? target : [target];
-          for (const tg of targets) {
+          for (let tg of targets) {
+            // an Option, like sender: Some's actor, or no one
+            if (tg instanceof Ctor && tg.name === "None" && !tg.args.length) continue;
+            if (tg instanceof Ctor && tg.name === "Some" && tg.args.length === 1) tg = tg.args[0];
             if (!(tg instanceof Ref)) throw new FloorError(`Messages go to actors like @ana, not ${show(tg)}`, s.target.loc);
             buf.sends.push({ to: tg, name: s.msg, args: s.args.map((a) => I.eval(a, env, ctx)), from, at: s.loc });
           }

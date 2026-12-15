@@ -5,7 +5,7 @@
 // the name isn't shadowed by a local; the parser turns `self.name` back. Both use
 // this walker, so they agree on what is shadowed.
 
-import type { Arm, BodyItem, Expr, Stmt } from "../core/model.ts";
+import type { Arm, BodyItem, Expr, Handler, Stmt } from "../core/model.ts";
 
 type Rewrite = (e: Expr, shadowed: ReadonlySet<string>) => Expr | null;
 
@@ -115,6 +115,26 @@ export function desugarSelf(stmts: Stmt[], fields: ReadonlySet<string>, params: 
     }
     return null;
   });
+}
+
+/** `desugarSelf` for one expression, such as a handler clause's guard. */
+export function desugarSelfExpr(e: Expr, fields: ReadonlySet<string>, params: string[]): Expr {
+  return rewriteExpr(e, new Set(params), (x, shadow) =>
+    x.k === "field" && x.obj.k === "self" && fields.has(x.name) && !shadow.has(x.name) ? { k: "var", name: x.name, loc: x.loc } : null);
+}
+
+/** `sugarSelf` for one expression. */
+export function sugarSelfExpr(e: Expr, fields: ReadonlySet<string>, params: string[]): Expr {
+  return rewriteExpr(e, new Set(params), (x, shadow) =>
+    x.k === "var" && fields.has(x.name) && !shadow.has(x.name) ? { k: "field", obj: { k: "self", loc: x.loc }, name: x.name, loc: x.loc } : null);
+}
+
+/** The names a handler (or clause) binds for its body: its parameters, or its patterns' variables. */
+export function handlerNames(h: Handler): string[] {
+  if (!h.pats) return h.params;
+  const out = new Set<string>();
+  h.pats.forEach((p) => patNames(p, out));
+  return [...out];
 }
 
 /** The plain name f (for a field f) to `self.f`. */

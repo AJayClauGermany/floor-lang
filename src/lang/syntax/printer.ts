@@ -6,7 +6,7 @@
 
 import type { Annotations, Arm, Atom, BodyItem, Decl, Expr, Handler, Lattice, Past, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
 import type { SyntaxOptions } from "./options.ts";
-import { sugarSelf } from "./sugar.ts";
+import { handlerNames, sugarSelf, sugarSelfExpr } from "./sugar.ts";
 
 /** Builtins printed as methods (`xs.map(f)`) when chains are "method". */
 export const METHOD_NAMES = new Set([
@@ -213,8 +213,14 @@ export class Printer {
         return [`${p}${kw ? kw + " " : ""}${s.name}${s.ty ? `: ${this.type(s.ty)}` : ""} = ${this.ex(s.init, { lvl: lvl + 1, min: 0, tail: true, oneLine: false })}`];
       }
       const h = m.h!;
-      const body = o.assign === "self" ? sugarSelf(h.body, fields, h.params) : h.body;
-      return this.block(this.kw(w.on, `${h.name}${this.params(h.params, h.types)}${effectList(h.effects)}`), this.stmts(body, lvl + 2), lvl + 1, this.simpleStmts(body));
+      const names = handlerNames(h);
+      const body = o.assign === "self" ? sugarSelf(h.body, fields, names) : h.body;
+      const params = h.pats
+        ? `(${h.pats.map((pat, i) => (pat.k === "var" && h.types?.[i] ? `${pat.name}: ${this.type(h.types[i]!)}` : this.ex(pat, { lvl, min: 6, tail: false, oneLine: false }))).join(", ")})`
+        : this.params(h.params, h.types);
+      const g = h.guard && (o.assign === "self" ? sugarSelfExpr(h.guard, fields, names) : h.guard);
+      const guard = g ? ` if ${this.ex(g, { lvl, min: 1, tail: false, oneLine: false })}` : "";
+      return this.block(this.kw(w.on, `${h.name}${params}${effectList(h.effects)}${guard}`), this.stmts(body, lvl + 2), lvl + 1, this.simpleStmts(body));
     });
     return this.block(header, inner, lvl, members.length === 1 && !!members[0].s && !this.hasTrivia(members[0]));
   }

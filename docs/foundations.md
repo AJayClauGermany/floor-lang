@@ -9,12 +9,13 @@
 
 As in design-next.md, each proposal says where the idea comes from, how it fits Floor's model (immutable facts that change between ticks), what it would cost, and what it would do for learners. Code uses Floor's default syntax; new notation would go through the syntax layer like everything else.
 
-**Progress.** Items 1–4 of the [suggested order](#suggested-order) are done:
+**Progress.** Items 1–5 of the [suggested order](#suggested-order) are done:
 
 - **Runaway recursion** (`semantics/interp.ts`). A function that recurses until the host's stack runs out now fails with "Recursion too deep in f", at the outermost call, so the rule's tick rolls back or the handler fails, and the program carries on. The depth counter, which went negative after its limit tripped, unwinds correctly. In Node the stack runs out at about 700 nested calls of a simple function, below the 3,000 limit; raising that would need an interpreter that uses less stack per call, which is not part of this step.
 - **Laws** (`tests/laws.test.ts`). Each law in [Part 5](#part-5-laws) has its own test group. Message-order independence is checked on every example by reordering each tick's messages to different actors (a `deliveryOrder` runtime option for tests), with two tests showing the exceptions: an insert and a delete of the same fact, and two upserts of one key.
 - **Past-time operators** (`semantics/temporal.ts`, described in [language.md](language.md#queries) and [design.md](design.md#the-reactive-core)). `once rel(...)`, `historically rel(...)` and `q since r` work in every syntax preset, in rules, checks, reactions, watches, comprehensions and tests, and `once`/`historically` in the console. Each is a hidden relation computed by two rules over `prev`. 1,000 random programs that use them match evaluation from scratch at every tick, and the story example remembers a grudge with `once`. `within N` is not done: it needs a counter per row, and `once` with a tick column covers most of its uses.
 - **First-order queries** (`semantics/formulas.ts`, described in [language.md](language.md#queries)). `and`, `or` and `not` combine relations in any query, and `forall q { r }` says "every". `or` at the top of a rule body splits the rule, so recursion through it works; elsewhere, and for `forall` and `not (…)`, the formula becomes a comprehension under `empty` or `in`, which the engine already stratifies and maintains incrementally. No `exists` keyword was needed: a query's variables are already existential, and `not (a and b)` is `not exists`. Explanations print each formula as written; naming a `forall`'s counterexample in "why not" is not done.
+- **Handler clauses and `sender`** (`semantics/clauses.ts`, described in [language.md](language.md#objects)). Several `on go(...)` handlers are clauses with patterns and guards, tried in order, merged by the checker into one handler with a `match`; the type checker warns about messages no clause handles, and such a message fails with an error, as in Erlang. `sender` is `Some(@actor)` or `None`, and `sender <- reply()` sends to it. The objects example now replies to a transfer with a receipt.
 
 **Short answer.** Floor already sits on recognisable foundations: a call-by-value lambda calculus with data types, stratified Datalog (a fragment of first-order logic with fixed points), the synchronous hypothesis of Esterel and Lustre, and Agha's actor model, run in lockstep. Most of what is worth bringing in strengthens what is there rather than adding a fifth thing:
 
@@ -385,6 +386,8 @@ actor Character(name) {
 
 **For learners:** it makes the "an object decides how to respond" idea literal, and removes a `match` from most handlers. **Cost:** S. It desugars to one handler with a `match` statement, so the runtime doesn't change.
 
+**Done** (`semantics/clauses.ts`), with one change: a message that no clause matches fails with an error ("No clause of 'go' handles go(Cave)"), as Erlang's `function_clause` does, rather than counting as *not understood*. The actor does have a handler for the message; it just doesn't accept these arguments, and the log should say which. A guard is one boolean expression, so the last example's guard is `if n > 0 and n <= balance`.
+
 ### 4.2 Catch-all handlers and forwarding
 
 **From:** Smalltalk's `doesNotUnderstand:`, Ruby's `method_missing`, Self's delegation, JavaScript's `Proxy`.
@@ -408,6 +411,7 @@ actor Logger(target) {
 A request–reply today passes `self` by hand: `@bank <- balance(self)`, and the bank replies `who <- your_balance(b)`. Two ways to make it easier:
 
 - **`sender`**: an expression available in handlers, the actor (or `@host`, the console) that sent the message being handled. It is part of the context, like `self` (a `state` coeffect). Replies become `sender <- your_balance(balance)`. **Cost:** S; the runtime already records the sender.
+  **Done**, as an `Option`: `Some(@bank)` when an actor sent the message, `None` when an `at` block, a `when` block or the host did, and sending to `None` does nothing. An `Option` keeps the type honest about messages with no actor to reply to, without a fake `@host` actor that would then need handlers.
 - **Futures or promises** (`let b = await @bank.balance()`). Not recommended. A blocking call inside a tick breaks the synchronous model (the handler would have to finish in a later tick), and a non-blocking promise is a value of type `○A` (3.5) that still can't be used in this tick. E's *promise pipelining* (sending to a promise before it resolves) is elegant but adds a second kind of reference. Two ticks per round trip, visible on the timeline, is the honest model.
 
 ### 4.4 Failure as facts: links, monitors and supervisors
@@ -514,7 +518,7 @@ Stating each law in a test's title, and checking it on every example, is the mos
 | 2 ✓ | Laws, with a test for each (including message-order independence) | 5 | The foundation, written down and checked | S |
 | 3 ✓ | Past-time operators: `once`, `historically`, `since` (`within` not done) | 3.1 | Rules over history; most of "what did Ana know in scene 3?" | S |
 | 4 ✓ | `forall`, `or` in queries (Lloyd–Topor; `exists` not needed) | 2.1 | First-order logic as learners know it | S–M |
-| 5 | Handler clauses with patterns and guards; `sender` | 4.1, 4.3 | Erlang-style objects; simpler request–reply | S |
+| 5 ✓ | Handler clauses with patterns and guards; `sender` | 4.1, 4.3 | Erlang-style objects; simpler request–reply | S |
 | 6 | Event relations and the message log as facts | 3.3 | Logic sees events; `expect received`/`emitted` in tests | S–M |
 | 7 | Failure as facts: `failed`, `stop`, `restart` | 4.4 | Supervision written as rules | M |
 | 8 | `--coordination` report | 4.7 | CALM made visible; groundwork for distribution | S |
