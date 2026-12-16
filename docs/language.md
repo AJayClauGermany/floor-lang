@@ -2,6 +2,8 @@
 
 This reference uses Floor's default syntax (the **Recommended** preset). Floor's meaning is separate from its notation, so the same programs can also be written in other syntaxes: classic Floor (the original, with Prolog-style `:-` rules, `[x | query]` comprehensions and `|>` pipes), Python-like, JavaScript-like, Ruby/Elixir-like, Haskell/ML-like, a two-letter-keyword syntax, or any mix of options. Try them in the playground's Syntax tab, run a file written in another syntax with `npm run floor -- file.floor --syntax <preset>`, convert one with `--convert <preset>`, or see [syntax-survey.md](syntax-survey.md) for the options and where they come from.
 
+A file can start with front matter that names its syntax, such as `---`, `syntax: python`, `---` on three lines; without it a file is in the latest default syntax, and `syntax: 2` pins this version of the default. See [learn.md](learn.md#front-matter), which also has the whole language at a glance as one program.
+
 A Floor program is a list of top-level declarations, in any order. Comments are `// line` and `/* block */`. Statements and declarations need no separators; `;` is allowed.
 
 ## Values

@@ -9,6 +9,7 @@ import { LESSON_PREFIX, allDone, lessonProgramId, taskStates, tutorialHtml, upda
 import {
   compile, CompileErrors, FloorError, Runtime, show, display, key, Ref, Ctor, columnTypes, relLabel,
   Syntax, CLASSIC, CLASSIC_SYNTAX, DEFAULT_SYNTAX, PRESETS, FEATURES, VOCABULARY, validate, samePrograms, convert, runTests,
+  readSource, frontMatterFor, parseFrontMatter,
 } from "../lang/index.ts";
 import type { CompiledProgram, TickRecord, Value, SyntaxOptions, Group, TestResult } from "../lang/index.ts";
 import type { Tuple } from "../lang/semantics/tuples.ts";
@@ -109,6 +110,7 @@ function exampleSource(text: string): string {
 // ---------- editor ----------
 const editor = createEditor($("editor"), "", syntax, (text) => {
   src = text;
+  followFrontMatter(text);
   saveSource(exampleId, text);
   schedule();
 });
@@ -502,15 +504,17 @@ function setSyntax(next: SyntaxOptions) {
   const from = syntax;
   let text = src, same = true;
   try {
-    const before = from.parse(src);
+    const read = readSource(src, from);
+    const before = read.syntax.parse(read.body);
     const clash = to.clashes(before);
     if (clash.length) {
       syntaxNote = { ok: false, text: `Your code uses ${clash.map((n) => `'${n}'`).join(", ")} as a name, which is a keyword in that syntax. Rename it first.` };
       renderPanel();
       return;
     }
-    text = to.print(before);
-    same = samePrograms(before, to.parse(text));
+    const body = to.print(before);
+    text = read.frontMatter ? frontMatterFor(to) + body : body; // front matter, if there was one, names the new syntax
+    same = samePrograms(before, to.parse(body));
   } catch (e) {
     syntaxNote = { ok: false, text: `Fix the errors in your code first: it has to be read before it can be rewritten. (${e instanceof Error ? e.message : e})` };
     renderPanel();
@@ -532,6 +536,46 @@ function setSyntax(next: SyntaxOptions) {
   runProgram(false);
 }
 
+/**
+ * A program whose front matter names a syntax is read and shown in it: the playground
+ * follows the file (highlighting, the console, the Syntax tab), without rewriting it.
+ */
+function followFrontMatter(text: string) {
+  let read;
+  try { read = readSource(text, syntax); } catch { return; } // a broken one is reported when the program runs
+  if (!read.frontMatter || JSON.stringify(read.syntax.options) === JSON.stringify(syntax.options)) return;
+  const from = syntax;
+  syntax = read.syntax;
+  store.set("floor:syntax", JSON.stringify(syntax.options));
+  consoleInputs = consoleInputs.flatMap((line) => {
+    try { return [syntax.printStmts(from.parseStmts(line))]; } catch { return []; }
+  });
+  syntaxNote = { ok: true, text: `This program's front matter says it is written in ${syntaxLabel(syntax)}, so the playground reads it that way.` };
+  editor.setSyntax(syntax);
+  updatePlaceholder();
+  renderTutorial();
+  if (tab === "syntax") renderPanel();
+}
+
+/** Put front matter naming the current syntax at the top of the program, or take it away. */
+function toggleFrontMatter() {
+  let fm;
+  try { fm = parseFrontMatter(src); } catch (e) {
+    syntaxNote = { ok: false, text: `Fix the front matter first: ${e instanceof Error ? e.message : e}` };
+    renderPanel();
+    return;
+  }
+  const lines = src.split("\n");
+  const text = fm ? lines.slice(fm.lines).join("\n").replace(/^\s*\n/, "") : frontMatterFor(syntax) + src;
+  syntaxNote = fm
+    ? { ok: true, text: "Front matter removed: the program is read in the syntax chosen here." }
+    : { ok: true, text: `Front matter added: the file now says it is in ${syntaxLabel(syntax)}, wherever it goes.` };
+  editor.setDoc(text);
+  renderPanel();
+}
+
+const syntaxLabel = (s: Syntax) => (s.name === "custom" ? "a custom syntax" : PRESETS.find((p) => p.id === s.name)?.label ?? s.name);
+
 const GROUP_TITLES: Record<Group, string> = {
   general: "General", functional: "Functions and expressions", logic: "Facts and rules", objects: "Actors", reactive: "Reactions",
 };
@@ -545,6 +589,12 @@ function syntaxView(): string {
   if (syntaxNote) h += `<div class="${syntaxNote.ok ? "okbox" : "errbox"}">${esc(syntaxNote.text)}</div>`;
   h += `<h3>Starting points</h3><div class="presets">` + PRESETS.map((p) =>
     `<button data-preset="${p.id}" class="${JSON.stringify(p.options) === key ? "on" : ""}" aria-pressed="${JSON.stringify(p.options) === key}"><strong>${esc(p.label)}</strong><small>${esc(p.blurb)}</small></button>`).join("") + `</div>`;
+  let hasFm = false;
+  try { hasFm = !!parseFrontMatter(src); } catch { hasFm = true; }
+  h += `<h3>Front matter</h3><p class="muted">A file can start with a few lines between <code>---</code> that say which syntax it is in, so any tool reads it right.
+    Without them it is in the latest default syntax; <code>syntax: 2</code> pins this version of the default. See <code>docs/learn.md</code>.</p>
+    <pre>${esc(frontMatterFor(syntax).trimEnd())}</pre>
+    <button data-frontmatter class="fm-toggle">${hasFm ? "Remove the front matter from this program" : "Add this front matter to the program"}</button>`;
   for (const g of Object.keys(GROUP_TITLES) as Group[]) {
     const feats = FEATURES.filter((f) => f.group === g);
     const vocab = VOCABULARY.filter((v) => v.group === g);
@@ -719,7 +769,8 @@ $("panel").addEventListener("click", (e) => {
   const pre = t.closest("[data-preset]") as HTMLElement | null;
   if (pre) { setSyntax(PRESETS.find((p) => p.id === pre.dataset.preset)!.options); return; }
   const f = t.closest("[data-feat]") as HTMLElement | null;
-  if (f) setSyntax({ ...syntax.options, [f.dataset.feat!]: JSON.parse(f.dataset.val!) });
+  if (f) { setSyntax({ ...syntax.options, [f.dataset.feat!]: JSON.parse(f.dataset.val!) }); return; }
+  if (t.closest("[data-frontmatter]")) toggleFrontMatter();
 });
 $("panel").addEventListener("change", (e) => {
   const t = e.target as HTMLSelectElement;

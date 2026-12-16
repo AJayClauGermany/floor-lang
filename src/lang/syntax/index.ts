@@ -7,8 +7,11 @@ import type { BodyItem, Decl, Expr, Program, Stmt, TypeExpr } from "../core/mode
 import { CLASSIC, PRESETS, RECOMMENDED, sameOptions, validate, type SyntaxOptions } from "./options.ts";
 import { parseExpr, parseProgram, parseQuery, parseStmts, reservedWords } from "./parser.ts";
 import { Printer } from "./printer.ts";
+import { frontMatterOptions, parseFrontMatter, printFrontMatter, stripFrontMatter, withoutFrontMatter, type FrontMatter, type FrontMatterOptions } from "./frontmatter.ts";
 
 export * from "./options.ts";
+export { SYNTAX_VERSIONS, SYNTAX_VERSION, parseFrontMatter, printFrontMatter, isDefault } from "./frontmatter.ts";
+export type { FrontMatter, FrontMatterOptions } from "./frontmatter.ts";
 export { reservedWords } from "./parser.ts";
 export { METHOD_NAMES } from "./printer.ts";
 
@@ -68,14 +71,53 @@ export const CLASSIC_SYNTAX = new Syntax(CLASSIC, "classic");
 /** The syntax programs are written in unless another is chosen. */
 export const DEFAULT_SYNTAX = new Syntax(RECOMMENDED, "recommended");
 
-/** Rewrite source text from one syntax into another. The program's meaning is unchanged. */
-export function convert(src: string, from: Syntax, to: Syntax): string {
-  const prog = from.parse(src);
+export interface Source {
+  /** The syntax the file is written in: its front matter's, or else the one the caller gave. */
+  syntax: Syntax;
+  /** The text to parse: the front matter's lines are blank, so line numbers are the file's. */
+  body: string;
+  /** The front matter, if the file starts with one. */
+  frontMatter: FrontMatter | null;
+}
+
+/**
+ * Read a file's front matter (see frontmatter.ts) and pick its syntax: the one the front
+ * matter names, or `fallback` (the latest default) if it has none. Throws FloorError.
+ */
+export function readSource(src: string, fallback: Syntax = DEFAULT_SYNTAX): Source {
+  const frontMatter = parseFrontMatter(src);
+  if (!frontMatter) return { syntax: fallback, body: src, frontMatter };
+  const options = frontMatterOptions(frontMatter, src);
+  const syntax = sameOptions(options, fallback.options) ? fallback : new Syntax(options);
+  return { syntax, body: withoutFrontMatter(src, frontMatter), frontMatter };
+}
+
+/** Front matter that says a file is in this syntax. */
+export function frontMatterFor(syntax: Syntax, opts: FrontMatterOptions = {}): string {
+  return printFrontMatter(syntax.options, opts);
+}
+
+export interface ConvertOptions extends FrontMatterOptions {
+  /**
+   * Start the result with front matter naming its syntax. By default it has front matter
+   * when the source did. `false` leaves it out.
+   */
+  frontMatter?: boolean;
+}
+
+/**
+ * Rewrite source text from one syntax into another. The program's meaning is unchanged.
+ * If the source has front matter, it says what `from` is.
+ */
+export function convert(src: string, from: Syntax, to: Syntax, opts: ConvertOptions = {}): string {
+  const read = readSource(src, from);
+  const prog = read.syntax.parse(read.frontMatter ? stripFrontMatter(src, read.frontMatter) : src);
   const clash = to.clashes(prog);
   if (clash.length) {
     throw new FloorError(`This program uses ${clash.map((n) => `'${n}'`).join(", ")} as ${clash.length > 1 ? "names" : "a name"}, but ${clash.length > 1 ? "they are keywords" : "it is a keyword"} in the other syntax. Rename ${clash.length > 1 ? "them" : "it"} first.`, undefined, "syntax");
   }
-  return to.print(prog);
+  const text = to.print(prog);
+  return (opts.frontMatter ?? !!read.frontMatter) ? frontMatterFor(to, opts) + text : text;
 }
 
 /** Every lowercase name a program writes: variables, functions, relations, fields, messages. */

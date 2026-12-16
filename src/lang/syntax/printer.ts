@@ -49,7 +49,8 @@ export class Printer {
       const mark = this.o.comments === "hash" ? "#" : "--";
       return text.split("\n").map((l) => mark + (l && !l.startsWith(" ") ? " " : "") + l).join("\n");
     }
-    return (this.o.comments === "slash" ? "//" : this.o.comments === "hash" ? "#" : "--") + text;
+    // a one-line /* block */ comment prints as a line comment, which ends at the text
+    return (this.o.comments === "slash" ? "//" : this.o.comments === "hash" ? "#" : "--") + text.trimEnd();
   }
 
   private commentLines(cs: (string | null)[], lvl: number, blankOk: boolean): string[] {

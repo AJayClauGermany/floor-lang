@@ -63,6 +63,8 @@ at 3 "Ben comes to help" { @ben <- go("lighthouse") }
 
 Delete scene 3 in the playground and six later ticks change: Ben never learns the secret, so he never passes it to Dov, so Dov never threatens him.
 
+To see the whole language at a glance, read **[Learn X in Y minutes, where X = Floor](docs/learn.md)**: every part of Floor in one commented program that runs, and the same program in every other syntax.
+
 ## Playground
 
 ```bash
@@ -98,7 +100,16 @@ To build a static site run `npm run build` (output in `dist/`). For one self-con
 npm run floor -- examples/05-story.floor --ticks
 ```
 
-Read a file written in another syntax with `--syntax <preset>`, or print a program in another syntax with `--convert <preset>`:
+A file can say which syntax it is written in with front matter at the top, and Floor reads it in that syntax. Without front matter a file is in the latest default syntax; a number pins a version of the default, so the file reads the same if the default changes (see [Front matter](docs/learn.md#front-matter)):
+
+```floor
+---
+syntax: python      # a preset, or a version of the default syntax: syntax: 2
+blocks: braces      # then any single option
+---
+```
+
+Print a program in another syntax, with front matter naming it, with `--convert <preset>` (`--pin` names the default syntax by its version, `--bare` leaves the front matter out). `--syntax <preset>` reads a file without front matter in another syntax:
 
 ```bash
 npm run floor -- examples/05-story.floor --convert python
@@ -164,14 +175,15 @@ useWasm(rt.prog);                                    // run its functions as Web
 
 `npm run component` builds the whole runtime as a WebAssembly component (`component/wit/runtime.wit`) for hosts in other languages. `npm run component -- examples/07-embedding.floor` builds one program as a typed component, whose world is the one `--wit` prints and whose only imports are the program's effects; `component/hosts/thermostat.py` drives it from Python. Add `--check` to either to compare the component with the runtime run directly. [docs/embedding.md](docs/embedding.md) has the research behind all of this.
 
-Programs can be written in any syntax. Pass one to `Floor.start`, `Floor.run` or `compile`; the runtime then reads queries and messages in it too:
+Programs can be written in any syntax. A program's front matter says which; otherwise pass one to `Floor.start`, `Floor.run` or `compile`. The runtime then reads queries and messages in it too:
 
 ```ts
-import { Floor, Syntax, preset, convert, DEFAULT_SYNTAX } from "./src/lang/index.ts";
+import { Floor, Syntax, preset, convert, readSource, DEFAULT_SYNTAX } from "./src/lang/index.ts";
 
 const python = new Syntax(preset("python"));
-const rt = Floor.start(pythonSource, { syntax: python });
-const text = convert(source, DEFAULT_SYNTAX, python);   // same program, other notation
+const rt = Floor.start(pythonSource, { syntax: python });  // front matter in the source wins
+const text = convert(source, DEFAULT_SYNTAX, python, { frontMatter: true });  // same program, other notation
+readSource(text).syntax;                                   // the syntax its front matter names
 ```
 
 ## Tests
@@ -182,7 +194,7 @@ npm test
 
 `npm run bench` reports how much work the reactive core does on the examples and on a larger synthetic program.
 
-`tests/laws.test.ts` states the properties Floor promises (determinism, atomic ticks, messages to different actors commute, termination, and more; see [docs/foundations.md](docs/foundations.md#part-5-laws)) and checks each one. The suite also covers each paradigm, the tick semantics (snapshot reads, next-tick delivery, rollback, edge-triggered reactions) and the checker's errors. For every example it also checks, at every tick, that incremental evaluation gives exactly the same result as evaluating from scratch. `tests/wasm.test.ts` checks that functions compiled to WebAssembly give every example the same history, that their imports are exactly their effects, and, on random functions, awkward numbers (NaN, -0, infinities) and random strings, lists, records, constructors and closures, that they give exactly the interpreter's answers. `tests/host.test.ts` covers the host contract and the tick drivers. `tests/tutorial.test.ts` runs every tutorial lesson in every syntax preset. It checks that the starter code runs, that no task starts out done, and that each task's answer completes it, so a language change that breaks a lesson fails the suite. `tests/syntax.test.ts` checks that the semantic layers never import the syntax layer, and that every example, written in every preset and in random combinations of options, reads back as the same program, keeps its comments, prints stably and runs with the same history.
+`tests/laws.test.ts` states the properties Floor promises (determinism, atomic ticks, messages to different actors commute, termination, and more; see [docs/foundations.md](docs/foundations.md#part-5-laws)) and checks each one. The suite also covers each paradigm, the tick semantics (snapshot reads, next-tick delivery, rollback, edge-triggered reactions) and the checker's errors. For every example it also checks, at every tick, that incremental evaluation gives exactly the same result as evaluating from scratch. `tests/wasm.test.ts` checks that functions compiled to WebAssembly give every example the same history, that their imports are exactly their effects, and, on random functions, awkward numbers (NaN, -0, infinities) and random strings, lists, records, constructors and closures, that they give exactly the interpreter's answers. `tests/host.test.ts` covers the host contract and the tick drivers. `tests/tutorial.test.ts` runs every tutorial lesson in every syntax preset. It checks that the starter code runs, that no task starts out done, and that each task's answer completes it, so a language change that breaks a lesson fails the suite. `tests/frontmatter.test.ts` covers front matter and the versions of the default syntax. `tests/learn.test.ts` checks that the Learn page runs, that its copies in every syntax read back from their front matter alone as the same program with the same history, and that they are up to date (`npm run learn` writes them). `tests/syntax.test.ts` checks that the semantic layers never import the syntax layer, and that every example, written in every preset and in random combinations of options, reads back as the same program, keeps its comments, prints stably and runs with the same history.
 
 ## Layout
 
@@ -196,12 +208,13 @@ npm test
 | `src/lang/semantics/effects.ts` | Effects: what each declaration does, checked against one table of what each context allows |
 | `src/lang/semantics/engine.ts` | Reactive core: semi-naive, incremental Datalog evaluation |
 | `src/lang/semantics/runtime.ts` | Ticks, actors, messages, checks, reactions, effects, history |
-| `src/lang/syntax/` | Notations: options and presets, lexer, parser (desugars), printer (re-sugars, keeps comments) |
+| `src/lang/syntax/` | Notations: options and presets, front matter and the versions of the default syntax (`frontmatter.ts`), lexer, parser (desugars), printer (re-sugars, keeps comments) |
 | `src/lang/host/` | Embedding: the host contract (`contract.ts`: what a program needs and offers, as text or a WIT world), its implementation for a typed component (`typed.ts`), and tick drivers (`drive.ts`) |
 | `src/lang/wasm/` | Functions compiled to WebAssembly: a binary encoder, and a compiler whose imports are the functions' effects |
 | `component/` | The whole runtime as a WebAssembly component (its WIT world and glue), and a Python host for a program's typed component; built by `scripts/component.ts` |
 | `src/playground/` | The web playground (`lessons.ts` is the tutorial's content and checks, `tutorial.ts` its pane, `layout.ts` the resizable panels) |
-| `examples/` | Tutorial programs, one per paradigm, then all four together, then effects, then a program driven by its host |
+| `examples/` | The whole language in one program (`00-learn.floor`), then tutorial programs, one per paradigm, then all four together, then effects, then a program driven by its host |
+| `docs/learn.md`, `docs/learn/` | Learn X in Y minutes, where X = Floor: the whole language at a glance, the same program in every syntax, and front matter. `scripts/learn.ts` (`npm run learn`) writes them from `examples/00-learn.floor` |
 | `docs/language.md` | Language reference |
 | `docs/design.md` | Design notes: semantics, trade-offs, prior art, open questions |
 | `docs/design-next.md` | Second design pass: gradual types, incremental updates, and other ideas, with measurements and a suggested order |

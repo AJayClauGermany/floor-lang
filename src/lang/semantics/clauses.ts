@@ -115,10 +115,10 @@ function merge(actor: string, clauses: Handler[], report: (e: FloorError) => voi
     ...(c.guard ? { guard: c.guard } : {}),
     body: c.body,
   }));
-  if (!all) {
-    const fail: Expr = { k: "call", fn: v("%noclause"), args: [{ k: "str", parts: [first.name], loc }, list(params.map(v))], loc };
-    arms.push({ pat: { k: "wild", loc }, body: [{ k: "let", pat: { k: "wild", loc }, e: fail, loc }] });
-  }
+  // The last arm fails. After a clause that matches everything it never runs, but it
+  // marks the match as merged clauses, whose subject is a list of exactly k arguments.
+  const fail: Expr = { k: "call", fn: v("%noclause"), args: [{ k: "str", parts: [first.name], loc }, list(params.map(v))], loc };
+  arms.push({ pat: { k: "wild", loc }, body: [{ k: "let", pat: { k: "wild", loc }, e: fail, loc }] });
   return {
     name: first.name,
     params,

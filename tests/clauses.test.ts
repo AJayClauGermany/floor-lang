@@ -98,6 +98,9 @@ describe("clauses", () => {
     expect(warnings(`type T = A | B\nactor X() { on f(A, 1) { } on f(B, _) { } }`)).toEqual(["No clause of 'f' handles f(A, _)"]);
     expect(warnings(`actor X() { state n = 0  on f() if n > 1 { } }`)[0]).toMatch(/Every clause of 'f' has a guard/);
     expect(warnings(`type T = A | B\nactor X() { on f(A) { } on f(B) { } }`)).toEqual([]);
+    // a clause that takes every message, after a guarded one, leaves nothing out
+    expect(warnings(`actor X() { on f(a, n) if n > 0 { } on f(a, _) { } }`)).toEqual([]);
+    expect(warnings(`actor X() { on f(n) if n > 0 { } on f(_) { } }`)).toEqual([]);
   });
   it("leave a single handler as it was", () => {
     const src = `actor A() { state n = 0  on f(x) { n := x } }`;
