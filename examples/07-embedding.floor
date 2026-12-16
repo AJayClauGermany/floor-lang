@@ -29,6 +29,12 @@ fn band(c: Number): Band = match floor(c / 5) {
   _ => Cold,
 }
 
+// A record crosses as a WIT record, named after what it is: here the result of advice.
+fn advice(have: Number, want: Number) = {
+  band: band(have),
+  power: if demand(have, want) > 0 then On(demand(have, want)) else Off,
+}
+
 // reads: compiles to WebAssembly that imports one thing, a way to count rows.
 fn heating() ! reads = len([room for heat(room, _)])
 

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { Rec } from "../src/lang/semantics/values.ts";
 import { describe, expect, it } from "vitest";
 import { camel, compile, every, Floor, hostContract, manual, onInput, printWit, show, toWit, typedExports, witCodec, witName, witPlan, type TickRecord } from "../src/lang/index.ts";
 
@@ -139,11 +140,15 @@ describe("a program's typed world", () => {
     expect(plan.types).toEqual([
       { name: "power", type: "Power", shown: "type Power = Off | On(pct: Number)", enum: false, cases: [{ name: "off", ctor: "Off", args: [] }, { name: "on", ctor: "On", args: ["f64"] }] },
       { name: "band-type", type: "Band", shown: "type Band = Cold | Cool | Comfortable | Warm", enum: true, cases: ["Cold", "Cool", "Comfortable", "Warm"].map((c) => ({ name: c.toLowerCase(), ctor: c, args: [] })) },
+      {
+        name: "advice-result", type: "{band: Band, power: Power}", shown: "{band: Band, power: Power}", enum: false, cases: [],
+        record: [{ name: "band", field: "band", type: { def: "band-type" } }, { name: "power", field: "power", type: { def: "power" } }],
+      },
     ]);
     expect(plan.effects.map((e) => `${e.name}(${e.params.map((p) => `${p.name}: ${printWit(p.type)}`).join(", ")})`)).toEqual(["heater(room: string, power: power)", "notify(arg1: string)"]);
     expect(plan.inputs.map((i) => `${camel(i.name)}(${i.params.map((p) => printWit(p.type)).join(", ")})`)).toEqual(["roomReading(actor, f64)", "roomSetTarget(actor, f64)"]);
     expect(plan.signals.map((s) => `${s.name}: ${s.cols.map(printWit).join(", ")}`)).toEqual(["heat: string, f64", "feels: string, band-type"]);
-    expect(plan.functions.map((f) => `${f.name} -> ${printWit(f.result)}`)).toEqual(["fahrenheit -> f64", "demand -> f64", "band -> band-type"]);
+    expect(plan.functions.map((f) => `${f.name} -> ${printWit(f.result)}`)).toEqual(["fahrenheit -> f64", "demand -> f64", "band -> band-type", "advice -> advice-result"]);
   });
 
   it("nothing reaches the host before the first step, which runs tick 0", () => {
@@ -174,6 +179,7 @@ describe("a program's typed world", () => {
     const { c } = world();
     expect(c.functions.fahrenheit(21)).toBe(70);
     expect(c.functions.band(22)).toBe("comfortable"); // an enum case
+    expect(c.functions.advice(18, 21)).toEqual({ band: "cool", power: { tag: "on", val: 75 } }); // a record
     const div = typedExports(compile("fn ratio(a: Number, b: Number): Number = a / b"), {});
     expect(() => div.functions.ratio(1, 0)).toThrow("Division by zero");
   });
@@ -205,6 +211,40 @@ fn biggest(xs: [Number]) = if len(xs) == 0 then None else Some(max(xs))`;
     c.inputs.catChase("tom", "@kit");
     c.clock.step();
     expect(c.signals.chased()).toEqual([["tom", "kit"]]);
+  });
+
+  it("records cross as WIT records, named where they first cross", () => {
+    const src = `type Band = Cold | Warm
+fn birthday(person: {name: String, age: Number}) = {...person, age: person.age + 1}
+fn status(have: Number, want: Number) = {band: if have > 20 then Warm else Cold, demand: want - have}
+fn crowd(people: [{age: Number, name: String}]) = len(people)
+fn older(p) = p.age + 1
+fn rename(person: {name: String, age: Number}, to: String) = {...person, name: to, nick: person.name}
+actor Room(name) { on report(reading: {celsius: Number, humidity: Number}) { emit log(reading) } }
+spawn @hall = Room("hall")`;
+    const prog = compile(src);
+    const wit = toWit(hostContract(prog));
+    expect(wit).toContain("  record person {\n    name: string,\n    age: f64,\n  }");
+    expect(wit).toContain("  record status-result {\n    band: band,\n    demand: f64,\n  }");
+    expect(wit).toContain("  birthday: func(person: person) -> result<person, string>;"); // one shape, one record
+    expect(wit).toContain("  crowd: func(people: list<person>) -> result<f64, string>;"); // whatever the order of its fields
+    expect(wit).toContain("  older: func(p: value) -> result<value, string>;"); // p has an age, and maybe more
+    expect(wit).toContain("  rename: func(person: person, to: string) -> result<rename-result, string>;");
+    expect(wit).toContain("  log: func(reading: reading);");
+    const seen: unknown[] = [];
+    const c = typedExports(prog, { log: (r: unknown) => { seen.push(r); } });
+    expect(c.functions.birthday({ name: "Ana", age: 31 })).toEqual({ name: "Ana", age: 32 });
+    expect(c.functions.status(25, 21)).toEqual({ band: "warm", demand: -4 });
+    expect(c.functions.crowd([{ name: "Ana", age: 1 }, { name: "Ben", age: 2 }])).toBe(2);
+    expect(c.functions.rename({ name: "Ana", age: 31 }, "Annie")).toEqual({ name: "Annie", age: 31, nick: "Ana" });
+    c.clock.step();
+    c.inputs.roomReport("hall", { celsius: 20, humidity: 0.4 });
+    c.clock.step();
+    expect(seen).toEqual([{ celsius: 20, humidity: 0.4 }]);
+    // a value going out must have exactly the record's fields
+    const [person] = witPlan(hostContract(prog)).types.filter((t) => t.name === "person");
+    expect(() => witCodec([person]).out(prog.interp.call(prog.interp.globals.get("rename") as never, [new Rec({ name: "A", age: 1 }), "B"]), { def: "person" }, "it"))
+      .toThrow('it should be {name: String, age: Number}, but is {name: "B", age: 1, nick: "A"}');
   });
 
   it("types with no single WIT type cross as JSON", () => {

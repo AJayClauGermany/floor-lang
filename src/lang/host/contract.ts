@@ -25,7 +25,7 @@ import { messageTypes, printTypeExpr } from "../semantics/contracts.ts";
 export interface Param { name: string; type: string; ty: Ty }
 
 /** A declared type (`type Mood = Calm | Angry(at)`): what each constructor's arguments can be. */
-export interface DeclaredType { name: string; ctors: { name: string; args: Ty[] }[]; /** as people read it, with argument types */ shown: string }
+export interface DeclaredType { name: string; ctors: { name: string; fields?: string[]; args: Ty[] }[]; /** as people read it, with argument types */ shown: string }
 
 export interface HostContract {
   clock: {
@@ -178,27 +178,35 @@ export function witName(s: string): string {
 
 /**
  * How a value crosses the component boundary. Numbers, strings, booleans, actors
- * (by id), lists, options and declared types have WIT types; anything else (a record,
- * a function, a value that can be of several kinds, a recursive type) crosses as JSON.
+ * (by id), lists, options, records and declared types have WIT types; anything else (a
+ * function, a value that can be of several kinds, a record that may have more fields
+ * than its type says, a recursive type) crosses as JSON.
  */
 export type WitType =
   | "f64" | "string" | "bool" | "actor" | "value"
   | { list: WitType }
   | { option: WitType }
   | { tuple: WitType[] }
-  /** a declared type, by its name in the world */
+  /** a declared type or a record, by its name in the world */
   | { def: string };
 
-/** A declared type as a WIT `enum` (no constructor has arguments) or `variant`. */
+/**
+ * A declared type as a WIT `enum` (no constructor has arguments) or `variant`, or a
+ * record type as a WIT `record`. Floor's records have no names, so a record is named
+ * after the first place it crosses (a parameter, a field, a function's result), and
+ * records of one shape share one.
+ */
 export interface WitDef {
   name: string;
-  /** the type's name in the program */
+  /** the type's name in the program; for a record, as it is written */
   type: string;
   /** its declaration, with argument types */
   shown: string;
   enum: boolean;
   /** one per constructor; arguments cross as the payload, a tuple if there are several */
   cases: { name: string; ctor: string; args: WitType[] }[];
+  /** a record's fields, by their WIT name and their name in the program */
+  record?: { name: string; field: string; type: WitType }[];
 }
 
 export interface WitParam { name: string; type: WitType }
@@ -260,28 +268,50 @@ function witTypes(declared: DeclaredType[], taken: Set<string>) {
 
   const defs: WitDef[] = [];
   const named = new Map<string, string>();
+  // a type shares a namespace with the functions of an interface that uses it
+  const fns = new Set(taken);
+  const fresh = (base: string) => unique(taken)(fns.has(base) ? `${base}-type` : base);
   const def = (name: string): WitType => {
     const t = byName.get(name);
     if (!t || reaches(name, name)) return "value";
     let n = named.get(name);
     if (!n) {
-      // a type shares a namespace with the functions of an interface that uses it
-      const base = witName(name);
-      n = unique(taken)(taken.has(base) ? `${base}-type` : base);
+      n = fresh(witName(name));
       named.set(name, n);
       const cases = unique(new Set());
-      const d: WitDef = { name: n, type: name, shown: t.shown, enum: t.ctors.every((c) => !c.args.length), cases: t.ctors.map((c) => ({ name: cases(witName(c.name)), ctor: c.name, args: c.args.map(wit) })) };
+      const d: WitDef = {
+        name: n, type: name, shown: t.shown, enum: t.ctors.every((c) => !c.args.length),
+        cases: t.ctors.map((c) => ({ name: cases(witName(c.name)), ctor: c.name, args: c.args.map((a, i) => wit(a, c.fields?.[i] ?? c.name)) })),
+      };
       defs.push(d); // after the types it uses
     }
     return { def: n };
   };
-  const wit = (t: Ty): WitType => {
+  // records by shape: their field names and the WIT types of their fields
+  const records = new Map<string, string>();
+  const record = (r: NonNullable<Ty["rec"]>, hint: string): WitType => {
+    // a record that may have other fields too (`p.age` says only that p has one) has no WIT type
+    if (r.open || !r.fields.size) return "value";
+    const fields = [...r.fields].map(([field, ty]) => ({ field, type: wit(ty, field) }));
+    const key = JSON.stringify(fields.map((f) => [f.field, printWit(f.type)]).sort());
+    let n = records.get(key);
+    if (!n) {
+      n = fresh(witName(hint));
+      records.set(key, n);
+      const names = unique(new Set());
+      const shown = printType({ rec: r }, owner);
+      defs.push({ name: n, type: shown, shown, enum: false, cases: [], record: fields.map((f) => ({ name: names(witName(f.field)), ...f })) });
+    }
+    return { def: n };
+  };
+  const wit = (t: Ty, hint = "record"): WitType => {
     if (t.any || isEmpty(t) || kinds(t) !== 1) return "value";
     if (t.num) return "f64";
     if (t.str) return "string";
     if (t.bool) return "bool";
     if (t.refs) return "actor";
-    if (t.list) return { list: wit(t.list) };
+    if (t.list) return { list: wit(t.list, `${hint}-item`) };
+    if (t.rec) return record(t.rec, hint);
     if (t.ctors || t.named) {
       const owners = new Set([...(t.ctors?.keys() ?? [])].map((c) => owner.get(c)));
       for (const n of t.named?.keys() ?? []) owners.add(n);
@@ -307,7 +337,7 @@ export function witPlan(c: HostContract, name = "program"): WitPlan {
   const { wit, defs } = witTypes(c.types ?? [], new Set(["value", "actor", "tick", ...fnNames]));
   const params = (ps: Param[], taken: string[] = []): WitParam[] => {
     const u = unique(new Set(taken));
-    return ps.map((p) => ({ name: u(witName(p.name)), type: wit(p.ty) }));
+    return ps.map((p) => ({ name: u(witName(p.name)), type: wit(p.ty, p.name) }));
   };
 
   const eff = unique(new Set());
@@ -326,10 +356,10 @@ export function witPlan(c: HostContract, name = "program"): WitPlan {
   })));
 
   const sig = unique(new Set());
-  const signals = c.signals.map((s, i) => ({ name: sig(witName(s.query.split("(")[0] || "watch")), watch: i, query: s.query, params: [], cols: s.cols.map((x) => wit(x.ty)) }));
+  const signals = c.signals.map((s, i) => ({ name: sig(witName(s.query.split("(")[0] || "watch")), watch: i, query: s.query, params: [], cols: s.cols.map((x) => wit(x.ty, x.name)) }));
 
   const fns = unique(new Set());
-  const functions = c.functions.filter((f) => !f.effects.length).map((f) => ({ name: fns(witName(f.name)), fn: f.name, params: params(f.params), result: wit(f.resultTy) }));
+  const functions = c.functions.filter((f) => !f.effects.length).map((f) => ({ name: fns(witName(f.name)), fn: f.name, params: params(f.params), result: wit(f.resultTy, `${f.name}-result`) }));
 
   return { pkg: witName(name), types: defs, effects, inputs, signals, functions };
 }
@@ -361,7 +391,11 @@ export function toWit(c: HostContract, name = "program"): string {
   L.push("  type actor = string;");
   for (const t of plan.types) {
     L.push(`  /// ${t.shown}`);
-    if (t.enum) L.push(`  enum ${t.name} { ${t.cases.map((k) => k.name).join(", ")} }`);
+    if (t.record) {
+      L.push(`  record ${t.name} {`);
+      for (const f of t.record) L.push(`    ${f.name}: ${printWit(f.type)},`);
+      L.push("  }");
+    } else if (t.enum) L.push(`  enum ${t.name} { ${t.cases.map((k) => k.name).join(", ")} }`);
     else {
       L.push(`  variant ${t.name} {`);
       for (const k of t.cases) L.push(`    ${k.name}${k.args.length ? `(${printWit(k.args.length === 1 ? k.args[0] : { tuple: k.args })})` : ""},`);

@@ -14,12 +14,13 @@
 // The shapes are the ones componentize-js and jco use for WIT values: a list is an
 // array, `option<T>` is the value or `undefined`, an enum case is its name ("calm"), a
 // variant case is `{ tag: "angry", val }` (a tuple, as an array, if the constructor has
-// several arguments) and an actor is its id ("ana").
+// several arguments), a record is an object whose keys are its fields' WIT names in
+// lowerCamelCase, and an actor is its id ("ana").
 
 import { FloorError } from "../core/errors.ts";
 import type { CompiledProgram } from "../semantics/checker.ts";
 import { Runtime, type Effect } from "../semantics/runtime.ts";
-import { Closure, Ctor, fromJS, Ref, show, toJS, type Value } from "../semantics/values.ts";
+import { Closure, Ctor, fromJS, Rec, Ref, show, toJS, type Value } from "../semantics/values.ts";
 import { camel, hostContract, printWit, witPlan, type WitDef, type WitPlan, type WitType } from "./contract.ts";
 
 /** A host's effect handler: any function. */
@@ -55,6 +56,10 @@ export function witCodec(types: WitDef[] = []): WitCodec {
     if ("option" in t) return x === undefined || x === null ? new Ctor("None", []) : new Ctor("Some", [into(x, t.option)]);
     if ("tuple" in t) return (x as unknown[]).map((e, i) => into(e, t.tuple[i]));
     const d = defs.get(t.def)!;
+    if (d.record) {
+      const o = x as Record<string, unknown>;
+      return new Rec(Object.fromEntries(d.record.map((f) => [f.field, into(o[camel(f.name)], f.type)])));
+    }
     const tag = d.enum ? x : (x as { tag: string }).tag;
     const c = d.cases.find((k) => k.name === tag);
     if (!c) throw new Error(`${JSON.stringify(tag)} is not a ${d.type}: it is one of ${d.cases.map((k) => k.name).join(", ")}`);
@@ -77,6 +82,14 @@ export function witCodec(types: WitDef[] = []): WitCodec {
     }
     if ("tuple" in t) return Array.isArray(v) ? v.map((e, i) => out(e, t.tuple[i], what)) : wrong();
     const d = defs.get(t.def)!;
+    if (d.record) {
+      // exactly the fields the type has: one more would be lost at the boundary
+      if (!(v instanceof Rec)) return wrong();
+      const extra = Object.keys(v.fields).filter((k) => !d.record!.some((f) => f.field === k));
+      const missing = d.record.filter((f) => !(f.field in v.fields)).map((f) => f.field);
+      if (extra.length || missing.length) throw new Error(`${what} should be ${d.type}, but is ${show(v)}`);
+      return Object.fromEntries(d.record.map((f) => [camel(f.name), out(v.fields[f.field], f.type, `${what}, field ${f.field}`)]));
+    }
     const c = v instanceof Ctor ? d.cases.find((k) => k.ctor === v.name) : undefined;
     if (!c) throw new Error(`${what} should be a ${d.type}, but is ${show(v)}`);
     const args = (v as Ctor).args.map((a, i) => out(a, c.args[i], `${what}, ${c.ctor}'s argument ${i + 1}`));

@@ -45,7 +45,7 @@ def export(iface, name):
 step, now = export("clock", "step"), export("clock", "now")
 reading, set_target = export("inputs", "room-reading"), export("inputs", "room-set-target")
 heat, feels = export("signals", "heat"), export("signals", "feels")
-fahrenheit, band = export("functions", "fahrenheit"), export("functions", "band")
+fahrenheit, band, advice = export("functions", "fahrenheit"), export("functions", "band"), export("functions", "advice")
 
 def ok(result):
     """A function's WIT result<T, string>. wasmtime passes it untagged (the value or the
@@ -73,4 +73,7 @@ tick("a broken sensor reads 75°C")
 print("  program: heat =", heat(store), " fahrenheit(21) =", ok(fahrenheit(store, 21.0)))
 # `band` returns the WIT enum `band-type`, from `type Band = Cold | Cool | Comfortable | Warm`
 print("  program: feels =", feels(store), " band(22) =", ok(band(store, 22.0)))
+# `advice` returns the WIT record `advice-result { band: band-type, power: power }`
+a = ok(advice(store, 18.0, 21.0))
+print(f"  program: advice(18, 21) = band {a.band}, power {a.power}")
 print("host's heaters:", heaters)
