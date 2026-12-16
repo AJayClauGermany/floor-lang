@@ -120,7 +120,8 @@ for (const w of prog.watches) {
   const r = rt.watchRows(w);
   console.log(`${prog.frontend?.word("watch") ?? syntax.word("watch")} ${w.src}`);
   for (const row of r.rows) console.log("  " + r.cols.map((c, i) => `${c}=${show(row[i])}`).join(" "));
-  if (!r.rows.length) console.log("  (no results)");
+  for (const row of r.undef ?? []) console.log("  " + r.cols.map((c, i) => `${c}=${show(row[i])}`).join(" ") + "  (undefined)");
+  if (!r.rows.length && !r.undef?.length) console.log("  (no results)");
 }
 const ask = opt("--why");
 if (ask) {

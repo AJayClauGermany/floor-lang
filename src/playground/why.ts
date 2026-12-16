@@ -127,6 +127,12 @@ function renderWhyNot(rt: Runtime, w: WhyNot, tick: number, h: WhyHelpers): stri
     else out += `<p>It is not a fact of the program, and nothing has inserted it.</p>`;
     return out + `</div>`;
   }
+  if (w.undef?.length) {
+    out += `<p><strong>Undefined</strong>: neither true nor false. ${w.undef.slice(0, 3).map((t) => `<span class="mono">${factHtml(w.rel, t, h)}</span>`).join(", ")} depends on itself through <code>not</code>, and nothing founds an answer either way (the well-founded semantics). ` +
+      `Checks, reactions and watches don't count it as holding; a rule that reads it is undefined too.</p>`;
+    if (!w.rules.length) return out + `</div>`;
+    out += `<p class="muted">What each rule needs that is not certain:</p>`;
+  }
   if (w.beaten) {
     const b = w.beaten;
     return out + `<p><code>${esc(w.rel)}</code> keeps the ${b.fn === "min" ? "smallest" : "largest"} <code>${esc(b.col)}</code>, and <button class="linkish mono" data-why="${h.link({ rel: w.rel, pattern: [...b.tuple] })}">${factHtml(w.rel, b.tuple, h)}</button> has a ${b.fn === "min" ? "smaller" : "larger"} one.</p></div>`;

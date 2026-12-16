@@ -65,7 +65,7 @@ watch ancestor(who, "Cy")
 
 - A **relation** is a set of tuples. Base relations hold facts (from `fact`, `insert` and `delete`). Derived relations are defined by rules. One relation can't be both: write a base relation and a rule that reads it.
 - Relations are declared by `relation`, or implicitly by their first `fact`, rule head or `insert`. A relation used in a query that is never declared or produced is an error ("Did you mean ...?").
-- `rule head(args) if body` derives `head` for every solution of `body`. Head arguments may be expressions (`rule gen(c, g + 1) if ...`).
+- `rule head(args) if body` derives `head` for every solution of `body`. Head arguments may be expressions (`rule gen(c, g + 1) if ...`), comprehensions included (`rule total(g, sum([x for item(g, x)])) if group(g)`): variables only a comprehension uses are its own.
 
 ### Keys
 
@@ -122,7 +122,23 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`,
 
 **Aggregation** uses comprehensions: `n = len([c for parent(p, c)])`, `t = sum([cost for line(item, cost)])`, `oldest = min([y for born(_, y)])`. Read `[c for parent(p, c)]` as "every `c`, for each answer to `parent(p, c)`". A comprehension produces one element per distinct solution of its own variables, so name every variable that tells rows apart (`line(item, cost)`, not `line(_, cost)`, or two items with the same cost count once). Variables that also appear outside the comprehension are inputs: they group the result.
 
-**Stratification.** A rule may use `not` or an aggregate only over relations that don't depend on its own result. The checker rejects cycles through negation or aggregation, so results never flip back and forth.
+**Stratification.** A rule may use an aggregate only over relations that don't depend on its own result: the checker rejects cycles through aggregation, so results never flip back and forth. `not` can go through a cycle (see below).
+
+**Negation through a cycle: true, false or undefined.** A rule may use a relation under a plain `not` even when that relation depends on the rule's own result:
+
+```floor
+fact move("a", "b"), move("b", "a"), move("b", "c"), move("d", "e"), move("e", "d")
+rule win(x) if move(x, y), not win(y)
+watch win(x)       // win("b"); win("d") and win("e") are undefined
+```
+
+- Such a group has no stratified answer, so Floor gives it the *well-founded* one (Van Gelder, Ross and Schlipf 1991): each fact is true, false, or **undefined** when it depends on itself through `not` and nothing settles it either way (here, a drawn position). Where a program is stratified, the answer is the same as before.
+- It is computed by the alternating fixpoint: an underestimate of what holds and an overestimate, each computed from the other, until they stop changing. It always terminates.
+- The relation holds its true facts. Undefined facts are kept apart: `--why` and the Why tab say a fact is undefined, the State and Watches tabs show them hatched, the CLI marks watch rows `(undefined)`, and hosts read them with `rt.undefinedFacts(rel)` and `watchRows(w).undef`.
+- A rule that reads an undefined fact gives an undefined fact, through `not` as well: if `pacifist("nixon")` is undefined, so are `pacifist(x) or hawk(x)` and `not pacifist(x)`. Checks, reactions, watches and tests count only what is true, so `never`, `when` and `expect` treat an undefined fact as not holding. Handlers read only the true facts.
+- Only a plain `not rel(...)` may go through the cycle. `forall` and `not (...)` there must name a relation of their own (`rule contested(x) if attacks(y, x), not falls(y)` and then `not contested(x)`): inline, their double negation would read as positive, and a positive loop is false rather than undefined. Aggregates, lookups and functions that read can't go through a cycle, and neither can a min or max column.
+- Such groups, and everything that reads them, are evaluated from scratch when an input changes (or has undefined facts), not incrementally. Aggregates over undefined facts are approximate: they count the true facts for what is certain and the possibly-true ones for what is possible.
+- Stable models (answer-set programming), which would give a choice of answers instead of "undefined", are not supported. See [logics.md](logics.md).
 
 **Time travel.** `prev rel(...)` reads a relation as it was at the end of the last tick, so rules can see change: `rule moved(c, from, to) if place(c, to), prev place(c, from), from != to`, or an edge `rule turned_on() if lamp(true), not prev lamp(true)`. A rule may read its own relation with `prev` (`rule count(n + 1) if prev count(n)`): that is a step per tick, not recursion. "Why" follows a `prev` fact back to the tick before. `prev` is only a keyword before a relation in a query.
 

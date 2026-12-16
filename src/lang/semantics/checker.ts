@@ -6,7 +6,7 @@
 
 import { collectAliases, resolveAliases } from "./aliases.ts";
 import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, Stmt, TestItem, TypeExpr } from "../core/model.ts";
-import { Interp, exprRelations, isPattern, patVars, prevRel, refs, type Plan } from "./interp.ts";
+import { Interp, exprRelations, isEmptyCall, isPattern, patVars, prevRel, refs, type Plan } from "./interp.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import { Closure, Env, isFn, key, show, tupleKey, type Value } from "./values.ts";
@@ -55,6 +55,10 @@ export interface RuleInfo {
   posAtoms: { index: number; rel: string }[];
   /** relations used under negation or inside aggregates / expressions */
   nonPos: Set<string>;
+  /** relations read inside expressions (aggregates, lookups, functions that read), not only by a plain `not` */
+  exprReads: Set<string>;
+  /** relations read inside `forall` or `not (...)` (also in exprReads) */
+  formulaReads: Set<string>;
   src: string;
 }
 
@@ -65,6 +69,14 @@ export interface Stratum {
   inputs: Set<string>; // every relation read by the stratum's rules
   nonPosInputs: Set<string>; // inputs read under not / inside aggregates
   recursive: boolean;
+  /**
+   * The group depends on itself through a plain `not`, so it has no stratified answer.
+   * It is evaluated with the well-founded semantics (Van Gelder, Ross and Schlipf 1991):
+   * each fact is true, false, or undefined.
+   */
+  wellFounded?: boolean;
+  /** The group reads, directly or not, a well-founded group, so its facts may be undefined too. */
+  threeValued?: boolean;
 }
 
 export interface ActorClass {
@@ -513,20 +525,29 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
       const norm = d.body.map((it) => interp.normalize(it));
       const posAtoms: { index: number; rel: string }[] = [];
       const nonPos = new Set<string>();
+      const exprReads = new Set<string>();
+      const formulaReads = new Set<string>();
       norm.forEach((it, index) => {
         if (it.k === "atom") posAtoms.push({ index, rel: it.atom.rel });
         else if (it.k === "not") nonPos.add(it.atom.rel);
         const exprs = it.k === "atom" ? it.atom.args : it.k === "not" ? it.atom.args : it.k === "guard" ? [it.e] : it.k === "forall" ? [] : [it.pat, it.e];
-        for (const e of exprs) exprRelations(e, interp.isRel, nonPos, interp.fnReads);
+        for (const e of exprs) {
+          exprRelations(e, interp.isRel, exprReads, interp.fnReads);
+          // `forall` and `not (...)` compile to a guard `%empty(...)`: say so if one is in a cycle
+          if (it.k === "guard" && (isEmptyCall(e) || (e.k === "unary" && e.op === "not" && isEmptyCall(e.e)))) {
+            exprRelations(e, interp.isRel, formulaReads, interp.fnReads);
+          }
+        }
       });
-      for (const h of d.head.args) exprRelations(h, interp.isRel, nonPos, interp.fnReads);
+      for (const h of d.head.args) exprRelations(h, interp.isRel, exprReads, interp.fnReads);
+      exprReads.forEach((r) => nonPos.add(r));
       const deltaPlans = new Map<number, Plan>();
       for (const { index } of posAtoms) deltaPlans.set(index, interp.plan(d.body, new Set(), index, d.head.args));
       for (const h of d.head.args) {
-        if (findExpr(h, (e) => e.k === "wild")) throw new FloorError(`${q("wild")} can't be used in a rule head: every column needs a value`, h.loc);
+        if (findExpr(h, (e) => e.k === "wild", true)) throw new FloorError(`${q("wild")} can't be used in a rule head: every column needs a value`, h.loc);
       }
       const gen = temporal.generated.get(d);
-      rules.push({ id: rules.length, decl: d, head: d.head, plan, deltaPlans, posAtoms, nonPos, src: gen ? generatedSrc(gen) : header(d) });
+      rules.push({ id: rules.length, decl: d, head: d.head, plan, deltaPlans, posAtoms, nonPos, exprReads, formulaReads, src: gen ? generatedSrc(gen) : header(d) });
   };
   for (const d of ast.decls) {
     if (d.k !== "rule" || effectBad.has(d)) continue;
@@ -759,15 +780,17 @@ function findAll(root: unknown, pred: (e: Expr) => boolean): Expr[] {
   return out;
 }
 
-export function findExpr(e: Expr, pred: (e: Expr) => boolean): Expr | null {
+/** The first expression in e that pred accepts; with skipComps, not looking inside comprehensions. */
+export function findExpr(e: Expr, pred: (e: Expr) => boolean, skipComps = false): Expr | null {
   if (pred(e)) return e;
+  if (skipComps && e.k === "comp") return null;
   let found: Expr | null = null;
   const visit = (x: unknown) => {
     if (found || !x || typeof x !== "object") return;
     if (Array.isArray(x)) { x.forEach(visit); return; }
     const o = x as Record<string, unknown>;
     if (typeof o.k === "string" && "loc" in o && o.k !== "atom" && o.k !== "not" && o.k !== "bind" && o.k !== "in" && o.k !== "guard") {
-      found = findExpr(o as unknown as Expr, pred);
+      found = findExpr(o as unknown as Expr, pred, skipComps);
       return;
     }
     for (const [k, v] of Object.entries(o)) if (k !== "loc") visit(v);
@@ -779,12 +802,12 @@ export function findExpr(e: Expr, pred: (e: Expr) => boolean): Expr | null {
 /** Tarjan's SCC over derived relations, ordered so dependencies come first. */
 function stratify(rels: Map<string, RelInfo>, rules: RuleInfo[]): Stratum[] {
   const derived = [...rels.values()].filter((r) => r.kind === "derived").map((r) => r.name);
-  const edges = new Map<string, { to: string; neg: boolean; rule: RuleInfo }[]>();
+  const edges = new Map<string, { to: string; neg: boolean; expr: boolean; rule: RuleInfo }[]>();
   for (const r of derived) edges.set(r, []);
   for (const rule of rules) {
     const h = rule.head.rel;
-    for (const { rel } of rule.posAtoms) if (edges.has(rel)) edges.get(h)!.push({ to: rel, neg: false, rule });
-    for (const rel of rule.nonPos) if (edges.has(rel)) edges.get(h)!.push({ to: rel, neg: true, rule });
+    for (const { rel } of rule.posAtoms) if (edges.has(rel)) edges.get(h)!.push({ to: rel, neg: false, expr: false, rule });
+    for (const rel of rule.nonPos) if (edges.has(rel)) edges.get(h)!.push({ to: rel, neg: true, expr: rule.exprReads.has(rel), rule });
   }
   let index = 0;
   const idx = new Map<string, number>();
@@ -808,17 +831,39 @@ function stratify(rels: Map<string, RelInfo>, rules: RuleInfo[]): Stratum[] {
   };
   for (const v of derived) if (!idx.has(v)) strong(v);
 
+  const threeValued = new Set<string>(); // relations whose facts may be undefined
   return sccs.map((scc, i) => {
     const members = new Set(scc);
+    let wellFounded = false;
     for (const v of scc) {
       for (const e of edges.get(v)!) {
-        if (e.neg && members.has(e.to)) {
+        if (!e.neg || !members.has(e.to)) continue;
+        if (e.expr && e.rule.formulaReads.has(e.to)) {
+          // Inline, the double negation of `forall` would read as positive, and a positive
+          // loop is false; through a relation of its own it is a negative loop, and undefined,
+          // which is what the Lloyd–Topor transformation and the well-founded semantics give.
           throw new FloorError(
-            `Rule for '${v}' uses '${e.to}' under 'not', inside an aggregate or in a lookup, but '${e.to}' depends on '${v}'. ` +
-              `This cycle has no stable answer; restructure so negation and aggregation only look at relations that don't depend on the result.`,
+            `Rule for '${v}' uses '${e.to}' inside 'forall' or 'not (...)', but '${e.to}' depends on '${v}'. ` +
+              `Through a cycle, give the formula a relation of its own and use a plain 'not': ` +
+              `for 'forall q { r }', write 'rule counterexample(...) if q, not r' and 'not counterexample(...)'.`,
             e.rule.decl.loc,
           );
         }
+        if (e.expr) {
+          throw new FloorError(
+            `Rule for '${v}' uses '${e.to}' inside an aggregate, a lookup or a function, but '${e.to}' depends on '${v}'. ` +
+              `This cycle has no stable answer; restructure so aggregation only looks at relations that don't depend on the result. ` +
+              `(A plain 'not ${e.to}(...)' through a cycle is allowed: its answers can be true, false or undefined.)`,
+            e.rule.decl.loc,
+          );
+        }
+        wellFounded = true;
+      }
+    }
+    if (wellFounded) {
+      const lat = scc.find((r) => rels.get(r)!.lattice);
+      if (lat) {
+        throw new FloorError(`'${lat}' has a ${rels.get(lat)!.lattice!.fn} column and depends on itself through 'not'. A min or max column can't be combined with negation through a cycle.`, rels.get(lat)!.loc);
       }
     }
     const lattice = scc.filter((r) => rels.get(r)!.lattice);
@@ -838,7 +883,9 @@ function stratify(rels: Map<string, RelInfo>, rules: RuleInfo[]): Stratum[] {
       for (const { rel } of r.posAtoms) { inputs.add(rel); if (members.has(rel)) recursive = true; }
       for (const rel of r.nonPos) { inputs.add(rel); nonPosInputs.add(rel); }
     }
-    return { index: i, rels: scc, rules: srules, inputs, nonPosInputs, recursive };
+    const tv = wellFounded || [...inputs].some((r) => threeValued.has(r));
+    if (tv) scc.forEach((r) => threeValued.add(r));
+    return { index: i, rels: scc, rules: srules, inputs, nonPosInputs, recursive, ...(wellFounded ? { wellFounded } : {}), ...(tv ? { threeValued: tv } : {}) };
   });
 }
 

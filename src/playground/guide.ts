@@ -73,7 +73,7 @@ ${code("functional")}
 
 <h3 class="p-logic">Logic: facts, rules, queries</h3>
 ${code("logic")}
-<p>Body order never matters: Floor plans each query. Negation and aggregates are <em>stratified</em>, so a result can't flip back and forth. Rules always terminate unless arithmetic in a head keeps inventing values (Floor stops at a limit).</p>
+<p>Body order never matters: Floor plans each query. Aggregates are <em>stratified</em>, so a result can't flip back and forth. A plain <code>not</code> may go through a cycle (<code>win(x) if move(x, y), not win(y)</code>): then each fact is true, false, or <em>undefined</em>, shown hatched (the well-founded semantics). Rules always terminate unless arithmetic in a head keeps inventing values (Floor stops at a limit).</p>
 
 <h3 class="p-obj">Objects: actors and messages</h3>
 ${code("objects")}

@@ -61,11 +61,16 @@ rule allout(a) if node(a), forall e(a, b) { tag(b, _) }
 rule lonely(a) if node(a), not (e(a, _) or e(_, a))
 rule mixed(a) if node(a), not (tag(a, 0) and w(a, _)), (a > 3 or tag(a, _) or path(a, a))
 rule seen_path(a) if path(0, a), once tag(a, _)
+rule win(a) if e(a, b), not win(b)
+rule lose(a) if node(a), not win(a)
+rule sure(a) if win(a), forall e(a, b) { tag(b, _) }
+rule wins(n) if n = len([a for win(a)])
 warn "{a} has {n} edges" if deg(a, n), n > 2
 never "never fires {a}" if node(a), a > 100
 when sink(a), not tag(a, _) { emit quiet(a) }
 watch top(x), not tag(x, _)
 watch node(a), (tag(a, 1) or w(a, 1))
+watch win(a), not tag(a, _)
 when node(a), forall tag(a, t) { t > 0 } { emit allpos(a) }
 `;
 
@@ -101,6 +106,9 @@ function mismatches(rt: Runtime): string[] {
       const want = set.sorted().map((t) => t.map(show).join(",")).join(" ");
       const got = rec.derived.get(rel)!.sorted().map((t) => t.map(show).join(",")).join(" ");
       if (want !== got) out.push(`tick ${rec.tick} ${rel}: got [${got}] want [${want}]`);
+      const undefWant = scratch.undef.get(rel)?.sorted().map((t) => t.map(show).join(",")).join(" ") ?? "";
+      const undefGot = rec.undef.get(rel)?.sorted().map((t) => t.map(show).join(",")).join(" ") ?? "";
+      if (undefWant !== undefGot) out.push(`tick ${rec.tick} ${rel} undefined: got [${undefGot}] want [${undefWant}]`);
     }
   }
   return out;
@@ -137,8 +145,10 @@ describe("incremental evaluation", () => {
       for (const rec of rt.history.slice(1)) {
         for (const s of rec.stats) {
           // only a recursive group that reads a changed input under `not` is recomputed
-          // (and a min/max group that lost an input fact)
-          if (s.mode === "recomputed") expect(["plain", "near", "far", "best"], `seed ${seed} tick ${rec.tick}: ${s.reason}`).toContain(s.rels[0]);
+          // (and a min/max group that lost an input fact, and groups whose facts may be
+          // undefined, which are recomputed for now)
+          const threeValued = rt.prog.strata[s.index].threeValued;
+          if (s.mode === "recomputed" && !threeValued) expect(["plain", "near", "far", "best"], `seed ${seed} tick ${rec.tick}: ${s.reason}`).toContain(s.rels[0]);
           if (s.reason.includes("delete and re-derive")) dred++;
         }
       }
