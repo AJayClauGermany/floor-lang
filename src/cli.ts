@@ -6,13 +6,17 @@
 // --why explains, at the last tick, why a fact holds or why nothing matches it.
 // --convert prints the program in another notation instead of running it.
 // --test runs the program's test blocks instead, and exits with 1 if any fails.
+// --host prints what the program needs from its host and offers it; --wit prints that as a WIT world.
+// --wasm compiles the functions it can to WebAssembly, says which and what they import, and runs with them;
+// --wasm-out <file> also writes the module.
 import { TIERS, tierOf } from "./lang/semantics/effects.ts";
-import { readFileSync } from "node:fs";
-import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, convert, FloorError, columnTypes, relLabel, formatWhy, formatWhyNot, runTests, formatTests } from "./lang/index.ts";
+import { readFileSync, writeFileSync } from "node:fs";
+import { basename } from "node:path";
+import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, convert, FloorError, columnTypes, relLabel, formatWhy, formatWhyNot, runTests, formatTests, hostContract, formatContract, toWit, useWasm } from "./lang/index.ts";
 
 const args = process.argv.slice(2);
 const opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--why"].includes(args[i - 1]));
+const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--why", "--wasm-out"].includes(args[i - 1]));
 const verbose = args.includes("--ticks");
 const presetSyntax = (id: string | undefined) => {
   if (id === undefined) return new Syntax();
@@ -24,7 +28,7 @@ const presetSyntax = (id: string | undefined) => {
   return new Syntax(p.options);
 };
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--ticks] [--types] [--effects] [--why <fact or query>] [--syntax <preset>] [--convert <preset>] [--test]");
+  console.error("usage: npm run floor -- <file.floor> [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--syntax <preset>] [--convert <preset>] [--test]");
   process.exit(2);
 }
 const src = readFileSync(file, "utf8");
@@ -75,6 +79,22 @@ if (args.includes("--effects")) {
     }
   }
 }
+if (args.includes("--host")) console.log(formatContract(hostContract(prog)));
+if (args.includes("--wit")) {
+  process.stdout.write(toWit(hostContract(prog), basename(file).replace(/\.floor$/, "").replace(/^[0-9]+-/, "")));
+  process.exit(0);
+}
+let wasm: ReturnType<typeof useWasm> | null = null;
+if (args.includes("--wasm") || opt("--wasm-out")) {
+  wasm = useWasm(prog);
+  const b = wasm.build;
+  console.log(`WebAssembly: ${b.bytes.length} bytes, ${b.fns.length} function${b.fns.length === 1 ? "" : "s"} compiled`);
+  for (const f of b.fns) console.log(`  fn ${f.name}(${f.params.join(", ")}) -> ${f.result}${f.effects.length ? `   imports ${f.effects.map((e) => `floor:${e}`).join(", ")}` : "   imports nothing: pure"}`);
+  for (const [n, why] of b.skipped) console.log(`  fn ${n} stays interpreted: it ${why}`);
+  if (b.imports.length) console.log(`  the host provides: ${b.imports.map((i) => `${i.module} ${i.field}`).join("; ")}`);
+  const out = opt("--wasm-out");
+  if (out) { writeFileSync(out, b.bytes); console.log(`  wrote ${out}`); }
+}
 const rt = new Runtime(prog, {
   onEffect: (e) => console.log(`  [t${e.tick}] ${e.name}: ${e.args.map(display).join(" ")}`),
 });
@@ -92,6 +112,7 @@ for (const rec of rt.history) {
   for (const v of rec.violations) console.log(`  ${v.level}: ${v.message}`);
   for (const e of rec.errors) console.log(`  error (${e.from}${e.loc ? " " + e.loc.line + ":" + e.loc.col : ""}): ${e.message}`);
 }
+if (wasm) console.log(`WebAssembly ran ${wasm.stats.calls} call${wasm.stats.calls === 1 ? "" : "s"}; ${wasm.stats.fallbacks} went back to the interpreter`);
 for (const w of prog.watches) {
   const r = rt.watchRows(w);
   console.log(`${syntax.word("watch")} ${w.src}`);

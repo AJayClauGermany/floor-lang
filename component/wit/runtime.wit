@@ -1,0 +1,37 @@
+// Floor's runtime as a WebAssembly component: any program, any host.
+//
+// A component host (wasmtime, jco, wasmer, a Rust, Go or Python program) loads this,
+// provides `host`, and drives the program through `program`. Values cross the
+// boundary as JSON (see toJS/fromJS in src/lang/semantics/values.ts), because WIT
+// types can't be recursive and Floor's values can.
+package floor:runtime@0.1.0;
+
+/// What the host brings.
+interface host {
+  /// An effect the program emitted, handed over after its tick committed.
+  /// `args` is a JSON array of values.
+  effect: func(name: string, args: string, tick: u32);
+}
+
+/// What the program offers.
+interface program {
+  /// Compile a program and run its tick 0. On failure, the compile errors.
+  load: func(source: string) -> result<_, list<string>>;
+  /// What the program needs from its host and offers it, for people.
+  contract: func() -> string;
+  /// Queue a message for an actor ("@ana"), delivered at the next tick. `args` is a JSON array.
+  send: func(actor: string, message: string, args: string) -> result<_, string>;
+  /// Run one tick. Returns a JSON summary: tick, rejected, messages, effects, errors.
+  step: func() -> string;
+  /// Nothing queued, and no `at` block still to come.
+  idle: func() -> bool;
+  /// The tick the program is at.
+  now: func() -> u32;
+  /// Answers to a query at the current tick, as JSON: {"cols": [...], "rows": [[...], ...]}.
+  query: func(q: string) -> result<string, string>;
+}
+
+world runtime {
+  import host;
+  export program;
+}

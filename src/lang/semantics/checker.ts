@@ -10,7 +10,7 @@ import { Interp, exprRelations, isPattern, patVars, prevRel, refs, type Plan } f
 import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import { Closure, Env, isFn, key, show, tupleKey, type Value } from "./values.ts";
-import { inferTypes, printType, type TypeInfo } from "./types.ts";
+import { inferTypes, printType, type Ty, type TypeInfo } from "./types.ts";
 import { EFFECTS, checkEffects, type EffectResult } from "./effects.ts";
 import { desugarPast, type Hidden } from "./temporal.ts";
 import { desugarFormulas } from "./formulas.ts";
@@ -171,9 +171,14 @@ function pastLabel(prog: CompiledProgram, h: Hidden): string {
 
 /** The inferred type of each column of a relation, printed, e.g. ["string", "number"]. */
 export function columnTypes(prog: CompiledProgram, rel: string): string[] {
+  return columnTys(prog, rel).map((t) => printType(t, prog.typing.ctorOwner));
+}
+
+/** The inferred type of each column of a relation. */
+export function columnTys(prog: CompiledProgram, rel: string): Ty[] {
   const info = prog.rels.get(rel);
   if (!info) return [];
-  if (info.kind === "prev") return columnTypes(prog, info.of!);
+  if (info.kind === "prev") return columnTys(prog, info.of!);
   let cols = prog.typing.rels.get(rel);
   if (info.kind === "clock") cols = [{ num: true }];
   if (info.kind === "kind") {
@@ -181,7 +186,7 @@ export function columnTypes(prog: CompiledProgram, rel: string): string[] {
     cols = [{ refs: new Set(impl) }];
   }
   if (info.kind === "state") cols = [{ refs: new Set([info.owner!]) }, prog.typing.fields.get(info.name) ?? {}];
-  return (cols ?? []).map((t) => printType(t, prog.typing.ctorOwner));
+  return cols ?? [];
 }
 
 export class CompileErrors extends Error {
@@ -711,7 +716,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
     shows: ast.decls.filter((d): d is Extract<Decl, { k: "show" }> => d.k === "show"),
     tests: ast.decls.filter((d): d is Extract<Decl, { k: "test" }> => d.k === "test"),
     fns, types,
-    typing: { rels: new Map(), fields: new Map(), fns: new Map(), ctorOwner: new Map() },
+    typing: { rels: new Map(), fields: new Map(), fns: new Map(), ctorOwner: new Map(), emits: new Map(), ctors: new Map() },
     warnings: [],
     effects,
   };

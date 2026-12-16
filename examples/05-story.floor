@@ -8,18 +8,18 @@
 // who ends up knowing the secret, and who Dov ends up threatening.
 
 // ── Functional: what an event does to a character ────────────────
-type Mood = Calm | Afraid | Angry(at) | Grieving(whom)
-type Event = Storm | Threat(by) | Kindness(by) | Loss(of)
+type Mood = Calm | Afraid | Angry(at: Character) | Grieving(whom: Character)
+type Event = Storm | Threat(by: Character) | Kindness(by: Character) | Loss(of: Character)
 
 // A plot event is a pure function from one mood to the next.
-fn feel(mood, event) = match event {
+fn feel(mood: Mood, event: Event): Mood = match event {
   Storm => if mood == Calm then Afraid else mood,
   Threat(by) => Angry(by),
   Kindness(_) => Calm,
   Loss(of) => Grieving(of),
 }
 
-fn describe(mood) = match mood {
+fn describe(mood: Mood): String = match mood {
   Calm => "calm",
   Afraid => "afraid",
   Angry(at) => "angry at {at}",
@@ -32,20 +32,20 @@ actor Character(name) {
   state place = "village"
   state alive = true
 
-  on go(to) {
+  on go(to: String) {
     place := to
     insert went(self, to, now)
     emit narrate("{name} goes to the {to}.")
   }
-  on experience(event) {
+  on experience(event: Event) {
     mood := feel(mood, event)
     emit narrate("{name} is {describe(mood)}.")
   }
-  on witness(secret) {
+  on witness(secret: String) {
     insert knows(self, secret)
     emit narrate("{name} sees that {secret}.")
   }
-  on learn(secret, teller) {
+  on learn(secret: String, teller: String) {
     insert knows(self, secret)
     emit narrate("{teller} tells {name} that {secret}.")
   }
@@ -54,7 +54,7 @@ actor Character(name) {
     insert died(self, now)
     emit narrate("{name} dies.")
   }
-  on take_over(duty) {
+  on take_over(duty: String) {
     insert role(self, duty)
     emit narrate("{name} becomes the {duty}.")
   }

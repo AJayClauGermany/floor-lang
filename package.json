@@ -13,7 +13,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "floor": "node --experimental-transform-types --no-warnings src/cli.ts",
-    "bench": "node --experimental-transform-types --no-warnings scripts/bench.ts"
+    "bench": "node --experimental-transform-types --no-warnings scripts/bench.ts",
+    "component": "node --experimental-transform-types --no-warnings scripts/component.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

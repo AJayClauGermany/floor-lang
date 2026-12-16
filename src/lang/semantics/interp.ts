@@ -175,6 +175,12 @@ export class Interp {
   /** Functions declared `! reads` -> every relation they read (see effects.ts). */
   fnReads: ReadonlyMap<string, ReadonlySet<string>> = new Map();
   private depth = 0;
+  /**
+   * Functions that run somewhere else, such as compiled to WebAssembly (wasm/functions.ts).
+   * Each gets the caller's arguments, facts and clock, and the current depth of calls;
+   * it returns the result, or undefined to have the interpreter run the function instead.
+   */
+  readonly native = new WeakMap<Closure, (args: Value[], ctx: Ctx, depth: number) => Value | undefined>();
   private tooDeep(name: string, loc?: Loc): FloorError {
     return new FloorError(`Recursion too deep in ${name}: does it call itself forever, or on an argument that never gets smaller?`, loc);
   }
@@ -389,6 +395,16 @@ export class Interp {
     if (f instanceof Closure) {
       if (args.length !== f.params.length) {
         throw new FloorError(`${f.name} takes ${f.params.length} argument${f.params.length === 1 ? "" : "s"} but got ${args.length}`, loc);
+      }
+      const native = this.native.get(f);
+      if (native) {
+        try {
+          const v = native(args, { db: ctx.db, now: ctx.now }, this.depth);
+          if (v !== undefined) return v;
+        } catch (err) {
+          if (err instanceof FloorError && !err.loc) err.loc = loc;
+          throw err;
+        }
       }
       if (this.depth >= 3000) throw this.tooDeep(f.name, loc);
       this.depth++;

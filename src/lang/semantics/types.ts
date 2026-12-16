@@ -43,6 +43,27 @@ export interface Ty {
   ctors?: Map<string, Ty[]>;
   /** actor references, by class; "*" is an actor of unknown class */
   refs?: Set<string>;
+  /**
+   * values of declared types, by name: where a declared type refers to itself
+   * (`type Tree = Leaf | Node(l: Tree, r: Tree)`), its expansion stops at one of these
+   * rather than at "anything", so a subtree still fits the declaration
+   */
+  named?: Map<string, Named>;
+}
+
+/** A declared type, as a type: expanded one level only when something looks inside. */
+export interface Named {
+  name: string;
+  /** its constructors, with argument types as declared (named again where the type recurs) */
+  expand(): Ty;
+}
+
+/** Look inside a type's named parts: the type, with each declared type's constructors in place of its name. */
+export function open(t: Ty): Ty {
+  if (!t.named?.size) return t;
+  let out: Ty = { ...t, named: undefined };
+  for (const n of t.named.values()) out = join(out, n.expand());
+  return out;
 }
 
 export const BOT: Ty = {};
@@ -56,7 +77,7 @@ const option = (t: Ty): Ty => ({ ctors: new Map([["Some", [t]], ["None", []]]) }
 const refsOf = (...cls: string[]): Ty => ({ refs: new Set(cls) });
 
 export function isEmpty(t: Ty): boolean {
-  return !t.any && !t.num && !t.str && !t.bool && !t.fn && !t.list && !t.rec && !t.ctors?.size && !t.refs?.size;
+  return !t.any && !t.num && !t.str && !t.bool && !t.fn && !t.list && !t.rec && !t.ctors?.size && !t.refs?.size && !t.named?.size;
 }
 
 export function join(a: Ty, b: Ty): Ty {
@@ -83,13 +104,36 @@ export function join(a: Ty, b: Ty): Ty {
     out.ctors = ctors;
   }
   if (a.refs?.size || b.refs?.size) out.refs = new Set([...(a.refs ?? []), ...(b.refs ?? [])]);
+  if (a.named?.size || b.named?.size) out.named = new Map([...(a.named ?? []), ...(b.named ?? [])]);
   return out;
 }
+
+/** Two rows of types, joined column by column. */
+const joinAll = (a: Ty[] = [], b: Ty[]): Ty[] => Array.from({ length: Math.max(a.length, b.length) }, (_, i) => join(a[i] ?? BOT, b[i] ?? BOT));
+
+/** Pairs `meet` is already working out. */
+const meeting = new Set<string>();
 
 /** The values two types have in common (over-approximated). */
 export function meet(a: Ty, b: Ty): Ty {
   if (a.any) return b;
   if (b.any) return a;
+  if (a.named?.size || b.named?.size) {
+    // a declared type's values, met with another's: none, as each constructor has one type
+    const both = new Map([...(a.named ?? [])].filter(([k]) => b.named?.has(k)));
+    const rest = (t: Ty): Ty => ({ ...t, named: undefined });
+    let out = both.size ? { named: both } : BOT;
+    // with anything else, look inside; inside a type that recurs, all of its values will do
+    const inside = (n: Named, other: Ty): Ty => {
+      const k = `${n.name}&${tkey(other)}`;
+      if (meeting.has(k)) return { named: new Map([[n.name, n]]) };
+      meeting.add(k);
+      try { return meet(n.expand(), other); } finally { meeting.delete(k); }
+    };
+    for (const n of a.named?.values() ?? []) if (!b.named?.has(n.name)) out = join(out, inside(n, rest(b)));
+    for (const n of b.named?.values() ?? []) if (!a.named?.has(n.name)) out = join(out, inside(n, rest(a)));
+    return join(out, meet(rest(a), rest(b)));
+  }
   const out: Ty = {};
   if (a.num && b.num) out.num = true;
   if (a.str && b.str) out.str = true;
@@ -117,10 +161,24 @@ export function meet(a: Ty, b: Ty): Ty {
   return out;
 }
 
+/** Pairs `within` is already deciding: assumed to hold, as for any recursive type. */
+const assuming = new Set<string>();
+
 /** Is every value of `a` also a value of `b`? */
 export function within(a: Ty, b: Ty): boolean {
   if (isEmpty(a) || b.any) return true;
   if (a.any) return false;
+  if (a.named?.size) {
+    for (const n of a.named.values()) {
+      if (b.named?.has(n.name)) continue;
+      const k = `${n.name}<=${tkey(b)}`;
+      if (assuming.has(k)) continue;
+      assuming.add(k);
+      try { if (!within(n.expand(), b)) return false; } finally { assuming.delete(k); }
+    }
+    return within({ ...a, named: undefined }, b);
+  }
+  if (b.named?.size) b = open(b);
   if ((a.num && !b.num) || (a.str && !b.str) || (a.bool && !b.bool) || (a.fn && !b.fn)) return false;
   if (a.list && !(b.list && within(a.list, b.list))) return false;
   if (a.rec) {
@@ -163,11 +221,13 @@ function tkey(t: Ty): string {
   if (t.rec) p.push(`{${[...t.rec.fields].sort().map(([k, v]) => `${k}:${tkey(v)}`).join(",")}${t.rec.open ? ",.." : ""}}`);
   for (const [k, a] of [...(t.ctors ?? [])].sort()) p.push(`${k}(${a.map(tkey).join(",")})`);
   if (t.refs?.size) p.push(`@${[...t.refs].sort().join("|")}`);
+  if (t.named?.size) p.push(`#${[...t.named.keys()].sort().join("|")}`);
   return p.join("|");
 }
 
 /** The kinds `<` and `>` distinguish: comparing values of different kinds is an error. */
 function compareKinds(t: Ty): Set<string> {
+  t = open(t);
   const k = new Set<string>();
   if (t.num) k.add("number");
   if (t.str) k.add("string");
@@ -211,6 +271,7 @@ export function printType(t: Ty, ctorOwner: Map<string, string> = new Map()): st
   if (t.rec) p.push(`{${[...t.rec.fields].map(([k, v]) => `${k}: ${show(v)}`).join(", ")}${t.rec.open ? (t.rec.fields.size ? ", ..." : "...") : ""}}`);
   if (t.ctors) p.push(...typeNames(ctorOwner, t.ctors, show));
   if (t.refs?.size) p.push(...[...t.refs].map((c) => (c === "*" ? "Actor" : c)));
+  for (const n of t.named?.keys() ?? []) if (!p.includes(n)) p.push(n);
   if (t.fn) p.push("Fn");
   return p.length ? p.join(" | ") : "Nothing";
 }
@@ -226,6 +287,7 @@ function plural(t: Ty, ctorOwner: Map<string, string>): string {
   if (t.rec) p.push("records");
   if (t.ctors) p.push(...typeNames(ctorOwner, t.ctors, (x) => printType(x, ctorOwner)).map((n) => `${n} values`));
   for (const c of t.refs ?? []) p.push(c === "*" ? "actors" : `${c} actors`);
+  for (const n of t.named?.keys() ?? []) p.push(`${n} values`);
   if (t.fn) p.push("functions");
   return p.length > 1 ? `${p.slice(0, -1).join(", ")} or ${p[p.length - 1]}` : (p[0] ?? "nothing");
 }
@@ -365,6 +427,10 @@ export interface TypeInfo {
   fns: Map<string, Ty>;
   /** constructor name -> the declared type it belongs to, for printing */
   ctorOwner: Map<string, string>;
+  /** effect name -> the type of each argument, over every `emit` of it: what the host's handler receives */
+  emits: Map<string, Ty[]>;
+  /** constructor name -> the type of each argument, over every place it is built */
+  ctors: Map<string, Ty[]>;
 }
 
 export interface TypeReport {
@@ -376,6 +442,52 @@ export interface TypeReport {
 const DEPTH = 4;
 const MAX_PASSES = 40;
 
+/** Each program's declared types, as types. */
+const namedTypes = new WeakMap<CompiledProgram, Map<string, Named>>();
+
+function named(p: CompiledProgram, name: string): Ty {
+  let m = namedTypes.get(p);
+  if (!m) namedTypes.set(p, (m = new Map()));
+  let n = m.get(name);
+  if (!n) {
+    let cache: Ty | undefined;
+    n = { name, expand: () => (cache ??= declaredTy(p, { k: "tname", name, args: [] } as unknown as TypeExpr, 0)) };
+    m.set(name, n);
+  }
+  return { named: new Map([[name, n]]) };
+}
+
+/**
+ * The type an annotation stands for, expanded DEPTH levels deep. Below that a declared
+ * type stays a name (see `Named`), and anything else is cut off, as inferred types are.
+ */
+export function declaredTy(p: CompiledProgram, t: TypeExpr, depth = DEPTH): Ty {
+  // at the cut: a declared type keeps its name, a name (Number, an actor class) is exact, the rest is anything
+  const sub = (x: TypeExpr) => (depth > 0 ? declaredTy(p, x, depth - 1) : x.k !== "tname" ? ANY : p.types.some((d) => d.name === x.name) ? named(p, x.name) : declaredTy(p, x, 0));
+  switch (t.k) {
+    case "tlist": return listOf(sub(t.elem));
+    case "trec": return { rec: { fields: new Map(t.fields.map((f) => [f.name, sub(f.ty)])), open: false } };
+    case "tunion": return t.alts.reduce((a, x) => join(a, declaredTy(p, x, depth)), BOT);
+    case "tname":
+      switch (t.name) {
+        case "Number": return NUM;
+        case "String": return STR;
+        case "Bool": return BOOL;
+        case "Any": return ANY;
+        case "Fn": return FN;
+        case "Option": return option(t.args[0] ? sub(t.args[0]) : ANY);
+      }
+      {
+        const adt = p.types.find((x) => x.name === t.name);
+        if (adt) return { ctors: new Map(adt.ctors.map((c) => [c.name, c.fields.map((_, i) => (c.types?.[i] ? sub(c.types[i]!) : ANY))])) };
+        if (p.actors.has(t.name)) return refsOf(t.name);
+        const impl = [...p.actors.values()].filter((a) => a.implements.includes(t.name)).map((a) => a.name);
+        if (p.interfaces.has(t.name)) return impl.length ? refsOf(...impl) : BOT;
+        return ANY;
+      }
+  }
+}
+
 export function inferTypes(prog: CompiledProgram): TypeReport {
   return new Typer(prog).run();
 }
@@ -384,6 +496,8 @@ class Typer {
   private rels = new Map<string, Ty[]>();
   private fields = new Map<string, Ty>();
   private fns = new Map<string, Ty>();
+  private emits = new Map<string, Ty[]>();
+  private ctors = new Map<string, Ty[]>();
   private nextRels = new Map<string, Ty[]>();
   private nextFields = new Map<string, Ty>();
   private nextFns = new Map<string, Ty>();
@@ -403,6 +517,8 @@ class Typer {
   private declFnRet = new Map<string, Ty>();
   private declHandlers = new Map<string, (Ty | null)[]>();
   private declCtors = new Map<string, (Ty | null)[]>();
+  /** what a declared field holds once checked: a declared type by name, so recursive values stay finite */
+  private heldFields = new Map<string, (Ty | null)[]>();
 
   constructor(private p: CompiledProgram) {
     this.q = (c, fb) => quoteWord(p.frontend, c, fb);
@@ -422,31 +538,9 @@ class Typer {
     this.declare();
   }
 
-  /** The type an annotation stands for. Recursive types are cut off at DEPTH, as inferred ones are. */
-  private tyOf(t: TypeExpr, depth = DEPTH): Ty {
-    const sub = (x: TypeExpr) => (depth > 0 ? this.tyOf(x, depth - 1) : ANY);
-    switch (t.k) {
-      case "tlist": return listOf(sub(t.elem));
-      case "trec": return { rec: { fields: new Map(t.fields.map((f) => [f.name, sub(f.ty)])), open: false } };
-      case "tunion": return t.alts.reduce((a, x) => join(a, this.tyOf(x, depth)), BOT);
-      case "tname":
-        switch (t.name) {
-          case "Number": return NUM;
-          case "String": return STR;
-          case "Bool": return BOOL;
-          case "Any": return ANY;
-          case "Fn": return FN;
-          case "Option": return option(t.args[0] ? sub(t.args[0]) : ANY);
-        }
-        {
-          const adt = this.p.types.find((x) => x.name === t.name);
-          if (adt) return { ctors: new Map(adt.ctors.map((c) => [c.name, c.fields.map((_, i) => (c.types?.[i] ? sub(c.types[i]!) : ANY))])) };
-          if (this.p.actors.has(t.name)) return refsOf(t.name);
-          const impl = [...this.p.actors.values()].filter((a) => a.implements.includes(t.name)).map((a) => a.name);
-          if (this.p.interfaces.has(t.name)) return impl.length ? refsOf(...impl) : BOT;
-          return ANY;
-        }
-    }
+  /** The type an annotation stands for. */
+  private tyOf(t: TypeExpr): Ty {
+    return declaredTy(this.p, t);
   }
 
   private declare() {
@@ -462,7 +556,10 @@ class Typer {
         if (d.types) this.declFnParams.set(d.name, tys(d.types)!);
         if (d.ret) { const r = this.tyOf(d.ret); this.declFnRet.set(d.name, r); this.fns.set(d.name, r); }
       }
-      if (d.k === "type") for (const c of d.ctors) if (c.types) this.declCtors.set(c.name, tys(c.types)!);
+      if (d.k === "type") for (const c of d.ctors) if (c.types) {
+        this.declCtors.set(c.name, tys(c.types)!);
+        this.heldFields.set(c.name, c.types.map((t) => (!t ? null : t.k === "tname" && !t.args.length && p.types.some((x) => x.name === t.name) ? named(p, t.name) : this.tyOf(t))));
+      }
     }
     for (const d of p.ast.decls) {
       if (d.k !== "actor") continue;
@@ -509,7 +606,7 @@ class Typer {
     this.exhaustiveness();
     const byLoc = (a: FloorError, b: FloorError) => (a.loc?.offset ?? 0) - (b.loc?.offset ?? 0);
     return {
-      info: { rels: this.rels, fields: this.fields, fns: this.fns, ctorOwner: this.ctorOwner },
+      info: { rels: this.rels, fields: this.fields, fns: this.fns, ctorOwner: this.ctorOwner, emits: this.emits, ctors: this.ctors },
       errors: [...this.errors.values()].sort(byLoc),
       warnings: [...this.warnings.values()].sort(byLoc),
     };
@@ -730,6 +827,7 @@ class Typer {
    * why no value of that type ever matches. `fresh`: names shadow (let, match).
    */
   private bind(p: Expr, t: Ty, env: Env, fresh: boolean, from: string): Env | string {
+    if (p.k !== "var" && p.k !== "wild") t = open(t);
     if (isEmpty(t)) {
       // unreachable: bind everything to the empty type so nothing downstream is reported
       const out = new Map(env);
@@ -829,7 +927,10 @@ class Typer {
         const decl = this.declCtors.get(e.name);
         const names = this.p.interp.ctors.get(e.name) ?? [];
         decl?.forEach((t, i) => { if (t && args[i]) this.fit(args[i], t, `Field '${names[i]}' of ${e.name}`, e.args[i], c, e.args[i].loc); });
-        return { ctors: new Map([[e.name, args]]) };
+        if (this.final) this.ctors.set(e.name, joinAll(this.ctors.get(e.name), args));
+        // a declared field holds what its declaration says (anything else was reported just now)
+        const held = this.heldFields.get(e.name);
+        return { ctors: new Map([[e.name, held ? args.map((a, i) => held[i] ?? a) : args]]) };
       }
       case "list": {
         let el = BOT;
@@ -927,6 +1028,7 @@ class Typer {
   }
 
   private fieldOf(o: Ty, name: string, loc: Loc): Ty {
+    o = open(o);
     if (isEmpty(o)) return BOT;
     if (o.any) return ANY;
     let out = BOT;
@@ -1086,7 +1188,14 @@ class Typer {
         for (const a of s.atom.args) if (a.k !== "wild") this.expr(a, c);
         return;
       case "send": this.send(s, c); return;
-      case "emit": for (const a of s.args) this.expr(a, c); return;
+      case "emit": {
+        const tys = s.args.map((a) => this.expr(a, c));
+        if (this.final) {
+          // once types have settled: what each argument can be, wherever the effect is emitted
+          this.emits.set(s.name, joinAll(this.emits.get(s.name), tys));
+        }
+        return;
+      }
       case "if": {
         const t = this.expr(s.cond, c);
         if (isEmpty(t)) return;
@@ -1118,6 +1227,7 @@ class Typer {
 
   private send(s: Extract<Stmt, { k: "send" }>, c: Ctx) {
     let t = this.expr(s.target, c);
+    t = open(t);
     // an Option of an actor, like sender: the message goes to Some's actor, and nowhere for None
     if (t.ctors?.size && [...t.ctors.keys()].every((k) => k === "Some" || k === "None")) t = join({ ...t, ctors: undefined }, t.ctors.get("Some")?.[0] ?? BOT);
     const argTys = s.args.map((a) => this.expr(a, c));
