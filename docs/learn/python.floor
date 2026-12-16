@@ -1,0 +1,261 @@
+---
+syntax: python
+---
+# Generated from examples/00-learn.floor by `npm run learn`: edit that file, not this one.
+# Python-like: Indentation, # comments, def and class, lambda, x if c else y, [x for ...], self.field = value.
+# The comments were written for the default syntax; the code is in this one.
+
+# Learn Floor in Y minutes: the whole language in one program.
+#
+# Floor mixes four paradigms, and each gets the one job it does best:
+#   functional   the maths: values and pure functions
+#   logic        state and knowledge: facts, rules, queries
+#   objects      boundaries and side effects: actors and messages
+#   reactive     time: ticks, reactions, live queries
+# They share one model of state: immutable facts that change only between
+# steps called ticks. This file runs, top to bottom:
+#   npm run floor -- examples/00-learn.floor --ticks
+#   npm run floor -- examples/00-learn.floor --test
+# It is written in Floor's default syntax. docs/learn/ has the same file in
+# every other syntax, each one saying which it is in its front matter.
+
+# ── 1. Values ────────────────────────────────────────────────────
+# This is a line comment. `show` prints a value when the program loads.
+# This is a block comment.
+
+show 42  # numbers are 64-bit floats: 3, 2.5, -1
+show "one plus one is {1 + 1}"  # strings put any expression in braces
+show true and not false  # booleans; conditions must be booleans
+show [1, 2, 3] ++ [4]  # lists, joined with ++
+show {name: "Ana", age: 31}  # records
+show Some(3)  # Some(x) or None: there is no null
+show @ana  # a reference to an actor (made below)
+show 7 % 3 == 1 and 2 * 3 >= 5  # arithmetic and comparisons
+show "Floor " + 1  # + joins a string with anything
+
+# Every value is immutable. Equality is structural.
+show [1, {a: 2}] == [1, {a: 2}]
+
+# ── 2. Functions ─────────────────────────────────────────────────
+# A function is one expression. Functions are pure: same input, same output.
+def square(x) = x * x
+def fact_of(n) = 1 if n <= 1 else n * fact_of(n - 1)  # recursion
+def hypot(a, b) = let s = square(a) + square(b) in sqrt(s)  # local names
+show [square(4), fact_of(5), hypot(3, 4)]
+
+# Anonymous functions, and closures that keep what they saw.
+def adder(n) = lambda x: x + n
+show adder(10)(5)
+show [1, 2, 3].map(lambda x: x * 2)
+
+# x.f(a) is just f(x, a), so calls chain from left to right.
+show sum([1, 2, 3, 4, 5].filter(lambda x: x % 2 == 1).map(square))
+show "a,b,c".split(",").reverse().join("-")
+
+# Comprehensions build a list from every solution.
+show [x * y for x in range(1, 4), y in range(1, 4) if x < y]
+
+# Records copy with changes; they are never changed in place.
+def birthday(p) = {...p, age: p.age + 1}
+show birthday({name: "Ana", age: 31})
+
+# Some built-ins: len sum min max avg sort unique range fold first nth
+# upper lower trim split join contains keys get has getOr typeOf, and more.
+show [3, 1, 2].sort().first()
+show [1, 2, 3].fold(0, lambda acc, x: acc + x)
+show typeOf("hi")
+
+# ── 3. Types and pattern matching ────────────────────────────────
+# An algebraic data type: a shape is one of these.
+type Shape = Circle(r) | Rect(w, h)
+
+def area(s) = match s:
+    case Circle(r): 3.14159 * r * r
+    case Rect(w, h) if w == h: w * w  # a guard
+    case Rect(w, h): w * h
+show [Circle(1), Rect(2, 2), Rect(2, 3)].map(area)
+show Rect(2, 3).h  # fields can be read by name
+
+# Patterns work on lists too: [] matches empty, [h, ...t] head and tail.
+def total(xs) = match xs:
+    case []: 0
+    case [h, ...t]: h + total(t)
+show total([1, 2, 3])
+
+# Types are inferred. Annotations are optional; annotated code is checked
+# strictly. Number, String, Bool, Any, Fn, Option(T), [T], {x: T}, A | B.
+type Size = Small | Large(extra: Number)
+def cost(base: Number, s: Size): Number = match s:
+    case Small: base
+    case Large(extra): base + extra
+def half(n: Number): Option(Number) = Some(n / 2) if n % 2 == 0 else None
+show [cost(300, Small), cost(300, Large(50))]
+show half(7).getOr(0)
+
+# ── 4. Facts and rules ───────────────────────────────────────────
+# A relation is a set of rows. Facts are rows you state.
+rel born(who: String, year: Number)
+fact born("Ada", 1950), born("Ben", 1975), born("Cy", 2001), born("Dee", 2015), born("Eve", 1990)
+fact parent("Ada", "Ben"), parent("Ben", "Cy"), parent("Ben", "Dee")
+
+# A rule derives rows: the head holds for every answer to the body.
+# Order in the body never matters: Floor plans each query.
+rule adult(p) if born(p, y), 2026 - y >= 18
+rule ancestor(a, d) if parent(a, d)
+rule ancestor(a, d) if parent(a, m), ancestor(m, d)  # recursion
+
+# Negation and aggregation (a comprehension over a query).
+rule childless(p) if born(p, _), not parent(p, _)
+rule kids(p, n) if parent(p, _), n = len([c for parent(p, c)])
+
+# `or`, `not (…)` and `forall` combine queries.
+rule related(a, b) if parent(a, b) or parent(b, a)
+rule loner(p) if born(p, _), not (parent(p, _) or parent(_, p))
+rule proud(p) if parent(p, _), forall parent(p, c) { adult(c) }
+
+# Subject first: a.rel(b) is the same row as rel(a, b).
+rule g.grandparent_of(c) if g.parent(m), m.parent(c)
+
+# An alias is a second name for a relation, here with its columns swapped.
+rel child_of(c, p) = parent(p, c)
+rule sibling(a, b) if a.child_of(p), b.child_of(p), a != b
+
+# A watch is a live query: its answers are followed tick by tick.
+watch ancestor("Ada", who)
+watch kids(p, n)
+
+# ── 5. Keys and best values ──────────────────────────────────────
+# `key` columns: at most one row per key, and inserting replaces it.
+rel price(item: String key, cents: Number)
+fact price("bread", 300), price("cake", 450)
+
+# rel[k] looks a row up: Some(value) or None.
+rule priced(item, p.getOr(0)) if item in ["bread", "cake", "pie"], p = price[item]
+
+# A min (or max) column keeps only the best row, even through recursion:
+# shortest distances in two rules.
+fact road("mill", "bridge", 2), road("bridge", "town", 3), road("mill", "town", 7)
+fact start("mill")
+rel dist(to, d: min)
+rule dist(place, 0) if start(place)
+rule dist(b, d + km) if dist(a, d), road(a, b, km)
+watch dist(to, d)
+
+# ── 6. Checks ────────────────────────────────────────────────────
+# `never` rolls the whole tick back if it ever has an answer.
+# `warn` only reports it. {names} in the message are filled in.
+never "{name} has flour for 20, not {n}" if Bakery.baked(b, n), n > 20, Bakery.name(b, name)
+warn "Nothing sold yet at tick {t}" if now(t), t > 0, not sold(_, _, _)
+
+# ── 7. Actors ────────────────────────────────────────────────────
+# An actor owns its state; nobody else can write it. Others send messages,
+# which arrive on the next tick. Rules can read public state as facts.
+protocol Shop: order(item, qty)
+
+class Bakery(name: String) implements Shop:
+    baked = 0  # public: rules see Bakery.baked(b, n)
+    open = false
+    private ovens = 2  # hidden from rules
+
+    # Several handlers for one message are clauses: the first whose
+    # patterns and guard fit runs. `sender` is who sent it (an Option).
+    def order(item, qty) if self.open and qty > 0:
+        match price[item]:
+            case Some(cents):
+                self.baked = self.baked + qty  # change our own state
+                insert sold(item, qty, now)  # add a fact at the end of the tick
+                sender.receipt(item, qty * cents)  # a message, delivered next tick
+                emit print("{self.name} sells {qty} {item}")  # an effect for the outside world
+            case None: sender.sorry(item)
+    def order(item, _): sender.sorry(item)
+    def open_up():
+        self.open = true
+        insert opened(self, now)
+    def close(): self.open = false
+    def discontinue(item): retract price(item, _)  # remove facts
+    def hire(who: String):
+        helper = spawn Customer(who)  # make an actor at the end of the tick
+        helper.want("cake", 1)
+
+class Customer(name: String):
+    spent = 0
+    def want(item, qty): @bakery.order(item, qty)
+    def receipt(item, cents): self.spent = self.spent + cents
+    def sorry(item): emit print("{self.name} can't get {item}")
+
+# Named actors made at tick 0.
+spawn @bakery = Bakery("Crumb")
+spawn @ana = Customer("Ana")
+spawn @ben = Customer("Ben")
+
+# Actor state in queries: Class.field(actor, value); Class(a) lists them.
+rule spender(who, s) if Customer.name(c, who), Customer.spent(c, s), s > 0
+rule customers(n) if n = len([c for Customer(c)])
+watch spender(who, s)
+
+# ── 8. Time ──────────────────────────────────────────────────────
+# `when` runs its block once for each answer that *becomes* true.
+when sold(item, qty, _), qty >= 5: emit print("A big order of {item}!")
+
+# `prev` reads the last tick; `once` any tick so far; `historically` every
+# tick so far; `q since r` means r happened, and q has held ever after.
+rule just_opened(b) if Bakery.open(b, true), not prev Bakery.open(b, true)
+rule ever_sold(item) if once sold(item, _, _)
+rule always_priced(item) if historically price(item, _)
+rule open_since(b, t) if Bakery.open(b, true) since opened(b, t)
+watch open_since(b, t)
+
+# `at` blocks are input from outside, one scene per tick. `now` is the tick.
+at 1 "Morning":
+    @bakery.open_up()
+    @ana.want("bread", 2)  # her order reaches the bakery at tick 2
+at 2 "Customers":
+    for Customer(c): c.want("bread", 1)  # run once per answer
+at 3: @ben.want("pie", 1)
+at 4 "A big order": @ana.want("cake", 5)
+at 6 "Too much": @bakery.order("cake", 12)  # rolled back by `never`
+at 7 "Closing time":
+    @bakery.hire("Cleo")
+    @bakery.discontinue("cake")
+    @bakery.close()
+
+# ── 9. Effects ───────────────────────────────────────────────────
+# Code never changes the world while it runs: it asks, and the tick decides.
+# Functions are pure unless they declare more with `!`.
+def kids_of(p) ! reads = [c for parent(p, c)]  # may read facts
+def stamp(text) ! time = "{text} at tick {now}"  # may read the clock
+rule many_kids(p) if parent(p, _), len(kids_of(p)) >= 2
+when just_opened(b): emit print(stamp("Open"))
+
+# Handlers may declare what they do, and Floor checks it.
+class Clerk:
+    def note(item: String) ! reads, emits: emit print("{item}: {price[item]}")
+spawn @clerk = Clerk()
+at 5: @clerk.note("cake")
+
+# ── 10. Tests ────────────────────────────────────────────────────
+# A test makes claims about the timeline; `without at N` reruns the program
+# with that scene left out.
+test "the family and the bakery behave":
+    expect proud("Ada")  # at the last tick
+    expect not proud("Ben")
+    expect sold("bread", 2, 2) at 2  # at tick 2
+    expect sold("cake", 5, _) by 5  # at some tick up to 5
+    expect not sold("cake", 12, _)  # the `never` check stopped it
+    without at 4:
+        # as if scene 4 never happened:
+        expect sold("cake", 12, 6)  # then there is flour for it
+
+# ── 11. Syntax and front matter ──────────────────────────────────
+# Floor's meaning is kept apart from how it is written. A file can start
+# with front matter that says which syntax it uses, as a preset and any
+# single options:
+#
+#   ---
+#   syntax: python
+#   comments: slash
+#   ---
+#
+# `syntax: 2` pins a version of the default syntax, so the file keeps
+# reading the same if the default moves on. A file without front matter,
+# like this one, is in the latest default.

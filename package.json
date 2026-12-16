@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "floor": "node --experimental-transform-types --no-warnings src/cli.ts",
     "bench": "node --experimental-transform-types --no-warnings scripts/bench.ts",
-    "component": "node --experimental-transform-types --no-warnings scripts/component.ts"
+    "component": "node --experimental-transform-types --no-warnings scripts/component.ts",
+    "learn": "node --experimental-transform-types --no-warnings scripts/learn.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

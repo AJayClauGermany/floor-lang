@@ -251,6 +251,8 @@ Recommended is Floor's default syntax: the examples, the reference, the guide, t
 
 All presets produce the same semantic model for every example, keep comments in order, print stably, and run with identical histories. `tests/syntax.test.ts` checks this, plus 40 random combinations of options.
 
+A file names its syntax in front matter: a preset, then any of these options and spellings (`syntax: python`, `lambda: arrow`, …). The option names and values are the ones above. Without front matter a file is in the latest default syntax; a number names a version of the default (`syntax: 1` is classic Floor, `syntax: 2` the Recommended syntax), so a file can keep its notation when the default changes. See [learn.md](learn.md#front-matter), which also shows one program in every preset.
+
 ## The two-letter challenge
 
 The challenge: every keyword must be exactly two ASCII letters, and every operator exactly one ASCII symbol. So `if` and `=` are fine, but `and` and `:-` are not.
