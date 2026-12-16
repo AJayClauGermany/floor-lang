@@ -122,7 +122,7 @@ describe("incremental evaluation", () => {
       expect(rt.history.flatMap((r) => r.errors.map((e) => e.message)), `seed ${seed}`).toEqual([]);
       expect(mismatches(rt), `seed ${seed}`).toEqual([]);
     }
-  });
+  }, 30_000); // about 1.5s locally, but over 5s on a slow CI runner
 
   it("updates non-recursive rules without recomputing them", () => {
     const rt = Floor.run(program(7, 14));
