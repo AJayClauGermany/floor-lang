@@ -11,15 +11,21 @@
  * A value type. `ctor` is a reference to a constructor value: `(ref null 0)`, where
  * type 0 is the struct every constructor's struct extends (see `assemble`).
  */
-export type ValType = "i32" | "i64" | "f64" | "externref" | "anyref" | "ctor";
-const VALTYPE: Record<Exclude<ValType, "ctor">, number> = { i32: 0x7f, i64: 0x7e, f64: 0x7c, externref: 0x6f, anyref: 0x6e };
+export type ValType = "i32" | "i64" | "f64" | "externref" | "anyref" | "ctor" | `ref ${number}`;
+type Plain = Exclude<ValType, "ctor" | `ref ${number}`>;
+const VALTYPE: Record<Plain, number> = { i32: 0x7f, i64: 0x7e, f64: 0x7c, externref: 0x6f, anyref: 0x6e };
 
-export const valtype = (t: ValType): number[] => (t === "ctor" ? [0x63, 0x00] : [VALTYPE[t]]);
+/** `ref N` is a nullable reference to type N. */
+export const valtype = (t: ValType): number[] =>
+  t === "ctor" ? [0x63, 0x00] : t.startsWith("ref ") ? [0x63, ...sleb(Number(t.slice(4)))] : [VALTYPE[t as Plain]];
 
 export interface FuncType { params: ValType[]; results: ValType[] }
 
 /** A struct type: immutable fields, extending the struct `extends` names (a type index). Two with the same shape are one type. */
 export interface StructType { fields: ValType[]; extends?: number; final: boolean }
+
+/** An array type, of mutable elements (so one can be filled once it is made; Floor never changes it after). */
+export interface ArrayType { array: ValType }
 
 /** Unsigned LEB128. */
 export function uleb(n: number): number[] {
@@ -52,22 +58,23 @@ const vec = (items: number[][]) => [...uleb(items.length), ...items.flat()];
 
 /** Opcodes used by the compiler. */
 export const OP = {
-  unreachable: 0x00, block: 0x02, if: 0x04, else: 0x05, end: 0x0b, br: 0x0c, return: 0x0f, call: 0x10, drop: 0x1a,
+  unreachable: 0x00, block: 0x02, loop: 0x03, if: 0x04, brIf: 0x0d, else: 0x05, end: 0x0b, br: 0x0c, return: 0x0f, call: 0x10, drop: 0x1a,
   localGet: 0x20, localSet: 0x21, localTee: 0x22, globalGet: 0x23, globalSet: 0x24,
   i32Const: 0x41, i64Const: 0x42, f64Const: 0x44,
-  i32Eqz: 0x45, i32Eq: 0x46, i32Ne: 0x47, i32LtS: 0x48, i32GtS: 0x4a, i32GeS: 0x4e,
+  i32Eqz: 0x45, i32Eq: 0x46, i32Ne: 0x47, i32LtS: 0x48, i32GtS: 0x4a, i32GeS: 0x4e, i32GeU: 0x4f,
   i64LtS: 0x53,
   f64Eq: 0x61, f64Ne: 0x62, f64Lt: 0x63, f64Gt: 0x64, f64Ge: 0x66,
   i32Add: 0x6a, i32Sub: 0x6b, i32And: 0x71, i32Or: 0x72,
   i64Sub: 0x7d,
   f64Abs: 0x99, f64Neg: 0x9a, f64Ceil: 0x9b, f64Floor: 0x9c, f64Sqrt: 0x9f,
   f64Add: 0xa0, f64Sub: 0xa1, f64Mul: 0xa2, f64Div: 0xa3, f64Min: 0xa4, f64Max: 0xa5,
-  f64ConvertI32S: 0xb7,
+  f64ConvertI32S: 0xb7, f64ConvertI32U: 0xb8,
 } as const;
 
 /** Garbage-collection instructions: 0xfb, then one of these. */
 export const GC = {
   structNew: 0x00, structGet: 0x02, refTest: 0x14, refCast: 0x16, refCastNull: 0x17,
+  arrayNewDefault: 0x07, arrayNewFixed: 0x08, arrayGet: 0x0b, arraySet: 0x0e, arrayLen: 0x0f, arrayCopy: 0x11,
   anyConvertExtern: 0x1a, externConvertAny: 0x1b, refI31: 0x1c, i31GetU: 0x1e,
 } as const;
 
@@ -89,8 +96,11 @@ export class Code {
   gset(g: number) { return this.op(OP.globalSet, ...uleb(g)); }
   call(f: number) { return this.op(OP.call, ...uleb(f)); }
   br(depth: number) { return this.op(OP.br, ...uleb(depth)); }
-  /** `if` or `block` with an optional result type. */
-  begin(kind: "if" | "block", result?: ValType) { return this.op(kind === "if" ? OP.if : OP.block, ...(result ? valtype(result) : [0x40])); }
+  /** `if`, `block` or `loop`, with an optional result type. */
+  begin(kind: "if" | "block" | "loop", result?: ValType) {
+    return this.op(kind === "if" ? OP.if : kind === "loop" ? OP.loop : OP.block, ...(result ? valtype(result) : [0x40]));
+  }
+  brIf(depth: number) { return this.op(OP.brIf, ...uleb(depth)); }
   /** A garbage-collection instruction and its immediates (type and field indices). */
   gc(op: number, ...imm: number[]) { return this.op(0xfb, ...uleb(op), ...imm.flatMap(uleb)); }
   /** `ref.test` or `ref.cast` to a heap type: a type index (a signed LEB), or `i31`. */
@@ -106,7 +116,7 @@ export interface Func { type: FuncType; locals: ValType[]; code: Code; export?: 
  * types come first among types, so they keep the indices of `structs`; with any, the
  * first is the one a `ctor` value type refers to.
  */
-export function assemble(imports: Import[], globals: Global[], funcs: Func[], structs: StructType[] = []): Uint8Array {
+export function assemble(imports: Import[], globals: Global[], funcs: Func[], structs: (StructType | ArrayType)[] = []): Uint8Array {
   const types: FuncType[] = [];
   const typeIndex = (t: FuncType) => {
     const k = JSON.stringify(t);
@@ -118,10 +128,12 @@ export function assemble(imports: Import[], globals: Global[], funcs: Func[], st
   const funcEntries = funcs.map((f) => uleb(typeIndex(f.type)));
   const section = (id: number, body: number[]) => (body.length > 1 || body[0] !== 0 ? [id, ...uleb(body.length), ...body] : []);
 
-  const structSec = structs.map((t) => [
-    t.final ? 0x4f : 0x50, ...vec(t.extends === undefined ? [] : [uleb(t.extends)]),
-    0x5f, ...vec(t.fields.map((f) => [...valtype(f), 0x00])), // 0x00: immutable
-  ]);
+  const structSec = structs.map((t) => ("array" in t
+    ? [0x4f, 0x00, 0x5e, ...valtype(t.array), 0x01] // final, no supertype; mutable elements
+    : [
+      t.final ? 0x4f : 0x50, ...vec(t.extends === undefined ? [] : [uleb(t.extends)]),
+      0x5f, ...vec(t.fields.map((f) => [...valtype(f), 0x00])), // 0x00: immutable
+    ]));
   const typeSec = vec([...structSec, ...types.map((t) => [0x60, ...vec(t.params.map(valtype)), ...vec(t.results.map(valtype))])]);
   const globalSec = vec(globals.map((g) => {
     const init = new Code();

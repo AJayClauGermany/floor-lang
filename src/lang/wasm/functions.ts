@@ -15,11 +15,13 @@
 // WebAssembly instruction, such as `%` and `pow`; they are pure, but come from the host.)
 //
 // What compiles: functions over numbers (f64), booleans (i32), strings (i32 ids of
-// interned strings, which only support ==) and constructors: arithmetic, comparisons,
-// if, let, match on literals and constructors (nested, with guards), building
-// constructors, ==, calls to other compiled functions and to numeric builtins, `now`,
-// tests of a relation (`p(x)`), `rel[k] == None`, and `len([x for p(...)])`. Everything
-// else (lists, records, function values, string building) stays in the interpreter, and
+// interned strings, which only support ==), constructors, lists and records:
+// arithmetic, comparisons, if, let, match on literals, constructors and lists (nested,
+// with guards and `...rest`), building constructors, lists (`[x, ...xs]`, `++`) and
+// records (`{...r, x: 1}`), reading a field (`r.x`, `c.x`), `len` of a list, ==, calls to
+// other compiled functions and to numeric builtins, `now`, tests of a relation
+// (`p(x)`), `rel[k] == None`, and `len([x for p(...)])`. Everything else (function
+// values, string building, comprehensions) stays in the interpreter, and
 // `compileFunctions` says why.
 //
 // A constructor value is a WebAssembly struct (garbage collection, in WebAssembly 3.0)
@@ -31,6 +33,10 @@
 // field as a number casts it, and a cast that fails traps, like any other error.
 // Equality looks at what the values are when it runs, and only two host values are
 // left to the interpreter.
+//
+// A list is a WebAssembly array of the same `anyref`s, and a record a struct of two
+// arrays, its field names (interned string ids) and their values, in the order the
+// interpreter keeps them. Neither is ever changed once it is built, as in Floor.
 //
 // A compiled function gives exactly the interpreter's answer. It runs only when its
 // arguments have the kinds it was compiled for, and anything that would be an error
@@ -44,12 +50,17 @@ import { FloorError } from "../core/errors.ts";
 import type { CompiledProgram } from "../semantics/checker.ts";
 import type { Ctx, Interp } from "../semantics/interp.ts";
 import type { Ty } from "../semantics/types.ts";
-import { Closure, Ctor, tupleKey, type Value } from "../semantics/values.ts";
-import { assemble, Code, GC, OP, sleb, uleb, type Func, type FuncType, type Global, type Import, type StructType, type ValType } from "./encode.ts";
+import { Closure, Ctor, Rec, tupleKey, type Value } from "../semantics/values.ts";
+import { assemble, Code, GC, OP, sleb, uleb, type Func, type FuncType, type Global, type Import, type ArrayType, type StructType, type ValType } from "./encode.ts";
 
-/** How a value is represented: `ctor` is a struct reference, `any` a host value the code passes along unopened. */
-export type Kind = "num" | "bool" | "str" | "ctor" | "any";
-const VT: Record<Kind, ValType> = { num: "f64", bool: "i32", str: "i32", ctor: "ctor", any: "anyref" };
+/**
+ * How a value is represented: `ctor` is a struct reference, `list` an array, `rec` a
+ * record's struct, and `any` any of these, boxed (see Gen.structs).
+ */
+export type Kind = "num" | "bool" | "str" | "ctor" | "list" | "rec" | "any";
+/** Struct and array types (see Gen.structs): a constructor's tag, a boxed number, a boxed string, a list, a record's names, a record, then one per number of fields. */
+const T_CTOR = 0, T_NUM = 1, T_STR = 2, T_LIST = 3, T_NAMES = 4, T_REC = 5, T_FIRST_SHAPE = 6;
+const VT: Record<Kind, ValType> = { num: "f64", bool: "i32", str: "i32", ctor: "ctor", list: `ref ${T_LIST}`, rec: `ref ${T_REC}`, any: "anyref" };
 
 /** The effects a compiled function can have: each is one import module. */
 export type WasmEffect = "reads" | "time";
@@ -75,8 +86,8 @@ export interface WasmBuild {
   strings: string[];
   /** @internal how to answer each `floor:reads` import */
   reads: { field: string; rel: string; kinds: (Kind | null)[] }[];
-  /** constructors, by tag; empty if no compiled function uses any */
-  ctors: { name: string; arity: number }[];
+  /** constructors, by tag; empty if no compiled function uses a constructor, list or record */
+  ctors: { name: string; arity: number; fields: string[] }[];
 }
 
 /** Interned strings, shared by a module and its host. */
@@ -105,7 +116,7 @@ class K {
   opaque = false;
 }
 const find = (k: K): K => (k.parent ? (k.parent = find(k.parent)) : k);
-const PLURAL: Record<Kind, string> = { num: "numbers", bool: "booleans", str: "strings", ctor: "constructors", any: "values" };
+const PLURAL: Record<Kind, string> = { num: "numbers", bool: "booleans", str: "strings", ctor: "constructors", list: "lists", rec: "records", any: "values" };
 function unify(a: K, b: K): K {
   a = find(a); b = find(b);
   if (a === b) return a;
@@ -114,11 +125,12 @@ function unify(a: K, b: K): K {
   a.kind ??= b.kind;
   a.ordered ||= b.ordered;
   a.opaque ||= b.opaque;
-  if ((a.kind === "str" || a.kind === "ctor") && a.ordered) throw new Skip(`orders ${PLURAL[a.kind]} with < or >`);
+  if (a.kind && a.kind !== "num" && a.kind !== "bool" && a.kind !== "any" && a.ordered) throw new Skip(`orders ${PLURAL[a.kind]} with < or >`);
   return a;
 }
 const fixed = (kind: Kind) => { const k = new K(); k.kind = kind; return k; };
-const kindOf = (k: K): Kind => { const r = find(k); return r.kind ?? (r.opaque ? "any" : "num"); };
+/** What a variable's kind is when nothing fixed it: a number, unless it is only stored and passed along (and never ordered). */
+const kindOf = (k: K): Kind => { const r = find(k); return r.kind ?? (r.opaque && !r.ordered ? "any" : "num"); };
 
 function kindOfTy(t: Ty | undefined): Kind | null {
   if (!t || t.any || t.fn || t.list || t.rec || t.ctors?.size || t.refs?.size || t.named?.size) return null;
@@ -127,6 +139,8 @@ function kindOfTy(t: Ty | undefined): Kind | null {
 }
 function kindOfAnnotation(t: TypeExpr | null | undefined, declared: Set<string>): Kind | null | undefined {
   if (!t) return undefined;
+  if (t.k === "tlist") return "list";
+  if (t.k === "trec") return "rec";
   if (t.k !== "tname") return null;
   if (declared.has(t.name) || t.name === "Option") return "ctor";
   if (!t.args.length) return t.name === "Number" ? "num" : t.name === "Bool" ? "bool" : t.name === "String" ? "str" : null;
@@ -185,7 +199,12 @@ class Inference {
       if (this.interp.kinds.has(p.name) || !fields || fields.length !== p.args.length) throw new Skip(`matches ${p.name}(...), which isn't a constructor`);
       unify(k, fixed("ctor"));
       p.args.forEach((a) => { const field = new K(); field.opaque = true; this.pattern(a, field, inner, bound); });
-    } else if (p.k !== "wild") throw new Skip("matches lists or records");
+    } else if (p.k === "list") {
+      unify(k, fixed("list"));
+      p.items.forEach((a) => { const item = new K(); item.opaque = true; this.pattern(a, item, inner, bound); });
+      if (p.rest?.k === "var") this.pattern(p.rest, fixed("list"), inner, bound);
+      else if (p.rest && p.rest.k !== "wild") throw new Skip("matches the rest of a list with a pattern");
+    } else if (p.k !== "wild") throw new Skip(p.k === "ref" ? "matches an actor" : "matches a value it computes");
   }
 
   expr(e: Expr, scope: Map<string, K>, f: FnInfo): K {
@@ -225,7 +244,11 @@ class Inference {
           }
           case "+": case "-": case "*": case "/": case "%":
             want(e.l, "num"); want(e.r, "num"); return fixed("num");
-          case "++": throw new Skip("joins strings or lists");
+          case "++": {
+            const k = unify(this.expr(e.l, scope, f), this.expr(e.r, scope, f));
+            if (find(k).kind === "str") throw new Skip("joins strings");
+            return unify(k, fixed("list"));
+          }
         }
         throw new Skip("uses an operator it doesn't know");
       }
@@ -267,6 +290,12 @@ class Inference {
         if (name === "pow" && e.args.length === 2) { e.args.forEach((a) => want(a, "num")); return fixed("num"); }
         if (name === "clamp" && e.args.length === 3) { e.args.forEach((a) => want(a, "num")); return fixed("num"); }
         if (name === "len" && e.args.length === 1 && e.args[0].k === "comp") { this.count(e.args[0], scope, f); return fixed("num"); }
+        if (name === "len" && e.args.length === 1) {
+          const k = this.expr(e.args[0], scope, f);
+          if (find(k).kind === "str") throw new Skip("measures a string");
+          unify(k, fixed("list"));
+          return fixed("num");
+        }
         throw new Skip(`calls ${name}, which has no WebAssembly version yet`);
       }
       case "qcall": return this.test(`${e.cls}.${e.name}`, e.args, scope, f);
@@ -279,10 +308,27 @@ class Inference {
         return fixed("ctor");
       }
       case "lookup": throw new Skip("uses a lookup other than rel[k] == None");
-      case "comp": throw new Skip("builds a list");
-      case "list": throw new Skip("uses lists");
-      case "record": throw new Skip("uses records");
-      case "field": throw new Skip("reads a field by name");
+      case "comp": throw new Skip("builds a list from a query");
+      case "list": {
+        // an item, like a field, can hold anything
+        e.items.forEach((a) => { const item = new K(); item.opaque = true; unify(this.expr(a, scope, f), item); });
+        if (e.rest) want(e.rest, "list");
+        return fixed("list");
+      }
+      case "record": {
+        if (e.spread) want(e.spread, "rec");
+        e.fields.forEach((x) => { const v = new K(); v.opaque = true; unify(this.expr(x.value, scope, f), v); });
+        return fixed("rec");
+      }
+      case "field": {
+        // a record's field or a constructor's, found when it runs
+        const o = find(this.expr(e.obj, scope, f));
+        o.opaque = true;
+        this.checks.push({ f, k: o, ok: (x) => x === "rec" || x === "ctor" || x === "any", why: "reads a field of a value that is neither a record nor a constructor" });
+        const out = new K();
+        out.opaque = true;
+        return out;
+      }
       case "lambda": throw new Skip("makes a function value");
       case "ref": case "self": throw new Skip("uses actors");
       case "wild": throw new Skip("uses _ outside a pattern");
@@ -354,8 +400,6 @@ class Inference {
 // ---------------------------------------------------------------- code
 
 const G_DEPTH = 0, G_FUEL = 1, G_TRAP = 2;
-/** Struct types (see Gen.structs): a constructor's tag, a boxed number, a boxed string, then one per number of fields. */
-const T_CTOR = 0, T_NUM = 1, T_STR = 2, T_FIRST_SHAPE = 3;
 /** The interpreter's limit on nested calls (interp.ts). */
 const MAX_DEPTH = 3000;
 
@@ -371,24 +415,29 @@ class Gen {
     private inf: Inference,
     private order: string[],
     private strings: Strings,
-    /** every constructor, if any compiled function uses one */
-    readonly ctors: { name: string; arity: number }[],
+    /** every constructor, if any compiled function uses a structured value */
+    readonly ctors: { name: string; arity: number; fields: string[] }[],
   ) {
     this.tags = new Map(ctors.map((c, i) => [c.name, i]));
     for (const c of ctors) if (!this.shapes.has(c.arity)) this.shapes.set(c.arity, T_FIRST_SHAPE + this.shapes.size);
   }
 
   /**
-   * The struct types. A constructor value extends type 0, which holds its tag; its
-   * fields are `anyref`: a boxed number (type 1), a boxed string id (type 2), a boolean
-   * as an `i31ref`, another constructor, or a value of the host's.
+   * The struct and array types. A constructor value extends type 0, which holds its
+   * tag; its fields are `anyref`: a boxed number (type 1), a boxed string id (type 2), a
+   * boolean as an `i31ref`, another constructor, a list (type 3, an array of `anyref`),
+   * a record (type 5: its names, an array of string ids (type 4), and its values, a
+   * list), or a value of the host's.
    */
-  structs(): StructType[] {
+  structs(): (StructType | ArrayType)[] {
     if (!this.ctors.length) return [];
     return [
       { fields: ["i32"], final: false },
       { fields: ["f64"], final: true },
       { fields: ["i32"], final: true },
+      { array: "anyref" },
+      { array: "i32" },
+      { fields: [`ref ${T_NAMES}`, `ref ${T_LIST}`], final: true },
       ...[...this.shapes.keys()].map((n) => ({ fields: ["i32" as const, ...Array.from({ length: n }, () => "anyref" as const)], extends: T_CTOR, final: true })),
     ];
   }
@@ -413,6 +462,13 @@ class Gen {
     else if (k === "str") c.ref(GC.refCast, T_STR).gc(GC.structGet, T_STR, 0);
     else if (k === "bool") c.ref(GC.refCast, "i31").gc(GC.i31GetU);
     else if (k === "ctor") c.ref(GC.refCastNull, T_CTOR);
+    else if (k === "list") c.ref(GC.refCastNull, T_LIST);
+    else if (k === "rec") c.ref(GC.refCastNull, T_REC);
+  }
+
+  /** Item `i` of the list on the stack (a `list` or an `anyref`), as an `anyref`. */
+  private item(c: Code, i: number) {
+    c.ref(GC.refCastNull, T_LIST).i32(i).gc(GC.arrayGet, T_LIST);
   }
 
   private callFixup(c: Code, name: string) {
@@ -422,9 +478,10 @@ class Gen {
   }
 
   /**
-   * Functions the module adds for constructors: equality, as Floor's (`key` in
-   * values.ts: inside a constructor NaN equals NaN), and for the host, a way to build
-   * and read each kind of value.
+   * Functions the module adds for structured values: equality, as Floor's (`key` in
+   * values.ts: inside a constructor NaN equals NaN), joining and slicing lists, finding
+   * and merging record fields, and for the host, a way to build and read each kind of
+   * value.
    */
   helpers(): { name: string; func: Func }[] {
     if (!this.ctors.length) return [];
@@ -432,6 +489,25 @@ class Gen {
     const add = (name: string, params: ValType[], result: ValType, code: Code, locals: ValType[] = []) =>
       out.push({ name, func: { type: { params, results: [result] }, locals, code, export: name } });
     const is = (c: Code, local: number, heap: number | "i31") => c.get(local).ref(GC.refTest, heap);
+    const len = (c: Code) => c.gc(GC.arrayLen);
+    const names = (c: Code) => c.gc(GC.structGet, T_REC, 0);
+    const values = (c: Code) => c.gc(GC.structGet, T_REC, 1);
+    /** `for (i = 0; i < len; i++) body`, where `bound` pushes len */
+    const loop = (c: Code, i: number, bound: () => void, body: () => void) => {
+      c.i32(0).set(i).begin("block").begin("loop");
+      c.get(i); bound(); c.op(OP.i32GeU).brIf(1);
+      body();
+      c.get(i).i32(1).op(OP.i32Add).set(i).br(0).op(OP.end, OP.end);
+    };
+    const no = (c: Code) => c.begin("if").i32(0).op(OP.return, OP.end);
+
+    // floor:find(names, id): where id is among a record's names, or -1
+    const find = new Code();
+    loop(find, 2, () => find.get(0).gc(GC.arrayLen), () => {
+      find.get(0).get(2).gc(GC.arrayGet, T_NAMES).get(1).op(OP.i32Eq).begin("if").get(2).op(OP.return, OP.end);
+    });
+    find.i32(-1);
+    add("floor:find", [`ref ${T_NAMES}`, "i32"], "i32", find, ["i32"]);
 
     // floor:eq(a, b): both anyref. Values of different kinds are never equal; two host
     // values (actors, lists, records) may be, which only the interpreter can tell.
@@ -463,10 +539,87 @@ class Gen {
       eq.op(OP.return, OP.end);
     });
     eq.i32(1).op(OP.return, OP.end);
+    // lists: the same length, and equal items
+    const list = (local: number) => eq.get(local).ref(GC.refCastNull, T_LIST);
+    is(eq, 0, T_LIST).begin("if");
+    is(eq, 1, T_LIST).op(OP.i32Eqz); no(eq);
+    list(0); len(eq); list(1); len(eq); eq.op(OP.i32Ne); no(eq);
+    loop(eq, 4, () => { list(0); len(eq); }, () => {
+      list(0).get(4).gc(GC.arrayGet, T_LIST); list(1).get(4).gc(GC.arrayGet, T_LIST);
+      this.callFixup(eq, "floor:eq"); eq.op(OP.i32Eqz); no(eq);
+    });
+    eq.i32(1).op(OP.return, OP.end);
+    // records: as many fields, each found in the other with an equal value
+    const rec = (local: number) => eq.get(local).ref(GC.refCastNull, T_REC);
+    is(eq, 0, T_REC).begin("if");
+    is(eq, 1, T_REC).op(OP.i32Eqz); no(eq);
+    rec(0); names(eq); len(eq); rec(1); names(eq); len(eq); eq.op(OP.i32Ne); no(eq);
+    loop(eq, 4, () => { rec(0); names(eq); len(eq); }, () => {
+      rec(1); names(eq); rec(0); names(eq); eq.get(4).gc(GC.arrayGet, T_NAMES);
+      this.callFixup(eq, "floor:find"); eq.tee(5).i32(0).op(OP.i32LtS); no(eq);
+      rec(0); values(eq); eq.get(4).gc(GC.arrayGet, T_LIST); rec(1); values(eq); eq.get(5).gc(GC.arrayGet, T_LIST);
+      this.callFixup(eq, "floor:eq"); eq.op(OP.i32Eqz); no(eq);
+    });
+    eq.i32(1).op(OP.return, OP.end);
     // a is the host's: unequal to any value of the module's own, else for the interpreter
-    for (const heap of [T_NUM, T_STR, "i31", T_CTOR] as const) is(eq, 1, heap).begin("if").i32(0).op(OP.return, OP.end);
+    for (const heap of [T_NUM, T_STR, "i31", T_CTOR, T_LIST, T_REC] as const) is(eq, 1, heap).begin("if").i32(0).op(OP.return, OP.end);
     eq.op(OP.unreachable);
-    add("floor:eq", ["anyref", "anyref"], "i32", eq, ["f64", "f64"]);
+    add("floor:eq", ["anyref", "anyref"], "i32", eq, ["f64", "f64", "i32", "i32"]);
+
+    // floor:concat(a, b): a list of a's items, then b's
+    const L = `ref ${T_LIST}` as const, R = `ref ${T_REC}` as const, N = `ref ${T_NAMES}` as const;
+    const cat = new Code();
+    cat.get(0).gc(GC.arrayLen).get(1).gc(GC.arrayLen).op(OP.i32Add).gc(GC.arrayNewDefault, T_LIST).set(2);
+    cat.get(2).i32(0).get(0).i32(0).get(0).gc(GC.arrayLen).gc(GC.arrayCopy, T_LIST, T_LIST);
+    cat.get(2).get(0).gc(GC.arrayLen).get(1).i32(0).get(1).gc(GC.arrayLen).gc(GC.arrayCopy, T_LIST, T_LIST);
+    cat.get(2);
+    add("floor:concat", [L, L], L, cat, [L]);
+
+    // floor:slice(a, from): a's items from `from` on (the rest of a list pattern, so from <= len)
+    const slice = new Code();
+    slice.get(0).gc(GC.arrayLen).get(1).op(OP.i32Sub).gc(GC.arrayNewDefault, T_LIST).set(2);
+    slice.get(2).i32(0).get(0).get(1).get(0).gc(GC.arrayLen).get(1).op(OP.i32Sub).gc(GC.arrayCopy, T_LIST, T_LIST);
+    slice.get(2);
+    add("floor:slice", [L, "i32"], L, slice, [L]);
+
+    // floor:merge(base, add): base's fields in their order, with add's values for the
+    // names add has, then add's other fields, as `{...base, add}` in the interpreter
+    const m = new Code();
+    const addName = () => { m.get(1); names(m); m.get(3).gc(GC.arrayGet, T_NAMES); };
+    const addValue = () => { m.get(1); values(m); m.get(3).gc(GC.arrayGet, T_LIST); };
+    const findInBase = () => { m.get(0); names(m); addName(); this.callFixup(m, "floor:find"); };
+    m.get(0); names(m); len(m); m.set(2); // 2: how many fields the result has
+    loop(m, 3, () => { m.get(1); names(m); len(m); }, () => {
+      findInBase(); m.i32(0).op(OP.i32LtS).begin("if").get(2).i32(1).op(OP.i32Add).set(2).op(OP.end);
+    });
+    m.get(2).gc(GC.arrayNewDefault, T_NAMES).set(5).get(2).gc(GC.arrayNewDefault, T_LIST).set(6);
+    m.get(5).i32(0).get(0); names(m); m.i32(0).get(0); names(m); len(m); m.gc(GC.arrayCopy, T_NAMES, T_NAMES);
+    m.get(6).i32(0).get(0); values(m); m.i32(0).get(0); values(m); len(m); m.gc(GC.arrayCopy, T_LIST, T_LIST);
+    m.get(0); names(m); len(m); m.set(7); // 7: where the next new field goes
+    loop(m, 3, () => { m.get(1); names(m); len(m); }, () => {
+      findInBase(); m.tee(4).i32(0).op(OP.i32LtS).begin("if");
+      m.get(5).get(7); addName(); m.gc(GC.arraySet, T_NAMES);
+      m.get(6).get(7); addValue(); m.gc(GC.arraySet, T_LIST);
+      m.get(7).i32(1).op(OP.i32Add).set(7);
+      m.op(OP.else).get(6).get(4); addValue(); m.gc(GC.arraySet, T_LIST).op(OP.end);
+    });
+    m.get(5).get(6).gc(GC.structNew, T_REC);
+    add("floor:merge", [R, R], R, m, ["i32", "i32", "i32", N, L, "i32"]);
+
+    // floor:get(value, name): a record's field, or a constructor's; a trap if it has none
+    const get = new Code();
+    is(get, 0, T_REC).begin("if");
+    get.get(0).ref(GC.refCastNull, T_REC); names(get); get.get(1);
+    this.callFixup(get, "floor:find"); get.tee(2).i32(0).op(OP.i32LtS).begin("if").op(OP.unreachable, OP.end);
+    get.get(0).ref(GC.refCastNull, T_REC); values(get); get.get(2).gc(GC.arrayGet, T_LIST).op(OP.return, OP.end);
+    is(get, 0, T_CTOR).begin("if");
+    this.ctors.forEach((k, id) => k.fields.forEach((field, i) => {
+      get.get(0).ref(GC.refCastNull, T_CTOR).gc(GC.structGet, T_CTOR, 0).i32(id).op(OP.i32Eq);
+      get.get(1).i32(this.strings.id(field)).op(OP.i32Eq, OP.i32And).begin("if");
+      get.get(0); this.field(get, k.name, i); get.op(OP.return, OP.end);
+    }));
+    get.op(OP.end, OP.unreachable);
+    add("floor:get", ["anyref", "i32"], "anyref", get, ["i32"]);
 
     // for the host: box, kind, unbox
     add("floor:num", ["f64"], "anyref", new Code().get(0).gc(GC.structNew, T_NUM));
@@ -474,7 +627,7 @@ class Gen {
     add("floor:bool", ["i32"], "anyref", new Code().get(0).gc(GC.refI31));
     add("floor:host", ["externref"], "anyref", new Code().get(0).gc(GC.anyConvertExtern));
     const kind = new Code();
-    ([[T_NUM, 0], [T_STR, 1], ["i31", 2], [T_CTOR, 3]] as const).forEach(([heap, n]) => is(kind, 0, heap).begin("if").i32(n).op(OP.return, OP.end));
+    ([[T_NUM, 0], [T_STR, 1], ["i31", 2], [T_CTOR, 3], [T_LIST, 5], [T_REC, 6]] as const).forEach(([heap, n]) => is(kind, 0, heap).begin("if").i32(n).op(OP.return, OP.end));
     kind.i32(4);
     add("floor:kind", ["anyref"], "i32", kind);
     add("floor:num-of", ["anyref"], "f64", (() => { const c = new Code().get(0); this.unbox(c, "num"); return c; })());
@@ -483,6 +636,20 @@ class Gen {
     add("floor:host-of", ["anyref"], "externref", new Code().get(0).gc(GC.externConvertAny));
     add("floor:ctor-of", ["anyref"], "ctor", (() => { const c = new Code().get(0); this.unbox(c, "ctor"); return c; })());
     add("floor:tag", ["ctor"], "i32", new Code().get(0).gc(GC.structGet, T_CTOR, 0));
+    add("floor:list-of", ["anyref"], L, new Code().get(0).ref(GC.refCastNull, T_LIST));
+    add("floor:list-new", ["i32"], L, new Code().get(0).gc(GC.arrayNewDefault, T_LIST));
+    add("floor:list-set", [L, "i32", "anyref"], L, new Code().get(0).get(1).get(2).gc(GC.arraySet, T_LIST).get(0));
+    add("floor:list-len", [L], "i32", new Code().get(0).gc(GC.arrayLen));
+    add("floor:list-get", [L, "i32"], "anyref", new Code().get(0).get(1).gc(GC.arrayGet, T_LIST));
+    add("floor:rec-of", ["anyref"], R, new Code().get(0).ref(GC.refCastNull, T_REC));
+    add("floor:rec-new", ["i32"], R, new Code().get(0).gc(GC.arrayNewDefault, T_NAMES).get(0).gc(GC.arrayNewDefault, T_LIST).gc(GC.structNew, T_REC));
+    const set = new Code().get(0);
+    names(set); set.get(1).get(2).gc(GC.arraySet, T_NAMES).get(0);
+    values(set); set.get(1).get(3).gc(GC.arraySet, T_LIST).get(0);
+    add("floor:rec-set", [R, "i32", "i32", "anyref"], R, set);
+    add("floor:rec-len", [R], "i32", (() => { const c = new Code().get(0); names(c); return len(c); })());
+    add("floor:rec-name", [R, "i32"], "i32", (() => { const c = new Code().get(0); names(c); return c.get(1).gc(GC.arrayGet, T_NAMES); })());
+    add("floor:rec-value", [R, "i32"], "anyref", (() => { const c = new Code().get(0); values(c); return c.get(1).gc(GC.arrayGet, T_LIST); })());
     this.ctors.forEach((k, id) => {
       const mk = new Code().i32(id);
       for (let i = 0; i < k.arity; i++) mk.get(i);
@@ -570,8 +737,9 @@ class Gen {
           }
           go(e.l); go(e.r);
           const k = this.kind(e.l);
-          if (k === "ctor" || k === "any") this.callFixup(c, "floor:eq");
-          else c.op(k === "num" ? OP.f64Eq : OP.i32Eq);
+          if (k === "num") c.op(OP.f64Eq);
+          else if (k === "bool" || k === "str") c.op(OP.i32Eq);
+          else this.callFixup(c, "floor:eq");
           return;
         }
         if (op === "<" || op === ">") {
@@ -588,6 +756,7 @@ class Gen {
           return;
         }
         go(e.l); go(e.r);
+        if (op === "++") { this.callFixup(c, "floor:concat"); return; }
         if (op === "/" || op === "%") {
           const b = local("num");
           c.tee(b).f64(0).op(OP.f64Eq).begin("if").op(OP.unreachable, OP.end).get(b);
@@ -661,6 +830,37 @@ class Gen {
         c.gc(GC.structNew, this.shapes.get(e.args.length)!);
         return;
       }
+      case "list":
+        e.items.forEach((a) => { go(a); this.box(c, this.kind(a)); });
+        c.gc(GC.arrayNewFixed, T_LIST, e.items.length);
+        if (e.rest) { go(e.rest); this.callFixup(c, "floor:concat"); }
+        return;
+      case "record": {
+        // as the interpreter: the spread first, then each field; a name given twice keeps its last value
+        let base = -1;
+        if (e.spread) { go(e.spread); base = local("rec"); c.set(base); }
+        const last = new Map<string, number>();
+        for (const x of e.fields) {
+          go(x.value);
+          this.box(c, this.kind(x.value));
+          const l = local("any");
+          c.set(l);
+          last.set(x.name, l);
+        }
+        if (base >= 0) c.get(base);
+        for (const n of last.keys()) c.i32(this.strings.id(n));
+        c.gc(GC.arrayNewFixed, T_NAMES, last.size);
+        for (const l of last.values()) c.get(l);
+        c.gc(GC.arrayNewFixed, T_LIST, last.size).gc(GC.structNew, T_REC);
+        if (base >= 0) this.callFixup(c, "floor:merge");
+        return;
+      }
+      case "field":
+        go(e.obj);
+        c.i32(this.strings.id(e.name));
+        this.callFixup(c, "floor:get");
+        this.unbox(c, this.kind(e));
+        return;
       default:
         throw new Error(`can't compile ${e.k}`); // inference rejected it already
     }
@@ -694,6 +894,17 @@ class Gen {
         });
         return;
       }
+      case "list": {
+        const n = p.items.length;
+        literal("list", T_LIST, () => c.gc(GC.arrayLen).i32(n).op(p.rest ? OP.i32GeU : OP.i32Eq));
+        p.items.forEach((a, i) => {
+          if (a.k === "wild" || a.k === "var") return;
+          c.begin("if", "i32");
+          this.test(a, () => { value(); this.item(c, i); }, true, c);
+          c.op(OP.else).i32(0).op(OP.end);
+        });
+        return;
+      }
     }
     throw new Error(`can't compile the pattern ${p.k}`); // inference rejected it already
   }
@@ -709,6 +920,16 @@ class Gen {
       inner.set(p.name, l);
     } else if (p.k === "ctor") {
       p.args.forEach((a, i) => this.bind(a, () => { value(); this.field(c, p.name, i); }, true, inner, c, local));
+    } else if (p.k === "list") {
+      p.items.forEach((a, i) => this.bind(a, () => { value(); this.item(c, i); }, true, inner, c, local));
+      if (p.rest?.k === "var") {
+        const l = local("list");
+        value();
+        c.ref(GC.refCastNull, T_LIST).i32(p.items.length);
+        this.callFixup(c, "floor:slice");
+        c.set(l);
+        inner.set(p.rest.name, l);
+      }
     }
   }
 
@@ -759,7 +980,8 @@ class Gen {
         return;
       }
       case "len": {
-        const read = this.inf.reads.get(args[0])!;
+        const read = this.inf.reads.get(args[0]);
+        if (!read) { go(args[0]); c.gc(GC.arrayLen).op(OP.f64ConvertI32U); return; }
         this.read(read, scope, c, local);
         if (!read.fresh.length) c.f64(0).op(OP.f64Gt, OP.f64ConvertI32S); // no named variables: one answer, or none
         return;
@@ -853,9 +1075,9 @@ export function compileFunctions(prog: CompiledProgram): WasmBuild {
   const order = [...fns.keys()];
   const strings = new Strings();
   // constructors: every one in the program gets a struct, if any compiled code uses one
-  const gc = (k: K) => kindOf(k) === "ctor" || kindOf(k) === "any";
+  const gc = (k: K) => !["num", "bool", "str"].includes(kindOf(k));
   const usesCtors = [...fns.values()].some((f) => [...f.params, f.result].some(gc)) || [...inf!.kinds.values()].some(gc);
-  const ctors = usesCtors ? [...prog.interp.ctors].map(([name, fields]) => ({ name, arity: fields.length })) : [];
+  const ctors = usesCtors ? [...prog.interp.ctors].map(([name, fields]) => ({ name, arity: fields.length, fields })) : [];
   const gen = new Gen(inf!, order, strings, ctors);
   const defined = order.map((n) => gen.fn(fns.get(n)!));
   const helpers = gen.helpers();
@@ -952,12 +1174,22 @@ export class WasmFunctions {
         const c = this.build.ctors[ex["floor:tag"](x) as number];
         return new Ctor(c.name, Array.from({ length: c.arity }, (_, i) => this.decode(ex[`floor:field ${c.arity} ${i}`](x), "any")));
       }
+      case "list": return Array.from({ length: ex["floor:list-len"](x) as number }, (_, i) => this.decode(ex["floor:list-get"](x, i), "any"));
+      case "rec": {
+        const fields: Record<string, Value> = {};
+        for (let i = 0, n = ex["floor:rec-len"](x) as number; i < n; i++) {
+          fields[this.strings.str(ex["floor:rec-name"](x, i) as number)] = this.decode(ex["floor:rec-value"](x, i), "any");
+        }
+        return new Rec(fields);
+      }
       case "any":
         switch (ex["floor:kind"](x) as number) {
           case 0: return ex["floor:num-of"](x) as number;
           case 1: return this.strings.str(ex["floor:str-of"](x) as number);
           case 2: return ex["floor:bool-of"](x) !== 0;
           case 3: return this.decode(ex["floor:ctor-of"](x), "ctor");
+          case 5: return this.decode(ex["floor:list-of"](x), "list");
+          case 6: return this.decode(ex["floor:rec-of"](x), "rec");
           default: return ex["floor:host-of"](x) as Value; // the host's own value, as it went in
         }
     }
@@ -974,13 +1206,27 @@ export class WasmFunctions {
         if (!c || c.arity !== (v as Ctor).args.length) return undefined;
         return this.exports[`floor:new ${c.name}`](...(v as Ctor).args.map((a) => this.encode(a, "any")));
       }
+      case "list": {
+        if (!Array.isArray(v)) return undefined;
+        const ex = this.exports, l = ex["floor:list-new"](v.length);
+        v.forEach((x, i) => ex["floor:list-set"](l, i, this.encode(x, "any")));
+        return l;
+      }
+      case "rec": {
+        if (!(v instanceof Rec)) return undefined;
+        const ex = this.exports, names = Object.keys(v.fields), r = ex["floor:rec-new"](names.length);
+        names.forEach((n, i) => ex["floor:rec-set"](r, i, this.strings.id(n), this.encode(v.fields[n], "any")));
+        return r;
+      }
       case "any": {
         const ex = this.exports;
         if (typeof v === "number") return ex["floor:num"](v);
         if (typeof v === "string") return ex["floor:str"](this.strings.id(v));
         if (typeof v === "boolean") return ex["floor:bool"](v ? 1 : 0);
         if (v instanceof Ctor && this.layouts.has(v.name)) return this.encode(v, "ctor");
-        return ex["floor:host"](v); // an actor, a list, a record: held, never opened
+        if (Array.isArray(v)) return this.encode(v, "list");
+        if (v instanceof Rec) return this.encode(v, "rec");
+        return ex["floor:host"](v); // an actor, a function: held, never opened
       }
     }
   }

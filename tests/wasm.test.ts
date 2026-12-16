@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { compile, FloorError, Runtime, show, type TickRecord } from "../src/lang/index.ts";
-import { Closure, Ctor, Ref, type Value } from "../src/lang/semantics/values.ts";
+import { Closure, Ctor, Rec, Ref, type Value } from "../src/lang/semantics/values.ts";
 import { compileFunctions, useWasm, WasmFunctions } from "../src/lang/wasm/functions.ts";
 
 const dir = new URL("../examples/", import.meta.url);
@@ -103,9 +103,39 @@ at 3 { @ana <- hear(Threat(@ana))  @ben <- hear(Threat(@ana)) }
 at 4 { @ana <- hear(Kindness(@ben)) }
 `;
 
+const structures = `
+type Item = Item(name, qty)
+fn total(xs) = match xs { [] => 0, [Item(_, q), ...rest] => q + total(rest) }
+fn names(xs) = match xs { [] => [], [x, ...rest] => [x.name, ...names(rest)] }
+fn push(xs, x) = xs ++ [x]
+fn biggest(xs) = match xs { [] => None, [x] => Some(x), [x, ...rest] => match biggest(rest) { Some(y) if y.qty > x.qty => Some(y), _ => Some(x) } }
+fn point(x, y) = {x: x, y: y}
+fn moved(p, dx) = {...p, x: p.x + dx, steps: 1}
+fn dist(p) = abs(p.x) + abs(p.y)
+fn same_place(a, b) = {x: a.x, y: a.y} == {y: b.y, x: b.x}
+
+actor Cart(owner) {
+  state items = []
+  state pos = point(0, 0)
+  on add(n, q) { items := push(items, Item(n, q)) }
+  on step(dx) { pos := moved(pos, dx) }
+}
+rule size(c, n, t) if Cart.items(c, xs), n = len(xs), t = total(xs)
+rule labels(c, ns) if Cart.items(c, xs), ns = names(xs)
+rule top(c, b) if Cart.items(c, xs), b = biggest(xs)
+rule where(c, d) if Cart.pos(c, p), d = dist(p)
+rule together(a, b) if Cart.pos(a, p), Cart.pos(b, q), a < b, same_place(p, q)
+spawn @a = Cart("ana")
+spawn @b = Cart("ben")
+at 1 { @a <- add("pen", 2)  @b <- step(3) }
+at 2 { @a <- add("ink", 5)  @a <- step(1) }
+at 3 { @b <- add("pad", 1)  @a <- step(2) }
+at 4 { @b <- add("pad", 1)  @b <- step(0) }
+`;
+
 describe("law: compiled functions give the same history", () => {
   // Compiling a function to WebAssembly must never change what a program does.
-  for (const [f, src] of [...examples, ["numeric functions", numeric] as const, ["constructors", constructors] as const]) {
+  for (const [f, src] of [...examples, ["numeric functions", numeric] as const, ["constructors", constructors] as const, ["lists and records", structures] as const]) {
     it(f, () => {
       const { plain, fast } = bothWays(src);
       expect(fast.history.length).toBe(plain.history.length);
@@ -130,6 +160,17 @@ describe("law: compiled functions give the same history", () => {
     // Angry(@ana) == Angry(@ana) compares two actors, which the module can't see: those calls fall back
     expect(wasm.stats.calls).toBeGreaterThan(50);
     expect(wasm.stats.fallbacks).toBeGreaterThan(0);
+  });
+
+  it("the list and record program really runs its functions in WebAssembly", () => {
+    const { wasm } = bothWays(structures);
+    expect(wasm.build.skipped).toEqual(new Map());
+    expect(wasm.build.fns.map((f) => `${f.name}(${f.params.join(", ")}) -> ${f.result}`)).toEqual([
+      "total(list) -> num", "names(list) -> list", "push(list, any) -> list", "biggest(list) -> ctor",
+      "point(any, any) -> rec", "moved(rec, num) -> rec", "dist(any) -> num", "same_place(any, any) -> bool",
+    ]);
+    expect(wasm.stats.calls).toBeGreaterThan(50);
+    expect(wasm.stats.fallbacks).toBe(0);
   });
 });
 
@@ -311,6 +352,74 @@ fn inc(o) = match o { Some(n) => n + 1, None => 0 }`);
     expect(w.stats.fallbacks).toBe(2);
   });
 
+  it("on lists and records: matched, built, joined, read and compared as the interpreter does", () => {
+    // Records are equal whatever the order of their fields; `{...r, x}` keeps r's order (values.ts key, interp.ts).
+    const prog = compile(`type T = Leaf | One(x) | Two(a, b)
+fn eq(x, y) = [x] == [y]
+fn shape(v) = match v {
+  [] => 0, [0] => 1, [x] => 2, [One(_), ..._] => 3, [[a, b], ...rest] => 4 + len(rest), [a, b] if a == b => 5,
+  [a, b, ...rest] => 6 + len(rest), _ => 9,
+}
+fn rev(xs) = match xs { [] => [], [x, ...rest] => rev(rest) ++ [x] }
+fn join(xs, ys) = match xs { [] => ys, [x, ...rest] => [x, ...join(rest, ys)] }
+fn cat(xs, ys) = xs ++ ys ++ []
+fn ab(r) = [r.a, r.b]
+fn with(r, v) = {...r, b: v, c: v}
+fn nums(xs) = match xs { [] => 0, [x, ...rest] => x + nums(rest) }`);
+    const w = new WasmFunctions(compileFunctions(prog));
+    expect(Object.fromEntries(w.build.skipped)).toEqual({});
+    const leaves: Value[] = [0, -0, 1, NaN, "a", "", true, false];
+    const value = (d: number): Value => {
+      switch (rand(d > 0 ? 6 : 1)) {
+        case 0: return pick(leaves);
+        case 1: return rand(2) ? new Ctor("Leaf", []) : new Ctor("One", [value(d - 1)]);
+        case 2: return new Ctor("Two", [value(d - 1), value(d - 1)]);
+        case 3: case 4: return Array.from({ length: rand(4) }, () => value(d - 1));
+        default: {
+          const fields: Record<string, Value> = {};
+          for (const k of ["b", "a", "c"]) if (rand(3)) fields[k] = value(d - 1);
+          return new Rec(fields);
+        }
+      }
+    };
+    const copy = (v: Value): Value =>
+      v instanceof Ctor ? new Ctor(v.name, v.args.map(copy)) : Array.isArray(v) ? v.map(copy)
+      : v instanceof Rec ? new Rec(Object.fromEntries(Object.entries(v.fields).reverse().map(([k, x]) => [k, copy(x)]))) : v;
+    const list = () => Array.from({ length: rand(5) }, () => value(2));
+    const fits = (v: Value, k: string) =>
+      k === "any" || (k === "num" ? typeof v === "number" : k === "bool" ? typeof v === "boolean" : k === "str" ? typeof v === "string"
+        : k === "ctor" ? v instanceof Ctor : k === "list" ? Array.isArray(v) : v instanceof Rec);
+    const kinds = new Map(w.build.fns.map((f) => [f.name, f.params]));
+    expect(Object.fromEntries(kinds)).toEqual({
+      eq: ["any", "any"], shape: ["list"], rev: ["list"], join: ["list", "list"], cat: ["list", "list"], ab: ["any"], with: ["rec", "any"], nums: ["list"],
+    });
+    let compared = 0, failed = 0, elsewhere = 0;
+    for (let i = 0; i < 2000; i++) {
+      const x = value(3), y = rand(2) ? copy(x) : value(3);
+      const calls: [string, Value[]][] = [
+        ["eq", [x, y]], ["shape", [list()]], ["rev", [list()]], ["join", [list(), list()]], ["cat", [list(), list()]], ["ab", [x]], ["with", [x, y]], ["nums", [list()]],
+      ];
+      for (const [fn, args] of calls) {
+        let want: string;
+        try { want = show(prog.interp.call(prog.interp.globals.get(fn) as Closure, args)); } catch { want = "error"; }
+        const got = w.call(fn, args, {});
+        compared++;
+        // arguments of other kinds than it was compiled for: the interpreter's to run
+        if (!args.every((a, j) => fits(a, kinds.get(fn)![j]))) { expect(got).toBeUndefined(); elsewhere++; continue; }
+        // an error is the interpreter's to report: the module gives it back
+        expect(got === undefined ? "error" : show(got), `${fn}(${args.map(show)})`).toBe(want);
+        if (want === "error") failed++;
+      }
+    }
+    expect(compared).toBe(16000);
+    expect(failed).toBeGreaterThan(1000); // ab and nums of things without a or b, or not numbers
+    expect(elsewhere).toBeGreaterThan(500); // with(x, _) where x isn't a record
+    expect(w.stats.fallbacks).toBe(failed);
+    expect(w.stats.calls).toBe(compared - failed - elsewhere);
+    // the order of a record's fields is the interpreter's
+    expect(show(w.call("with", [new Rec({ c: 1, a: 2 }), 3], {})!)).toBe(show(prog.interp.call(prog.interp.globals.get("with") as Closure, [new Rec({ c: 1, a: 2 }), 3])));
+  });
+
   it("a module with no constructors uses nothing beyond WebAssembly 1.0", () => {
     const b = compileFunctions(compile("fn sq(x) = x * x"));
     expect(b.ctors).toEqual([]);
@@ -372,15 +481,17 @@ fn area(s) = match s { Circle(r) => 3 * r * r, Square(s) => s * s }
 fn uses_area(x) = area(Circle(x))
 fn first(xs) = match xs { [x, ...rest] => x, _ => 0 }
 fn radius(c) = c.r
+fn squares(xs) = [x * x for x in xs]
+fn shout(s) = s ++ "!"
 fn greet(n) = "hi {n}"
 fn twice(f, x) = f(f(x))
 fn ok(x) = x + 1`));
     expect(Object.fromEntries(b.skipped)).toEqual({
-      first: "matches lists or records",
-      radius: "reads a field by name",
+      squares: "builds a list from a query",
+      shout: "joins strings",
       greet: "builds strings",
       twice: "calls a function value",
     });
-    expect(b.fns.map((f) => f.name)).toEqual(["area", "uses_area", "ok"]);
+    expect(b.fns.map((f) => f.name)).toEqual(["area", "uses_area", "first", "radius", "ok"]);
   });
 });

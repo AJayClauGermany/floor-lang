@@ -192,14 +192,14 @@ WebAssembly: 670 bytes, 4 functions compiled
 
 How it works:
 
-- **Kinds, not types.** A small unification pass gives each parameter, local and result a kind: number (`f64`), boolean (`i32`), string (`i32`, the index of an interned string, which only supports `==`), constructor (a struct reference), or anything (`anyref`, for what is only stored in a constructor and handed back). Annotations, literals, operators, patterns and relation column types all constrain it. Anything else (lists, records, function values, building strings) is reported: `length: matches lists or records`, `greet: builds strings`, `twice: calls a function value`.
+- **Kinds, not types.** A small unification pass gives each parameter, local and result a kind: number (`f64`), boolean (`i32`), string (`i32`, the index of an interned string, which only supports `==`), constructor (a struct reference), list (an array reference), record (a struct reference), or anything (`anyref`, for what is only stored in a constructor or list and handed back). Annotations, literals, operators, patterns and relation column types all constrain it. Anything else (function values, building strings, comprehensions) is reported: `greet: builds strings`, `twice: calls a function value`, `squares: builds a list from a query`.
 - **Exactly the interpreter's answers.** Floor orders numbers totally with NaN first, so `<` compiles to `a < b or (a is NaN and b isn't)`, not to `f64.lt`. `min`/`max` follow the same order, `round` follows `Math.round` (including `-0`), and `clamp` uses `f64.min`/`f64.max`, which match `Math.min`/`Math.max` exactly.
 - **Errors are the interpreter's.** A compiled function runs only when its arguments have the kinds it was compiled for. Anything that would be an error (division by zero, no match arm, too-deep recursion, `now` where there is no clock) traps, and the call is run again in the interpreter, which reports it in its own words at its own location. The only new error is running out of fuel, a budget the host sets.
 - **Hooked in at one point.** `Interp.native` maps a function to its implementation elsewhere; `Interp.call` tries it first and falls back when it answers `undefined`. Rules, handlers, reactions and checks all call functions through it, so nothing else changed.
 
-Measured on the examples: modules are 69 bytes (nothing compiled) to 1.9 KB. `01-functions` compiles 4 of 8 functions, `05-story` 1 of 2 (`describe` builds strings), `06-effects` 4 of 4, `07-embedding` 4 of 4.
+Measured on the examples: modules are 69 bytes (nothing compiled) to 3.8 KB. `01-functions` compiles 6 of 8 functions (`adder` makes a function value, `greet` builds strings), `05-story` 1 of 2 (`describe` builds strings), `06-effects` 4 of 4, `07-embedding` 4 of 4. A module that uses any structured value carries about 2.9 KB of shared helpers (equality, joining lists, merging records, and the host's builders and readers); a module of numbers alone carries none, and stays a few hundred bytes.
 
-### Constructors as structs
+### Constructors, lists and records as GC values
 
 `fn feel(mood, event)` from the story compiles to a module that imports nothing:
 
@@ -216,7 +216,22 @@ WebAssembly: 1493 bytes, 1 function compiled
 - **Equality as Floor's, decided when it runs.** `==` between constructors calls a generated function that compares tags and then fields, by what each value turns out to be. Inside a constructor, Floor compares by key, so `One(NaN) == One(NaN)` is true and `One(-0) == One(0)` too, though `NaN == NaN` is false; the function does the same. Only two host values (two actors, say) are left to the interpreter.
 - **The host builds and reads values through exports.** The module exports a maker for each constructor (`floor:new Circle`), boxing functions, a kind reader and field readers, so the adapter turns a Floor value into a struct and back. A module with no constructors has none of this, and is still WebAssembly 1.0.
 
-Two more tests guard it: 8,000 calls on random nested values whose fields hold the numbers floating point gets wrong (NaN, -0, infinities), and 6,000 whose fields mix numbers, strings, booleans and constructors under literal patterns and `==` across kinds. Every answer equals the interpreter's, with no fallbacks; the story, the thermostat and a constructor-heavy program give the same history either way. The modules validate in wasmtime too. (wasmtime-py can't yet pass GC references into a plain module, so they don't run there.)
+Lists and records came next, on the same `anyref`s:
+
+```
+$ npm run floor -- examples/01-functions.floor --wasm
+WebAssembly: 3769 bytes, 6 functions compiled
+  fn length(list) -> num   imports nothing: pure
+  fn birthday(rec) -> rec   imports nothing: pure
+  ...
+```
+
+- **A list is an array of `anyref`.** `[x, ...xs]` and `xs ++ ys` build a new array (`array.new_fixed`, then `array.copy`), never change one, so Floor's values stay immutable though WasmGC arrays are mutable. A list pattern checks the length (`==` without `...rest`, `>=` with it), then each item the way a field is checked; `...rest` is a slice. `len(xs)` is `array.len`.
+- **A record is two arrays.** Its field names, as interned string ids, and their values, in the order the interpreter keeps them, so a record that comes back prints the same. `{...r, x: 1}` merges as the interpreter does: `r`'s fields in their order with the new values, then the new names. `r.x` searches the names; on a constructor it finds the field by tag and name. A missing field traps, and the interpreter reports it.
+- **Equality is by key, as for constructors.** Two lists are equal if they are as long and each item is; two records if they have the same names and equal values, in any order.
+- **What doesn't fit falls back.** A match with list and constructor arms (`[x] => …, One(x) => …`) needs one scrutinee to be of two kinds, which the kinds don't express; it is skipped with "mixes lists and constructors". Joining or measuring strings stays in the interpreter until strings have a representation (4).
+
+Two more tests guard it: 8,000 calls on random nested values whose fields hold the numbers floating point gets wrong (NaN, -0, infinities), and 6,000 whose fields mix numbers, strings, booleans and constructors under literal patterns and `==` across kinds. Every answer equals the interpreter's, with no fallbacks; the story, the thermostat and a constructor-heavy program give the same history either way. For lists and records, 16,000 calls on random nested lists, records and constructors (rebuilt with their fields in reverse order to test equality) match the interpreter: each call whose arguments have the kinds the function was compiled for is answered by the module, unless the interpreter would report an error, and then the module traps and the interpreter reports it. The modules validate in wasmtime too. (wasmtime-py can't yet pass GC references into a plain module, so they don't run there.)
 
 ### The whole runtime as a component (`component/`)
 
@@ -290,6 +305,7 @@ The Python file knows nothing about Floor, and the component nothing about Pytho
   - **Imports are the effect row.** For every compiled function in every example, the import modules it reaches equal the checker's inferred effects; a module of pure functions has an empty import section.
   - **A differential fuzz**: 300 random functions over numbers and booleans, each called at 50 inputs drawn from `0, -0, ±0.5, ±2.5, 1e308, ±Infinity, NaN, 0.49999999999999994, …`. Over 10,000 answers are compared with `Object.is`; every trap must be a case where the interpreter reports an error.
   - **Constructors**: a constructor-heavy program (shapes, options, moods holding actors) under the same-history law; 8,000 calls on random nested values with tricky numbers in their fields, and 6,000 with fields of mixed kinds; host values passed through untouched; and a module without constructors staying WebAssembly 1.0.
+  - **Lists and records**: a program whose actors keep a list and a record in their state, under the same-history law with every function compiled and no fallbacks; 16,000 calls on random nested values through list patterns, `...rest`, `++`, spreads, field reads and `==`.
   - Fuel, the recursion limit at the same depth, contexts without a clock or facts, and the reasons for skipping.
 - `tests/host.test.ts`: the contract of two examples, WIT names and output, batching and settling in `onInput`, the loop cap, `every` with fake timers, the same history whichever driver is used, and the typed world in-process: its plan, tick 0 at the first step, typed and checked inputs, signals, functions and their errors; declared types as enums and variants in both directions, actors as ids, lists and options; and JSON for recursive types and values of several kinds.
 - `npm run component -- --check` (with or without a program): the components themselves, as described above. Not part of `npm test`, since it fetches and runs componentize-js.
@@ -298,7 +314,7 @@ The Python file knows nothing about Floor, and the component nothing about Pytho
 
 1. **The sandbox can check the effect system.** Imports and inferred effects agree on every example. That makes the effect checker's claims independently checkable: whatever the checker says about a function, a module that imports nothing *cannot* read facts or the clock.
 2. **Host math is a determinism risk.** `%` and `pow` have no Wasm instruction, so the prototype imports them from the host. `%` (fmod) is exact everywhere, but ECMAScript leaves `Math.pow` implementation-approximated, and other hosts' `pow` differ in the last bit. For byte-for-byte determinism across hosts (promise 4, where hosts differ), they should be compiled *into* the module from a fixed implementation rather than imported. The same question applies to `sqrt` (exact in IEEE, so safe) and any future trigonometry (not exact anywhere).
-3. **Most real functions need structured values.** Constructors compile now: WasmGC structs with `anyref` fields fit Floor's untyped constructors well, at the cost of boxing numbers in fields. The story's `describe` still builds strings, and `01-functions`' `length` matches lists. Lists are next: WasmGC arrays, with the same `anyref` elements, and the same structural equality. Typed fields (unboxed `f64`) are a possible optimisation where declarations say what a field holds.
+3. **Most real functions need structured values.** Constructors, lists and records compile now: WasmGC structs and arrays of `anyref` fit Floor's untyped values well, at the cost of boxing numbers in them and about 2.9 KB of helpers per module. The story's `describe` still builds strings. Typed fields and items (unboxed `f64`) are a possible optimisation where declarations say what they hold, and so is leaving out the helpers a module doesn't use.
 4. **Strings want a better boundary.** Interning gives `==` for free, but the table grows with every distinct string the host sends. Building strings (interpolation) needs a real representation: WasmGC arrays, or the component model's `string` type at the boundary.
 5. **`at` blocks and host-driven time are different things.** In a program driven by input, `at 3` means "after the third burst of input", which is rarely what anyone means. The contract now reports scheduled ticks so a host can see them; a later step could let a program say it is host-driven and warn on `at`.
 6. **A checker gap, found while testing the component.** `fn f(x) = y` compiles: an unknown name in a function body is reported only when the function runs. Rules report unknown relations at compile time, so functions should report unknown names too.
@@ -332,7 +348,7 @@ Smallest first. Each is independent unless it says otherwise.
 | 4b ✓ | Declared types as WIT enums and variants; actors as their id; lists and options | Less JSON at the boundary (7) | S–M |
 | 4c | Records as WIT records; declare the story example's boundary | The rest of the JSON (7) | S |
 | 5 ✓ | Constructors with WasmGC | `feel`, `band`, `area`, options compile (3) | M |
-| 5b | Lists and records with WasmGC; string building | The rest of the typical function (3, 4) | M |
+| 5b | Lists and records with WasmGC (✓); string building | The rest of the typical function (3, 4) | M |
 | 6 | Declared host effects (`effect print(msg: String)`, [effects.md step 4](effects.md#next-steps)) | The `effects` interface gets real types; tests can handle effects | S–M |
 | 7 | History retention as a host budget | Long-running hosts (11) | M |
 | 8 | Fuel for the interpreter too, so both backends share one termination budget | The termination law stated in one place | S–M |
