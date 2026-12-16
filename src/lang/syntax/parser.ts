@@ -326,6 +326,8 @@ class Parser {
     const add = (claimAfter = true) => {
       const lead = this.leading();
       const it = item();
+      // a separator ends the item, so a comment after it is still the item's (`a = 1;  // note`)
+      if (claimAfter && (this.isP(";") || this.isP(","))) this.next();
       if (it) out.push(this.trivia(it, lead, claimAfter));
     };
     const finish = (minCol = 0) => {
