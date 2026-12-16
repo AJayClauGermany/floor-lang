@@ -103,6 +103,12 @@ class Parser {
     const word = this.o.words[c];
     return !!word && (tok.kind === "kw" || tok.kind === "ident") && tok.value === word;
   }
+  /** A word that may be a phrase, like `leads to`: its words, in order, from the current token. */
+  isPhrase(c: Word) {
+    const words = (this.o.words[c] ?? "").split(" ").filter(Boolean);
+    return words.length > 0 && words.every((v, i) => this.isFixed(v, this.peek(i)));
+  }
+  skipPhrase(c: Word) { for (let n = this.o.words[c].split(" ").filter(Boolean).length; n > 0; n--) this.next(); }
   err(msg: string, tok = this.t): never { throw new FloorError(msg, tok.loc, "syntax"); }
   describe(t: Token) {
     if (t.kind === "eof") return "end of input";
@@ -554,26 +560,25 @@ class Parser {
     if (this.t.kind === "ident" && this.t.value === w.expect) {
       this.next();
       // `always` and `eventually` are only words here, before a query (not `always(...)`)
-      const over = this.t.kind === "ident" && (this.t.value === "always" || this.t.value === "eventually") && !this.isP("(", this.peek())
-        ? this.t.value as "always" | "eventually" : undefined;
+      const over = this.isWord("always") && !this.isP("(", this.peek()) ? "always"
+        : this.isWord("eventually") && !this.isP("(", this.peek()) ? "eventually" : undefined;
       if (over) this.next();
       const neg = this.isNot();
       if (neg) this.next();
       const body = this.body();
-      const ident = (v: string, tok = this.t) => tok.kind === "ident" && tok.value === v;
-      if (ident("leads") && ident("to", this.peek())) {
-        if (over || neg) this.err(`'leads to' compares two queries: write 'expect p leads to q', without '${over ?? "not"}'`);
-        this.next(); this.next();
+      if (this.isPhrase("leads_to")) {
+        if (over || neg) this.err(`'${w.leads_to}' compares two queries: write '${w.expect} p ${w.leads_to} q', without '${over ? w[over] : "not"}'`);
+        this.skipPhrase("leads_to");
         const then = this.body();
-        if (ident("within") && this.peek().kind === "number") {
+        if (this.isWord("within") && this.peek().kind === "number") {
           this.next();
-          return { k: "expect", neg, body, leadsTo: { body: then, within: this.tickNumber("within") }, loc: this.span(start) };
+          return { k: "expect", neg, body, leadsTo: { body: then, within: this.tickNumber(w.within) }, loc: this.span(start) };
         }
         return { k: "expect", neg, body, leadsTo: { body: then }, loc: this.span(start) };
       }
-      if (ident("only") && ident("after", this.peek())) {
-        if (over || neg) this.err(`'only after' compares two queries: write 'expect q only after p', without '${over ?? "not"}'`);
-        this.next(); this.next();
+      if (this.isPhrase("only_after")) {
+        if (over || neg) this.err(`'${w.only_after}' compares two queries: write '${w.expect} q ${w.only_after} p', without '${over ? w[over] : "not"}'`);
+        this.skipPhrase("only_after");
         return { k: "expect", neg, body, after: this.body(), loc: this.span(start) };
       }
       if (over) return { k: "expect", neg, body, over, loc: this.span(start) };

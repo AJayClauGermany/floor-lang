@@ -14,7 +14,9 @@ export type Word =
   | "actor" | "interface" | "implements" | "state" | "private" | "on" | "spawn" | "self"
   | "insert" | "retract" | "emit" | "when" | "now" | "key"
   // contextual: only keywords where nothing else could go, so they can still be names
-  | "prev" | "test" | "expect" | "without" | "once" | "historically" | "since" | "forall";
+  | "prev" | "test" | "expect" | "without" | "once" | "historically" | "since" | "forall"
+  // contextual, inside an expectation; leads_to and only_after may be phrases of up to three words
+  | "always" | "eventually" | "leads_to" | "within" | "only_after";
 
 export interface SyntaxOptions {
   // general
@@ -55,6 +57,7 @@ export const CLASSIC_WORDS: Record<Word, string> = {
   retract: "retract", emit: "emit", when: "when", now: "now", key: "key",
   prev: "prev", test: "test", expect: "expect", without: "without",
   once: "once", historically: "historically", since: "since", forall: "forall",
+  always: "always", eventually: "eventually", leads_to: "leads to", within: "within", only_after: "only after",
 };
 
 export const CLASSIC: SyntaxOptions = {
@@ -149,6 +152,7 @@ export const PRESETS: Preset[] = [
         actor: "ac", interface: "tr", implements: "is", state: "st", private: "pv", on: "on", spawn: "mk",
         self: "me", insert: "ad", retract: "rm", emit: "io", when: "on", now: "nw", key: "ky",
         prev: "pv", test: "ts", expect: "ex", without: "wo", once: "oc", historically: "hs", since: "sn", forall: "fa",
+        always: "al", eventually: "ev", leads_to: "to", within: "wi", only_after: "af",
       },
     },
   },
@@ -373,6 +377,15 @@ export const VOCABULARY: { word: Word; group: Group; choices: Choice<string>[] }
     { value: "insert", label: "insert", like: "SQL, Drools" }, { value: "assert", label: "assert", like: "Prolog" }] },
   { word: "retract", group: "logic", choices: [
     { value: "retract", label: "retract", like: "Prolog, Drools" }, { value: "delete", label: "delete", like: "SQL" }] },
+  { word: "always", group: "reactive", choices: [
+    { value: "always", label: "always", like: "LTL (G), TLA+ ([]), Floor" }, { value: "globally", label: "globally", like: "LTL (G), CTL" },
+    { value: "henceforth", label: "henceforth", like: "Temporal logic texts" }] },
+  { word: "eventually", group: "reactive", choices: [
+    { value: "eventually", label: "eventually", like: "LTL (F), TLA+ (<>), Floor" }, { value: "finally", label: "finally", like: "LTL (F)" },
+    { value: "sometime", label: "sometime", like: "Temporal logic texts" }] },
+  { word: "leads_to", group: "reactive", choices: [
+    { value: "leads to", label: "leads to", like: "TLA+ (~>), UNITY, Floor" }, { value: "followed by", label: "followed by", like: "Specification patterns (response)" },
+    { value: "triggers", label: "triggers", like: "Runtime verification" }] },
   { word: "emit", group: "reactive", choices: [
     { value: "emit", label: "emit", like: "Esterel, Node events" }, { value: "effect", label: "effect", like: "Svelte, React" },
     { value: "output", label: "output", like: "Lingua Franca" }] },
@@ -434,9 +447,26 @@ export function validate(o: SyntaxOptions): string[] {
   // contextual words (key after a column, prev, once and historically before an atom,
   // since between two, forall at the start of a query item, test at the start of a
   // declaration, expect and without inside a test) may share a spelling with names
-  for (const k of ["key", "prev", "test", "expect", "without", "once", "historically", "since", "forall"] as const) {
+  for (const k of ["key", "prev", "test", "expect", "without", "once", "historically", "since", "forall", "always", "eventually", "within"] as const) {
     if (!o.words[k]) errs.push(`${k} needs a keyword`);
     else if (!/^[a-z_][A-Za-z0-9_]*$/.test(o.words[k])) errs.push(`'${o.words[k]}' is not a lowercase word`);
+  }
+  // in an expectation: `expect always q`, `expect p leads to q within 2`, `expect q only after p`.
+  // The two phrases come after a query, so they can't start with a word that continues one.
+  for (const k of ["leads_to", "only_after"] as const) {
+    if (!o.words[k]) errs.push(`${k} needs a keyword`);
+    else if (!/^[a-z_][A-Za-z0-9_]*( [a-z_][A-Za-z0-9_]*){0,2}$/.test(o.words[k])) errs.push(`'${o.words[k]}' is not one to three lowercase words`);
+  }
+  const after = ["and", "or", "not", "by", ...FIXED_WORDS];
+  for (const k of ["leads_to", "only_after", "within"] as const) {
+    const first = o.words[k]?.split(" ")[0];
+    if (first && after.includes(first)) errs.push(`'${o.words[k]}' can't spell ${k}: '${first}' could continue the query before it`);
+  }
+  const ltl = (["always", "eventually", "leads_to", "within", "only_after"] as const).map((k) => [k, o.words[k]?.split(" ")[0]] as const);
+  for (let i = 0; i < ltl.length; i++) {
+    for (let j = i + 1; j < ltl.length; j++) {
+      if (ltl[i][1] && ltl[i][1] === ltl[j][1]) errs.push(`'${ltl[i][1]}' starts both ${ltl[i][0]} and ${ltl[j][0]}`);
+    }
   }
   // state, on and fn may all be empty: members are told apart by their shape.
   if (o.lambda === "bars" && o.logicOps === "c") errs.push("|x| lambdas clash with || for or");

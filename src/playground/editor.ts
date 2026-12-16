@@ -82,6 +82,10 @@ function floorLang(syntax: Syntax) {
         if (m[0] === o.words.since && beforeRel && /[)]\s*$/.test(before)) return "logicTag";
         if (m[0] === o.words.test && /^\s*$/.test(before) && /^\s*"/.test(after)) return "reactTag";
         if ((m[0] === o.words.expect || m[0] === o.words.without) && /^\s*$/.test(before) && /^\s+\S/.test(after)) return "reactTag";
+        // inside an expectation: always and eventually after the expect word; leads to, within and only after after a query
+        const inExpect = new RegExp(`^\\s*${o.words.expect}\\s`).test(before + " ");
+        if (inExpect && (m[0] === o.words.always || m[0] === o.words.eventually) && new RegExp(`^\\s*${o.words.expect}\\s+$`).test(before)) return "reactTag";
+        if (inExpect && /[)\w]\s+$/.test(before) && [o.words.leads_to, o.words.only_after, o.words.within].some((p) => p.split(" ").includes(m[0]))) return "reactTag";
         // the contextual key word: after a column (name or type), before ',' or ')'
         if (m[0] === o.words.key && /[A-Za-z0-9_\])]\s*$/.test(stream.string.slice(0, stream.start)) && /^\s*[,)]/.test(stream.string.slice(stream.pos))) return "logicTag";
         if (/^[A-Z]/.test(m[0])) return "typeName";

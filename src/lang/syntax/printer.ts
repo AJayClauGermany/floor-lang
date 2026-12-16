@@ -173,12 +173,12 @@ export class Printer {
       const p = this.pad(lvl);
       if (it.k === "without") return this.block(`${w.without} at ${it.tick}`, this.testItems(it.items, lvl + 1), lvl, false);
       if (it.leadsTo) {
-        const within = it.leadsTo.within !== undefined ? ` within ${it.leadsTo.within}` : "";
-        return [`${p}${w.expect} ${this.query(it.body, lvl)} leads to ${this.query(it.leadsTo.body, lvl)}${within}`];
+        const within = it.leadsTo.within !== undefined ? ` ${w.within} ${it.leadsTo.within}` : "";
+        return [`${p}${w.expect} ${this.query(it.body, lvl)} ${w.leads_to} ${this.query(it.leadsTo.body, lvl)}${within}`];
       }
-      if (it.after) return [`${p}${w.expect} ${this.query(it.body, lvl)} only after ${this.query(it.after, lvl)}`];
+      if (it.after) return [`${p}${w.expect} ${this.query(it.body, lvl)} ${w.only_after} ${this.query(it.after, lvl)}`];
       const when = it.at !== undefined ? ` at ${it.at}` : it.by !== undefined ? ` by ${it.by}` : "";
-      return [`${p}${w.expect} ${it.over ? `${it.over} ` : ""}${it.neg ? this.notWord() : ""}${this.query(it.body, lvl)}${when}`];
+      return [`${p}${w.expect} ${it.over ? `${w[it.over]} ` : ""}${it.neg ? this.notWord() : ""}${this.query(it.body, lvl)}${when}`];
     });
   }
 

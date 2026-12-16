@@ -266,11 +266,11 @@ ts "the family and the bakery behave" {
 # whenever an answer of p becomes true, q holds then or within N ticks
 # (with p's variables). `q only after p`: q never holds before p has.
 ts "the bakery over time" {
-  ex always Bakery(@bakery)  # at every tick
-  ex eventually spender("Ben", _)  # at some tick
-  ex always !sold("pie", _, _)
-  ex just_opened(b) leads to sold(_, _, _) within 1
-  ex sold(_, _, _) only after opened(@bakery, _)
+  ex al Bakery(@bakery)  # at every tick
+  ex ev spender("Ben", _)  # at some tick
+  ex al !sold("pie", _, _)
+  ex just_opened(b) to sold(_, _, _) wi 1
+  ex sold(_, _, _) af opened(@bakery, _)
 }
 
 # ── 11. Syntax and front matter ──────────────────────────────────

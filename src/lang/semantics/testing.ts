@@ -28,6 +28,7 @@
 
 import type { BodyItem, TestItem } from "../core/model.ts";
 import type { Loc } from "../core/errors.ts";
+import { REFERENCE_WORDS, type Concept } from "../core/frontend.ts";
 import { FloorError } from "../core/errors.ts";
 import { CompileErrors, compileProgram, type CompiledProgram } from "./checker.ts";
 import { Runtime } from "./runtime.ts";
@@ -73,7 +74,7 @@ export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestRes
     return rt;
   };
   const fe = prog.frontend;
-  const word = (c: "expect" | "not") => fe?.word(c) ?? c;
+  const word = (c: Concept) => fe?.word(c) ?? REFERENCE_WORDS[c];
   const notText = () => { const n = word("not"); return /^[a-z]/i.test(n) ? `${n} ` : n; };
   const query = (body: BodyItem[]) => (fe ? fe.printQuery(body) : "…");
 
@@ -81,9 +82,9 @@ export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestRes
     const when = it.at !== undefined ? ` at ${it.at}` : it.by !== undefined ? ` by ${it.by}` : "";
     const q = query(it.body);
     const src = it.leadsTo
-      ? `${word("expect")} ${q} leads to ${query(it.leadsTo.body)}${it.leadsTo.within !== undefined ? ` within ${it.leadsTo.within}` : ""}`
-      : it.after ? `${word("expect")} ${q} only after ${query(it.after)}`
-      : `${word("expect")} ${it.over ? `${it.over} ` : ""}${it.neg ? notText() : ""}${q}${when}`;
+      ? `${word("expect")} ${q} ${word("leads_to")} ${query(it.leadsTo.body)}${it.leadsTo.within !== undefined ? ` ${word("within")} ${it.leadsTo.within}` : ""}`
+      : it.after ? `${word("expect")} ${q} ${word("only_after")} ${query(it.after)}`
+      : `${word("expect")} ${it.over ? `${word(it.over)} ` : ""}${it.neg ? notText() : ""}${q}${when}`;
     const res = (passed: boolean, detail: string): ExpectResult => ({ src, passed, detail, without, loc: it.loc });
     let rt: Runtime;
     try {

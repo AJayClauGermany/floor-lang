@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CompileErrors, DEFAULT_SYNTAX, Floor, formatTests, formatWhy, formatWhyNot, PRESETS, samePrograms, show, Syntax } from "../src/lang/index.ts";
+import { CompileErrors, DEFAULT_SYNTAX, Floor, RECOMMENDED, validate, formatTests, formatWhy, formatWhyNot, PRESETS, samePrograms, show, Syntax } from "../src/lang/index.ts";
 
 // Step 9: `prev` reads the last tick, `test` blocks check a timeline, and min/max
 // columns let a recursive rule keep only the best value.
@@ -223,6 +223,29 @@ describe("future-time temporal logic in tests", () => {
     expect(() => DEFAULT_SYNTAX.parse(`test "a" { expect not r(1) only after r(2) }`)).toThrow(/'only after' compares two queries/);
   });
 
+  it("are respelled like any other keyword", () => {
+    const fm = `---\nwords:\n  always: globally\n  eventually: finally\n  leads_to: followed by\n  within: in_at_most\n  only_after: "only once"\n---\n`;
+    const src = fm + DESK.replace(/leads to/g, "followed by").replace(/ within /g, " in_at_most ").replace(/only after/g, "only once")
+      .replace(/expect always/g, "expect globally").replace(/expect eventually/g, "expect finally");
+    const same = (r: ReturnType<typeof Floor.test>) => r.map((t) => [t.name, t.expects.map((e) => e.passed)]);
+    const res = Floor.test(src);
+    expect(same(res)).toEqual(same(Floor.test(DESK)));
+    expect(res[0].expects[1].src).toBe("expect asked(c, q) followed by answered(c, q) in_at_most 1");
+    expect(res[2].expects[0].src).toBe("expect globally Clerk(@clerk)");
+    // the old spellings are now just names
+    expect(() => Floor.test(fm + `test "a" { expect r(1) leads to r(2) }`)).toThrow();
+    expect(() => Floor.test(fm + `test "a" { expect globally r(1) followed by r(2) }`)).toThrow(/'followed by' compares two queries: write 'expect p followed by q', without 'globally'/);
+  });
+
+  it("can't be respelled to a word that would continue the query", () => {
+    const bad = (words: string) => validate({ ...RECOMMENDED, words: { ...RECOMMENDED.words, ...JSON.parse(words) } });
+    expect(bad(`{"leads_to": "and then"}`)).toEqual([`'and then' can't spell leads_to: 'and' could continue the query before it`]);
+    expect(bad(`{"within": "by"}`)).toEqual([`'by' can't spell within: 'by' could continue the query before it`]);
+    expect(bad(`{"only_after": "after", "leads_to": "after all"}`)).toEqual([`'after' starts both leads_to and only_after`]);
+    expect(bad(`{"leads_to": "Leads To"}`)).toEqual([`'Leads To' is not one to three lowercase words`]);
+    expect(bad(`{"always": "for all time"}`)).toEqual([`'for all time' is not a lowercase word`]);
+  });
+
   it("leaves always and eventually free as relation names", () => {
     const res = Floor.test(`fact always(1), eventually(2)\ntest "a" { expect always(1)\n expect eventually eventually(2) }`);
     expect(res[0].expects.map((e) => e.passed)).toEqual([true, true]);
@@ -233,7 +256,9 @@ describe("future-time temporal logic in tests", () => {
     for (const p of PRESETS) {
       const syn = new Syntax(p.options);
       const text = syn.print(core);
-      expect(text, p.id).toMatch(/leads to answered\(c, q\) within 2/);
+      const w = p.options.words;
+      expect(text, p.id).toContain(`${w.leads_to} answered(c, q) ${w.within} 2`);
+      expect(text, p.id).toContain(`${w.expect} ${w.always} ${p.options.logicOps === "words" ? "not " : "!"}answered(_, "lost")`);
       expect(samePrograms(core, syn.parse(text)), p.id).toBe(true);
     }
   });

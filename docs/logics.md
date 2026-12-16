@@ -108,7 +108,7 @@ test "the cart puts itself right" {
 - `q only after p` is the **precedence** pattern: no answer of `q` before `p`, with `q`'s variables, has held.
 - A failure names the tick and the answer that broke it: `total(t), t > budget() became true at tick 4 (t = 19.5), and total(u), u <= budget() didn't hold by tick 5`, which is what [examples/03-reactive.floor](../examples/03-reactive.floor) prints with scene 5 deleted. A pass says how: `3 answers of asked(c, q), each followed; the longest wait was 2 ticks`, or that it held vacuously (`p never held, so nothing was owed`).
 - They work with `without at N`: "if this scene never happened, the alarm would never be answered".
-- `always`, `eventually`, `leads to`, `within`, `only after` are only words in a test. Like `at` and `by` they are spelled the same in every syntax, the two-letter one included (`ex always !answered(…)`), and `always(x)` can still be a relation.
+- `always`, `eventually`, `leads to`, `within`, `only after` are only words in an expectation, so `always(x)` can still be a relation. Like `expect` they are respelled per syntax: the two-letter syntax writes `ex al !answered(…)`, `ex asked(c, q) to answered(c, q) wi 2` and `ex q af p`, and front matter can rename them (`leads_to: followed by`). A respelling can't start with a word that would continue the query before it (`and`, `or`, `by`, `at`, …).
 
 This is where Floor's reactive side and its logic meet. A `when` reacts to an answer that becomes true. `leads to` is the specification of that reaction ("every order is answered within 2 ticks"), checked over the run. A program's reactions are its implementation, and its tests can now state, in the same queries, what the reactions are for.
 
