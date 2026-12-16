@@ -157,9 +157,17 @@ describe("law: compiled functions give the same history", () => {
       "area(ctor) -> num", "grow(ctor) -> ctor", "biggest(ctor, ctor) -> ctor", "name(ctor) -> str", "same(ctor, ctor) -> bool",
       "feel(ctor, ctor) -> ctor", "same_mood(ctor, ctor) -> bool", "half(num, num) -> ctor",
     ]);
-    // Angry(@ana) == Angry(@ana) compares two actors, which the module can't see: those calls fall back
+    // Angry(@ana) == Angry(@ana) compares two actors, by id, in the module too
     expect(wasm.stats.calls).toBeGreaterThan(50);
-    expect(wasm.stats.fallbacks).toBeGreaterThan(0);
+    expect(wasm.stats.fallbacks).toBe(0);
+  });
+
+  it("the story's functions run in WebAssembly, building its strings too", () => {
+    const { wasm } = bothWays(examples.find(([f]) => f === "05-story.floor")![1]);
+    expect(wasm.build.skipped).toEqual(new Map());
+    expect(wasm.build.fns.map((f) => `${f.name}(${f.params.join(", ")}) -> ${f.result}`)).toEqual(["feel(ctor, ctor) -> ctor", "describe(ctor) -> str"]);
+    expect(wasm.stats.calls).toBeGreaterThan(20);
+    expect(wasm.stats.fallbacks).toBe(0); // "angry at @dov": the actor is shown in the module
   });
 
   it("the list and record program really runs its functions in WebAssembly", () => {
@@ -337,9 +345,16 @@ fn inc(o) = match o { Some(n) => n + 1, None => 0 }`);
     expect(w.call("calm", [angry], {})).toBe(false);
     expect(w.call("same", [angry, new Ctor("Calm", [])], {})).toBe(false);
     expect(w.call("same", [angry, new Ctor("Angry", [5])], {})).toBe(false);
+    // two Angry values are equal if their actors are, which is their ids
+    expect(w.call("same", [angry, new Ctor("Angry", [new Ref("ana")])], {})).toBe(true);
+    expect(w.call("same", [angry, new Ctor("Angry", [new Ref("ben")])], {})).toBe(false);
     expect(w.stats.fallbacks).toBe(0);
-    // two Angry values: equal only if their actors are, which only the interpreter can tell
-    expect(w.call("same", [angry, new Ctor("Angry", [new Ref("ana")])], {})).toBeUndefined();
+    // a function is the host's: held and handed back, never opened
+    const fn = prog.interp.globals.get("calm") as Closure;
+    expect((w.call("anger", [fn], {}) as Ctor).args[0]).toBe(fn);
+    expect(w.stats.fallbacks).toBe(0);
+    // two of them are equal only if the interpreter says so
+    expect(w.call("same", [new Ctor("Angry", [fn]), new Ctor("Angry", [fn])], {})).toBeUndefined();
     expect(w.stats.fallbacks).toBe(1);
     // Some holds a number here, a constructor there, a string elsewhere
     expect(show(w.call("half", [1, 4], {})!)).toBe("Some(0.25)");
@@ -420,6 +435,70 @@ fn nums(xs) = match xs { [] => 0, [x, ...rest] => x + nums(rest) }`);
     expect(show(w.call("with", [new Rec({ c: 1, a: 2 }), 3], {})!)).toBe(show(prog.interp.call(prog.interp.globals.get("with") as Closure, [new Rec({ c: 1, a: 2 }), 3])));
   });
 
+  it("on strings: built, shown, joined, measured, ordered and matched as the interpreter does", () => {
+    const prog = compile(`type T = Leaf | One(x) | Two(a, b)
+fn say(x) = "{x}"
+fn pair(a, b) = "<{a}|{b}>"
+fn plus(a, b) = a + " " + b
+fn cat(a, b) = a ++ b ++ ""
+fn size(s) = len(s ++ "")
+fn order(a: String, b: String) = if a < b then -1 else if a > b then 1 else 0
+fn same(a, b) = a ++ "" == b ++ ""
+fn kind(s) = match s { "" => 0, "a" => 1, "ab\\\\" => 2, _ => 3 }
+fn who(x) = match x { One(@ana) => "ana", One(@ben) => "ben", One(a) => "{a}", _ => "?" }`);
+    const w = new WasmFunctions(compileFunctions(prog));
+    expect(Object.fromEntries(w.build.skipped)).toEqual({});
+    const texts = ["", "a", "ab", "ab\\", "b", "\"q\"", "\\", "tab\t", "nl\n", "\u0001\u001f", "\u007f", "é", "日本", "😀", "\ud83d", "\ude00x", "\ud83d\ude00\ud83d", "a\u2028b"];
+    const nums = [0, -0, 1, -1, 0.1 + 0.2, 1 / 3, -2 / 3, 1e-7, -1e-7, 5e-7, 1.5e-6, 0.0000005, 123.4567895, 2.5e-6, 999999999.9999999, 1e9 + 0.5, 2 ** 53 - 1, -(2 ** 53) + 1, 2 ** 53, 1e21, 1e300, 5e-324, NaN, Infinity, -Infinity, 1234.5, -0.5, 7, 100];
+    const value = (d: number): Value => {
+      switch (rand(d > 0 ? 8 : 4)) {
+        case 0: return pick(texts);
+        case 1: return pick(nums);
+        case 2: return rand(2) === 1;
+        case 3: return new Ref(pick(["ana", "ben", "a b"]));
+        case 4: return new Ctor("One", [value(d - 1)]);
+        case 5: return rand(2) ? new Ctor("Leaf", []) : new Ctor("Two", [value(d - 1), value(d - 1)]);
+        case 6: return Array.from({ length: rand(3) }, () => value(d - 1));
+        default: return new Rec(Object.fromEntries(["x", "y"].filter(() => rand(2)).map((k) => [k, value(d - 1)])));
+      }
+    };
+    // what the module can't print exactly is the interpreter's to print: 2^53 and up, 1e9 and up with a fraction
+    const numbers = (v: Value): number[] =>
+      typeof v === "number" ? [v] : Array.isArray(v) ? v.flatMap(numbers) : v instanceof Ctor ? v.args.flatMap(numbers) : v instanceof Rec ? Object.values(v.fields).flatMap(numbers) : [];
+    const exact = (n: number) => !Number.isFinite(n) || (Number.isInteger(n) ? Math.abs(n) < 2 ** 53 : Math.abs(Math.round(n * 1e6)) < 1e15);
+    const kinds = new Map(w.build.fns.map((f) => [f.name, f.params]));
+    expect(Object.fromEntries(kinds)).toEqual({
+      say: ["any"], pair: ["any", "any"], plus: ["any", "any"], cat: ["str", "str"], size: ["str"], order: ["str", "str"], same: ["str", "str"], kind: ["str"], who: ["ctor"],
+    });
+    let compared = 0, inexact = 0, traps = 0;
+    for (let i = 0; i < 3000; i++) {
+      const x = value(3), y = value(2), a = pick(texts), b = rand(3) ? pick(texts) : a;
+      const calls: [string, Value[]][] = [
+        ["say", [x]], ["say", [pick(nums) * (rand(2) ? 1 : Math.random() * 1e3)]], ["pair", [x, y]], ["plus", [x, y]], ["cat", [a, b]],
+        ["size", [a]], ["order", [a, b]], ["same", [a, b]], ["kind", [a]], ["who", [rand(2) ? new Ctor("One", [x]) : x]],
+      ];
+      for (const [fn, args] of calls) {
+        let want: string;
+        try { want = show(prog.interp.call(prog.interp.globals.get(fn) as Closure, args)); } catch { want = "error"; }
+        const got = w.call(fn, args, {});
+        const what = `${fn}(${args.map(show)})`;
+        compared++;
+        if (fn === "who" && !(args[0] instanceof Ctor)) { expect(got, what).toBeUndefined(); continue; } // not the kind it was compiled for
+        if (want !== "error" && !args.flatMap(numbers).every(exact)) { inexact++; if (got === undefined) { traps++; continue; } }
+        else if (want === "error") traps++;
+        expect(got === undefined ? "error" : show(got), what).toBe(want);
+      }
+    }
+    expect(compared).toBe(30000);
+    expect(inexact).toBeGreaterThan(100);
+    expect(w.stats.fallbacks).toBe(traps);
+    expect(w.call("say", [[1, 2 ** 53]], {})).toBeUndefined();
+    expect(w.call("say", [1e9 + 0.5], {})).toBeUndefined();
+    expect(w.call("say", [[1, 2 ** 53 - 1, 999999999.5, 0.1 + 0.2, -1e-7]], {})).toBe("[1, 9007199254740991, 999999999.5, 0.3, 0]");
+    expect(w.call("say", ["a\"\\\u0001\ud83d"], {})).toBe("a\"\\\u0001\ud83d"); // a string is shown as it is
+    expect(w.call("say", [["a\"\\\u0001\ud83d"]], {})).toBe('["a\\"\\\\\\u0001\\ud83d"]'); // inside a list, quoted
+  });
+
   it("a module with no constructors uses nothing beyond WebAssembly 1.0", () => {
     const b = compileFunctions(compile("fn sq(x) = x * x"));
     expect(b.ctors).toEqual([]);
@@ -484,14 +563,16 @@ fn radius(c) = c.r
 fn squares(xs) = [x * x for x in xs]
 fn shout(s) = s ++ "!"
 fn greet(n) = "hi {n}"
+fn adder(n) = (x) => x + n
+fn before(a, b) = [a] < [b]
 fn twice(f, x) = f(f(x))
 fn ok(x) = x + 1`));
     expect(Object.fromEntries(b.skipped)).toEqual({
       squares: "builds a list from a query",
-      shout: "joins strings",
-      greet: "builds strings",
+      adder: "makes a function value",
+      before: "orders lists with < or >",
       twice: "calls a function value",
     });
-    expect(b.fns.map((f) => f.name)).toEqual(["area", "uses_area", "first", "radius", "ok"]);
+    expect(b.fns.map((f) => f.name)).toEqual(["area", "uses_area", "first", "radius", "shout", "greet", "ok"]);
   });
 });

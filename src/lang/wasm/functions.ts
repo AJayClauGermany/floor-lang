@@ -14,29 +14,32 @@
 // because nothing was handed to it. (`floor:math` holds deterministic helpers with no
 // WebAssembly instruction, such as `%` and `pow`; they are pure, but come from the host.)
 //
-// What compiles: functions over numbers (f64), booleans (i32), strings (i32 ids of
-// interned strings, which only support ==), constructors, lists and records:
-// arithmetic, comparisons, if, let, match on literals, constructors and lists (nested,
-// with guards and `...rest`), building constructors, lists (`[x, ...xs]`, `++`) and
-// records (`{...r, x: 1}`), reading a field (`r.x`, `c.x`), `len` of a list, ==, calls to
-// other compiled functions and to numeric builtins, `now`, tests of a relation
-// (`p(x)`), `rel[k] == None`, and `len([x for p(...)])`. Everything else (function
-// values, string building, comprehensions) stays in the interpreter, and
-// `compileFunctions` says why.
+// What compiles: functions over numbers (f64), booleans (i32), strings, actors,
+// constructors, lists and records: arithmetic, comparisons, if, let, match on
+// literals, actors, constructors and lists (nested, with guards and `...rest`),
+// building strings (`"{x} and {y}"`, `++`, `+` with a string), constructors, lists
+// (`[x, ...xs]`, `++`) and records (`{...r, x: 1}`), reading a field (`r.x`, `c.x`),
+// `len` of a list or a string, ==, calls to other compiled functions and to numeric
+// builtins, `now`, tests of a relation (`p(x)`), `rel[k] == None`, and
+// `len([x for p(...)])`. Everything else (function values, comprehensions, `self`)
+// stays in the interpreter, and `compileFunctions` says why.
 //
-// A constructor value is a WebAssembly struct (garbage collection, in WebAssembly 3.0)
-// holding a tag and its fields. A field can hold any kind of value, as in Floor
-// (`Some(1)`, `Some("a")`, `Some(Calm)`), so each is an `anyref`: a boxed number, a
-// boxed string, a boolean as an `i31ref`, another constructor, or a value of the host's
-// (an actor, a list), which the module can hold and hand back but never open. So
-// `fn feel(mood, event)` compiles without knowing what an actor is. Code that reads a
-// field as a number casts it, and a cast that fails traps, like any other error.
-// Equality looks at what the values are when it runs, and only two host values are
-// left to the interpreter.
+// Everything but a number or a boolean is a WebAssembly garbage-collected value (GC,
+// in WebAssembly 3.0). A string is an array of UTF-16 code units, as in JavaScript, so
+// `len` and `<` agree with the interpreter. An actor is a struct holding its id. A
+// constructor value is a struct holding a tag and its fields. A field can hold any
+// kind of value, as in Floor (`Some(1)`, `Some("a")`, `Some(Calm)`), so each is an
+// `anyref`: a boxed number, a boolean as an `i31ref`, or a reference to any of the
+// others, or to a value of the host's (a function), which the module can hold and
+// hand back but never open. Code that reads a field as a number casts it, and a cast
+// that fails traps, like any other error. Equality looks at what the values are when
+// it runs, and only two host values are left to the interpreter.
 //
-// A list is a WebAssembly array of the same `anyref`s, and a record a struct of two
-// arrays, its field names (interned string ids) and their values, in the order the
-// interpreter keeps them. Neither is ever changed once it is built, as in Floor.
+// A list is an array of the same `anyref`s, and a record a struct of two arrays, its
+// field names (strings) and their values, in the order the interpreter keeps them.
+// Nothing is ever changed once it is built, as in Floor. A string built from values
+// shows them exactly as the interpreter does (`show` in values.ts), numbers included;
+// a number too large to print exactly (2^53 and up) traps, and the interpreter prints it.
 //
 // A compiled function gives exactly the interpreter's answer. It runs only when its
 // arguments have the kinds it was compiled for, and anything that would be an error
@@ -50,17 +53,22 @@ import { FloorError } from "../core/errors.ts";
 import type { CompiledProgram } from "../semantics/checker.ts";
 import type { Ctx, Interp } from "../semantics/interp.ts";
 import type { Ty } from "../semantics/types.ts";
-import { Closure, Ctor, Rec, tupleKey, type Value } from "../semantics/values.ts";
+import { Closure, Ctor, Rec, Ref, tupleKey, type Value } from "../semantics/values.ts";
 import { assemble, Code, GC, OP, sleb, uleb, type Func, type FuncType, type Global, type Import, type ArrayType, type StructType, type ValType } from "./encode.ts";
 
 /**
- * How a value is represented: `ctor` is a struct reference, `list` an array, `rec` a
- * record's struct, and `any` any of these, boxed (see Gen.structs).
+ * How a value is represented: `str` is an array of UTF-16 code units, `actor` a
+ * struct holding its id, `ctor` a struct reference, `list` an array, `rec` a record's
+ * struct, and `any` any of these, or a boxed number or boolean (see Gen.structs).
  */
-export type Kind = "num" | "bool" | "str" | "ctor" | "list" | "rec" | "any";
-/** Struct and array types (see Gen.structs): a constructor's tag, a boxed number, a boxed string, a list, a record's names, a record, then one per number of fields. */
-const T_CTOR = 0, T_NUM = 1, T_STR = 2, T_LIST = 3, T_NAMES = 4, T_REC = 5, T_FIRST_SHAPE = 6;
-const VT: Record<Kind, ValType> = { num: "f64", bool: "i32", str: "i32", ctor: "ctor", list: `ref ${T_LIST}`, rec: `ref ${T_REC}`, any: "anyref" };
+export type Kind = "num" | "bool" | "str" | "actor" | "ctor" | "list" | "rec" | "any";
+/** Struct and array types (see Gen.structs): a constructor's tag, a boxed number, a string, a list, a record's names, a record, an actor, then one per number of fields. */
+const T_CTOR = 0, T_NUM = 1, T_STR = 2, T_LIST = 3, T_NAMES = 4, T_REC = 5, T_ACTOR = 6, T_FIRST_SHAPE = 7;
+const VT: Record<Kind, ValType> = {
+  num: "f64", bool: "i32", str: `ref ${T_STR}`, actor: `ref ${T_ACTOR}`, ctor: "ctor", list: `ref ${T_LIST}`, rec: `ref ${T_REC}`, any: "anyref",
+};
+/** Kinds whose values are numbers or booleans: everything else is a reference, and needs garbage collection. */
+const PLAIN = new Set<Kind>(["num", "bool"]);
 
 /** The effects a compiled function can have: each is one import module. */
 export type WasmEffect = "reads" | "time";
@@ -82,24 +90,10 @@ export interface WasmBuild {
   skipped: Map<string, string>;
   /** every import of the module: what a host must provide to run it */
   imports: { module: string; field: string }[];
-  /** interned strings: a string literal's id is its index */
-  strings: string[];
   /** @internal how to answer each `floor:reads` import */
   reads: { field: string; rel: string; kinds: (Kind | null)[] }[];
   /** constructors, by tag; empty if no compiled function uses a constructor, list or record */
   ctors: { name: string; arity: number; fields: string[] }[];
-}
-
-/** Interned strings, shared by a module and its host. */
-class Strings {
-  readonly list: string[] = [];
-  private ids = new Map<string, number>();
-  id(s: string): number {
-    let i = this.ids.get(s);
-    if (i === undefined) { i = this.list.length; this.list.push(s); this.ids.set(s, i); }
-    return i;
-  }
-  str(i: number): string { return this.list[i]; }
 }
 
 // ---------------------------------------------------------------- kinds
@@ -110,13 +104,15 @@ class Skip extends Error {}
 class K {
   parent: K | null = null;
   kind: Kind | null = null;
-  /** compared with < or >, which strings (as ids) and constructors can't be */
+  /** compared with < or >, which actors, constructors, lists and records can't be */
   ordered = false;
   /** a constructor's field: if nothing says what it holds, it is passed along unopened */
   opaque = false;
+  /** joined with ++ or measured with len: a string or a list (a list, if nothing says which) */
+  seq = false;
 }
 const find = (k: K): K => (k.parent ? (k.parent = find(k.parent)) : k);
-const PLURAL: Record<Kind, string> = { num: "numbers", bool: "booleans", str: "strings", ctor: "constructors", list: "lists", rec: "records", any: "values" };
+const PLURAL: Record<Kind, string> = { num: "numbers", bool: "booleans", str: "strings", actor: "actors", ctor: "constructors", list: "lists", rec: "records", any: "values" };
 function unify(a: K, b: K): K {
   a = find(a); b = find(b);
   if (a === b) return a;
@@ -125,24 +121,29 @@ function unify(a: K, b: K): K {
   a.kind ??= b.kind;
   a.ordered ||= b.ordered;
   a.opaque ||= b.opaque;
-  if (a.kind && a.kind !== "num" && a.kind !== "bool" && a.kind !== "any" && a.ordered) throw new Skip(`orders ${PLURAL[a.kind]} with < or >`);
+  a.seq ||= b.seq;
+  if (a.seq && a.kind && a.kind !== "str" && a.kind !== "list") throw new Skip(`joins or measures ${PLURAL[a.kind]}, with ++ or len`);
+  if (a.kind && !PLAIN.has(a.kind) && a.kind !== "str" && a.kind !== "any" && a.ordered) throw new Skip(`orders ${PLURAL[a.kind]} with < or >`);
   return a;
 }
 const fixed = (kind: Kind) => { const k = new K(); k.kind = kind; return k; };
 /** What a variable's kind is when nothing fixed it: a number, unless it is only stored and passed along (and never ordered). */
-const kindOf = (k: K): Kind => { const r = find(k); return r.kind ?? (r.opaque && !r.ordered ? "any" : "num"); };
+const kindOf = (k: K): Kind => { const r = find(k); return r.kind ?? (r.seq ? "list" : r.opaque && !r.ordered ? "any" : "num"); };
+/** A string or a list, decided by what else is known. */
+const sequence = (k: K): K => { const s = new K(); s.seq = true; return unify(k, s); };
 
 function kindOfTy(t: Ty | undefined): Kind | null {
-  if (!t || t.any || t.fn || t.list || t.rec || t.ctors?.size || t.refs?.size || t.named?.size) return null;
-  const ks = [t.num && "num", t.bool && "bool", t.str && "str"].filter(Boolean) as Kind[];
+  if (!t || t.any || t.fn || t.list || t.rec || t.ctors?.size || t.named?.size) return null;
+  const ks = [t.num && "num", t.bool && "bool", t.str && "str", t.refs?.size && "actor"].filter(Boolean) as Kind[];
   return ks.length === 1 ? ks[0] : null;
 }
-function kindOfAnnotation(t: TypeExpr | null | undefined, declared: Set<string>): Kind | null | undefined {
+function kindOfAnnotation(t: TypeExpr | null | undefined, declared: Set<string>, classes: Set<string>): Kind | null | undefined {
   if (!t) return undefined;
   if (t.k === "tlist") return "list";
   if (t.k === "trec") return "rec";
   if (t.k !== "tname") return null;
   if (declared.has(t.name) || t.name === "Option") return "ctor";
+  if (classes.has(t.name)) return "actor";
   if (!t.args.length) return t.name === "Number" ? "num" : t.name === "Bool" ? "bool" : t.name === "String" ? "str" : null;
   return null;
 }
@@ -190,6 +191,7 @@ class Inference {
     if (p.k === "num" || (p.k === "unary" && p.op === "-" && p.e.k === "num")) unify(k, fixed("num"));
     else if (p.k === "bool") unify(k, fixed("bool"));
     else if (p.k === "str" && p.parts.length <= 1 && p.parts.every((x) => typeof x === "string")) unify(k, fixed("str"));
+    else if (p.k === "ref") unify(k, fixed("actor"));
     else if (p.k === "var") {
       if (bound.has(p.name)) throw new Skip("uses a variable twice in one pattern");
       bound.add(p.name);
@@ -204,7 +206,7 @@ class Inference {
       p.items.forEach((a) => { const item = new K(); item.opaque = true; this.pattern(a, item, inner, bound); });
       if (p.rest?.k === "var") this.pattern(p.rest, fixed("list"), inner, bound);
       else if (p.rest && p.rest.k !== "wild") throw new Skip("matches the rest of a list with a pattern");
-    } else if (p.k !== "wild") throw new Skip(p.k === "ref" ? "matches an actor" : "matches a value it computes");
+    } else if (p.k !== "wild") throw new Skip("matches a value it computes");
   }
 
   expr(e: Expr, scope: Map<string, K>, f: FnInfo): K {
@@ -217,8 +219,9 @@ class Inference {
       case "num": return fixed("num");
       case "bool": return fixed("bool");
       case "str":
-        if (e.parts.every((p) => typeof p === "string") && e.parts.length <= 1) return fixed("str");
-        throw new Skip("builds strings");
+        // what is shown in a string can be anything
+        for (const p of e.parts) if (typeof p !== "string") { const v = new K(); v.opaque = true; unify(this.expr(p, scope, f), v); }
+        return fixed("str");
       case "var": {
         const k = scope.get(e.name);
         if (k) return k;
@@ -239,15 +242,24 @@ class Inference {
           case "<": case ">": {
             const k = unify(this.expr(e.l, scope, f), this.expr(e.r, scope, f));
             k.ordered = true;
-            if (k.kind === "str") throw new Skip("orders strings with < or >");
+            unify(k, new K()); // checks what it can be ordered as
             return fixed("bool");
           }
-          case "+": case "-": case "*": case "/": case "%":
+          case "+": {
+            // with a string on either side, both are shown and joined (as far as is known here)
+            const l = this.expr(e.l, scope, f), r = this.expr(e.r, scope, f);
+            if (find(l).kind === "str" || find(r).kind === "str") {
+              for (const x of [l, r]) { const v = new K(); v.opaque = true; unify(x, v); }
+              return fixed("str");
+            }
+            unify(l, fixed("num")); unify(r, fixed("num"));
+            return fixed("num");
+          }
+          case "-": case "*": case "/": case "%":
             want(e.l, "num"); want(e.r, "num"); return fixed("num");
           case "++": {
-            const k = unify(this.expr(e.l, scope, f), this.expr(e.r, scope, f));
-            if (find(k).kind === "str") throw new Skip("joins strings");
-            return unify(k, fixed("list"));
+            // two strings or two lists
+            return sequence(unify(this.expr(e.l, scope, f), this.expr(e.r, scope, f)));
           }
         }
         throw new Skip("uses an operator it doesn't know");
@@ -291,9 +303,7 @@ class Inference {
         if (name === "clamp" && e.args.length === 3) { e.args.forEach((a) => want(a, "num")); return fixed("num"); }
         if (name === "len" && e.args.length === 1 && e.args[0].k === "comp") { this.count(e.args[0], scope, f); return fixed("num"); }
         if (name === "len" && e.args.length === 1) {
-          const k = this.expr(e.args[0], scope, f);
-          if (find(k).kind === "str") throw new Skip("measures a string");
-          unify(k, fixed("list"));
+          sequence(this.expr(e.args[0], scope, f));
           return fixed("num");
         }
         throw new Skip(`calls ${name}, which has no WebAssembly version yet`);
@@ -330,7 +340,8 @@ class Inference {
         return out;
       }
       case "lambda": throw new Skip("makes a function value");
-      case "ref": case "self": throw new Skip("uses actors");
+      case "ref": return fixed("actor");
+      case "self": throw new Skip("uses self");
       case "wild": throw new Skip("uses _ outside a pattern");
     }
   }
@@ -354,7 +365,7 @@ class Inference {
       if (a.k === "wild") { read.args.push(null); return; }
       if (fresh(a, i)) { read.args.push(null); read.fresh.push(i); return; }
       const k = unify(this.expr(a, scope, f), col);
-      this.checks.push({ f, k, ok: (x) => x === "num" || x === "bool" || x === "str", why: `reads ${rel} with a value other than a number, boolean or string` });
+      this.checks.push({ f, k, ok: (x) => x === "num" || x === "bool" || x === "str" || x === "actor", why: `reads ${rel} with a value other than a number, boolean, string or actor` });
       read.args.push(a);
     });
     return read;
@@ -399,7 +410,11 @@ class Inference {
 
 // ---------------------------------------------------------------- code
 
-const G_DEPTH = 0, G_FUEL = 1, G_TRAP = 2;
+const G_DEPTH = 0, G_FUEL = 1, G_TRAP = 2, G_FIRST_TEXT = 3;
+/** Helpers only the module's own code calls; the others are for its host. */
+const INTERNAL = new Set(["floor:text-eq", "floor:text-cmp", "floor:text-cat", "floor:join", "floor:num-text", "floor:quote", "floor:show", "floor:display", "floor:find", "floor:eq", "floor:concat", "floor:slice", "floor:merge", "floor:get"]);
+/** The struct or array type of a kind's references. */
+const HEAP: Record<Exclude<Kind, "num" | "bool" | "any">, number> = { str: T_STR, actor: T_ACTOR, ctor: T_CTOR, list: T_LIST, rec: T_REC };
 /** The interpreter's limit on nested calls (interp.ts). */
 const MAX_DEPTH = 3000;
 
@@ -411,33 +426,54 @@ class Gen {
   private tags: Map<string, number>;
   /** a constructor's struct type, by its number of fields (two structs of one shape are one type) */
   private shapes = new Map<number, number>();
+  /** string constants: each an immutable global, made once when the module is instantiated */
+  private texts = new Map<string, number>();
   constructor(
     private inf: Inference,
     private order: string[],
-    private strings: Strings,
-    /** every constructor, if any compiled function uses a structured value */
+    /** whether any compiled function uses a value other than a number or a boolean */
+    readonly gc: boolean,
+    /** every constructor, if `gc` */
     readonly ctors: { name: string; arity: number; fields: string[] }[],
   ) {
     this.tags = new Map(ctors.map((c, i) => [c.name, i]));
     for (const c of ctors) if (!this.shapes.has(c.arity)) this.shapes.set(c.arity, T_FIRST_SHAPE + this.shapes.size);
   }
 
+  /** Push the string constant `s`. */
+  private text(c: Code, s: string) {
+    let g = this.texts.get(s);
+    if (g === undefined) { g = G_FIRST_TEXT + this.texts.size; this.texts.set(s, g); }
+    return c.gget(g);
+  }
+
+  /** The globals holding string constants, in order: call it after every function is generated. */
+  textGlobals(): Global[] {
+    return [...this.texts.keys()].map((s) => {
+      const init = new Code();
+      for (let i = 0; i < s.length; i++) init.i32(s.charCodeAt(i));
+      init.gc(GC.arrayNewFixed, T_STR, s.length);
+      return { type: VT.str, mutable: false, init };
+    });
+  }
+
   /**
    * The struct and array types. A constructor value extends type 0, which holds its
-   * tag; its fields are `anyref`: a boxed number (type 1), a boxed string id (type 2), a
-   * boolean as an `i31ref`, another constructor, a list (type 3, an array of `anyref`),
-   * a record (type 5: its names, an array of string ids (type 4), and its values, a
-   * list), or a value of the host's.
+   * tag; its fields are `anyref`: a boxed number (type 1), a string (type 2, an array of
+   * UTF-16 code units), a boolean as an `i31ref`, a list (type 3, an array of `anyref`),
+   * a record (type 5: its names, an array of strings (type 4), and its values, a list),
+   * an actor (type 6, holding its id), another constructor, or a value of the host's.
    */
   structs(): (StructType | ArrayType)[] {
-    if (!this.ctors.length) return [];
+    if (!this.gc) return [];
     return [
       { fields: ["i32"], final: false },
       { fields: ["f64"], final: true },
-      { fields: ["i32"], final: true },
+      { array: "i16" },
       { array: "anyref" },
-      { array: "i32" },
+      { array: `ref ${T_STR}` },
       { fields: [`ref ${T_NAMES}`, `ref ${T_LIST}`], final: true },
+      { fields: [`ref ${T_STR}`], final: true },
       ...[...this.shapes.keys()].map((n) => ({ fields: ["i32" as const, ...Array.from({ length: n }, () => "anyref" as const)], extends: T_CTOR, final: true })),
     ];
   }
@@ -449,26 +485,30 @@ class Gen {
     c.gc(GC.structGet, t, i + 1);
   }
 
-  /** Turn the value of kind `k` on the stack into an `anyref`, for a field. */
+  /** Turn the value of kind `k` on the stack into an `anyref`, for a field. A reference already is one. */
   private box(c: Code, k: Kind) {
     if (k === "num") c.gc(GC.structNew, T_NUM);
-    else if (k === "str") c.gc(GC.structNew, T_STR);
     else if (k === "bool") c.gc(GC.refI31);
   }
 
   /** Turn the `anyref` on the stack into a value of kind `k`: a trap if it isn't one, and the interpreter takes over. */
   private unbox(c: Code, k: Kind) {
     if (k === "num") c.ref(GC.refCast, T_NUM).gc(GC.structGet, T_NUM, 0);
-    else if (k === "str") c.ref(GC.refCast, T_STR).gc(GC.structGet, T_STR, 0);
     else if (k === "bool") c.ref(GC.refCast, "i31").gc(GC.i31GetU);
-    else if (k === "ctor") c.ref(GC.refCastNull, T_CTOR);
-    else if (k === "list") c.ref(GC.refCastNull, T_LIST);
-    else if (k === "rec") c.ref(GC.refCastNull, T_REC);
+    else if (k !== "any") c.ref(GC.refCastNull, HEAP[k]);
   }
 
   /** Item `i` of the list on the stack (a `list` or an `anyref`), as an `anyref`. */
   private item(c: Code, i: number) {
     c.ref(GC.refCastNull, T_LIST).i32(i).gc(GC.arrayGet, T_LIST);
+  }
+
+  /** Turn the value of kind `k` on the stack into the string interpolation shows (`display` in values.ts). */
+  private display(c: Code, k: Kind) {
+    if (k === "str") return;
+    if (k === "num") { this.callFixup(c, "floor:num-text"); return; }
+    if (k === "bool") { c.begin("if", VT.str); this.text(c, "true").op(OP.else); this.text(c, "false").op(OP.end); return; }
+    this.callFixup(c, "floor:display");
   }
 
   private callFixup(c: Code, name: string) {
@@ -478,20 +518,24 @@ class Gen {
   }
 
   /**
-   * Functions the module adds for structured values: equality, as Floor's (`key` in
-   * values.ts: inside a constructor NaN equals NaN), joining and slicing lists, finding
-   * and merging record fields, and for the host, a way to build and read each kind of
-   * value.
+   * Functions the module adds for values other than numbers and booleans: equality, as
+   * Floor's (`key` in values.ts: inside a constructor NaN equals NaN); comparing,
+   * joining and showing strings, exactly as the interpreter does; joining and slicing
+   * lists; finding and merging record fields; and for the host, a way to build and read
+   * each kind of value.
    */
   helpers(): { name: string; func: Func }[] {
-    if (!this.ctors.length) return [];
+    if (!this.gc) return [];
     const out: { name: string; func: Func }[] = [];
     const add = (name: string, params: ValType[], result: ValType, code: Code, locals: ValType[] = []) =>
       out.push({ name, func: { type: { params, results: [result] }, locals, code, export: name } });
+    const S = VT.str, L = VT.list, R = VT.rec, A = VT.actor, N = `ref ${T_NAMES}` as const;
     const is = (c: Code, local: number, heap: number | "i31") => c.get(local).ref(GC.refTest, heap);
+    const cast = (c: Code, local: number, heap: number) => c.get(local).ref(GC.refCastNull, heap);
     const len = (c: Code) => c.gc(GC.arrayLen);
     const names = (c: Code) => c.gc(GC.structGet, T_REC, 0);
     const values = (c: Code) => c.gc(GC.structGet, T_REC, 1);
+    const call = (c: Code, name: string) => this.callFixup(c, name);
     /** `for (i = 0; i < len; i++) body`, where `bound` pushes len */
     const loop = (c: Code, i: number, bound: () => void, body: () => void) => {
       c.i32(0).set(i).begin("block").begin("loop");
@@ -499,75 +543,265 @@ class Gen {
       body();
       c.get(i).i32(1).op(OP.i32Add).set(i).br(0).op(OP.end, OP.end);
     };
+    /** return 0 if the condition on the stack holds */
     const no = (c: Code) => c.begin("if").i32(0).op(OP.return, OP.end);
+    /** `if (cond) return value`, where `value` pushes it */
+    const answer = (c: Code, value: () => void) => { c.begin("if"); value(); c.op(OP.return, OP.end); };
 
-    // floor:find(names, id): where id is among a record's names, or -1
+    // ---- strings
+
+    // floor:text-eq(a, b): the same code units
+    const teq = new Code();
+    teq.get(0); len(teq); teq.get(1); len(teq); teq.op(OP.i32Ne); no(teq);
+    loop(teq, 2, () => { teq.get(0); len(teq); }, () => {
+      teq.get(0).get(2).gc(GC.arrayGetU, T_STR).get(1).get(2).gc(GC.arrayGetU, T_STR).op(OP.i32Ne); no(teq);
+    });
+    teq.i32(1);
+    add("floor:text-eq", [S, S], "i32", teq, ["i32"]);
+
+    // floor:text-cmp(a, b): -1, 0 or 1, by code units, as JavaScript's < on strings
+    const cmp = new Code();
+    cmp.get(0); len(cmp); cmp.get(1); len(cmp); cmp.get(0); len(cmp); cmp.get(1); len(cmp); cmp.op(OP.i32LtS, OP.select).set(3);
+    loop(cmp, 2, () => cmp.get(3), () => {
+      cmp.get(0).get(2).gc(GC.arrayGetU, T_STR).set(4).get(1).get(2).gc(GC.arrayGetU, T_STR).set(5);
+      cmp.get(4).get(5).op(OP.i32Ne);
+      answer(cmp, () => cmp.i32(-1).i32(1).get(4).get(5).op(OP.i32LtU, OP.select));
+    });
+    cmp.get(0); len(cmp); cmp.get(1); len(cmp); cmp.op(OP.i32GtS);
+    cmp.get(0); len(cmp); cmp.get(1); len(cmp); cmp.op(OP.i32LtS, OP.i32Sub);
+    add("floor:text-cmp", [S, S], "i32", cmp, ["i32", "i32", "i32", "i32"]);
+
+    // floor:text-cat(a, b): a, then b
+    const tcat = new Code();
+    tcat.get(0); len(tcat); tcat.get(1); len(tcat); tcat.op(OP.i32Add).gc(GC.arrayNewDefault, T_STR).set(2);
+    tcat.get(2).i32(0).get(0).i32(0).get(0); len(tcat); tcat.gc(GC.arrayCopy, T_STR, T_STR);
+    tcat.get(2).get(0); len(tcat); tcat.get(1).i32(0).get(1); len(tcat); tcat.gc(GC.arrayCopy, T_STR, T_STR);
+    tcat.get(2);
+    add("floor:text-cat", [S, S], S, tcat, [S]);
+
+    // floor:join(parts): a list of strings, joined
+    const join = new Code();
+    join.i32(0).set(2);
+    loop(join, 1, () => { join.get(0); len(join); }, () => {
+      join.get(2).get(0).get(1).gc(GC.arrayGet, T_LIST).ref(GC.refCastNull, T_STR); len(join); join.op(OP.i32Add).set(2);
+    });
+    join.get(2).gc(GC.arrayNewDefault, T_STR).set(3).i32(0).set(4);
+    loop(join, 1, () => { join.get(0); len(join); }, () => {
+      join.get(0).get(1).gc(GC.arrayGet, T_LIST).ref(GC.refCastNull, T_STR).set(5);
+      join.get(3).get(4).get(5).i32(0).get(5); len(join); join.gc(GC.arrayCopy, T_STR, T_STR);
+      join.get(4).get(5); len(join); join.op(OP.i32Add).set(4);
+    });
+    join.get(3);
+    add("floor:join", [L], S, join, ["i32", "i32", S, "i32", S]);
+
+    // floor:num-text(x): a number as `show` in values.ts writes it. A whole number is
+    // written exactly; any other is rounded to six decimals (Math.round(x * 1e6) / 1e6),
+    // which is exact too, as its digits are at most 15. Past those (2^53 and up, or
+    // 1e9 and up with a fraction) JavaScript's own formatting would be needed: a trap.
+    const nt = new Code();
+    const put = (code: () => void) => { nt.get(3).get(4).i32(1).op(OP.i32Sub).tee(4); code(); nt.gc(GC.arraySet, T_STR); };
+    nt.get(0).get(0).op(OP.f64Ne); answer(nt, () => this.text(nt, "NaN"));
+    nt.get(0).f64(Infinity).op(OP.f64Eq); answer(nt, () => this.text(nt, "Infinity"));
+    nt.get(0).f64(-Infinity).op(OP.f64Eq); answer(nt, () => this.text(nt, "-Infinity"));
+    nt.get(0).op(OP.f64Floor).get(0).op(OP.f64Eq).begin("if");
+    nt.get(0).op(OP.f64Abs).f64(2 ** 53).op(OP.f64Ge).begin("if").op(OP.unreachable, OP.end);
+    nt.get(0).op(OP.i64TruncF64S).set(1).i32(0).set(10);
+    nt.op(OP.else);
+    // Math.round, as `round` compiles (builtin below)
+    nt.get(0).f64(1e6).op(OP.f64Mul).set(8);
+    nt.get(8).op(OP.f64Floor).get(8).get(8).op(OP.f64Floor, OP.f64Sub).f64(0.5).op(OP.f64Ge);
+    nt.begin("if", "f64").f64(1).op(OP.else).f64(0).op(OP.end, OP.f64Add).get(8).op(OP.f64Copysign).set(8);
+    nt.get(8).op(OP.f64Abs).f64(1e15).op(OP.f64Ge).begin("if").op(OP.unreachable, OP.end);
+    nt.get(8).op(OP.i64TruncF64S).set(1).i32(6).set(10);
+    nt.op(OP.end);
+    // digits, from the last: the fraction's without its trailing zeros, a point, the whole part's, a sign
+    nt.get(1).i64(0).op(OP.i64LtS).set(2);
+    nt.get(2).begin("if").i64(0).get(1).op(OP.i64Sub).set(1).op(OP.end);
+    nt.i32(24).gc(GC.arrayNewDefault, T_STR).set(3).i32(24).set(4).i32(0).set(6);
+    const digit = () => { nt.get(1).i64(10).op(OP.i64RemU, OP.i32WrapI64).set(7).get(1).i64(10).op(OP.i64DivU).set(1); };
+    loop(nt, 5, () => nt.get(10), () => {
+      digit();
+      nt.get(6).get(7).op(OP.i32Or).begin("if").i32(1).set(6);
+      put(() => nt.get(7).i32(48).op(OP.i32Add));
+      nt.op(OP.end);
+    });
+    nt.get(6).begin("if"); put(() => nt.i32(46)); nt.op(OP.end);
+    nt.begin("loop"); digit(); put(() => nt.get(7).i32(48).op(OP.i32Add)); nt.get(1).op(OP.i64Eqz, OP.i32Eqz).brIf(0).op(OP.end);
+    nt.get(2).begin("if"); put(() => nt.i32(45)); nt.op(OP.end);
+    nt.i32(24).get(4).op(OP.i32Sub).gc(GC.arrayNewDefault, T_STR).set(9);
+    nt.get(9).i32(0).get(3).get(4).i32(24).get(4).op(OP.i32Sub).gc(GC.arrayCopy, T_STR, T_STR);
+    nt.get(9);
+    add("floor:num-text", ["f64"], S, nt, ["i64", "i32", S, "i32", "i32", "i32", "i32", "f64", S, "i32"]);
+
+    // floor:quote(s): s as JSON.stringify writes it
+    const q = new Code();
+    const qput = (code: () => void) => { q.get(1).get(2); code(); q.gc(GC.arraySet, T_STR); q.get(2).i32(1).op(OP.i32Add).set(2); };
+    const qchar = (ch: string) => qput(() => q.i32(ch.charCodeAt(0)));
+    const hex4 = () => {
+      for (const shift of [12, 8, 4, 0]) {
+        qput(() => {
+          q.get(4).i32(shift).op(OP.i32ShrU).i32(15).op(OP.i32And).tee(5);
+          q.i32(48).i32(87).get(5).i32(10).op(OP.i32LtU, OP.select, OP.i32Add);
+        });
+      }
+    };
+    /** `if (c == ch) { write a backslash and `esc` } else` */
+    const escape = (code: number, esc: string) => { q.get(4).i32(code).op(OP.i32Eq).begin("if"); qchar("\\"); qchar(esc); q.op(OP.else); };
+    q.get(0); len(q); q.i32(6).op(OP.i32Mul).i32(2).op(OP.i32Add).gc(GC.arrayNewDefault, T_STR).set(1).i32(0).set(2);
+    qchar('"');
+    loop(q, 3, () => { q.get(0); len(q); }, () => {
+      q.get(0).get(3).gc(GC.arrayGetU, T_STR).set(4);
+      let open = 0;
+      for (const [code, esc] of [[0x22, '"'], [0x5c, "\\"], [0x08, "b"], [0x0c, "f"], [0x0a, "n"], [0x0d, "r"], [0x09, "t"]] as const) { escape(code, esc); open++; }
+      // another control character, or a lone surrogate: \u and four hex digits
+      q.get(4).i32(0x20).op(OP.i32LtU).begin("if"); qchar("\\"); qchar("u"); hex4(); q.op(OP.else); open++;
+      // a surrogate pair stays as it is
+      q.get(4).i32(0xd800).op(OP.i32Sub).i32(0x400).op(OP.i32LtU);
+      q.get(3).i32(1).op(OP.i32Add).get(0); len(q); q.op(OP.i32LtU, OP.i32And);
+      q.begin("if", "i32").get(0).get(3).i32(1).op(OP.i32Add).gc(GC.arrayGetU, T_STR).i32(0xdc00).op(OP.i32Sub).i32(0x400).op(OP.i32LtU).op(OP.else).i32(0).op(OP.end);
+      q.begin("if"); qput(() => q.get(4)); qput(() => q.get(0).get(3).i32(1).op(OP.i32Add).gc(GC.arrayGetU, T_STR)); q.get(3).i32(1).op(OP.i32Add).set(3); q.op(OP.else); open++;
+      q.get(4).i32(0xd800).op(OP.i32Sub).i32(0x800).op(OP.i32LtU).begin("if"); qchar("\\"); qchar("u"); hex4(); q.op(OP.else); open++;
+      qput(() => q.get(4));
+      for (let i = 0; i < open; i++) q.op(OP.end);
+    });
+    qchar('"');
+    q.get(2).gc(GC.arrayNewDefault, T_STR).set(6).get(6).i32(0).get(1).i32(0).get(2).gc(GC.arrayCopy, T_STR, T_STR).get(6);
+    add("floor:quote", [S], S, q, [S, "i32", "i32", "i32", "i32", S]);
+
+    // floor:show(v): v as `show` in values.ts writes it; a value of the host's traps
+    const sh = new Code();
+    const parts = (n: () => void) => { n(); sh.gc(GC.arrayNewDefault, T_LIST).set(3); };
+    const setPart = (index: () => void, value: () => void) => { sh.get(3); index(); value(); sh.gc(GC.arraySet, T_LIST); };
+    const last = (close: string) => { sh.get(1).get(2).i32(1).op(OP.i32Sub).op(OP.i32Eq).begin("if", S); this.text(sh, close).op(OP.else); this.text(sh, ", ").op(OP.end); };
+    is(sh, 0, T_STR); answer(sh, () => { cast(sh, 0, T_STR); call(sh, "floor:quote"); });
+    is(sh, 0, T_NUM); answer(sh, () => { sh.get(0); this.unbox(sh, "num"); call(sh, "floor:num-text"); });
+    is(sh, 0, "i31"); answer(sh, () => { sh.get(0); this.unbox(sh, "bool"); sh.begin("if", S); this.text(sh, "true").op(OP.else); this.text(sh, "false").op(OP.end); });
+    is(sh, 0, T_ACTOR); answer(sh, () => { this.text(sh, "@"); cast(sh, 0, T_ACTOR).gc(GC.structGet, T_ACTOR, 0); call(sh, "floor:text-cat"); });
+    is(sh, 0, T_CTOR).begin("if");
+    this.ctors.forEach((k, id) => {
+      cast(sh, 0, T_CTOR).gc(GC.structGet, T_CTOR, 0).i32(id).op(OP.i32Eq);
+      answer(sh, () => {
+        this.text(sh, k.name);
+        if (!k.arity) return;
+        this.text(sh, "(");
+        for (let i = 0; i < k.arity; i++) {
+          if (i) this.text(sh, ", ");
+          sh.get(0); this.field(sh, k.name, i); call(sh, "floor:show");
+        }
+        this.text(sh, ")");
+        sh.gc(GC.arrayNewFixed, T_LIST, 2 * k.arity + 2);
+        call(sh, "floor:join");
+      });
+    });
+    sh.op(OP.unreachable, OP.end);
+    // a list: "[", then each item and ", " or "]"
+    is(sh, 0, T_LIST).begin("if");
+    cast(sh, 0, T_LIST); len(sh); sh.set(2);
+    sh.get(2).op(OP.i32Eqz); answer(sh, () => this.text(sh, "[]"));
+    parts(() => sh.get(2).i32(2).op(OP.i32Mul).i32(1).op(OP.i32Add));
+    setPart(() => sh.i32(0), () => this.text(sh, "["));
+    loop(sh, 1, () => sh.get(2), () => {
+      setPart(() => sh.get(1).i32(2).op(OP.i32Mul).i32(1).op(OP.i32Add), () => { cast(sh, 0, T_LIST).get(1).gc(GC.arrayGet, T_LIST); call(sh, "floor:show"); });
+      setPart(() => sh.get(1).i32(2).op(OP.i32Mul).i32(2).op(OP.i32Add), () => last("]"));
+    });
+    sh.get(3); call(sh, "floor:join"); sh.op(OP.return, OP.end);
+    // a record: "{", then each name, ": ", its value, and ", " or "}"
+    is(sh, 0, T_REC).begin("if");
+    cast(sh, 0, T_REC); names(sh); len(sh); sh.set(2);
+    sh.get(2).op(OP.i32Eqz); answer(sh, () => this.text(sh, "{}"));
+    parts(() => sh.get(2).i32(4).op(OP.i32Mul).i32(1).op(OP.i32Add));
+    setPart(() => sh.i32(0), () => this.text(sh, "{"));
+    const at = (n: number) => () => sh.get(1).i32(4).op(OP.i32Mul).i32(n).op(OP.i32Add);
+    loop(sh, 1, () => sh.get(2), () => {
+      setPart(at(1), () => { cast(sh, 0, T_REC); names(sh); sh.get(1).gc(GC.arrayGet, T_NAMES); });
+      setPart(at(2), () => this.text(sh, ": "));
+      setPart(at(3), () => { cast(sh, 0, T_REC); values(sh); sh.get(1).gc(GC.arrayGet, T_LIST); call(sh, "floor:show"); });
+      setPart(at(4), () => last("}"));
+    });
+    sh.get(3); call(sh, "floor:join"); sh.op(OP.return, OP.end);
+    sh.op(OP.unreachable);
+    add("floor:show", ["anyref"], S, sh, ["i32", "i32", L]);
+
+    // floor:display(v): as interpolation shows it: a string as it is, anything else as show does
+    const dp = new Code();
+    is(dp, 0, T_STR); answer(dp, () => cast(dp, 0, T_STR));
+    dp.get(0); call(dp, "floor:show");
+    add("floor:display", ["anyref"], S, dp);
+
+    // ---- records
+
+    // floor:find(names, name): where name is among a record's names, or -1
     const find = new Code();
     loop(find, 2, () => find.get(0).gc(GC.arrayLen), () => {
-      find.get(0).get(2).gc(GC.arrayGet, T_NAMES).get(1).op(OP.i32Eq).begin("if").get(2).op(OP.return, OP.end);
+      find.get(0).get(2).gc(GC.arrayGet, T_NAMES).get(1); call(find, "floor:text-eq");
+      answer(find, () => find.get(2));
     });
     find.i32(-1);
-    add("floor:find", [`ref ${T_NAMES}`, "i32"], "i32", find, ["i32"]);
+    add("floor:find", [N, S], "i32", find, ["i32"]);
+
+    // ---- equality
 
     // floor:eq(a, b): both anyref. Values of different kinds are never equal; two host
-    // values (actors, lists, records) may be, which only the interpreter can tell.
+    // values (functions) may be, which only the interpreter can tell.
     const eq = new Code();
     is(eq, 0, T_NUM).begin("if");
-    is(eq, 1, T_NUM).op(OP.i32Eqz).begin("if").i32(0).op(OP.return, OP.end);
+    is(eq, 1, T_NUM).op(OP.i32Eqz); no(eq);
     eq.get(0); this.unbox(eq, "num"); eq.op(OP.localTee, 2);
     eq.get(1); this.unbox(eq, "num"); eq.op(OP.localTee, 3);
     eq.op(OP.f64Eq).get(2).get(2).op(OP.f64Ne).get(3).get(3).op(OP.f64Ne).op(OP.i32And, OP.i32Or, OP.return, OP.end);
-    for (const [heap, k] of [[T_STR, "str"], ["i31", "bool"]] as const) {
-      is(eq, 0, heap).begin("if");
-      is(eq, 1, heap).op(OP.i32Eqz).begin("if").i32(0).op(OP.return, OP.end);
-      eq.get(0); this.unbox(eq, k); eq.get(1); this.unbox(eq, k);
-      eq.op(OP.i32Eq, OP.return, OP.end);
-    }
+    is(eq, 0, "i31").begin("if");
+    is(eq, 1, "i31").op(OP.i32Eqz); no(eq);
+    eq.get(0); this.unbox(eq, "bool"); eq.get(1); this.unbox(eq, "bool"); eq.op(OP.i32Eq, OP.return, OP.end);
+    is(eq, 0, T_STR).begin("if");
+    is(eq, 1, T_STR).op(OP.i32Eqz); no(eq);
+    cast(eq, 0, T_STR); cast(eq, 1, T_STR); call(eq, "floor:text-eq"); eq.op(OP.return, OP.end);
+    is(eq, 0, T_ACTOR).begin("if");
+    is(eq, 1, T_ACTOR).op(OP.i32Eqz); no(eq);
+    cast(eq, 0, T_ACTOR).gc(GC.structGet, T_ACTOR, 0); cast(eq, 1, T_ACTOR).gc(GC.structGet, T_ACTOR, 0); call(eq, "floor:text-eq"); eq.op(OP.return, OP.end);
     is(eq, 0, T_CTOR).begin("if");
-    is(eq, 1, T_CTOR).op(OP.i32Eqz).begin("if").i32(0).op(OP.return, OP.end);
-    const tag = (local: number) => { eq.get(local); this.unbox(eq, "ctor"); eq.gc(GC.structGet, T_CTOR, 0); };
+    is(eq, 1, T_CTOR).op(OP.i32Eqz); no(eq);
+    const tag = (local: number) => { cast(eq, local, T_CTOR).gc(GC.structGet, T_CTOR, 0); };
     tag(0); tag(1);
-    eq.op(OP.i32Ne).begin("if").i32(0).op(OP.return, OP.end);
+    eq.op(OP.i32Ne); no(eq);
     this.ctors.forEach((k, id) => {
       if (!k.arity) return;
       tag(0); eq.i32(id).op(OP.i32Eq).begin("if").i32(1);
       for (let i = 0; i < k.arity; i++) {
         eq.get(0); this.field(eq, k.name, i); eq.get(1); this.field(eq, k.name, i);
-        this.callFixup(eq, "floor:eq");
+        call(eq, "floor:eq");
         eq.op(OP.i32And);
       }
       eq.op(OP.return, OP.end);
     });
     eq.i32(1).op(OP.return, OP.end);
     // lists: the same length, and equal items
-    const list = (local: number) => eq.get(local).ref(GC.refCastNull, T_LIST);
     is(eq, 0, T_LIST).begin("if");
     is(eq, 1, T_LIST).op(OP.i32Eqz); no(eq);
-    list(0); len(eq); list(1); len(eq); eq.op(OP.i32Ne); no(eq);
-    loop(eq, 4, () => { list(0); len(eq); }, () => {
-      list(0).get(4).gc(GC.arrayGet, T_LIST); list(1).get(4).gc(GC.arrayGet, T_LIST);
-      this.callFixup(eq, "floor:eq"); eq.op(OP.i32Eqz); no(eq);
+    cast(eq, 0, T_LIST); len(eq); cast(eq, 1, T_LIST); len(eq); eq.op(OP.i32Ne); no(eq);
+    loop(eq, 4, () => { cast(eq, 0, T_LIST); len(eq); }, () => {
+      cast(eq, 0, T_LIST).get(4).gc(GC.arrayGet, T_LIST); cast(eq, 1, T_LIST).get(4).gc(GC.arrayGet, T_LIST);
+      call(eq, "floor:eq"); eq.op(OP.i32Eqz); no(eq);
     });
     eq.i32(1).op(OP.return, OP.end);
     // records: as many fields, each found in the other with an equal value
-    const rec = (local: number) => eq.get(local).ref(GC.refCastNull, T_REC);
     is(eq, 0, T_REC).begin("if");
     is(eq, 1, T_REC).op(OP.i32Eqz); no(eq);
-    rec(0); names(eq); len(eq); rec(1); names(eq); len(eq); eq.op(OP.i32Ne); no(eq);
-    loop(eq, 4, () => { rec(0); names(eq); len(eq); }, () => {
-      rec(1); names(eq); rec(0); names(eq); eq.get(4).gc(GC.arrayGet, T_NAMES);
-      this.callFixup(eq, "floor:find"); eq.tee(5).i32(0).op(OP.i32LtS); no(eq);
-      rec(0); values(eq); eq.get(4).gc(GC.arrayGet, T_LIST); rec(1); values(eq); eq.get(5).gc(GC.arrayGet, T_LIST);
-      this.callFixup(eq, "floor:eq"); eq.op(OP.i32Eqz); no(eq);
+    cast(eq, 0, T_REC); names(eq); len(eq); cast(eq, 1, T_REC); names(eq); len(eq); eq.op(OP.i32Ne); no(eq);
+    loop(eq, 4, () => { cast(eq, 0, T_REC); names(eq); len(eq); }, () => {
+      cast(eq, 1, T_REC); names(eq); cast(eq, 0, T_REC); names(eq); eq.get(4).gc(GC.arrayGet, T_NAMES);
+      call(eq, "floor:find"); eq.tee(5).i32(0).op(OP.i32LtS); no(eq);
+      cast(eq, 0, T_REC); values(eq); eq.get(4).gc(GC.arrayGet, T_LIST); cast(eq, 1, T_REC); values(eq); eq.get(5).gc(GC.arrayGet, T_LIST);
+      call(eq, "floor:eq"); eq.op(OP.i32Eqz); no(eq);
     });
     eq.i32(1).op(OP.return, OP.end);
     // a is the host's: unequal to any value of the module's own, else for the interpreter
-    for (const heap of [T_NUM, T_STR, "i31", T_CTOR, T_LIST, T_REC] as const) is(eq, 1, heap).begin("if").i32(0).op(OP.return, OP.end);
+    for (const heap of [T_NUM, "i31", T_STR, T_ACTOR, T_CTOR, T_LIST, T_REC] as const) { is(eq, 1, heap); no(eq); }
     eq.op(OP.unreachable);
     add("floor:eq", ["anyref", "anyref"], "i32", eq, ["f64", "f64", "i32", "i32"]);
 
+    // ---- lists
+
     // floor:concat(a, b): a list of a's items, then b's
-    const L = `ref ${T_LIST}` as const, R = `ref ${T_REC}` as const, N = `ref ${T_NAMES}` as const;
     const cat = new Code();
     cat.get(0).gc(GC.arrayLen).get(1).gc(GC.arrayLen).op(OP.i32Add).gc(GC.arrayNewDefault, T_LIST).set(2);
     cat.get(2).i32(0).get(0).i32(0).get(0).gc(GC.arrayLen).gc(GC.arrayCopy, T_LIST, T_LIST);
@@ -587,7 +821,7 @@ class Gen {
     const m = new Code();
     const addName = () => { m.get(1); names(m); m.get(3).gc(GC.arrayGet, T_NAMES); };
     const addValue = () => { m.get(1); values(m); m.get(3).gc(GC.arrayGet, T_LIST); };
-    const findInBase = () => { m.get(0); names(m); addName(); this.callFixup(m, "floor:find"); };
+    const findInBase = () => { m.get(0); names(m); addName(); call(m, "floor:find"); };
     m.get(0); names(m); len(m); m.set(2); // 2: how many fields the result has
     loop(m, 3, () => { m.get(1); names(m); len(m); }, () => {
       findInBase(); m.i32(0).op(OP.i32LtS).begin("if").get(2).i32(1).op(OP.i32Add).set(2).op(OP.end);
@@ -609,58 +843,67 @@ class Gen {
     // floor:get(value, name): a record's field, or a constructor's; a trap if it has none
     const get = new Code();
     is(get, 0, T_REC).begin("if");
-    get.get(0).ref(GC.refCastNull, T_REC); names(get); get.get(1);
-    this.callFixup(get, "floor:find"); get.tee(2).i32(0).op(OP.i32LtS).begin("if").op(OP.unreachable, OP.end);
-    get.get(0).ref(GC.refCastNull, T_REC); values(get); get.get(2).gc(GC.arrayGet, T_LIST).op(OP.return, OP.end);
+    cast(get, 0, T_REC); names(get); get.get(1);
+    call(get, "floor:find"); get.tee(2).i32(0).op(OP.i32LtS).begin("if").op(OP.unreachable, OP.end);
+    cast(get, 0, T_REC); values(get); get.get(2).gc(GC.arrayGet, T_LIST).op(OP.return, OP.end);
     is(get, 0, T_CTOR).begin("if");
-    this.ctors.forEach((k, id) => k.fields.forEach((field, i) => {
-      get.get(0).ref(GC.refCastNull, T_CTOR).gc(GC.structGet, T_CTOR, 0).i32(id).op(OP.i32Eq);
-      get.get(1).i32(this.strings.id(field)).op(OP.i32Eq, OP.i32And).begin("if");
-      get.get(0); this.field(get, k.name, i); get.op(OP.return, OP.end);
-    }));
-    get.op(OP.end, OP.unreachable);
-    add("floor:get", ["anyref", "i32"], "anyref", get, ["i32"]);
-
-    // for the host: box, kind, unbox
-    add("floor:num", ["f64"], "anyref", new Code().get(0).gc(GC.structNew, T_NUM));
-    add("floor:str", ["i32"], "anyref", new Code().get(0).gc(GC.structNew, T_STR));
-    add("floor:bool", ["i32"], "anyref", new Code().get(0).gc(GC.refI31));
-    add("floor:host", ["externref"], "anyref", new Code().get(0).gc(GC.anyConvertExtern));
-    const kind = new Code();
-    ([[T_NUM, 0], [T_STR, 1], ["i31", 2], [T_CTOR, 3], [T_LIST, 5], [T_REC, 6]] as const).forEach(([heap, n]) => is(kind, 0, heap).begin("if").i32(n).op(OP.return, OP.end));
-    kind.i32(4);
-    add("floor:kind", ["anyref"], "i32", kind);
-    add("floor:num-of", ["anyref"], "f64", (() => { const c = new Code().get(0); this.unbox(c, "num"); return c; })());
-    add("floor:str-of", ["anyref"], "i32", (() => { const c = new Code().get(0); this.unbox(c, "str"); return c; })());
-    add("floor:bool-of", ["anyref"], "i32", (() => { const c = new Code().get(0); this.unbox(c, "bool"); return c; })());
-    add("floor:host-of", ["anyref"], "externref", new Code().get(0).gc(GC.externConvertAny));
-    add("floor:ctor-of", ["anyref"], "ctor", (() => { const c = new Code().get(0); this.unbox(c, "ctor"); return c; })());
-    add("floor:tag", ["ctor"], "i32", new Code().get(0).gc(GC.structGet, T_CTOR, 0));
-    add("floor:list-of", ["anyref"], L, new Code().get(0).ref(GC.refCastNull, T_LIST));
-    add("floor:list-new", ["i32"], L, new Code().get(0).gc(GC.arrayNewDefault, T_LIST));
-    add("floor:list-set", [L, "i32", "anyref"], L, new Code().get(0).get(1).get(2).gc(GC.arraySet, T_LIST).get(0));
-    add("floor:list-len", [L], "i32", new Code().get(0).gc(GC.arrayLen));
-    add("floor:list-get", [L, "i32"], "anyref", new Code().get(0).get(1).gc(GC.arrayGet, T_LIST));
-    add("floor:rec-of", ["anyref"], R, new Code().get(0).ref(GC.refCastNull, T_REC));
-    add("floor:rec-new", ["i32"], R, new Code().get(0).gc(GC.arrayNewDefault, T_NAMES).get(0).gc(GC.arrayNewDefault, T_LIST).gc(GC.structNew, T_REC));
-    const set = new Code().get(0);
-    names(set); set.get(1).get(2).gc(GC.arraySet, T_NAMES).get(0);
-    values(set); set.get(1).get(3).gc(GC.arraySet, T_LIST).get(0);
-    add("floor:rec-set", [R, "i32", "i32", "anyref"], R, set);
-    add("floor:rec-len", [R], "i32", (() => { const c = new Code().get(0); names(c); return len(c); })());
-    add("floor:rec-name", [R, "i32"], "i32", (() => { const c = new Code().get(0); names(c); return c.get(1).gc(GC.arrayGet, T_NAMES); })());
-    add("floor:rec-value", [R, "i32"], "anyref", (() => { const c = new Code().get(0); values(c); return c.get(1).gc(GC.arrayGet, T_LIST); })());
     this.ctors.forEach((k, id) => {
-      const mk = new Code().i32(id);
-      for (let i = 0; i < k.arity; i++) mk.get(i);
-      mk.gc(GC.structNew, this.shapes.get(k.arity)!);
-      add(`floor:new ${k.name}`, Array.from({ length: k.arity }, () => "anyref" as const), "ctor", mk);
+      if (!k.arity) return;
+      cast(get, 0, T_CTOR).gc(GC.structGet, T_CTOR, 0).i32(id).op(OP.i32Eq).begin("if");
+      k.fields.forEach((field, i) => {
+        get.get(1); this.text(get, field); call(get, "floor:text-eq");
+        answer(get, () => { get.get(0); this.field(get, k.name, i); });
+      });
+      get.op(OP.end);
     });
-    for (const n of this.shapes.keys()) {
-      for (let i = 0; i < n; i++) {
-        const get = new Code().get(0).ref(GC.refCastNull, this.shapes.get(n)!).gc(GC.structGet, this.shapes.get(n)!, i + 1);
-        add(`floor:field ${n} ${i}`, ["ctor"], "anyref", get);
-      }
+    get.op(OP.end, OP.unreachable);
+    add("floor:get", ["anyref", S], "anyref", get, ["i32"]);
+
+    // ---- for the host: box, kind, unbox, build and read
+    const fn = (name: string, params: ValType[], result: ValType, body: (c: Code) => void) => { const c = new Code(); body(c); add(name, params, result, c); };
+    fn("floor:num", ["f64"], "anyref", (c) => c.get(0).gc(GC.structNew, T_NUM));
+    fn("floor:bool", ["i32"], "anyref", (c) => c.get(0).gc(GC.refI31));
+    fn("floor:host", ["externref"], "anyref", (c) => c.get(0).gc(GC.anyConvertExtern));
+    fn("floor:kind", ["anyref"], "i32", (c) => {
+      ([[T_NUM, 0], [T_STR, 1], ["i31", 2], [T_CTOR, 3], [T_LIST, 5], [T_REC, 6], [T_ACTOR, 7]] as const).forEach(([heap, n]) => { is(c, 0, heap); answer(c, () => c.i32(n)); });
+      c.i32(4);
+    });
+    fn("floor:num-of", ["anyref"], "f64", (c) => { c.get(0); this.unbox(c, "num"); });
+    fn("floor:bool-of", ["anyref"], "i32", (c) => { c.get(0); this.unbox(c, "bool"); });
+    fn("floor:host-of", ["anyref"], "externref", (c) => c.get(0).gc(GC.externConvertAny));
+    fn("floor:ctor-of", ["anyref"], "ctor", (c) => cast(c, 0, T_CTOR));
+    fn("floor:tag", ["ctor"], "i32", (c) => c.get(0).gc(GC.structGet, T_CTOR, 0));
+    fn("floor:text-of", ["anyref"], S, (c) => cast(c, 0, T_STR));
+    fn("floor:text-new", ["i32"], S, (c) => c.get(0).gc(GC.arrayNewDefault, T_STR));
+    fn("floor:text-set", [S, "i32", "i32"], S, (c) => c.get(0).get(1).get(2).gc(GC.arraySet, T_STR).get(0));
+    fn("floor:text-len", [S], "i32", (c) => c.get(0).gc(GC.arrayLen));
+    fn("floor:text-at", [S, "i32"], "i32", (c) => c.get(0).get(1).gc(GC.arrayGetU, T_STR));
+    fn("floor:actor-of", ["anyref"], A, (c) => cast(c, 0, T_ACTOR));
+    fn("floor:actor", [S], A, (c) => c.get(0).gc(GC.structNew, T_ACTOR));
+    fn("floor:actor-id", [A], S, (c) => c.get(0).gc(GC.structGet, T_ACTOR, 0));
+    fn("floor:list-of", ["anyref"], L, (c) => cast(c, 0, T_LIST));
+    fn("floor:list-new", ["i32"], L, (c) => c.get(0).gc(GC.arrayNewDefault, T_LIST));
+    fn("floor:list-set", [L, "i32", "anyref"], L, (c) => c.get(0).get(1).get(2).gc(GC.arraySet, T_LIST).get(0));
+    fn("floor:list-len", [L], "i32", (c) => c.get(0).gc(GC.arrayLen));
+    fn("floor:list-get", [L, "i32"], "anyref", (c) => c.get(0).get(1).gc(GC.arrayGet, T_LIST));
+    fn("floor:rec-of", ["anyref"], R, (c) => cast(c, 0, T_REC));
+    fn("floor:rec-new", ["i32"], R, (c) => c.get(0).gc(GC.arrayNewDefault, T_NAMES).get(0).gc(GC.arrayNewDefault, T_LIST).gc(GC.structNew, T_REC));
+    fn("floor:rec-set", [R, "i32", S, "anyref"], R, (c) => {
+      c.get(0); names(c); c.get(1).get(2).gc(GC.arraySet, T_NAMES);
+      c.get(0); values(c); c.get(1).get(3).gc(GC.arraySet, T_LIST).get(0);
+    });
+    fn("floor:rec-len", [R], "i32", (c) => { c.get(0); names(c); len(c); });
+    fn("floor:rec-name", [R, "i32"], S, (c) => { c.get(0); names(c); c.get(1).gc(GC.arrayGet, T_NAMES); });
+    fn("floor:rec-value", [R, "i32"], "anyref", (c) => { c.get(0); values(c); c.get(1).gc(GC.arrayGet, T_LIST); });
+    this.ctors.forEach((k, id) => {
+      fn(`floor:new ${k.name}`, Array.from({ length: k.arity }, () => "anyref" as const), "ctor", (c) => {
+        c.i32(id);
+        for (let i = 0; i < k.arity; i++) c.get(i);
+        c.gc(GC.structNew, this.shapes.get(k.arity)!);
+      });
+    });
+    for (const [n, t] of this.shapes) {
+      for (let i = 0; i < n; i++) fn(`floor:field ${n} ${i}`, ["ctor"], "anyref", (c) => c.get(0).ref(GC.refCastNull, t).gc(GC.structGet, t, i + 1));
     }
     return out;
   }
@@ -691,9 +934,37 @@ class Gen {
     return { type: { params: params.map((k) => VT[k]), results: [VT[kindOf(f.result)]] }, locals, code, export: f.decl.name };
   }
 
+  /**
+   * The helpers a module needs: those its functions call, and those its host needs to
+   * pass in and read back the kinds of value that cross (`crossing`), with what they call.
+   */
+  prune(helpers: { name: string; func: Func }[], defined: Func[], crossing: Set<Kind>) {
+    const calls = new Map<Code, string[]>();
+    for (const f of this.fixups) calls.set(f.code, [...(calls.get(f.code) ?? []), f.name]);
+    const byName = new Map(helpers.map((h) => [h.name, h]));
+    const keep = new Set<string>();
+    const visit = (name: string) => {
+      if (keep.has(name)) return;
+      keep.add(name);
+      const h = byName.get(name);
+      if (h) for (const n of calls.get(h.func.code) ?? []) visit(n);
+    };
+    for (const f of defined) for (const n of calls.get(f.code) ?? []) visit(n);
+    // a value that can hold anything needs every way to build and read one
+    const anything = ["any", "ctor", "list", "rec"].some((k) => crossing.has(k as Kind));
+    const text = crossing.has("str") || crossing.has("actor");
+    for (const h of helpers) {
+      const host = !INTERNAL.has(h.name);
+      if (host && (anything || (text && h.name.startsWith("floor:text-")) || (crossing.has("actor") && h.name.startsWith("floor:actor")))) visit(h.name);
+    }
+    return helpers.filter((h) => keep.has(h.name));
+  }
+
   /** Point calls to defined functions past the imports. */
   finish(funcs: Func[]) {
+    const kept = new Set(funcs.map((f) => f.code));
     for (const { code, at, name } of this.fixups) {
+      if (!kept.has(code)) continue;
       const idx = this.imports.length + this.order.indexOf(name);
       // calls were written with a fixed-width (5 byte) index, so patching keeps offsets
       const b = padded(idx);
@@ -709,7 +980,18 @@ class Gen {
     switch (e.k) {
       case "num": c.f64(e.v); return;
       case "bool": c.i32(e.v ? 1 : 0); return;
-      case "str": c.i32(this.strings.id((e.parts[0] as string | undefined) ?? "")); return;
+      case "str": {
+        if (e.parts.every((p) => typeof p === "string")) { this.text(c, e.parts.join("")); return; }
+        // "a {x} b": each part shown, then joined
+        for (const p of e.parts) {
+          if (typeof p === "string") this.text(c, p);
+          else { go(p); this.display(c, this.kind(p)); }
+        }
+        c.gc(GC.arrayNewFixed, T_LIST, e.parts.length);
+        this.callFixup(c, "floor:join");
+        return;
+      }
+      case "ref": this.text(c, e.name).gc(GC.structNew, T_ACTOR); return;
       case "var": c.get(scope.get(e.name)!); return;
       case "now": c.call(this.imp("floor:time", "now", { params: [], results: ["f64"] })); return;
       case "unary":
@@ -738,12 +1020,13 @@ class Gen {
           go(e.l); go(e.r);
           const k = this.kind(e.l);
           if (k === "num") c.op(OP.f64Eq);
-          else if (k === "bool" || k === "str") c.op(OP.i32Eq);
+          else if (k === "bool") c.op(OP.i32Eq);
           else this.callFixup(c, "floor:eq");
           return;
         }
         if (op === "<" || op === ">") {
           go(e.l); go(e.r);
+          if (this.kind(e.l) === "str") { this.callFixup(c, "floor:text-cmp"); c.i32(0); }
           if (this.kind(e.l) !== "num") { c.op(op === "<" ? OP.i32LtS : OP.i32GtS); return; }
           // Floor orders numbers totally, NaN first (values.ts compare), so that
           // `a <= b` and `not (a > b)` agree: a < b is (a < b) or (a is NaN and b isn't)
@@ -755,8 +1038,14 @@ class Gen {
           c.op(OP.i32Or);
           return;
         }
+        if (op === "+" && this.kind(e) === "str") {
+          // a string and anything: both shown, as the interpreter's `display`
+          go(e.l); this.display(c, this.kind(e.l)); go(e.r); this.display(c, this.kind(e.r));
+          this.callFixup(c, "floor:text-cat");
+          return;
+        }
         go(e.l); go(e.r);
-        if (op === "++") { this.callFixup(c, "floor:concat"); return; }
+        if (op === "++") { this.callFixup(c, this.kind(e) === "str" ? "floor:text-cat" : "floor:concat"); return; }
         if (op === "/" || op === "%") {
           const b = local("num");
           c.tee(b).f64(0).op(OP.f64Eq).begin("if").op(OP.unreachable, OP.end).get(b);
@@ -848,7 +1137,7 @@ class Gen {
           last.set(x.name, l);
         }
         if (base >= 0) c.get(base);
-        for (const n of last.keys()) c.i32(this.strings.id(n));
+        for (const n of last.keys()) this.text(c, n);
         c.gc(GC.arrayNewFixed, T_NAMES, last.size);
         for (const l of last.values()) c.get(l);
         c.gc(GC.arrayNewFixed, T_LIST, last.size).gc(GC.structNew, T_REC);
@@ -857,7 +1146,7 @@ class Gen {
       }
       case "field":
         go(e.obj);
-        c.i32(this.strings.id(e.name));
+        this.text(c, e.name);
         this.callFixup(c, "floor:get");
         this.unbox(c, this.kind(e));
         return;
@@ -882,7 +1171,8 @@ class Gen {
       case "num": literal("num", T_NUM, () => c.f64(p.v).op(OP.f64Eq)); return;
       case "unary": literal("num", T_NUM, () => c.f64(-(p.e as Extract<Expr, { k: "num" }>).v).op(OP.f64Eq)); return;
       case "bool": literal("bool", "i31", () => c.i32(p.v ? 1 : 0).op(OP.i32Eq)); return;
-      case "str": literal("str", T_STR, () => c.i32(this.strings.id((p.parts[0] as string | undefined) ?? "")).op(OP.i32Eq)); return;
+      case "str": literal("str", T_STR, () => { this.text(c, (p.parts[0] as string | undefined) ?? ""); this.callFixup(c, "floor:text-eq"); }); return;
+      case "ref": literal("actor", T_ACTOR, () => { c.gc(GC.structGet, T_ACTOR, 0); this.text(c, p.name); this.callFixup(c, "floor:text-eq"); }); return;
       case "ctor": {
         literal("ctor", T_CTOR, () => c.gc(GC.structGet, T_CTOR, 0).i32(this.tags.get(p.name)!).op(OP.i32Eq));
         // then each field, only if everything before it matched
@@ -994,16 +1284,16 @@ class Gen {
   private read(r: Read, scope: Map<string, number>, c: Code, local: (k: Kind) => number) {
     const kinds = r.args.map((a) => (a ? this.kind(a) : null));
     const field = `count ${r.rel}(${kinds.map((k) => k ?? "_").join(",")})`;
-    const idx = this.imp("floor:reads", field, { params: ["i32", "i32", ...r.args.map(() => "f64" as const)], results: ["f64"] });
+    // each bound column as what it is; an unbound one is a placeholder
+    const idx = this.imp("floor:reads", field, { params: ["i32", "i32", ...kinds.map((k) => (k ? VT[k] : "f64"))], results: ["f64"] });
     if (!this.readImports.some((x) => x.field === field)) this.readImports.push({ field, rel: r.rel, kinds });
     let bound = 0, counted = 0;
     r.args.forEach((a, i) => { if (a) bound |= 1 << i; });
     for (const i of r.fresh) counted |= 1 << i;
     c.i32(bound).i32(counted);
     for (const a of r.args) {
-      if (!a) { c.f64(0); continue; }
-      this.expr(a, scope, c, local);
-      if (this.kind(a) !== "num") c.op(OP.f64ConvertI32S);
+      if (!a) c.f64(0);
+      else this.expr(a, scope, c, local);
     }
     c.call(idx);
   }
@@ -1027,6 +1317,7 @@ export function compileFunctions(prog: CompiledProgram): WasmBuild {
   const decls = prog.ast.decls.filter((d): d is Extract<Decl, { k: "fn" }> => d.k === "fn");
   const skipped = new Map<string, string>();
   const declared = new Set(prog.types.map((t) => t.name));
+  const classes = new Set(prog.actors.keys());
   let fns = new Map<string, FnInfo>();
   let inf: Inference;
   // Unification is global (calls connect functions), so when one function can't be
@@ -1043,12 +1334,12 @@ export function compileFunctions(prog: CompiledProgram): WasmBuild {
     for (const f of fns.values()) {
       try {
         f.decl.params.forEach((_, i) => {
-          const k = kindOfAnnotation(f.decl.types?.[i], declared);
-          if (k === null) throw new Skip(`takes ${f.decl.params[i]} of a type other than Number, Bool, String or a declared type`);
+          const k = kindOfAnnotation(f.decl.types?.[i], declared, classes);
+          if (k === null) throw new Skip(`takes ${f.decl.params[i]} of a type other than Number, Bool, String, an actor class, a list, a record or a declared type`);
           if (k) unify(f.params[i], fixed(k));
         });
-        const r = kindOfAnnotation(f.decl.ret, declared);
-        if (r === null) throw new Skip("returns a type other than Number, Bool, String or a declared type");
+        const r = kindOfAnnotation(f.decl.ret, declared, classes);
+        if (r === null) throw new Skip("returns a type other than Number, Bool, String, an actor class, a list, a record or a declared type");
         if (r) unify(f.result, fixed(r));
         inf.fn(f);
       } catch (e) {
@@ -1073,20 +1364,22 @@ export function compileFunctions(prog: CompiledProgram): WasmBuild {
     return [f, ...[...f.calls].flatMap((g) => reach(g, seen))];
   };
   const order = [...fns.keys()];
-  const strings = new Strings();
   // constructors: every one in the program gets a struct, if any compiled code uses one
-  const gc = (k: K) => !["num", "bool", "str"].includes(kindOf(k));
+  const gc = (k: K) => !PLAIN.has(kindOf(k));
   const usesCtors = [...fns.values()].some((f) => [...f.params, f.result].some(gc)) || [...inf!.kinds.values()].some(gc);
   const ctors = usesCtors ? [...prog.interp.ctors].map(([name, fields]) => ({ name, arity: fields.length, fields })) : [];
-  const gen = new Gen(inf!, order, strings, ctors);
+  const gen = new Gen(inf!, order, usesCtors, ctors);
   const defined = order.map((n) => gen.fn(fns.get(n)!));
-  const helpers = gen.helpers();
+  const crossing = new Set<Kind>([...fns.values()].flatMap((f) => [...f.params, f.result].map(kindOf)));
+  for (const r of gen.readImports) for (const k of r.kinds) if (k) crossing.add(k);
+  const helpers = gen.prune(gen.helpers(), defined, crossing);
   order.push(...helpers.map((h) => h.name));
   const funcs = gen.finish([...defined, ...helpers.map((h) => h.func)]);
   const globals: Global[] = [
     { type: "i32", mutable: true, init: 0, export: "floor:depth" },
     { type: "i64", mutable: true, init: 0, export: "floor:fuel" },
     { type: "i32", mutable: true, init: 0, export: "floor:trap" },
+    ...gen.textGlobals(),
   ];
   const bytes = assemble(gen.imports, globals, funcs, gen.structs());
   return {
@@ -1104,7 +1397,6 @@ export function compileFunctions(prog: CompiledProgram): WasmBuild {
     }),
     skipped,
     imports: gen.imports.map(({ module, field }) => ({ module, field })),
-    strings: strings.list,
     reads: gen.readImports,
     ctors,
   };
@@ -1129,19 +1421,19 @@ export class WasmFunctions {
   readonly instance: WebAssembly.Instance;
   /** how many calls ran in WebAssembly, and how many went back to the interpreter */
   readonly stats = { calls: 0, fallbacks: 0 };
-  private strings = new Strings();
   private ctx: Ctx = {};
   private byName: Map<string, WasmFn>;
   private fuel: bigint;
   private layouts: Map<string, { name: string; arity: number }>;
+  /** actors by id, so that an actor that comes back is the object that went in */
+  private actors = new Map<string, Ref>();
 
   constructor(build: WasmBuild, opts: WasmOptions = {}) {
     this.build = build;
     this.fuel = BigInt(opts.fuel ?? Number.MAX_SAFE_INTEGER);
-    for (const s of build.strings) this.strings.id(s);
     this.byName = new Map(build.fns.map((f) => [f.name, f]));
     this.layouts = new Map(build.ctors.map((c) => [c.name, c]));
-    const reads: Record<string, (bound: number, counted: number, ...args: number[]) => number> = {};
+    const reads: Record<string, (bound: number, counted: number, ...args: unknown[]) => number> = {};
     for (const r of build.reads) reads[r.field] = (bound, counted, ...args) => this.count(r.rel, r.kinds, bound, counted, args);
     this.instance = new WebAssembly.Instance(new WebAssembly.Module(build.bytes as BufferSource), {
       "floor:math": { rem: (a: number, b: number) => a % b, pow: Math.pow },
@@ -1150,7 +1442,7 @@ export class WasmFunctions {
     });
   }
 
-  private count(rel: string, kinds: (Kind | null)[], bound: number, counted: number, args: number[]): number {
+  private count(rel: string, kinds: (Kind | null)[], bound: number, counted: number, args: unknown[]): number {
     const set = this.ctx.db?.get(rel);
     if (!set) throw new Fallback();
     const cols: number[] = [], vals: Value[] = [];
@@ -1163,13 +1455,31 @@ export class WasmFunctions {
 
   private get exports() { return this.instance.exports as Record<string, (...a: unknown[]) => unknown>; }
 
+  /** A string, made in the module code unit by code unit. */
+  private text(s: string): unknown {
+    const ex = this.exports, t = ex["floor:text-new"](s.length);
+    for (let i = 0; i < s.length; i++) ex["floor:text-set"](t, i, s.charCodeAt(i));
+    return t;
+  }
+  private string(t: unknown): string {
+    const ex = this.exports, n = ex["floor:text-len"](t) as number, units: number[] = [];
+    for (let i = 0; i < n; i++) units.push(ex["floor:text-at"](t, i) as number);
+    return String.fromCharCode(...units);
+  }
+
   /** A WebAssembly value as a Floor value: a constructor is read field by field. */
   private decode(x: unknown, k: Kind): Value {
     const ex = this.exports;
     switch (k) {
       case "num": return x as number;
       case "bool": return x !== 0;
-      case "str": return this.strings.str(x as number);
+      case "str": return this.string(x);
+      case "actor": {
+        const id = this.string(ex["floor:actor-id"](x));
+        let a = this.actors.get(id);
+        if (!a) this.actors.set(id, (a = new Ref(id)));
+        return a;
+      }
       case "ctor": {
         const c = this.build.ctors[ex["floor:tag"](x) as number];
         return new Ctor(c.name, Array.from({ length: c.arity }, (_, i) => this.decode(ex[`floor:field ${c.arity} ${i}`](x), "any")));
@@ -1178,18 +1488,19 @@ export class WasmFunctions {
       case "rec": {
         const fields: Record<string, Value> = {};
         for (let i = 0, n = ex["floor:rec-len"](x) as number; i < n; i++) {
-          fields[this.strings.str(ex["floor:rec-name"](x, i) as number)] = this.decode(ex["floor:rec-value"](x, i), "any");
+          fields[this.string(ex["floor:rec-name"](x, i))] = this.decode(ex["floor:rec-value"](x, i), "any");
         }
         return new Rec(fields);
       }
       case "any":
         switch (ex["floor:kind"](x) as number) {
           case 0: return ex["floor:num-of"](x) as number;
-          case 1: return this.strings.str(ex["floor:str-of"](x) as number);
+          case 1: return this.decode(ex["floor:text-of"](x), "str");
           case 2: return ex["floor:bool-of"](x) !== 0;
           case 3: return this.decode(ex["floor:ctor-of"](x), "ctor");
           case 5: return this.decode(ex["floor:list-of"](x), "list");
           case 6: return this.decode(ex["floor:rec-of"](x), "rec");
+          case 7: return this.decode(ex["floor:actor-of"](x), "actor");
           default: return ex["floor:host-of"](x) as Value; // the host's own value, as it went in
         }
     }
@@ -1200,7 +1511,11 @@ export class WasmFunctions {
     switch (k) {
       case "num": return typeof v === "number" ? v : undefined;
       case "bool": return typeof v === "boolean" ? (v ? 1 : 0) : undefined;
-      case "str": return typeof v === "string" ? this.strings.id(v) : undefined;
+      case "str": return typeof v === "string" ? this.text(v) : undefined;
+      case "actor":
+        if (!(v instanceof Ref)) return undefined;
+        if (!this.actors.has(v.id)) this.actors.set(v.id, v);
+        return this.exports["floor:actor"](this.text(v.id));
       case "ctor": {
         const c = v instanceof Ctor ? this.layouts.get(v.name) : undefined;
         if (!c || c.arity !== (v as Ctor).args.length) return undefined;
@@ -1215,18 +1530,19 @@ export class WasmFunctions {
       case "rec": {
         if (!(v instanceof Rec)) return undefined;
         const ex = this.exports, names = Object.keys(v.fields), r = ex["floor:rec-new"](names.length);
-        names.forEach((n, i) => ex["floor:rec-set"](r, i, this.strings.id(n), this.encode(v.fields[n], "any")));
+        names.forEach((n, i) => ex["floor:rec-set"](r, i, this.text(n), this.encode(v.fields[n], "any")));
         return r;
       }
       case "any": {
         const ex = this.exports;
         if (typeof v === "number") return ex["floor:num"](v);
-        if (typeof v === "string") return ex["floor:str"](this.strings.id(v));
         if (typeof v === "boolean") return ex["floor:bool"](v ? 1 : 0);
+        if (typeof v === "string") return this.encode(v, "str");
+        if (v instanceof Ref) return this.encode(v, "actor");
         if (v instanceof Ctor && this.layouts.has(v.name)) return this.encode(v, "ctor");
         if (Array.isArray(v)) return this.encode(v, "list");
         if (v instanceof Rec) return this.encode(v, "rec");
-        return ex["floor:host"](v); // an actor, a function: held, never opened
+        return ex["floor:host"](v); // a function: held, never opened
       }
     }
   }
