@@ -22,7 +22,7 @@ import { CompileErrors, compileProgram, type CompiledProgram } from "./semantics
 import { Runtime, type RuntimeOptions } from "./semantics/runtime.ts";
 import { runTests, type TestOptions, type TestResult } from "./semantics/testing.ts";
 import { FloorError } from "./core/errors.ts";
-import { DEFAULT_SYNTAX, Syntax } from "./syntax/index.ts";
+import { DEFAULT_SYNTAX, Syntax, readSource } from "./syntax/index.ts";
 
 export { compileProgram, CompileErrors, columnTypes, relLabel } from "./semantics/checker.ts";
 export { printType } from "./semantics/types.ts";
@@ -54,19 +54,24 @@ export type { Driver, OnInputOptions, EveryOptions } from "./host/drive.ts";
 export { compileFunctions, useWasm, WasmFunctions } from "./wasm/functions.ts";
 export type { WasmBuild, WasmFn, WasmOptions, Kind as WasmKind, WasmEffect } from "./wasm/functions.ts";
 export { Syntax, CLASSIC_SYNTAX, DEFAULT_SYNTAX, convert, PRESETS, FEATURES, VOCABULARY, CLASSIC, RECOMMENDED, preset, validate } from "./syntax/index.ts";
-export type { SyntaxOptions, Preset, Feature, Word, Group } from "./syntax/index.ts";
+export { readSource, frontMatterFor, parseFrontMatter, printFrontMatter, isDefault, SYNTAX_VERSIONS, SYNTAX_VERSION } from "./syntax/index.ts";
+export type { SyntaxOptions, Preset, Feature, Word, Group, Source, ConvertOptions, FrontMatter, FrontMatterOptions } from "./syntax/index.ts";
 
 export interface CompileOptions {
-  /** The notation the source is written in (default: the recommended syntax). */
+  /**
+   * The notation the source is written in, if it has no front matter that says
+   * (default: the latest default syntax). Front matter always wins.
+   */
   syntax?: Syntax;
 }
 
-/** Parse source text in a syntax, then check it. Throws CompileErrors. */
+/** Parse source text in its syntax, then check it. Throws CompileErrors. */
 export function compile(src: string, opts: CompileOptions = {}): CompiledProgram {
-  const syntax = opts.syntax ?? DEFAULT_SYNTAX;
-  let ast;
+  let ast, syntax;
   try {
-    ast = syntax.parse(src);
+    const read = readSource(src, opts.syntax ?? DEFAULT_SYNTAX);
+    syntax = read.syntax;
+    ast = syntax.parse(read.body);
   } catch (e) {
     if (e instanceof FloorError) throw new CompileErrors([e]);
     throw e;

@@ -1,0 +1,188 @@
+// Front matter: a file says which syntax it is written in.
+//
+//   ---
+//   syntax: python        # a preset, or a version of the default syntax: 1, 2, …
+//   comments: slash       # then any single option, overriding the preset
+//   words:
+//     fn: fun             # and any keyword's spelling
+//   ---
+//
+// It is the first thing in the file, between two lines of `---`, and is the same in
+// every syntax: `#` comments, one `key: value` per line, values bare or in quotes. A
+// file without it is in the latest default syntax. The default can change from one
+// version of Floor to the next; `syntax: <version>` pins one, so a file keeps reading
+// the same. Front matter only chooses the notation: the program means the same thing.
+
+import { FloorError, type Loc } from "../core/errors.ts";
+import { CLASSIC, FEATURES, PRESETS, RECOMMENDED, validate, type OptionKey, type SyntaxOptions, type Word } from "./options.ts";
+
+/**
+ * Every version of the default syntax, oldest first. The last is the current default.
+ * When the default changes, freeze the old options here as a literal, add the new
+ * ones, and existing files that say `syntax: <old version>` read as they always did.
+ * (A language feature added later gets a spelling in every version, as in every preset.)
+ */
+export const SYNTAX_VERSIONS: { version: number; options: SyntaxOptions; note: string }[] = [
+  { version: 1, options: CLASSIC, note: "Floor's first default: Prolog-style ':-' rules, '[x | query]' comprehensions, '|>' pipes, 'rel' and 'retract' (the Classic preset)." },
+  { version: 2, options: RECOMMENDED, note: "The default since the language survey: rules read 'if', comprehensions read 'for', method-style calls, 'relation' and 'delete' (the Recommended preset)." },
+];
+
+/** The version of the current default syntax. */
+export const SYNTAX_VERSION = SYNTAX_VERSIONS[SYNTAX_VERSIONS.length - 1].version;
+
+/** What a file's front matter says, before it is turned into options. */
+export interface FrontMatter {
+  /** A preset id, or a version number as written. */
+  syntax?: string;
+  /** Where `syntax` is given (1-based line and column of its value). */
+  syntaxAt?: { line: number; col: number };
+  options: Partial<Record<OptionKey, string | boolean>>;
+  words: Partial<Record<Word, string>>;
+  /** The lines it takes, both `---` lines included. */
+  lines: number;
+}
+
+const FENCE = /^---[ \t]*\r?$/;
+
+/** Where the front matter's line `n` (1-based) is in the file. */
+function lineLoc(src: string, n: number, col = 1): Loc {
+  let offset = 0;
+  for (let i = 1; i < n; i++) offset = src.indexOf("\n", offset) + 1;
+  const end = src.indexOf("\n", offset);
+  return { line: n, col, offset: offset + col - 1, end: end < 0 ? src.length : end };
+}
+
+function unquote(v: string, src: string, line: number, col: number): string {
+  if (v.startsWith('"') || v.startsWith("'")) {
+    if (v.length < 2 || v[v.length - 1] !== v[0]) throw new FloorError(`This value's quote isn't closed`, lineLoc(src, line, col), "syntax");
+    return v.slice(1, -1);
+  }
+  return v;
+}
+
+/** Read the front matter at the start of `src`, if there is one. Throws FloorError on a malformed one. */
+export function parseFrontMatter(src: string): FrontMatter | null {
+  const text = src.startsWith("﻿") ? src.slice(1) : src;
+  const lines = text.split("\n");
+  if (!FENCE.test(lines[0])) return null;
+  const close = lines.findIndex((l, i) => i > 0 && FENCE.test(l));
+  if (close < 0) throw new FloorError("The front matter starting here has no closing '---' line", lineLoc(src, 1), "syntax");
+  const fm: FrontMatter = { options: {}, words: {}, lines: close + 1 };
+  const seen = new Set<string>();
+  let inWords = false;
+  for (let i = 1; i < close; i++) {
+    const n = i + 1;
+    const raw = lines[i].replace(/\r$/, "");
+    const body = raw.replace(/(^|\s)#.*$/, "").trimEnd();
+    if (!body.trim()) continue;
+    const m = /^(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.*)$/.exec(body);
+    if (!m) throw new FloorError(`Expected 'key: value' in the front matter, like 'syntax: python'`, lineLoc(src, n), "syntax");
+    const [, indent, key, rawValue] = m;
+    const col = indent.length + 1;
+    const vcol = body.indexOf(rawValue, indent.length + key.length) + 1;
+    const value = unquote(rawValue, src, n, vcol);
+    if (indent && inWords) {
+      if (!(key in CLASSIC.words)) {
+        throw new FloorError(`'${key}' is not a keyword Floor lets you respell. Those are: ${Object.keys(CLASSIC.words).join(", ")}`, lineLoc(src, n, col), "syntax");
+      }
+      if (fm.words[key as Word] !== undefined) throw new FloorError(`'${key}' is spelled twice`, lineLoc(src, n, col), "syntax");
+      fm.words[key as Word] = value;
+      continue;
+    }
+    if (indent) throw new FloorError(`Only the spellings under 'words:' are indented`, lineLoc(src, n, col), "syntax");
+    inWords = false;
+    if (seen.has(key)) throw new FloorError(`'${key}' is given twice in the front matter`, lineLoc(src, n, col), "syntax");
+    seen.add(key);
+    if (key === "words") {
+      if (rawValue) throw new FloorError(`Put each spelling on its own indented line under 'words:', like '  fn: fun'`, lineLoc(src, n, vcol), "syntax");
+      inWords = true;
+      continue;
+    }
+    if (key === "syntax") {
+      if (!value) throw new FloorError(`Name a syntax: ${syntaxNames()}`, lineLoc(src, n, col), "syntax");
+      fm.syntax = value;
+      fm.syntaxAt = { line: n, col: vcol };
+      continue;
+    }
+    const feat = FEATURES.find((f) => f.key === key);
+    if (!feat) {
+      throw new FloorError(`'${key}' is not something front matter can set. It takes syntax, words, and the options ${FEATURES.map((f) => f.key).join(", ")}`, lineLoc(src, n, col), "syntax");
+    }
+    const choice = feat.choices.find((c) => String(c.value) === value);
+    if (!choice) {
+      throw new FloorError(`'${value}' is not a choice for ${key}: use ${feat.choices.map((c) => `${c.value} (${c.label})`).join(", ")}`, lineLoc(src, n, vcol), "syntax");
+    }
+    fm.options[key as OptionKey] = choice.value;
+  }
+  return fm;
+}
+
+const syntaxNames = () => `a preset (${PRESETS.map((p) => p.id).join(", ")}) or a version of the default syntax (${SYNTAX_VERSIONS.map((v) => v.version).join(", ")})`;
+
+/** The options a front matter stands for. Throws FloorError (at its first line) if they can't be used. */
+export function frontMatterOptions(fm: FrontMatter, src = ""): SyntaxOptions {
+  let base = RECOMMENDED;
+  if (fm.syntax !== undefined) {
+    const v = /^\d+$/.test(fm.syntax) ? SYNTAX_VERSIONS.find((x) => x.version === Number(fm.syntax)) : undefined;
+    const p = PRESETS.find((x) => x.id === fm.syntax);
+    if (v) base = v.options;
+    else if (p) base = p.options;
+    else {
+      const at = fm.syntaxAt ?? { line: 1, col: 1 };
+      throw new FloorError(`'${fm.syntax}' is not a syntax Floor knows. Use ${syntaxNames()}`, lineLoc(src, at.line, at.col), "syntax");
+    }
+  }
+  const o: SyntaxOptions = { ...base, ...fm.options, words: { ...base.words, ...fm.words } } as SyntaxOptions;
+  const problems = validate(o);
+  if (problems.length) throw new FloorError(`The front matter asks for a syntax that can't be used: ${problems.join("; ")}`, lineLoc(src, 1), "syntax");
+  return o;
+}
+
+/** The body of `src` without its front matter: those lines are left blank, so every other line keeps its number. */
+export function withoutFrontMatter(src: string, fm: FrontMatter | null): string {
+  if (!fm) return src;
+  const lines = src.split("\n");
+  return lines.map((l, i) => (i < fm.lines ? "" : l)).join("\n");
+}
+
+/** The front matter of `src` removed altogether, for text that will be printed again. */
+export function stripFrontMatter(src: string, fm: FrontMatter | null): string {
+  if (!fm) return src;
+  return src.split("\n").slice(fm.lines).join("\n").replace(/^\s*\n/, "");
+}
+
+const same = (a: SyntaxOptions, b: SyntaxOptions) => JSON.stringify(a) === JSON.stringify(b);
+
+function differences(base: SyntaxOptions, o: SyntaxOptions): { options: OptionKey[]; words: Word[] } {
+  return {
+    options: FEATURES.map((f) => f.key).filter((k) => base[k] !== o[k]),
+    words: (Object.keys(CLASSIC.words) as Word[]).filter((w) => base.words[w] !== o.words[w]),
+  };
+}
+
+export interface FrontMatterOptions {
+  /** For the default syntax, name its version (`syntax: 2`) so the file keeps it when the default changes. */
+  pin?: boolean;
+}
+
+/** Front matter for a syntax: the nearest preset, then the options and spellings that differ from it. */
+export function printFrontMatter(o: SyntaxOptions, opts: FrontMatterOptions = {}): string {
+  let best = PRESETS[0], diff = differences(best.options, o);
+  for (const p of PRESETS.slice(1)) {
+    const d = differences(p.options, o);
+    if (d.options.length + d.words.length < diff.options.length + diff.words.length) { best = p; diff = d; }
+  }
+  const name = opts.pin && same(best.options, RECOMMENDED) ? String(SYNTAX_VERSION) : best.id;
+  const word = (s: string) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(s) ? s : JSON.stringify(s));
+  const lines = ["---", `syntax: ${name}`];
+  for (const k of diff.options) lines.push(`${k}: ${o[k]}`);
+  if (diff.words.length) {
+    lines.push("words:");
+    for (const w of diff.words) lines.push(`  ${w}: ${word(o.words[w])}`);
+  }
+  lines.push("---");
+  return lines.join("\n") + "\n";
+}
+
+/** Whether a syntax is the current default, which a file without front matter is in. */
+export function isDefault(o: SyntaxOptions): boolean { return same(o, RECOMMENDED); }

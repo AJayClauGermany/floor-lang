@@ -1,10 +1,12 @@
 // Command-line runner:
-//   node --experimental-transform-types --no-warnings src/cli.ts file.floor [--ticks] [--types] [--effects] [--why <fact or query>] [--syntax <preset>] [--convert <preset>] [--test]
-// --syntax names the notation the file is written in (default: recommended).
+//   node --experimental-transform-types --no-warnings src/cli.ts file.floor [--ticks] [--types] [--effects] [--why <fact or query>] [--syntax <preset>] [--convert <preset> [--pin] [--bare]] [--test]
+// --syntax names the notation the file is written in, if it has no front matter (default: recommended).
 // --types prints the type of every relation column (declared or inferred), and marks key and min/max columns.
 // --effects prints what each declaration can do besides compute a value, from pure to changes.
 // --why explains, at the last tick, why a fact holds or why nothing matches it.
-// --convert prints the program in another notation instead of running it.
+// --convert prints the program in another notation instead of running it, starting with front
+// matter that names that notation (--pin names the default syntax by its version; --bare leaves
+// the front matter out). A file's own front matter says what it is written in, over --syntax.
 // --test runs the program's test blocks instead, and exits with 1 if any fails.
 // --host prints what the program needs from its host and offers it; --wit prints that as a WIT world.
 // --wasm compiles the functions it can to WebAssembly, says which and what they import, and runs with them;
@@ -28,14 +30,15 @@ const presetSyntax = (id: string | undefined) => {
   return new Syntax(p.options);
 };
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--syntax <preset>] [--convert <preset>] [--test]");
+  console.error("usage: npm run floor -- <file.floor> [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--syntax <preset>] [--convert <preset> [--pin] [--bare]] [--test]");
   process.exit(2);
 }
 const src = readFileSync(file, "utf8");
 const syntax = presetSyntax(opt("--syntax"));
 if (opt("--convert")) {
   try {
-    process.stdout.write(convert(src, syntax, presetSyntax(opt("--convert"))));
+    // the file's front matter, if it has one, says what it is written in
+    process.stdout.write(convert(src, syntax, presetSyntax(opt("--convert")), { frontMatter: !args.includes("--bare"), pin: args.includes("--pin") }));
   } catch (e) {
     if (e instanceof FloorError) { console.error(`${file}:${e.describe()}`); process.exit(1); }
     throw e;
@@ -115,7 +118,7 @@ for (const rec of rt.history) {
 if (wasm) console.log(`WebAssembly ran ${wasm.stats.calls} call${wasm.stats.calls === 1 ? "" : "s"}; ${wasm.stats.fallbacks} went back to the interpreter`);
 for (const w of prog.watches) {
   const r = rt.watchRows(w);
-  console.log(`${syntax.word("watch")} ${w.src}`);
+  console.log(`${prog.frontend?.word("watch") ?? syntax.word("watch")} ${w.src}`);
   for (const row of r.rows) console.log("  " + r.cols.map((c, i) => `${c}=${show(row[i])}`).join(" "));
   if (!r.rows.length) console.log("  (no results)");
 }
