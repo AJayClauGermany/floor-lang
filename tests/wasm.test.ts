@@ -147,6 +147,7 @@ fn positive(xs) = all(xs, (x) => x > 0)
 fn first_over(xs, k) = find(xs, (x) => x > k)
 fn total(xs) = fold(xs, 0, (a, b) => a + b)
 fn twice(f, x) = f(f(x))
+fn ranked(xs) = sortBy(xs, abs)
 
 actor Counter(tag) {
   state xs = []
@@ -158,6 +159,7 @@ rule stats(c, t, e, h) if Counter.xs(c, xs), t = total(xs), e = evens(xs), h = h
 rule tags(c, ls) if Counter.xs(c, xs), ls = labels(xs, "n")
 rule flags(c, a, b, f) if Counter.xs(c, xs), Counter.k(c, k), a = has_neg(xs), b = positive(xs), f = first_over(xs, k)
 rule piped(c, v, w) if Counter.k(c, k), v = run(k, 10), w = twice(scale(k), 1)
+rule ranks(c, ys) if Counter.xs(c, xs), ys = ranked(xs)
 spawn @a = Counter("ana")
 spawn @b = Counter("ben")
 at 1 { @a <- add(3)  @b <- add(-1) }
@@ -220,12 +222,12 @@ describe("law: compiled functions give the same history", () => {
     expect(wasm.build.fns.map((f) => `${f.name}(${f.params.join(", ")}) -> ${f.result}`)).toEqual([
       "inc(num) -> num", "scale(num) -> fn", "through(list, any) -> any", "pipeline(num) -> list", "run(num, any) -> any",
       "evens(list) -> list", "labels(list, any) -> list", "heavy(list, num) -> num", "has_neg(list) -> bool", "positive(list) -> bool",
-      "first_over(list, num) -> ctor", "total(list) -> any", "twice(fn, any) -> any",
+      "first_over(list, num) -> ctor", "total(list) -> any", "twice(fn, any) -> any", "ranked(list) -> list",
     ]);
     // a lambda is a closure; inc, used as a value, is one too
     expect(wasm.build.closures.map((c) => `${c.name}(${c.params}) [${c.captured}]`)).toEqual([
       "lambda(x) [k]", "lambda(acc,f) []", "inc(x) []", "lambda(x) [k]", "lambda(x) []", "lambda(x) [tag]", "lambda(x) [limit]",
-      "lambda(x) []", "lambda(x) []", "lambda(x) [k]", "lambda(a,b) []",
+      "lambda(x) []", "lambda(x) []", "lambda(x) [k]", "lambda(a,b) []", "abs() []",
     ]);
     expect(wasm.stats.calls).toBeGreaterThan(50);
     expect(wasm.stats.fallbacks).toBe(0);
@@ -558,6 +560,74 @@ fn first_call(xs, x) = match xs { [f, ..._] => f(x), _ => 0 }`);
     expect(w.stats.calls).toBeGreaterThan(10000);
   });
 
+  it("on sortBy and builtins as values: ordered, called, shown and compared as the interpreter does", () => {
+    // values.ts compare: booleans, numbers (NaN first), strings, actors, constructors (by
+    // name, then fields), lists, records, functions (by key); JavaScript's sort is stable
+    const prog = compile(`type T = Leaf | One(x) | Two(a, b) | Apple
+fn sorted(xs) = sortBy(xs, (x) => x)
+fn boxed(xs) = sortBy(xs, (x) => Some(x))
+fn byLen(xs) = sortBy(xs, len)
+fn byNeg(xs) = sortBy(xs, (x) => 0 - x)
+fn absAll(xs) = map(xs, abs)
+fn rounded(xs) = map(xs, round)
+fn lens(xs) = map(xs, len)
+fn powed(xs, x) = fold(xs, x, pow)
+fn clamps(xs) = map(xs, (x) => fold([x], 0, (a, b) => clamp(b, a, 3)))
+fn same(a, b) = [a] == [b]
+fn fns(f) = [abs, round, len, (x) => x, f]
+fn shown(f) = "{f} {[abs, f]}"`);
+    const plain = compile(`type T = Leaf | One(x) | Two(a, b) | Apple`).interp; // only for its builtins
+    const w = new WasmFunctions(compileFunctions(prog));
+    expect(Object.fromEntries(w.build.skipped)).toEqual({});
+    const g = prog.interp.globals;
+    // the high bits of the generator: its low ones repeat, so small draws in a row correlate
+    let state = 7;
+    const rand = (n: number) => { state = (state * 1103515245 + 12345) & 0x7fffffff; return (state >>> 12) % n; };
+    const pick = <T,>(xs: T[]) => xs[rand(xs.length)];
+    const fnValues: Value[] = [g.get("abs")!, g.get("round")!, g.get("len")!, w.call("fns", [1], {}) as Value];
+    const leaves: Value[] = [0, -0, 1, 2.5, -3, NaN, Infinity, "", "a", "B", "ab", true, false, new Ref("ana"), new Ref("ben")];
+    const value = (d: number): Value => {
+      switch (rand(d > 0 ? 8 : 1)) {
+        case 0: case 1: case 2: return pick(leaves);
+        case 3: return new Ctor(pick(["Leaf", "Apple"]), []);
+        case 4: return rand(2) ? new Ctor("One", [value(d - 1)]) : new Ctor("Two", [value(d - 1), value(d - 1)]);
+        case 5: case 6: return Array.from({ length: rand(3) }, () => value(d - 1));
+        default: return rand(2) ? pick(fnValues) : new Rec({ a: value(d - 1) });
+      }
+    };
+    const hasRec = (v: Value): boolean => v instanceof Rec || (Array.isArray(v) && v.some(hasRec)) || (v instanceof Ctor && v.args.some(hasRec));
+    const list = () => Array.from({ length: rand(7) }, () => value(2));
+    const nums = () => Array.from({ length: rand(5) }, () => (rand(5) ? pick([0, -0, 0.5, 1.5, -2.5, 2, 3, NaN, -Infinity]) : pick(leaves)));
+    let compared = 0, answered = 0, records = 0;
+    for (let i = 0; i < 2000; i++) {
+      const calls: [string, Value[]][] = [
+        ["sorted", [list()]], ["boxed", [list()]], ["byLen", [Array.from({ length: rand(6) }, () => pick(["ab", "", "c", [1], [], [2, 3], [0]]))]], ["byNeg", [nums()]], ["absAll", [nums()]], ["rounded", [nums()]],
+        ["lens", [pick([["ab", [1, 2], ""], [[], "abc"], [1], list()])]], ["powed", [nums(), pick([2, 0.5, -1, NaN])]], ["clamps", [nums()]],
+        ["same", [value(1), value(1)]], ["fns", [pick(fnValues)]], ["shown", [value(1)]],
+      ];
+      for (const [fn, args] of calls) {
+        let want: string;
+        try { want = show(prog.interp.call(g.get(fn) as Closure, args)); } catch { want = "error"; }
+        const got = w.call(fn, args, {});
+        compared++;
+        if (got === undefined && want !== "error") {
+          // records are ordered by keys whose numbers JavaScript formats: the interpreter orders them
+          expect(fn === "sorted" || fn === "boxed" ? args.some(hasRec) : false, `${fn}(${args.map(show)})`).toBe(true);
+          records++;
+          continue;
+        }
+        expect(got === undefined ? "error" : show(got), `${fn}(${args.map(show)})`).toBe(want);
+        if (got !== undefined) answered++;
+      }
+    }
+    expect(compared).toBe(24000);
+    expect(answered).toBeGreaterThan(19000);
+    expect(records).toBeGreaterThan(20); // two records compared, in sorted or boxed
+    // a builtin is the interpreter's own object, both ways
+    expect((w.call("fns", [1], {}) as Value[])[0]).toBe(g.get("abs"));
+    expect(w.call("same", [g.get("abs")!, plain.globals.get("abs")!], {})).toBe(true);
+  });
+
   it("a closure crosses to the interpreter and back: it keeps what it captured, and runs in WebAssembly", () => {
     const src = `fn adder(n) = (x) => x + n
 fn twice(f, x) = f(f(x))
@@ -734,14 +804,14 @@ fn greet(n) = "hi {n}"
 fn adder(n) = (x) => x + n
 fn before(a, b) = [a] < [b]
 fn twice(f, x) = f(f(x))
-fn absAll(xs) = map(xs, abs)
-fn sorted(xs) = sortBy(xs, (x) => x)
+fn shouted(xs) = map(xs, upper)
+fn least(xs) = map([xs], min)
 fn ok(x) = x + 1`));
     expect(Object.fromEntries(b.skipped)).toEqual({
       squares: "builds a list from a query",
       before: "orders lists with < or >",
-      absAll: "uses abs as a value, which isn't compiled",
-      sorted: "calls sortBy, which has no WebAssembly version yet",
+      shouted: "uses upper as a value, which has no WebAssembly version yet",
+      least: "uses min as a value, which takes any number of arguments",
     });
     expect(b.fns.map((f) => f.name)).toEqual(["area", "uses_area", "first", "radius", "shout", "greet", "adder", "twice", "ok"]);
   });

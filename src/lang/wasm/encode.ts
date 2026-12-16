@@ -108,8 +108,8 @@ export class Code {
   brIf(depth: number) { return this.op(OP.brIf, ...uleb(depth)); }
   /** A garbage-collection instruction and its immediates (type and field indices). */
   gc(op: number, ...imm: number[]) { return this.op(0xfb, ...uleb(op), ...imm.flatMap(uleb)); }
-  /** `ref.test` or `ref.cast` to a heap type: a type index (a signed LEB), or `i31`. */
-  ref(op: number, heap: number | "i31") { return this.op(0xfb, ...uleb(op), ...(heap === "i31" ? [0x6c] : sleb(heap))); }
+  /** `ref.test` or `ref.cast` to a heap type: a type index (a signed LEB), `i31`, or `array` (any array). */
+  ref(op: number, heap: number | "i31" | "array") { return this.op(0xfb, ...uleb(op), ...(heap === "i31" ? [0x6c] : heap === "array" ? [0x6a] : sleb(heap))); }
 }
 
 export interface Import { module: string; field: string; type: FuncType }
