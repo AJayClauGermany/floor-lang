@@ -118,6 +118,29 @@ describe("logics Floor expresses", () => {
     expect(rt.query(`lit_since(t)`, 4).rows.map((r) => r.map(show).join(" "))).toEqual(["2"]);
   });
 
+  it("future-time temporal logic, over a run, in tests: always, eventually, response and precedence", () => {
+    const res = Floor.test(`
+      actor Door() {
+        state open = false
+        on knock() { open := true  self <- close() }
+        on close() { open := false }
+      }
+      spawn @door = Door()
+      relation knocked(t)
+      at 2 { insert knocked(2)  @door <- knock() }
+      at 5 { insert knocked(5)  @door <- knock() }
+      test "door" {
+        expect always Door(@door)
+        expect eventually Door.open(@door, true)
+        expect knocked(t) leads to Door.open(@door, true) within 0
+        expect knocked(t) leads to Door.open(@door, false) within 1
+        expect Door.open(@door, true) only after knocked(_)
+        expect always not Door.open(@door, true)
+      }`);
+    expect(res[0].expects.map((e) => e.passed)).toEqual([true, true, true, true, true, false]);
+    expect(res[0].expects[5].detail).toMatch(/holds at tick 2/);
+  });
+
   it("equality reasoning: equivalence classes and their representatives", () => {
     const rt = Floor.run(`
       fact same("a", "b"), same("b", "c"), same("d", "e")
@@ -262,12 +285,11 @@ describe("where Floor breaks down", () => {
     expect(rows(rt, `append(xs, ys, [1, 2, 3])`)).toEqual([]);
   });
 
-  it("not in the syntax: disjunctive and existential heads, generic rules, hypotheticals, future time", () => {
+  it("not in the syntax: disjunctive and existential heads, generic rules, hypotheticals", () => {
     expect(compileError(`fact person("ana")\nrule man(x) or woman(x) if person(x)`)).toMatch(/Expected 'if'/);
     expect(compileError(`fact person("ana")\nrule mother(m, x), person(m) if person(x)`)).toMatch(/Expected 'if'/);
     expect(compileError(`rule closure(r)(a, b) if r(a, b)`)).toMatch(/Expected 'if'/);
     expect(compileError(`fact e("a", "b")\nrule could(x) if (e("b", x) => e("a", "b"))`)).toMatch(/Expected/);
-    expect(compileError(`fact p(1)\ntest "t" { expect always p(1) }`)).toMatch(/Expected|Unknown/);
   });
 
   it("facts and rules can't share a relation", () => {

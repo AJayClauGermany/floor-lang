@@ -21,7 +21,7 @@ import { resolveFormulas } from "./formulas.ts";
 import type { Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
 import { evaluate, type StratumStat } from "./engine.ts";
 import type { AggState } from "./aggregates.ts";
-import { isPattern, patVars, type Ctx, type DbView } from "./interp.ts";
+import { isPattern, patVars, queryNames, type Ctx, type DbView } from "./interp.ts";
 import { Contracts, printTypeExpr, senderName } from "./contracts.ts";
 import { Explainer, type ExplainLimits, type Why, type WhyNot } from "./explain.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
@@ -766,12 +766,15 @@ export class Runtime {
     return this.queryItems(this.fe.parseQuery(src), tick);
   }
 
-  queryItems(body: BodyItem[], tick?: number): QueryResult {
+  /** A query's answers at a tick; `bound` gives some of its variables values (they are not columns of the answer). */
+  queryItems(body: BodyItem[], tick?: number, bound?: ReadonlyMap<string, Value>): QueryResult {
     body = this.resolve(body);
     const r = this.record(tick);
     const db = this.view(r.base, r.derived);
-    const sols = this.interp.solutions(body, new Env(new Map()), { db, now: r.tick });
-    const plan = this.interp.cachedPlan(body, new Set());
+    const env = new Env(new Map(bound ?? []));
+    const names = queryNames(body);
+    const sols = this.interp.solutions(body, env, { db, now: r.tick });
+    const plan = this.interp.cachedPlan(body, bound ? new Set([...bound.keys()].filter((n) => names.has(n))) : new Set());
     const cols = plan.locals.filter((c) => !c.startsWith("_"));
     return { cols, rows: sols.map((s) => cols.map((c) => s.get(c)!)) };
   }

@@ -310,6 +310,22 @@ test "Dov learns the secret only because Ben came to help" {
 - A `test` block makes claims about the program's timeline. It doesn't change how the program runs.
 - `expect query` holds if the query has an answer at the last tick; `expect not query` if it has none. `at N` checks tick N instead, and `by N` passes if it holds at any tick up to N.
 - `without at N { ... }` checks its expectations against a run of the program with its `at N` blocks left out: "what if this scene never happened?", written down. They nest.
+- Four expectations look at the whole run, from future-time temporal logic (on a finite run, so what is still owed when it stops counts as not done):
+
+  ```floor
+  test "orders" {
+    expect always Bakery(@bakery)                       // at every tick
+    expect eventually sold("cake", _, _)                // at some tick
+    expect ordered(c, item) leads to sold(item, _, _) within 2
+    expect sold(item, _, _) only after ordered(_, item)
+  }
+  ```
+
+  - `expect always q` and `expect eventually q`, also with `not` (`expect always not q`).
+  - `expect p leads to q within N` (the response pattern): whenever an answer of `p` *becomes* true, as a `when` would see it, `q` has an answer, with `p`'s variables, at that tick or within N ticks after. Without `within N`, by the end of the run. It passes if `p` never holds, and says so.
+  - `expect q only after p` (the precedence pattern): `q` never has an answer before `p`, with `q`'s variables, has had one.
+  - The second query can use the first one's variables. A failure names the tick and the answer that broke it.
+  - `always`, `eventually`, `leads to`, `within` and `only after` are words only in that position, spelled the same in every syntax.
 - Run them with `npm run floor -- file.floor --test` (exits 1 if one fails), in the playground's Tests tab, or with `Floor.test(src)`. A failure says why: for a missing answer, the "why not" of the query; for an unwanted one, where it holds.
 - `test`, `expect` and `without` are only keywords in that position.
 

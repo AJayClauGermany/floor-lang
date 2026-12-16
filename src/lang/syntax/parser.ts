@@ -553,9 +553,30 @@ class Parser {
     const w = this.o.words;
     if (this.t.kind === "ident" && this.t.value === w.expect) {
       this.next();
+      // `always` and `eventually` are only words here, before a query (not `always(...)`)
+      const over = this.t.kind === "ident" && (this.t.value === "always" || this.t.value === "eventually") && !this.isP("(", this.peek())
+        ? this.t.value as "always" | "eventually" : undefined;
+      if (over) this.next();
       const neg = this.isNot();
       if (neg) this.next();
       const body = this.body();
+      const ident = (v: string, tok = this.t) => tok.kind === "ident" && tok.value === v;
+      if (ident("leads") && ident("to", this.peek())) {
+        if (over || neg) this.err(`'leads to' compares two queries: write 'expect p leads to q', without '${over ?? "not"}'`);
+        this.next(); this.next();
+        const then = this.body();
+        if (ident("within") && this.peek().kind === "number") {
+          this.next();
+          return { k: "expect", neg, body, leadsTo: { body: then, within: this.tickNumber("within") }, loc: this.span(start) };
+        }
+        return { k: "expect", neg, body, leadsTo: { body: then }, loc: this.span(start) };
+      }
+      if (ident("only") && ident("after", this.peek())) {
+        if (over || neg) this.err(`'only after' compares two queries: write 'expect q only after p', without '${over ?? "not"}'`);
+        this.next(); this.next();
+        return { k: "expect", neg, body, after: this.body(), loc: this.span(start) };
+      }
+      if (over) return { k: "expect", neg, body, over, loc: this.span(start) };
       if (this.isFixed("at")) { this.next(); return { k: "expect", neg, body, at: this.tickNumber("at"), loc: this.span(start) }; }
       if (this.t.kind === "ident" && this.t.value === "by" && this.peek().kind === "number") {
         this.next();
@@ -911,6 +932,8 @@ class Parser {
   /** A statement match arm's body: a block, or one statement. */
   armStmts(): Stmt[] {
     if (this.o.blocks === "indent" && this.t.kind === "indent") return this.block<Stmt>(() => this.stmt(), "consumed");
+    // an arm that does nothing: `case _: pass`
+    if (this.o.blocks === "indent" && this.isFixed("pass")) { this.next(); return []; }
     return this.atBlock() ? this.stmtBlock() : [this.stmt()];
   }
 

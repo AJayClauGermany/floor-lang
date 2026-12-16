@@ -276,6 +276,17 @@ test "the family and the bakery behave" {
   }
 }
 
+// Claims about the whole run, from temporal logic. `p leads to q within N`:
+// whenever an answer of p becomes true, q holds then or within N ticks
+// (with p's variables). `q only after p`: q never holds before p has.
+test "the bakery over time" {
+  expect always Bakery(@bakery)                     // at every tick
+  expect eventually spender("Ben", _)               // at some tick
+  expect always not sold("pie", _, _)
+  expect just_opened(b) leads to sold(_, _, _) within 1
+  expect sold(_, _, _) only after opened(@bakery, _)
+}
+
 // ── 11. Syntax and front matter ──────────────────────────────────
 // Floor's meaning is kept apart from how it is written. A file can start
 // with front matter that says which syntax it uses, as a preset and any

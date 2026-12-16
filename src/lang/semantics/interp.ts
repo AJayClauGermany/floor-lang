@@ -119,6 +119,13 @@ export function refs(e: Expr, out = new Set<string>(), shadow: ReadonlySet<strin
   return out;
 }
 
+/** Every name a query refers to. */
+export function queryNames(body: BodyItem[]): Set<string> {
+  const out = new Set<string>();
+  for (const it of body) itemRefs(it, out, new Set());
+  return out;
+}
+
 function itemRefs(it: BodyItem, out: Set<string>, shadow: ReadonlySet<string>) {
   switch (it.k) {
     case "atom": case "not": (it.atom.written ?? it.atom.args).forEach((a) => refs(a, out, shadow)); break;

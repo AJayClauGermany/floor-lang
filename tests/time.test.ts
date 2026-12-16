@@ -131,6 +131,114 @@ describe("test blocks", () => {
   });
 });
 
+const DESK = `
+// customers ask; the clerk answers one question per tick, the next one after
+actor Clerk() {
+  state queue = []
+  on ask(who, q) {
+    if empty(queue) { self <- work() }
+    queue := queue ++ [[who, q]]
+  }
+  on work() {
+    match queue {
+      [[who, q], ...rest] => {
+        queue := rest
+        insert answered(who, q)
+        if not empty(rest) { self <- work() }
+      }
+      _ => { }
+    }
+  }
+}
+spawn @clerk = Clerk()
+relation asked(who, q)
+relation answered(who, q)
+at 1 { insert asked("ana", "hours")  @clerk <- ask("ana", "hours") }
+at 2 { insert asked("ben", "price")  insert asked("cy", "parking")  @clerk <- ask("ben", "price")  @clerk <- ask("cy", "parking") }
+at 3 { insert asked("dee", "lost") }
+
+test "response" {
+  expect asked(c, q) leads to answered(c, q)
+  expect asked(c, q) leads to answered(c, q) within 1
+  without at 3 {
+    expect asked(c, q) leads to answered(c, q)
+    expect asked(c, q) leads to answered(c, q) within 1
+    expect asked(c, q) leads to answered(c, q) within 2
+  }
+}
+test "precedence" {
+  expect answered(c, q) only after asked(c, q)
+  expect answered(c, _) only after asked("dee", _)
+}
+test "always and eventually" {
+  expect always Clerk(@clerk)
+  expect always not answered(_, "lost")
+  expect eventually answered("cy", _)
+  expect always answered(_, _)
+  expect eventually not Clerk(@clerk)
+}
+test "vacuous" {
+  expect answered(c, "refund") leads to asked(c, "refund") within 0
+  expect asked(c, "refund") only after answered(c, "refund")
+}
+`;
+
+describe("future-time temporal logic in tests", () => {
+  const results = () => Object.fromEntries(Floor.test(DESK).map((r) => [r.name, r.expects.map((e) => [e.passed, e.detail])]));
+
+  it("checks the response pattern: leads to, within N ticks", () => {
+    const r = results().response;
+    expect(r[0][0]).toBe(false);
+    expect(r[0][1]).toMatch(/asked\(c, q\) became true at tick 3 \(c = "dee", q = "lost"\), and answered\(c, q\) never held after it/);
+    expect(r[1][0]).toBe(false);
+    expect(r[1][1]).toMatch(/became true at tick 2 \(c = "(ben|cy)".*didn't hold by tick 3/);
+    expect(r[2]).toEqual([true, "3 answers of asked(c, q), each followed; the longest wait was 2 ticks"]);
+    expect(r[3][0]).toBe(false);
+    expect(r[4][0]).toBe(true);
+  });
+
+  it("checks the precedence pattern: only after", () => {
+    const r = results().precedence;
+    expect(r[0]).toEqual([true, "answered(c, q) first held at tick 2"]);
+    expect(r[1]).toEqual([false, `answered(c, _) held at tick 2 (c = "ana"), but asked("dee", _) hadn't held yet`]);
+  });
+
+  it("checks always and eventually over the whole run", () => {
+    const r = results()["always and eventually"];
+    expect(r.map(([p]) => p)).toEqual([true, true, true, false, false]);
+    expect(r[0][1]).toBe("at every tick, 0 to 4");
+    expect(r[2][1]).toBe("at tick 4");
+    expect(r[3][1]).toMatch(/doesn't hold at tick 0/);
+    expect(r[4][1]).toBe("it holds at every tick, 0 to 4");
+  });
+
+  it("passes when the first query never holds, and says so", () => {
+    expect(results().vacuous).toEqual([[true, `answered(c, "refund") never held, so nothing was owed`], [true, `asked(c, "refund") never held`]]);
+  });
+
+  it("are checked, and the second query sees the first one's variables", () => {
+    expect(errorsOf(`relation r(x)\ntest "a" { expect r(x) leads to s(x) }`).join()).toMatch(/s/);
+    expect(errorsOf(`relation r(x)\nrelation s(x)\ntest "a" { expect r(x) leads to s(y), y > x }`)).toEqual([]);
+    expect(() => DEFAULT_SYNTAX.parse(`test "a" { expect always r(1) leads to r(2) }`)).toThrow(/'leads to' compares two queries/);
+    expect(() => DEFAULT_SYNTAX.parse(`test "a" { expect not r(1) only after r(2) }`)).toThrow(/'only after' compares two queries/);
+  });
+
+  it("leaves always and eventually free as relation names", () => {
+    const res = Floor.test(`fact always(1), eventually(2)\ntest "a" { expect always(1)\n expect eventually eventually(2) }`);
+    expect(res[0].expects.map((e) => e.passed)).toEqual([true, true]);
+  });
+
+  it("round-trips in every preset", () => {
+    const core = DEFAULT_SYNTAX.parse(DESK);
+    for (const p of PRESETS) {
+      const syn = new Syntax(p.options);
+      const text = syn.print(core);
+      expect(text, p.id).toMatch(/leads to answered\(c, q\) within 2/);
+      expect(samePrograms(core, syn.parse(text)), p.id).toBe(true);
+    }
+  });
+});
+
 const ROADS = `
 relation road(a, b, km)
 relation dist(to, d: min)

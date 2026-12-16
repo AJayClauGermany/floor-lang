@@ -594,7 +594,12 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
         if (it.k === "without") {
           if (!atTicks.has(it.tick)) throw new FloorError(`There is no 'at ${it.tick}' block to leave out`, it.loc);
           checkTest(it.items);
-        } else interp.plan(it.body, new Set());
+        } else {
+          const first = interp.plan(it.body, new Set());
+          // the second query of `leads to` and `only after` sees the first one's variables
+          const second = it.leadsTo?.body ?? it.after;
+          if (second) interp.plan(second, new Set(first.locals));
+        }
       });
     }
   };

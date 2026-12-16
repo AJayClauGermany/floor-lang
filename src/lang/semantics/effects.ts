@@ -191,7 +191,7 @@ export function checkEffects(decls: Decl[], interp: Interp, frontend: Frontend |
       case "when": row(d, "when", "when", d.loc, [...ctx.body(d.body, new Set()), ...ctx.stmts(d.block, new Set())]); break;
       case "at": row(d, `at ${d.tick}`, "at", d.loc, ctx.stmts(d.block, new Set())); break;
       case "test": {
-        const items = (its: typeof d.items): Use[] => its.flatMap((it) => (it.k === "expect" ? ctx.body(it.body, new Set()) : items(it.items)));
+        const items = (its: typeof d.items): Use[] => its.flatMap((it) => (it.k === "expect" ? [...ctx.body(it.body, new Set()), ...ctx.body(it.leadsTo?.body ?? it.after ?? [], new Set())] : items(it.items)));
         row(d, `test "${d.name}"`, "test", d.loc, items(d.items));
         break;
       }

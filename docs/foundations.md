@@ -304,6 +304,8 @@ test "nobody learns the secret before the storm" {
 
 **Cost:** S–M in `testing.ts`. These would also make the `--test` output a small introduction to specification.
 
+**Done** (`testing.ts`), as `expect always q`, `expect eventually q`, `expect p leads to q within N` and `expect q only after p`, without the parentheses of the sketch: `leads to` already holds at every tick, so `always (…)` around it says nothing. One change from the response pattern as usually stated: `p leads to q` is triggered when an answer of `p` *becomes* true, as `when` is, not at every tick it holds, because Floor's facts persist. See [logics.md](logics.md#future-time-in-tests).
+
 ### 3.3 Events as facts
 
 **From:** Dedalus, where a fact holds at one timestep and persists only if a rule says so; FRP events; event sourcing.

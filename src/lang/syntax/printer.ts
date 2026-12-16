@@ -172,8 +172,13 @@ export class Printer {
     return this.nodes(items, lvl, (it) => {
       const p = this.pad(lvl);
       if (it.k === "without") return this.block(`${w.without} at ${it.tick}`, this.testItems(it.items, lvl + 1), lvl, false);
+      if (it.leadsTo) {
+        const within = it.leadsTo.within !== undefined ? ` within ${it.leadsTo.within}` : "";
+        return [`${p}${w.expect} ${this.query(it.body, lvl)} leads to ${this.query(it.leadsTo.body, lvl)}${within}`];
+      }
+      if (it.after) return [`${p}${w.expect} ${this.query(it.body, lvl)} only after ${this.query(it.after, lvl)}`];
       const when = it.at !== undefined ? ` at ${it.at}` : it.by !== undefined ? ` by ${it.by}` : "";
-      return [`${p}${w.expect} ${it.neg ? this.notWord() : ""}${this.query(it.body, lvl)}${when}`];
+      return [`${p}${w.expect} ${it.over ? `${it.over} ` : ""}${it.neg ? this.notWord() : ""}${this.query(it.body, lvl)}${when}`];
     });
   }
 
@@ -314,7 +319,7 @@ export class Printer {
     }
     const inner = this.stmts(a.body, lvl + 1);
     if (o.match === "python") return this.block(o.blocks === "indent" ? head : `${head}:`, inner, lvl, false);
-    if (o.blocks === "indent") return [`${p}${head}${arrow}`, ...inner];
+    if (o.blocks === "indent") return inner.length ? [`${p}${head}${arrow}`, ...inner] : [`${p}${head}${arrow} pass`];
     return this.block(`${head}${arrow}`, inner, lvl, false);
   }
 

@@ -24,7 +24,7 @@ This pass also changed Floor in three places:
 | Epistemic logic | Partly | Nested knowledge as values: `Knows(who, Fact(p))`; "everyone knows" by `forall` | Unbounded nesting ("I know you know I know...") never ends: cut off by a depth guard you write, or by Floor's limits. Common knowledge is infinite |
 | Past-time temporal logic | Runs | `prev`, `once`, `historically`, `since` | |
 | Event calculus | Runs | Fluents as actor state; `started` with `not prev`; `holds since started` | |
-| Future-time temporal logic (LTL) | Breaks | Only `expect … by N` and `at N` in tests | No `always`, `eventually`, `leads to` |
+| Future-time temporal logic (LTL) | **Runs (new), in tests** | `expect always q`, `eventually q`, `p leads to q within N`, `q only after p` | Not in rules: a rule can't wait for the future. No nesting (`always eventually`), no `until` |
 | Equality reasoning | Runs | Equivalence closure in three rules; a representative by `min` | No congruence closure over terms (egglog-style) |
 | Counting quantifiers | Runs | `len([...]) > n`, "most" by comparing two counts | |
 | Abduction | Partly | Over a fixed set of hypotheses: "explains every observation" with `forall` | Finding *sets* of hypotheses is search |
@@ -82,7 +82,7 @@ The failures fall into five groups. Each comes from a guarantee Floor makes on p
 
 **4. Relations are first-order.** Rules can't take a relation as an argument, so `closure(parent)` and `closure(road)` are two copies of the same two rules. HiLog-style generic rules, expanded before checking, would fix this without changing the engine (foundations.md §2.3, cost M).
 
-**5. Time only looks back.** Rules see the past, and tests see the whole run, but tests have only `at N`, `by N` and `without at N`. LTL's `always`, `eventually` and response patterns (`asked leads to answered within 2`) can't be written (foundations.md §3.2, cost S–M).
+**5. Rules only look back.** Rules see the past (`prev`, `once`, `historically`, `since`), never the future: a tick's answer can't wait for one that hasn't happened. The future belongs to tests, which see the whole run, and now have LTL's `always` and `eventually` and the response and precedence patterns (below). What is still missing there is nesting (`always eventually q`, "q keeps coming back") and `until`.
 
 There are also smaller gaps in notation, not in meaning:
 
@@ -91,9 +91,30 @@ There are also smaller gaps in notation, not in meaning:
 - **Facts and rules can't share a relation.** `fact bird("tweety")` plus `rule bird(x) if penguin(x)` is an error, and needs a base relation (`sparrow`) and a rule. This is deliberate (only actors change facts), but it is the first thing a Prolog programmer hits.
 - **`forall` through a cycle** needs a relation of its own, as described above.
 
+## Future time, in tests
+
+A rule describes one tick and can't wait for a later one, so future-time temporal logic lives in tests, which see the whole run. Four operators, checked over the run with the finite-trace semantics (LTLf: what is still owed when the program stops counts as not done):
+
+```floor
+test "the cart puts itself right" {
+  expect always items(n), n <= 10                       // G: at every tick
+  expect eventually unpriced("caviar")                  // F: at some tick
+  expect total(t), t > budget() leads to total(u), u <= budget() within 1
+  expect total(t), t > budget() only after in_cart("coffee", _)
+}
+```
+
+- `p leads to q within N` is the **response** pattern (G(p → F≤N q)). Each answer of `p`, *when it becomes true*, must be followed by an answer of `q`, with `p`'s variables, at that tick or within N after. Without `within`, by the end of the run. It is edge-triggered, like `when`, because facts persist: `asked(c, q)` stays true after the question is answered, and a level-triggered reading would demand a fresh answer at every tick, which a brief response (a door that opens for one tick) can't give. The first version checked every tick, and the event-calculus test in `tests/logics.test.ts` showed why that is wrong.
+- `q only after p` is the **precedence** pattern: no answer of `q` before `p`, with `q`'s variables, has held.
+- A failure names the tick and the answer that broke it: `total(t), t > budget() became true at tick 4 (t = 19.5), and total(u), u <= budget() didn't hold by tick 5`, which is what [examples/03-reactive.floor](../examples/03-reactive.floor) prints with scene 5 deleted. A pass says how: `3 answers of asked(c, q), each followed; the longest wait was 2 ticks`, or that it held vacuously (`p never held, so nothing was owed`).
+- They work with `without at N`: "if this scene never happened, the alarm would never be answered".
+- `always`, `eventually`, `leads to`, `within`, `only after` are only words in a test. Like `at` and `by` they are spelled the same in every syntax, the two-letter one included (`ex always !answered(…)`), and `always(x)` can still be a relation.
+
+This is where Floor's reactive side and its logic meet. A `when` reacts to an answer that becomes true. `leads to` is the specification of that reaction ("every order is answered within 2 ticks"), checked over the run. A program's reactions are its implementation, and its tests can now state, in the same queries, what the reactions are for.
+
 ## What to do next, cheapest first
 
-1. **Future-time operators in tests** (`always`, `eventually`, `p leads to q within N`): S–M, in `testing.ts`. It closes group 5 for specifications, which is where future time belongs.
+1. ~~Future-time operators in tests~~: **done**, see below.
 2. **Generic rules (HiLog)**: M, an expansion pass before the checker. It closes group 4.
 3. **Hypothetical queries in `why` and the console** (`why not p assuming q`): M. Persistent relations make the assumed database cheap.
 4. **Incremental well-founded evaluation**: M. Groups with undefined facts, and everything downstream of them, are recomputed today. Strata that read a well-founded group but don't depend on its undefined facts could stay incremental.
