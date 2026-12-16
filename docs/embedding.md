@@ -25,6 +25,7 @@ It covers the research, the prototype that came out of it, what the prototype ex
 - [The prototype](#the-prototype)
 - [What the prototype exposed](#what-the-prototype-exposed)
 - [Ways to ship the implementation](#ways-to-ship-the-implementation)
+- [What isn't covered yet](#what-isnt-covered-yet)
 - [Next steps](#next-steps)
 - [Sources](#sources)
 
@@ -378,6 +379,27 @@ The Python file knows nothing about Floor, and the component nothing about Pytho
 | **D. Port the runtime to Rust (or Zig), compiled to Wasm** | One small, fast implementation for every host | ~1 MB, fast | Large | Once the semantics settle; the laws and examples become its conformance suite |
 
 They combine: B now (one implementation, every host, the reference semantics), C growing underneath it (compiled functions already plug into the same runtime through `Interp.native`), and D only if B's size or speed becomes the problem. The JavaScript runtime stays the reference, and the laws (`tests/laws.test.ts`, the compiled-function law, the component check) are what any other implementation has to pass.
+
+## What isn't covered yet
+
+The prototype stops here. This is what it leaves open, so later work can pick it up. Each entry falls back to the interpreter or is a known limit; none of them changes what a program does. Numbers in brackets refer to the [next steps](#next-steps).
+
+**Functions the module leaves to the interpreter** (each skip says why, through `--wasm`):
+
+- Calling a lambda the interpreter made. The module holds it and hands it back, but a call needs an import that calls back into the interpreter, which makes the module re-entrant [5e].
+- `<`, `>`, `min` and `max` on values other than numbers and strings. `floor:compare` exists now, so this is mostly inference and codegen [5e]. `min` and `max` as values need a closure that takes any number of arguments.
+- The string and list builtins (`upper`, `split`, `join`, `take`, `drop`, `reverse`, `sort`, `unique`, `range`, `zip`, `keys`, `get`, `getOr`, `sum`, `show`, `typeOf`, …), and the one-argument `count`, `any` and `all` [5e].
+- Comprehensions other than `len([x for p(...)])`, lookups other than `rel[k] == None`, `self`, destructuring `let`, and patterns on computed values.
+- One variable used as two kinds: a match with both list and constructor arms, or a lambda whose arms unify a list with its items. Kinds are not types. A sum kind, or a pass of the type checker's own types, would cover these.
+
+**Known limits of what compiles:**
+
+- Two records can't be ordered in the module (their keys print numbers with JavaScript's formatting), and a number of 2^53 or more can't be shown. Both trap, and the interpreter answers.
+- A lambda's effects count for the function that makes it, so the effect row is an upper bound.
+- A JavaScript host copies strings in and out one code unit at a time (`wasm:js-string` would remove the copy), and numbers in fields and items are boxed. Typed fields, where declarations say what they hold, are an optimisation left out.
+- `%` and `pow` come from the host [2], and the interpreter's own stack can run out before its depth limit, where the module doesn't (finding 12) [8].
+
+**Not started:** rules compiled to WebAssembly [9]; declared host effects [6]; history retention as a host budget [7]; reporting unknown names in function bodies at compile time [1]; guidance on wall-clock time and randomness [3]; a second runtime against the laws [10].
 
 ## Next steps
 
