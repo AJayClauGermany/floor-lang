@@ -208,8 +208,8 @@ fn biggest(xs: [Number]) = if len(xs) == 0 then None else Some(max(xs))`;
   });
 
   it("types with no single WIT type cross as JSON", () => {
-    const src = `type Tree = Leaf | Node(l, r)
-fn mirror(t) = match t { Leaf => Leaf, Node(l, r) => Node(mirror(r), mirror(l)) }
+    const src = `type Tree = Leaf | Node(l: Tree, r: Tree)
+fn mirror(t: Tree): Tree = match t { Leaf => Leaf, Node(l, r) => Node(mirror(r), mirror(l)) }
 fn either(x: Number) = if x > 0 then "yes" else 0`;
     const prog = compile(src);
     const plan = witPlan(hostContract(prog));

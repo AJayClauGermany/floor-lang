@@ -235,7 +235,7 @@ export function printWit(t: WitType): string {
 }
 
 /** The kinds of value a type allows, counted: a WIT type needs exactly one. */
-const kinds = (t: Ty) => [t.num, t.str, t.bool, t.fn, t.list, t.rec, t.ctors?.size, t.refs?.size].filter(Boolean).length;
+const kinds = (t: Ty) => [t.num, t.str, t.bool, t.fn, t.list, t.rec, t.ctors?.size || t.named?.size, t.refs?.size].filter(Boolean).length;
 
 /**
  * Give each type its WIT type. Declared types become variants, unless they contain
@@ -251,6 +251,7 @@ function witTypes(declared: DeclaredType[], taken: Set<string>) {
     if (t.list) mentions(t.list, out);
     for (const f of t.rec?.fields.values() ?? []) mentions(f, out);
     for (const [c, args] of t.ctors ?? []) { const o = owner.get(c); if (o && o !== "Option") out.add(o); for (const a of args) mentions(a, out); }
+    for (const n of t.named?.keys() ?? []) out.add(n);
     return out;
   };
   const deps = new Map(declared.map((t) => [t.name, t.ctors.reduce((s, c) => { for (const a of c.args) mentions(a, s); return s; }, new Set<string>())]));
@@ -281,12 +282,13 @@ function witTypes(declared: DeclaredType[], taken: Set<string>) {
     if (t.bool) return "bool";
     if (t.refs) return "actor";
     if (t.list) return { list: wit(t.list) };
-    if (t.ctors) {
-      const owners = new Set([...t.ctors.keys()].map((c) => owner.get(c)));
+    if (t.ctors || t.named) {
+      const owners = new Set([...(t.ctors?.keys() ?? [])].map((c) => owner.get(c)));
+      for (const n of t.named?.keys() ?? []) owners.add(n);
       const [o] = owners;
       if (owners.size !== 1 || !o) return "value";
       if (o !== "Option") return def(o);
-      const some = wit(t.ctors.get("Some")?.[0] ?? ANY);
+      const some = wit(t.ctors?.get("Some")?.[0] ?? ANY);
       // option<option<T>> has no single shape in JavaScript bindings
       return typeof some === "object" && "option" in some ? "value" : { option: some };
     }

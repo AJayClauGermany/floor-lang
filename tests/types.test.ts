@@ -84,6 +84,29 @@ describe("certain errors", () => {
   });
 });
 
+describe("recursive declared types", () => {
+  const tree = "type Tree = Leaf | Node(l: Tree, r: Tree)\n";
+  const list = "type L = Nil | Cons(h: Number, t: L)\n";
+
+  it("a part of a value fits the declaration of the whole", () => {
+    expect(errors(tree + "fn mirror(t: Tree): Tree = match t { Leaf => Leaf, Node(l, r) => Node(mirror(r), mirror(l)) }")).toEqual([]);
+    expect(errors(tree + "fn mirror(t) = match t { Leaf => Leaf, Node(l, r) => Node(mirror(r), mirror(l)) }")).toEqual([]);
+    expect(errors(list + "fn up(l: L): L = match l { Nil => Nil, Cons(h, t) => Cons(h + 1, up(t)) }\nfn sum(l: L): Number = match l { Nil => 0, Cons(h, t) => h + sum(t) }")).toEqual([]);
+    expect(Floor.start(list + "fn up(l: L): L = match l { Nil => Nil, Cons(h, t) => Cons(h + 1, up(t)) }\nfn sum(l: L): Number = match l { Nil => 0, Cons(h, t) => h + sum(t) }\nshow sum(up(Cons(1, Cons(2, Nil))))").shows.map((s) => s.text)).toEqual(["5"]);
+  });
+
+  it("still finds what doesn't fit, once", () => {
+    expect(errors(tree + "fn bad(t: Tree): Tree = Node(t, 3)")).toEqual(["Field 'r' of Node is declared Tree, but 3 is Number"]);
+    expect(errors(list + "fn wrong(l: L): L = Cons(\"x\", l)")).toEqual(["Field 'h' of Cons is declared Number, but \"x\" is String"]);
+  });
+
+  it("stays precise however deep a pattern goes", () => {
+    const deep = "match l { Cons(_, Cons(_, Cons(_, Cons(_, Cons(_, Cons(h, _)))))) => h";
+    expect(errors(list + `fn ok(l: L): Number = ${deep} + 1, _ => 0 }`)).toEqual([]);
+    expect(errors(list + `fn bad(l: L) = ${deep} ++ "x", _ => "" }`)).toEqual(["'++' joins two strings or two lists, not number and string"]);
+  });
+});
+
 describe("warnings", () => {
   it("finds matches that miss a case", () => {
     expect(warnings(`type Ev = Storm | Calm\nfn f(e) = match e { Storm => 1 }`)).toEqual(["This match doesn't handle Calm"]);

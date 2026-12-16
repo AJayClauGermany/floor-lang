@@ -121,7 +121,7 @@ const fixed = (kind: Kind) => { const k = new K(); k.kind = kind; return k; };
 const kindOf = (k: K): Kind => { const r = find(k); return r.kind ?? (r.opaque ? "any" : "num"); };
 
 function kindOfTy(t: Ty | undefined): Kind | null {
-  if (!t || t.any || t.fn || t.list || t.rec || t.ctors?.size || t.refs?.size) return null;
+  if (!t || t.any || t.fn || t.list || t.rec || t.ctors?.size || t.refs?.size || t.named?.size) return null;
   const ks = [t.num && "num", t.bool && "bool", t.str && "str"].filter(Boolean) as Kind[];
   return ks.length === 1 ? ks[0] : null;
 }
