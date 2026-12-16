@@ -7,7 +7,7 @@ Each paradigm gets the one job it does best, and they all share one model of sta
 | Paradigm | Its job in Floor | What Floor takes | What Floor leaves out |
 |---|---|---|---|
 | Functional | The maths, and the glue | Immutable values, pure functions, algebraic data types, pattern matching, method-style call chains, closures | Laziness; functions that read state or time |
-| Logic | State and knowledge | Facts in relations, Datalog-style rules, negation and aggregation (stratified), queries in any direction | Prolog's cut, clause order, assert/retract during search |
+| Logic | State and knowledge | Facts in relations, Datalog-style rules, aggregation (stratified), negation (well-founded through cycles), queries in any direction | Prolog's cut, clause order, assert/retract during search |
 | Object-oriented | Boundaries and side effects | Actors with encapsulated state, message passing, interfaces, polymorphism | Shared mutable fields, inheritance, object graphs as the data model |
 | Reactive | Time | Ticks, incremental re-derivation, edge-triggered `when` reactions, watches as signals | Callbacks and observers that run mid-update |
 
@@ -213,7 +213,7 @@ npm test
 | `src/lang/wasm/` | Functions compiled to WebAssembly: a binary encoder, and a compiler whose imports are the functions' effects |
 | `component/` | The whole runtime as a WebAssembly component (its WIT world and glue), and a Python host for a program's typed component; built by `scripts/component.ts` |
 | `src/playground/` | The web playground (`lessons.ts` is the tutorial's content and checks, `tutorial.ts` its pane, `layout.ts` the resizable panels) |
-| `examples/` | The whole language in one program (`00-learn.floor`), then tutorial programs, one per paradigm, then all four together, then effects, then a program driven by its host |
+| `examples/` | The whole language in one program (`00-learn.floor`), then tutorial programs, one per paradigm, then all four together, then effects, then a program driven by its host, then other logics written in Floor's rules |
 | `docs/learn.md`, `docs/learn/` | Learn X in Y minutes, where X = Floor: the whole language at a glance, the same program in every syntax, and front matter. `scripts/learn.ts` (`npm run learn`) writes them from `examples/00-learn.floor` |
 | `docs/language.md` | Language reference |
 | `docs/design.md` | Design notes: semantics, trade-offs, prior art, open questions |
@@ -221,6 +221,7 @@ npm test
 | `docs/effects.md` | Effects: how other languages track and handle them, and Floor's prototype |
 | `docs/syntax-survey.md` | How 40 other languages write Floor's concepts, what Floor took from them, and the two-letter challenge |
 | `docs/embedding.md` | Embedding: what the host brings and what the language keeps, host-driven ticks, and WebAssembly as a target, with the prototype and next steps |
+| `docs/logics.md` | Other logics (modal, deontic, fuzzy, probabilistic, epistemic, three-valued, argumentation, ASP and more) written in Floor: which run, and where Floor breaks down. `tests/logics.test.ts` pins each verdict |
 | `docs/foundations.md` | The theory under each paradigm (lambda calculus, first-order and higher-order logic, synchronous languages and temporal logic, actors and Erlang), what Floor has of it, and what to bring in |
 
 ## Status
