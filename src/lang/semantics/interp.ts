@@ -17,6 +17,14 @@ export interface DbView {
   get(rel: string): TupleSet | undefined;
   /** Only during semi-naive rule evaluation: the newest tuples of a relation. */
   delta?(rel: string): TupleSet | undefined;
+  /**
+   * Three-valued evaluation (the well-founded semantics): what `not rel(...)` tests
+   * against. Certain answers test against every fact that may hold; possible answers
+   * against the facts that certainly hold. Without it, `not` reads `get`.
+   */
+  negGet?(rel: string): TupleSet | undefined;
+  /** Three-valued evaluation: the view with certain and possible swapped, for the inside of comprehensions (which `forall` and `not (...)` compile to). */
+  flipped?: DbView;
 }
 
 export interface Ctx {
@@ -108,6 +116,13 @@ export function refs(e: Expr, out = new Set<string>(), shadow: ReadonlySet<strin
     case "comp": r(e.head); e.body.forEach((it) => itemRefs(it, out, shadow)); break;
     case "lookup": e.keys.forEach((a) => r(a)); break;
   }
+  return out;
+}
+
+/** Every name a query refers to. */
+export function queryNames(body: BodyItem[]): Set<string> {
+  const out = new Set<string>();
+  for (const it of body) itemRefs(it, out, new Set());
   return out;
 }
 
@@ -282,12 +297,16 @@ export class Interp {
           throw new FloorError(`Unknown function or relation '${e.fn.name}'`, e.fn.loc);
         }
         const f = this.eval(e.fn, env, ctx);
-        return this.call(f, e.args.map((a) => this.eval(a, env, ctx)), e.loc, ctx);
+        // `forall` and `not (...)` compile to %empty, a negation: when facts may be
+        // undefined, it is certainly empty when no answer may hold (see DbView.flipped)
+        const c = isEmptyCall(e) && ctx.db?.flipped ? { ...ctx, db: ctx.db.flipped } : ctx;
+        return this.call(f, e.args.map((a) => this.eval(a, env, c)), e.loc, c);
       }
       case "qcall":
         return this.atomTest({ rel: `${e.cls}.${e.name}`, args: e.args, loc: e.loc }, env, ctx);
       case "unary": {
-        const v = this.eval(e.e, env, ctx);
+        // `not %empty(...)` (an `or` of conditions) is positive: the two negations cancel
+        const v = this.eval(e.e, env, e.op === "not" && isEmptyCall(e.e) && ctx.db?.flipped ? { ...ctx, db: ctx.db.flipped } : ctx);
         if (e.op === "-") {
           if (typeof v !== "number") throw new FloorError(`Can't negate ${show(v)}`, e.loc);
           return -v;
@@ -615,7 +634,8 @@ export class Interp {
     }
     for (const h of mustBind) {
       for (const n of refs(h)) {
-        if (!bound.has(n) && !this.globals.has(n)) {
+        // a name used only inside a comprehension, and not bound by the body, is local to it
+        if (!bound.has(n) && !this.globals.has(n) && !insideCompOnly(h, n)) {
           throw new FloorError(
             vars.has(n) || !this.relations.has(n)
               ? `'${n}' in the head is not bound by the body. Every head variable must appear in the body.`
@@ -670,7 +690,7 @@ export class Interp {
       }
       case "atom": case "not": {
         if (!ctx.db) throw new FloorError(PURE_MSG, s.loc);
-        const set = s.k === "atom" && s.delta ? ctx.db.delta?.(s.rel) : ctx.db.get(s.rel);
+        const set = s.k === "atom" && s.delta ? ctx.db.delta?.(s.rel) : s.k === "not" && ctx.db.negGet ? ctx.db.negGet(s.rel) : ctx.db.get(s.rel);
         const cols: number[] = [];
         const vals: Value[] = [];
         const free: number[] = [];
@@ -756,6 +776,11 @@ export function keyedValue(row: readonly Value[], k: { keys: number[]; cols: str
   const rest = k.cols.map((_, i) => i).filter((i) => !k.keys.includes(i));
   if (rest.length === 1) return row[rest[0]];
   return new Rec(Object.fromEntries(rest.map((i) => [k.cols[i], row[i]])));
+}
+
+/** A call to %empty, which `forall` and `not (...)` compile to (formulas.ts). */
+export function isEmptyCall(e: Expr): e is Extract<Expr, { k: "call" }> {
+  return e.k === "call" && e.fn.k === "var" && e.fn.name === "%empty";
 }
 
 function insideCompOnly(e: Expr, n: string): boolean {

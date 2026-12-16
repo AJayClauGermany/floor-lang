@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CompileErrors, DEFAULT_SYNTAX, Floor, formatTests, formatWhy, formatWhyNot, PRESETS, samePrograms, show, Syntax } from "../src/lang/index.ts";
+import { CompileErrors, DEFAULT_SYNTAX, Floor, RECOMMENDED, validate, formatTests, formatWhy, formatWhyNot, PRESETS, samePrograms, show, Syntax } from "../src/lang/index.ts";
 
 // Step 9: `prev` reads the last tick, `test` blocks check a timeline, and min/max
 // columns let a recursive rule keep only the best value.
@@ -127,6 +127,139 @@ describe("test blocks", () => {
       const syn = new Syntax(p.options);
       const back = syn.parse(syn.print(core));
       expect(samePrograms(core, back), p.id).toBe(true);
+    }
+  });
+});
+
+const DESK = `
+// customers ask; the clerk answers one question per tick, the next one after
+actor Clerk() {
+  state queue = []
+  on ask(who, q) {
+    if empty(queue) { self <- work() }
+    queue := queue ++ [[who, q]]
+  }
+  on work() {
+    match queue {
+      [[who, q], ...rest] => {
+        queue := rest
+        insert answered(who, q)
+        if not empty(rest) { self <- work() }
+      }
+      _ => { }
+    }
+  }
+}
+spawn @clerk = Clerk()
+relation asked(who, q)
+relation answered(who, q)
+at 1 { insert asked("ana", "hours")  @clerk <- ask("ana", "hours") }
+at 2 { insert asked("ben", "price")  insert asked("cy", "parking")  @clerk <- ask("ben", "price")  @clerk <- ask("cy", "parking") }
+at 3 { insert asked("dee", "lost") }
+
+test "response" {
+  expect asked(c, q) leads to answered(c, q)
+  expect asked(c, q) leads to answered(c, q) within 1
+  without at 3 {
+    expect asked(c, q) leads to answered(c, q)
+    expect asked(c, q) leads to answered(c, q) within 1
+    expect asked(c, q) leads to answered(c, q) within 2
+  }
+}
+test "precedence" {
+  expect answered(c, q) only after asked(c, q)
+  expect answered(c, _) only after asked("dee", _)
+}
+test "always and eventually" {
+  expect always Clerk(@clerk)
+  expect always not answered(_, "lost")
+  expect eventually answered("cy", _)
+  expect always answered(_, _)
+  expect eventually not Clerk(@clerk)
+}
+test "vacuous" {
+  expect answered(c, "refund") leads to asked(c, "refund") within 0
+  expect asked(c, "refund") only after answered(c, "refund")
+}
+`;
+
+describe("future-time temporal logic in tests", () => {
+  const results = () => Object.fromEntries(Floor.test(DESK).map((r) => [r.name, r.expects.map((e) => [e.passed, e.detail])]));
+
+  it("checks the response pattern: leads to, within N ticks", () => {
+    const r = results().response;
+    expect(r[0][0]).toBe(false);
+    expect(r[0][1]).toMatch(/asked\(c, q\) became true at tick 3 \(c = "dee", q = "lost"\), and answered\(c, q\) never held after it/);
+    expect(r[1][0]).toBe(false);
+    expect(r[1][1]).toMatch(/became true at tick 2 \(c = "(ben|cy)".*didn't hold by tick 3/);
+    expect(r[2]).toEqual([true, "3 answers of asked(c, q), each followed; the longest wait was 2 ticks"]);
+    expect(r[3][0]).toBe(false);
+    expect(r[4][0]).toBe(true);
+  });
+
+  it("checks the precedence pattern: only after", () => {
+    const r = results().precedence;
+    expect(r[0]).toEqual([true, "answered(c, q) first held at tick 2"]);
+    expect(r[1]).toEqual([false, `answered(c, _) held at tick 2 (c = "ana"), but asked("dee", _) hadn't held yet`]);
+  });
+
+  it("checks always and eventually over the whole run", () => {
+    const r = results()["always and eventually"];
+    expect(r.map(([p]) => p)).toEqual([true, true, true, false, false]);
+    expect(r[0][1]).toBe("at every tick, 0 to 4");
+    expect(r[2][1]).toBe("at tick 4");
+    expect(r[3][1]).toMatch(/doesn't hold at tick 0/);
+    expect(r[4][1]).toBe("it holds at every tick, 0 to 4");
+  });
+
+  it("passes when the first query never holds, and says so", () => {
+    expect(results().vacuous).toEqual([[true, `answered(c, "refund") never held, so nothing was owed`], [true, `asked(c, "refund") never held`]]);
+  });
+
+  it("are checked, and the second query sees the first one's variables", () => {
+    expect(errorsOf(`relation r(x)\ntest "a" { expect r(x) leads to s(x) }`).join()).toMatch(/s/);
+    expect(errorsOf(`relation r(x)\nrelation s(x)\ntest "a" { expect r(x) leads to s(y), y > x }`)).toEqual([]);
+    expect(() => DEFAULT_SYNTAX.parse(`test "a" { expect always r(1) leads to r(2) }`)).toThrow(/'leads to' compares two queries/);
+    expect(() => DEFAULT_SYNTAX.parse(`test "a" { expect not r(1) only after r(2) }`)).toThrow(/'only after' compares two queries/);
+  });
+
+  it("are respelled like any other keyword", () => {
+    const fm = `---\nwords:\n  always: globally\n  eventually: finally\n  leads_to: followed by\n  within: in_at_most\n  only_after: "only once"\n---\n`;
+    const src = fm + DESK.replace(/leads to/g, "followed by").replace(/ within /g, " in_at_most ").replace(/only after/g, "only once")
+      .replace(/expect always/g, "expect globally").replace(/expect eventually/g, "expect finally");
+    const same = (r: ReturnType<typeof Floor.test>) => r.map((t) => [t.name, t.expects.map((e) => e.passed)]);
+    const res = Floor.test(src);
+    expect(same(res)).toEqual(same(Floor.test(DESK)));
+    expect(res[0].expects[1].src).toBe("expect asked(c, q) followed by answered(c, q) in_at_most 1");
+    expect(res[2].expects[0].src).toBe("expect globally Clerk(@clerk)");
+    // the old spellings are now just names
+    expect(() => Floor.test(fm + `test "a" { expect r(1) leads to r(2) }`)).toThrow();
+    expect(() => Floor.test(fm + `test "a" { expect globally r(1) followed by r(2) }`)).toThrow(/'followed by' compares two queries: write 'expect p followed by q', without 'globally'/);
+  });
+
+  it("can't be respelled to a word that would continue the query", () => {
+    const bad = (words: string) => validate({ ...RECOMMENDED, words: { ...RECOMMENDED.words, ...JSON.parse(words) } });
+    expect(bad(`{"leads_to": "and then"}`)).toEqual([`'and then' can't spell leads_to: 'and' could continue the query before it`]);
+    expect(bad(`{"within": "by"}`)).toEqual([`'by' can't spell within: 'by' could continue the query before it`]);
+    expect(bad(`{"only_after": "after", "leads_to": "after all"}`)).toEqual([`'after' starts both leads_to and only_after`]);
+    expect(bad(`{"leads_to": "Leads To"}`)).toEqual([`'Leads To' is not one to three lowercase words`]);
+    expect(bad(`{"always": "for all time"}`)).toEqual([`'for all time' is not a lowercase word`]);
+  });
+
+  it("leaves always and eventually free as relation names", () => {
+    const res = Floor.test(`fact always(1), eventually(2)\ntest "a" { expect always(1)\n expect eventually eventually(2) }`);
+    expect(res[0].expects.map((e) => e.passed)).toEqual([true, true]);
+  });
+
+  it("round-trips in every preset", () => {
+    const core = DEFAULT_SYNTAX.parse(DESK);
+    for (const p of PRESETS) {
+      const syn = new Syntax(p.options);
+      const text = syn.print(core);
+      const w = p.options.words;
+      expect(text, p.id).toContain(`${w.leads_to} answered(c, q) ${w.within} 2`);
+      expect(text, p.id).toContain(`${w.expect} ${w.always} ${p.options.logicOps === "words" ? "not " : "!"}answered(_, "lost")`);
+      expect(samePrograms(core, syn.parse(text)), p.id).toBe(true);
     }
   });
 });

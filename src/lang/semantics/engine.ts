@@ -27,7 +27,7 @@ import { FloorError } from "../core/errors.ts";
 import { isPattern, patVars, type Ctx, type DbView, type Plan } from "./interp.ts";
 import { relLabel, type CompiledProgram, type RuleInfo, type Stratum } from "./checker.ts";
 import { TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
-import { Env, compare, isFn, show, tupleKey, type Value } from "./values.ts";
+import { Ctor, Env, Rec, compare, isFn, show, tupleKey, type Value } from "./values.ts";
 import { build, groupKey, ruleReads, update, valueOf, type AggSite, type AggState } from "./aggregates.ts";
 import * as H from "./hamt.ts";
 
@@ -54,9 +54,24 @@ export interface EvalResult {
    * and are evaluated from scratch next time.
    */
   viewErrors: Map<string, FloorError>;
+  /**
+   * Under the well-founded semantics: the facts of each relation that are neither true
+   * nor false (only relations that have some). `derived` holds only the true facts.
+   */
+  undef: Map<string, TupleSet>;
 }
 
 const MAX_TUPLES = 200_000;
+/** How deeply constructors, lists and records in a derived fact may nest: past it, a rule is building values without end. */
+const MAX_DEPTH = 500;
+
+function nestedPast(v: Value, n: number): boolean {
+  if (n < 0) return true;
+  if (Array.isArray(v)) return v.some((x) => typeof x === "object" && nestedPast(x, n - 1));
+  if (v instanceof Ctor) return v.args.some((x) => typeof x === "object" && nestedPast(x, n - 1));
+  if (v instanceof Rec) return Object.values(v.fields).some((x) => typeof x === "object" && nestedPast(x, n - 1));
+  return false;
+}
 const STOP = Symbol("stop");
 const MAX_ROUNDS = 10_000;
 const SMALL = 200;
@@ -77,8 +92,10 @@ export function evaluate(
   oldBase: Map<string, TupleSet> | null = null,
   prevAggs: AggState | null = null,
   prevViewErrors: ReadonlyMap<string, FloorError> | null = null,
+  prevUndef: ReadonlyMap<string, TupleSet> | null = null,
 ): EvalResult {
   const viewErrors = new Map<string, FloorError>();
+  const undef = new Map<string, TupleSet>();
   const derived = new Map<string, TupleSet>();
   const deltas = new Map<string, Delta>();
   const stats: StratumStat[] = [];
@@ -91,6 +108,52 @@ export function evaluate(
   };
 
   for (const s of prog.strata) {
+    if (s.threeValued) {
+      // Recomputed whenever an input changed, or has or had undefined facts (a change to
+      // those isn't in the changes). Skipped otherwise, keeping its undefined facts.
+      const changed = [...s.inputs].filter(changedNonEmpty);
+      if (prev && !changed.length && ![...s.inputs].some((r) => undef.has(r) || prevUndef?.has(r))) {
+        for (const r of s.rels) {
+          derived.set(r, prev.get(r)!);
+          const u = prevUndef?.get(r);
+          if (u) undef.set(r, u);
+        }
+        stats.push({ index: s.index, rels: s.rels, mode: "skipped", reason: "no inputs changed", derivations: 0, rounds: 0 });
+        continue;
+      }
+      let res: ReturnType<typeof wellFounded>;
+      try {
+        res = wellFounded(prog, s, base, derived, undef);
+      } catch (e) {
+        const view = s.rels.length === 1 && !!prog.rels.get(s.rels[0])!.view;
+        if (!(e instanceof FloorError) || !view) throw e;
+        const r = s.rels[0];
+        viewErrors.set(r, e);
+        derived.set(r, prev?.get(r) ?? new TupleSet(prog.rels.get(r)!.arity));
+        deltas.set(r, { added: [], removed: [] });
+        allChanges.set(r, { added: [], removed: [] });
+        stats.push({ index: s.index, rels: s.rels, mode: "recomputed", reason: `failed: ${e.message}`, derivations: 0, rounds: 0 });
+        continue;
+      }
+      let undefined_ = 0;
+      for (const r of s.rels) {
+        const before = prev?.get(r);
+        const t = res.certain.get(r)!;
+        const d = diff(before, t);
+        derived.set(r, before && !d.added.length && !d.removed.length ? before : t);
+        deltas.set(r, d);
+        allChanges.set(r, d);
+        const u = new TupleSet(t.arity);
+        for (const x of res.possible.get(r)!.sorted()) if (!t.has(x)) u.add(x);
+        if (u.size) { undef.set(r, u); undefined_ += u.size; }
+      }
+      const why = !prev ? "first evaluation" : changed.length ? `${changed.map((r) => `'${relLabel(prog, r)}'`).join(", ")} changed` : "an input has undefined facts";
+      const how = s.wellFounded
+        ? `well-founded semantics, ${res.rounds} alternations; ${undefined_ ? `${undefined_} fact${undefined_ === 1 ? "" : "s"} undefined` : "every fact true or false"}`
+        : `once for what is certain and once for what is possible${undefined_ ? `; ${undefined_} undefined` : ""}`;
+      stats.push({ index: s.index, rels: s.rels, mode: "recomputed", reason: `${why} (${how})`, derivations: res.derivations, rounds: res.rounds });
+      continue;
+    }
     const sites = s.recursive ? [] : s.rules.flatMap((r) => reads.get(r.id)!.sites);
     const changedInputs = [...s.inputs].filter(changedNonEmpty);
     let mode: StratumMode;
@@ -182,7 +245,81 @@ export function evaluate(
     }
     stats.push({ index: s.index, rels: s.rels, mode, reason, derivations, rounds });
   }
-  return { derived, deltas, stats, aggs, viewErrors };
+  return { derived, deltas, stats, aggs, viewErrors, undef };
+}
+
+type Get = (rel: string) => TupleSet | undefined;
+
+/**
+ * A view for three-valued evaluation. Positive atoms read `pos` and `not` tests against
+ * `neg`; inside a comprehension the two swap, so `forall` and `not (...)` keep the right
+ * polarity at any depth.
+ */
+export function polarView(pos: Get, neg: Get): DbView {
+  const v: DbView = { get: pos, negGet: neg };
+  let flipped: DbView | undefined;
+  Object.defineProperty(v, "flipped", { get: () => (flipped ??= polarView(neg, pos)) });
+  return v;
+}
+
+/** Facts that certainly hold, or may hold: the true facts plus the undefined ones. */
+export function possibleOf(certain: Get, undef: ReadonlyMap<string, TupleSet>): Get {
+  const cache = new Map<string, TupleSet | undefined>();
+  return (rel) => {
+    const u = undef.get(rel);
+    if (!u) return certain(rel);
+    if (!cache.has(rel)) {
+      const t = certain(rel)?.clone() ?? new TupleSet(u.arity);
+      for (const x of u.sorted()) t.add(x);
+      cache.set(rel, t);
+    }
+    return cache.get(rel);
+  };
+}
+
+/**
+ * Evaluate a group whose facts may be undefined: one that depends on itself through
+ * `not` (well-founded), or one that reads such a group.
+ *
+ * The well-founded model is computed by the alternating fixpoint (Van Gelder 1989).
+ * S(J) is the least model of the group's rules with `not` tested against J. It is
+ * antitone in J, so starting from T = {} and alternating
+ *     P = S(T)    an overestimate: everything that may hold
+ *     T = S(P)    an underestimate: everything that certainly holds
+ * T only grows, and when it stops the facts in T are true, those in P but not T are
+ * undefined, and the rest are false. Inputs that are themselves undefined are read as
+ * holding when computing P and as not holding when computing T. A group that is
+ * stratified but reads undefined facts takes one step of each.
+ */
+function wellFounded(
+  prog: CompiledProgram, s: Stratum, base: Map<string, TupleSet>, derived: Map<string, TupleSet>, undef: ReadonlyMap<string, TupleSet>,
+): { certain: Map<string, TupleSet>; possible: Map<string, TupleSet>; derivations: number; rounds: number } {
+  const own = new Set(s.rels);
+  const certainIn: Get = (rel) => derived.get(rel) ?? base.get(rel);
+  const possibleIn = possibleOf(certainIn, undef);
+  let derivations = 0;
+  // S(J): with `possible`, inputs read as everything that may hold
+  const step = (j: Map<string, TupleSet>, possible: boolean) => {
+    const pos = possible ? possibleIn : certainIn;
+    const neg = possible ? certainIn : possibleIn;
+    const r = runStratum(prog, s, base, derived, null, null, undefined, undefined, {
+      ext: pos,
+      neg: (rel) => (own.has(rel) ? j.get(rel) : neg(rel)),
+    });
+    derivations += r.derivations;
+    return r.cur;
+  };
+  const empty = () => new Map(s.rels.map((r) => [r, new TupleSet(prog.rels.get(r)!.arity)]));
+  let certain = empty();
+  let rounds = 0;
+  for (;;) {
+    if (++rounds > MAX_ROUNDS) throw new FloorError(`Rules for ${s.rels.join(", ")} did not settle after ${MAX_ROUNDS} rounds`);
+    const possible = step(certain, true);
+    if (!s.wellFounded) return { certain: step(possible, false), possible, derivations, rounds };
+    const next = step(possible, false);
+    if (s.rels.every((r) => next.get(r)!.size === certain.get(r)!.size)) return { certain: next, possible, derivations, rounds };
+    certain = next;
+  }
 }
 
 const env0 = new Env(new Map());
@@ -541,6 +678,8 @@ function runStratum(
   seed: Map<string, TupleSet> | null,
   agg: Ctx["agg"],
   onNew?: (rel: string, t: Tuple) => void,
+  /** Three-valued evaluation: what inputs read as, and what `not` tests against. */
+  polar?: { ext: Get; neg: Get },
 ): { cur: Map<string, TupleSet>; derivations: number; rounds: number } {
   const interp = prog.interp;
   const heads = new Set(s.rels);
@@ -557,13 +696,29 @@ function runStratum(
   let rounds = 0;
 
   let delta = new Map<string, TupleSet>();
-  const view = (deltaOf: Map<string, TupleSet>): DbView => ({
-    get: (rel) => cur.get(rel) ?? derivedSoFar.get(rel) ?? base.get(rel),
-    delta: (rel) => deltaOf.get(rel),
-  });
+  const view = (deltaOf: Map<string, TupleSet>): DbView => {
+    if (polar) {
+      const v = polarView((rel) => cur.get(rel) ?? polar.ext(rel), polar.neg);
+      v.delta = (rel) => deltaOf.get(rel);
+      return v;
+    }
+    return {
+      get: (rel) => cur.get(rel) ?? derivedSoFar.get(rel) ?? base.get(rel),
+      delta: (rel) => deltaOf.get(rel),
+    };
+  };
 
   const fire = (rule: (typeof s.rules)[number], steps: typeof rule.plan.steps, db: DbView, into: Map<string, TupleSet>) => {
     const ctx: Ctx = { db, agg };
+    try { fireRule(rule, steps, ctx, into); } catch (e) {
+      // A rule that builds a bigger value from its own output (`nat(S(n)) if nat(n)`)
+      // makes values nested so deeply that hashing them runs out of stack before the
+      // relation grows large: report it like any other rule that keeps inventing values.
+      if (!(e instanceof RangeError && e.message.includes("call stack"))) throw e;
+      throw new FloorError(`Relation '${rule.head.rel}' holds values nested too deeply to compare (more than ${MAX_DEPTH} deep). Does a recursive rule keep building a bigger value from its own result, like S(n) from n?`, rule.decl.loc);
+    }
+  };
+  const fireRule = (rule: (typeof s.rules)[number], steps: typeof rule.plan.steps, ctx: Ctx, into: Map<string, TupleSet>) => {
     interp.run(steps, 0, env0, ctx, (env) => {
       const t: Tuple = rule.head.args.map((a) => {
         const v = interp.eval(a, env, ctx);
@@ -583,6 +738,9 @@ function runStratum(
         }
       }
       if (set.add(t)) {
+        if (t.some((v) => typeof v === "object" && nestedPast(v, MAX_DEPTH))) {
+          throw new FloorError(`Relation '${rule.head.rel}' holds values nested more than ${MAX_DEPTH} deep. Does a recursive rule keep building a bigger value from its own result, like S(n) from n?`, rule.decl.loc);
+        }
         derivations++;
         onNew?.(rule.head.rel, t);
         if (set.size > MAX_TUPLES) {
@@ -637,10 +795,15 @@ function runStratum(
  */
 export function derivationOrder(
   prog: CompiledProgram, s: Stratum, base: Map<string, TupleSet>, derived: Map<string, TupleSet>,
+  undef: ReadonlyMap<string, TupleSet> = new Map(),
 ): Map<string, Map<string, number>> {
   const order = new Map<string, Map<string, number>>(s.rels.map((r) => [r, new Map()]));
   let n = 0;
-  runStratum(prog, s, base, derived, null, null, undefined, (rel, t) => { order.get(rel)!.set(tupleKey(t), n++); });
+  // under the well-founded semantics, the true facts are the least model with `not`
+  // tested against every fact that may hold (the last step of the alternating fixpoint)
+  const certain: Get = (rel) => derived.get(rel) ?? base.get(rel);
+  const polar = s.threeValued ? { ext: certain, neg: possibleOf(certain, undef) } : undefined;
+  runStratum(prog, s, base, derived, null, null, undefined, (rel, t) => { order.get(rel)!.set(tupleKey(t), n++); }, polar);
   return order;
 }
 

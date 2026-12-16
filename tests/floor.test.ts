@@ -84,8 +84,11 @@ describe("logic core", () => {
     expect(rows(rt, `leaf(x)`)).toEqual(['"d"', '"e"']);
     expect(rows(rt, `kids(p, n)`)).toEqual(['"a" 2', '"b" 1', '"c" 1']);
   });
-  it("rejects negation cycles", () => {
-    expect(compileError(`fact b(1)\nrule p(x) :- b(x), not q(x)\nrule q(x) :- b(x), not p(x)`)).toMatch(/no stable answer/);
+  it("rejects aggregation through a cycle, and gives negation through one the well-founded semantics", () => {
+    expect(compileError(`fact b(1)\nrule p(x) :- b(x), 0 == len([y | q(y)])\nrule q(x) :- b(x), not p(x)`)).toMatch(/no stable answer/);
+    const rt = run(`fact b(1)\nrule p(x) :- b(x), not q(x)\nrule q(x) :- b(x), not p(x)`);
+    expect(rows(rt, `p(x)`)).toEqual([]);
+    expect(rt.undefinedFacts("p").map((t) => t.map(show).join(" "))).toEqual(["1"]);
   });
   it("rejects unsafe rules", () => {
     expect(compileError(`fact b(1)\nrule p(x) :- not b(x)`)).toMatch(/Unsafe negation/);

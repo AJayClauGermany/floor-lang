@@ -177,6 +177,8 @@ table { border-collapse: collapse; font-family: var(--mono); font-size: 12.5px; 
 th { text-align: left; font-weight: 600; color: var(--muted); font-family: Inter, system-ui, sans-serif; font-size: 12px; }
 th, td { padding: 3px 14px 3px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 tr.add td { background: var(--add); }
+tr.undef td { font-style: italic; opacity: 0.75; background: repeating-linear-gradient(135deg, transparent 0 6px, var(--panel2) 6px 12px); }
+tr.undef td:last-child::after { content: " ?"; color: var(--muted, #888); }
 tr.del td { background: var(--del); text-decoration: line-through; opacity: 0.8; }
 .filter { width: 100%; max-width: 360px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-size: 16px; }
 @media (min-width: 900px) { .filter { font-size: 14px; } }

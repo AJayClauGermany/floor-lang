@@ -232,9 +232,23 @@ export type Decl = (
  * `expect q` holds at the last tick; `expect q at 3` at tick 3; `expect q by 6` at some
  * tick up to 6. `neg`: q has no answers. `without at 3 { ... }` runs the program again
  * without its `at 3` blocks and checks the items inside against that run.
+ *
+ * Future-time temporal logic over the run (LTL on a finite trace):
+ *   `expect always q`        `over: "always"`: at every tick
+ *   `expect eventually q`    `over: "eventually"`: at some tick
+ *   `expect p leads to q`    `leadsTo`: whenever p has an answer, q (with p's bindings)
+ *                            has one then or later; `within N`: at most N ticks later
+ *   `expect q only after p`  `after`: q has no answer before p (with q's bindings) has had one
+ * In the last two, `body` is the first query written.
  */
 export type TestItem = (
-  | { k: "expect"; neg: boolean; body: BodyItem[]; at?: number; by?: number; loc: Loc }
+  | {
+    k: "expect"; neg: boolean; body: BodyItem[]; at?: number; by?: number;
+    over?: "always" | "eventually";
+    leadsTo?: { body: BodyItem[]; within?: number };
+    after?: BodyItem[];
+    loc: Loc;
+  }
   | { k: "without"; tick: number; items: TestItem[]; loc: Loc }
 ) & { c?: Trivia };
 

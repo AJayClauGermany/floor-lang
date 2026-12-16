@@ -61,4 +61,18 @@ at 5 { @me <- remove("coffee") }
 at 6 { @me <- add("apple", 2) }
 at 7 { @me <- add("caviar", 1) }
 
+// Tests make claims about the whole timeline. Besides `at N` and `by N`,
+// temporal logic gives `always`, `eventually`, `p leads to q within N`
+// (whenever p becomes true, q follows within N ticks) and `q only after p`.
+// Open "Tests" to see them pass, then delete scene 5 and watch one fail.
+test "the cart puts itself right" {
+  expect always items(n), n <= 10
+  expect eventually unpriced("caviar")
+  expect total(t), t > budget() leads to total(u), u <= budget() within 1
+  expect total(t), t > budget() only after in_cart("coffee", _)
+  without at 5 {
+    expect total(t), t > budget()       // without scene 5, it ends over budget
+  }
+}
+
 // Try typing this in the console below:   @me <- remove("cheese")

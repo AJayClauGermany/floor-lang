@@ -65,7 +65,7 @@ watch ancestor(who, "Cy")
 
 - A **relation** is a set of tuples. Base relations hold facts (from `fact`, `insert` and `delete`). Derived relations are defined by rules. One relation can't be both: write a base relation and a rule that reads it.
 - Relations are declared by `relation`, or implicitly by their first `fact`, rule head or `insert`. A relation used in a query that is never declared or produced is an error ("Did you mean ...?").
-- `rule head(args) if body` derives `head` for every solution of `body`. Head arguments may be expressions (`rule gen(c, g + 1) if ...`).
+- `rule head(args) if body` derives `head` for every solution of `body`. Head arguments may be expressions (`rule gen(c, g + 1) if ...`), comprehensions included (`rule total(g, sum([x for item(g, x)])) if group(g)`): variables only a comprehension uses are its own.
 
 ### Keys
 
@@ -122,7 +122,23 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`,
 
 **Aggregation** uses comprehensions: `n = len([c for parent(p, c)])`, `t = sum([cost for line(item, cost)])`, `oldest = min([y for born(_, y)])`. Read `[c for parent(p, c)]` as "every `c`, for each answer to `parent(p, c)`". A comprehension produces one element per distinct solution of its own variables, so name every variable that tells rows apart (`line(item, cost)`, not `line(_, cost)`, or two items with the same cost count once). Variables that also appear outside the comprehension are inputs: they group the result.
 
-**Stratification.** A rule may use `not` or an aggregate only over relations that don't depend on its own result. The checker rejects cycles through negation or aggregation, so results never flip back and forth.
+**Stratification.** A rule may use an aggregate only over relations that don't depend on its own result: the checker rejects cycles through aggregation, so results never flip back and forth. `not` can go through a cycle (see below).
+
+**Negation through a cycle: true, false or undefined.** A rule may use a relation under a plain `not` even when that relation depends on the rule's own result:
+
+```floor
+fact move("a", "b"), move("b", "a"), move("b", "c"), move("d", "e"), move("e", "d")
+rule win(x) if move(x, y), not win(y)
+watch win(x)       // win("b"); win("d") and win("e") are undefined
+```
+
+- Such a group has no stratified answer, so Floor gives it the *well-founded* one (Van Gelder, Ross and Schlipf 1991): each fact is true, false, or **undefined** when it depends on itself through `not` and nothing settles it either way (here, a drawn position). Where a program is stratified, the answer is the same as before.
+- It is computed by the alternating fixpoint: an underestimate of what holds and an overestimate, each computed from the other, until they stop changing. It always terminates.
+- The relation holds its true facts. Undefined facts are kept apart: `--why` and the Why tab say a fact is undefined, the State and Watches tabs show them hatched, the CLI marks watch rows `(undefined)`, and hosts read them with `rt.undefinedFacts(rel)` and `watchRows(w).undef`.
+- A rule that reads an undefined fact gives an undefined fact, through `not` as well: if `pacifist("nixon")` is undefined, so are `pacifist(x) or hawk(x)` and `not pacifist(x)`. Checks, reactions, watches and tests count only what is true, so `never`, `when` and `expect` treat an undefined fact as not holding. Handlers read only the true facts.
+- Only a plain `not rel(...)` may go through the cycle. `forall` and `not (...)` there must name a relation of their own (`rule contested(x) if attacks(y, x), not falls(y)` and then `not contested(x)`): inline, their double negation would read as positive, and a positive loop is false rather than undefined. Aggregates, lookups and functions that read can't go through a cycle, and neither can a min or max column.
+- Such groups, and everything that reads them, are evaluated from scratch when an input changes (or has undefined facts), not incrementally. Aggregates over undefined facts are approximate: they count the true facts for what is certain and the possibly-true ones for what is possible.
+- Stable models (answer-set programming), which would give a choice of answers instead of "undefined", are not supported. See [logics.md](logics.md).
 
 **Time travel.** `prev rel(...)` reads a relation as it was at the end of the last tick, so rules can see change: `rule moved(c, from, to) if place(c, to), prev place(c, from), from != to`, or an edge `rule turned_on() if lamp(true), not prev lamp(true)`. A rule may read its own relation with `prev` (`rule count(n + 1) if prev count(n)`): that is a step per tick, not recursion. "Why" follows a `prev` fact back to the tick before. `prev` is only a keyword before a relation in a query.
 
@@ -294,6 +310,22 @@ test "Dov learns the secret only because Ben came to help" {
 - A `test` block makes claims about the program's timeline. It doesn't change how the program runs.
 - `expect query` holds if the query has an answer at the last tick; `expect not query` if it has none. `at N` checks tick N instead, and `by N` passes if it holds at any tick up to N.
 - `without at N { ... }` checks its expectations against a run of the program with its `at N` blocks left out: "what if this scene never happened?", written down. They nest.
+- Four expectations look at the whole run, from future-time temporal logic (on a finite run, so what is still owed when it stops counts as not done):
+
+  ```floor
+  test "orders" {
+    expect always Bakery(@bakery)                       // at every tick
+    expect eventually sold("cake", _, _)                // at some tick
+    expect ordered(c, item) leads to sold(item, _, _) within 2
+    expect sold(item, _, _) only after ordered(_, item)
+  }
+  ```
+
+  - `expect always q` and `expect eventually q`, also with `not` (`expect always not q`).
+  - `expect p leads to q within N` (the response pattern): whenever an answer of `p` *becomes* true, as a `when` would see it, `q` has an answer, with `p`'s variables, at that tick or within N ticks after. Without `within N`, by the end of the run. It passes if `p` never holds, and says so.
+  - `expect q only after p` (the precedence pattern): `q` never has an answer before `p`, with `q`'s variables, has had one.
+  - The second query can use the first one's variables. A failure names the tick and the answer that broke it.
+  - `always`, `eventually`, `leads to`, `within` and `only after` are words only in that position, so `always(x)` can still be a relation. Like other keywords they can be respelled per syntax (`leads_to` and `only_after` may be phrases of up to three words): the two-letter syntax writes `ex al q`, `ex p to q wi 2` and `ex q af p`, and front matter can say `leads_to: followed by`.
 - Run them with `npm run floor -- file.floor --test` (exits 1 if one fails), in the playground's Tests tab, or with `Floor.test(src)`. A failure says why: for a missing answer, the "why not" of the query; for an unwanted one, where it holds.
 - `test`, `expect` and `without` are only keywords in that position.
 
@@ -410,6 +442,6 @@ Any fact can be explained at any tick: in the playground's Why tab, with `why fa
 
 ## Reserved words
 
-`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor; `key` only after a relation column; `prev`, `once` and `historically` only before a relation in a query, `since` only between two, and `forall` only before a query; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`) can't be used for your own types.
+`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor; `key` only after a relation column; `prev`, `once` and `historically` only before a relation in a query, `since` only between two, and `forall` only before a query; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test, and `always`, `eventually`, `leads to`, `within` and `only after` only inside an expectation. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`) can't be used for your own types.
 
 These are the default syntax's reserved words. Other syntaxes reserve their own spellings (`rel` and `retract` in classic Floor, `def` and `class` in the Python-like preset), and converting a program into a syntax where one of its names is a keyword is refused with a message naming it.

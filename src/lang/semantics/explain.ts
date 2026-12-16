@@ -16,7 +16,7 @@
 import { FloorError, type Loc } from "../core/errors.ts";
 import type { BodyItem, Expr } from "../core/model.ts";
 import { columnTypes, relLabel, type CompiledProgram, type RuleInfo, type Stratum } from "./checker.ts";
-import { derivationOrder } from "./engine.ts";
+import { derivationOrder, polarView, possibleOf } from "./engine.ts";
 import { hasWild, isPattern, patVars, refs, type Ctx, type DbView, type Step } from "./interp.ts";
 import type { Tuple, TupleSet } from "./tuples.ts";
 import { Ctor, Env, Rec, Ref, show, tupleKey, typeName, type Value } from "./values.ts";
@@ -62,6 +62,8 @@ export interface WhyNot {
   rules: Miss[];
   /** For a relation with a min/max column: the row of the same group that holds a better value. */
   beaten?: { tuple: Tuple; fn: "min" | "max"; col: string };
+  /** Matching facts that are neither true nor false (the well-founded semantics). */
+  undef?: Tuple[];
 }
 
 export interface Miss {
@@ -96,7 +98,9 @@ export class Explainer {
   constructor(private readonly prog: CompiledProgram, private readonly history: readonly TickRecord[]) {}
 
   private db(r: TickRecord): DbView {
-    return { get: (rel) => r.derived.get(rel) ?? r.base.get(rel) };
+    const get = (rel: string) => r.derived.get(rel) ?? r.base.get(rel);
+    // with undefined facts, `not` holds only of what is certainly false
+    return r.undef.size ? polarView(get, possibleOf(get, r.undef)) : { get };
   }
 
   private set(r: TickRecord, rel: string): TupleSet | undefined {
@@ -212,7 +216,7 @@ export class Explainer {
     const id = `${r.tick}:${s.index}`;
     let o = this.orders.get(id);
     if (!o) {
-      o = derivationOrder(this.prog, s, r.base as Map<string, TupleSet>, r.derived as Map<string, TupleSet>);
+      o = derivationOrder(this.prog, s, r.base as Map<string, TupleSet>, r.derived as Map<string, TupleSet>, r.undef);
       this.orders.set(id, o);
     }
     return o;
@@ -318,6 +322,8 @@ export class Explainer {
     const present = this.matching(this.set(r, rel), pattern);
     const out: WhyNot = { rel, pattern, text, present, input: info.kind !== "derived", rules: [] };
     if (present.length) return out;
+    const undef = this.matching(r.undef.get(rel), pattern);
+    if (undef.length) out.undef = undef;
     if (info.kind !== "derived") {
       for (let t = r.tick - 1; t >= 0; t--) {
         const before = this.matching(this.history[t].base.get(rel), pattern);
@@ -539,6 +545,11 @@ export function formatWhyNot(w: WhyNot): string {
     if (r?.kind === "replaced") return `${w.text} is not there: ${w.rel}(${r.with!.map(show).join(", ")}) replaced it at tick ${r.tick}${r.by ? `, inserted by ${r.by.from}` : ""}`;
     if (r) return `${w.text} is not there: it was deleted at tick ${r.tick}${r.by ? ` by ${r.by.from}` : ""}`;
     return `${w.text} is not there: it is not a fact, and nothing has inserted it`;
+  }
+  if (w.undef?.length) {
+    const facts = w.undef.slice(0, 3).map((t) => `${w.rel}(${t.map(show).join(", ")})`).join(", ");
+    return `${w.text} is undefined (${facts}): it depends on itself through 'not', and has no founded answer, true or false. ` +
+      `Rules read it as not holding, and 'not' of it as not holding either.`;
   }
   if (w.beaten) {
     const b = w.beaten;

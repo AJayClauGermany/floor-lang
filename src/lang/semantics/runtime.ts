@@ -21,7 +21,7 @@ import { resolveFormulas } from "./formulas.ts";
 import type { Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
 import { evaluate, type StratumStat } from "./engine.ts";
 import type { AggState } from "./aggregates.ts";
-import { isPattern, patVars, type Ctx, type DbView } from "./interp.ts";
+import { isPattern, patVars, queryNames, type Ctx, type DbView } from "./interp.ts";
 import { Contracts, printTypeExpr, senderName } from "./contracts.ts";
 import { Explainer, type ExplainLimits, type Why, type WhyNot } from "./explain.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
@@ -93,6 +93,8 @@ export interface TickRecord {
   origins: Map<string, Map<string, Origin>>;
   base: Map<string, TupleSet>;
   derived: Map<string, TupleSet>;
+  /** Facts that are neither true nor false (the well-founded semantics), for relations that have some. Not in `derived`. */
+  undef: Map<string, TupleSet>;
   actors: Map<string, ActorSnap>;
   reactions: Reaction[];
   spawned: string[];
@@ -142,6 +144,7 @@ export class Runtime {
   private whenPrev = new Map<number, Set<string>>();
   /** views (of checks, reactions, watches) whose query failed at the last evaluation */
   private viewErrors: ReadonlyMap<string, FloorError> = new Map();
+  private undef: Map<string, TupleSet> = new Map();
   private opts: RuntimeOptions;
   private spawnCount = 0;
   private watchers: { body: BodyItem[]; cb: WatchCallback; last?: Map<string, Value[]> }[] = [];
@@ -206,6 +209,7 @@ export class Runtime {
       this.derived = res.derived;
       this.aggs = res.aggs;
       this.viewErrors = res.viewErrors;
+      this.undef = res.undef;
       stats = res.stats;
       for (const [r, d] of res.deltas) if (d.added.length) changes.set(r, d);
     } catch (e) {
@@ -219,7 +223,7 @@ export class Runtime {
     const reactions = this.runWhens(0, effects, errors, changes);
     const rec: TickRecord = {
       tick: 0, labels: ["initial state"], messages: [], effects, violations, rejected: false, errors, stats, changes, origins: new Map(),
-      base: this.base, derived: this.derived, actors: this.actors, reactions, spawned, sent: this.pending.length,
+      base: this.base, derived: this.derived, undef: this.undef, actors: this.actors, reactions, spawned, sent: this.pending.length,
     };
     this.finish(rec);
     return rec;
@@ -374,6 +378,7 @@ export class Runtime {
     this.derived = attempt.derived;
     this.aggs = attempt.aggs;
     this.viewErrors = attempt.viewErrors;
+    this.undef = attempt.undef;
     this.actors = attempt.actors;
     this.tick = t;
     this.pending.push(...buf.sends);
@@ -384,7 +389,7 @@ export class Runtime {
 
     const rec: TickRecord = {
       tick: t, labels, messages, effects, violations, rejected, errors, stats: attempt.stats, changes: attempt.changes, origins: attempt.origins,
-      base: this.base, derived: this.derived, actors: this.actors, reactions, spawned: attempt.spawned, sent: this.pending.length,
+      base: this.base, derived: this.derived, undef: this.undef, actors: this.actors, reactions, spawned: attempt.spawned, sent: this.pending.length,
     };
     this.finish(rec);
     return rec;
@@ -477,9 +482,9 @@ export class Runtime {
         if (d.added.length || d.removed.length) changes.set(r, d);
         else base.set(r, this.base.get(r)!); // keep sharing unchanged sets
       }
-      const res = evaluate(p, base, this.derived, changes, this.base, this.aggs, this.viewErrors);
+      const res = evaluate(p, base, this.derived, changes, this.base, this.aggs, this.viewErrors, this.undef);
       for (const [r, d] of res.deltas) if (d.added.length || d.removed.length) changes.set(r, d);
-      return { base, derived: res.derived, aggs: res.aggs, viewErrors: res.viewErrors, actors, stats: res.stats, changes, spawned, origins };
+      return { base, derived: res.derived, undef: res.undef, aggs: res.aggs, viewErrors: res.viewErrors, actors, stats: res.stats, changes, spawned, origins };
     } catch (e) {
       if (!(e instanceof FloorError)) throw e;
       errors.push({ message: `${e.message} (tick rolled back)`, loc: e.loc, from: "commit" });
@@ -761,12 +766,15 @@ export class Runtime {
     return this.queryItems(this.fe.parseQuery(src), tick);
   }
 
-  queryItems(body: BodyItem[], tick?: number): QueryResult {
+  /** A query's answers at a tick; `bound` gives some of its variables values (they are not columns of the answer). */
+  queryItems(body: BodyItem[], tick?: number, bound?: ReadonlyMap<string, Value>): QueryResult {
     body = this.resolve(body);
     const r = this.record(tick);
     const db = this.view(r.base, r.derived);
-    const sols = this.interp.solutions(body, new Env(new Map()), { db, now: r.tick });
-    const plan = this.interp.cachedPlan(body, new Set());
+    const env = new Env(new Map(bound ?? []));
+    const names = queryNames(body);
+    const sols = this.interp.solutions(body, env, { db, now: r.tick });
+    const plan = this.interp.cachedPlan(body, bound ? new Set([...bound.keys()].filter((n) => names.has(n))) : new Set());
     const cols = plan.locals.filter((c) => !c.startsWith("_"));
     return { cols, rows: sols.map((s) => cols.map((c) => s.get(c)!)) };
   }
@@ -880,7 +888,13 @@ export class Runtime {
     const r = this.record(tick);
     const cols = w.plan.locals.filter((c) => !c.startsWith("_"));
     const idx = cols.map((c) => w.plan.locals.indexOf(c));
-    return { cols, rows: r.derived.get(w.view)!.sorted().map((t) => idx.map((i) => t[i])) };
+    const undef = r.undef.get(w.view)?.sorted().map((t) => idx.map((i) => t[i]));
+    return { cols, rows: r.derived.get(w.view)!.sorted().map((t) => idx.map((i) => t[i])), ...(undef ? { undef } : {}) };
+  }
+
+  /** The facts of a relation that are neither true nor false at a tick (the well-founded semantics), sorted. */
+  undefinedFacts(name: string, tick?: number): Tuple[] {
+    return this.record(tick).undef.get(name)?.sorted() ?? [];
   }
 
   /** Contents of one relation at a tick, sorted. */
@@ -897,6 +911,8 @@ export class Runtime {
 export interface QueryResult {
   cols: string[];
   rows: Value[][];
+  /** Answers that are neither true nor false, when the query reads facts under the well-founded semantics. Not in `rows`. */
+  undef?: Value[][];
 }
 
 /** Rows that became true and rows that stopped being true. */

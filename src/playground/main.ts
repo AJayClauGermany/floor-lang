@@ -364,12 +364,14 @@ function relTable(name: string, rec: TickRecord, prev: TickRecord | null, cols: 
   const limit = 60;
   let body = rows.slice(0, limit).map((t) => `<tr class="${added.has(tupleText(t)) ? "add" : ""}" data-why="${whyLink({ rel: name, pattern: t })}" title="Why?">${t.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
   body += removed.slice(0, 20).map((t) => `<tr class="del" data-why="${whyLink({ rel: name, pattern: t })}" title="Why not, now?">${t.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
+  const undef = rec.undef.get(name)?.sorted() ?? [];
+  body += undef.slice(0, 20).map((t) => `<tr class="undef" data-why="${whyLink({ rel: name, pattern: t })}" title="Undefined: neither true nor false. Why?">${t.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
   if (rows.length > limit) body += `<tr><td colspan="${cols.length}" class="muted">… ${rows.length - limit} more</td></tr>`;
-  if (!rows.length && !removed.length) body = `<tr><td colspan="${Math.max(1, cols.length)}" class="muted">empty</td></tr>`;
+  if (!rows.length && !removed.length && !undef.length) body = `<tr><td colspan="${Math.max(1, cols.length)}" class="muted">empty</td></tr>`;
   const info = prog!.rels.get(name)!;
   const kind = info.kind === "derived" ? "rule" : info.kind === "state" ? "actor state" : info.kind === "kind" ? "actors of this kind" : info.kind === "clock" ? "clock" : "facts";
   const chg = d && (d.added.length || d.removed.length) ? `<span class="chg"><span class="a">+${d.added.length}</span> <span class="r">−${d.removed.length}</span></span>` : "";
-  return `<div class="rel"><div class="rel-h"><span class="name">${esc(name)}</span><span class="kind">${kind} · ${rows.length}</span>${chg}</div>` +
+  return `<div class="rel"><div class="rel-h"><span class="name">${esc(name)}</span><span class="kind">${kind} · ${rows.length}${undef.length ? ` · ${undef.length} undefined` : ""}</span>${chg}</div>` +
     `<div class="scroll"><table><thead><tr>${cols.map((c, i) => {
       const lat = info.lattice;
       const isKey = lat
@@ -444,10 +446,10 @@ function watchView(rec: TickRecord, prev: TickRecord | null): string {
   if (!p.watches.length) return `<p class="muted">No watches. Add one to your program, e.g. <code>${esc(syntax.word("watch"))} together(a, b)</code>: it's a query whose answer you follow over time, a signal.</p>`;
   let h = `<p class="muted">A watch is a query you keep looking at: a signal. Green rows became true at this tick; struck rows stopped being true.</p>`;
   for (const w of p.watches) {
-    let cols: string[] = [], rows: Value[][] = [], before: Value[][] = [], err = "";
+    let cols: string[] = [], rows: Value[][] = [], before: Value[][] = [], undef: Value[][] = [], err = "";
     try {
       const r = rt!.watchRows(w, rec.tick);
-      cols = r.cols; rows = r.rows;
+      cols = r.cols; rows = r.rows; undef = r.undef ?? [];
       if (prev) before = rt!.watchRows(w, prev.tick).rows;
     } catch (e) { err = e instanceof Error ? e.message : String(e); }
     const k = (r: Value[]) => r.map(key).join("|");
@@ -457,7 +459,8 @@ function watchView(rec: TickRecord, prev: TickRecord | null): string {
     const target = (r: Value[]): WhyTarget => (w.view ? { rel: w.view, pattern: w.plan.locals.map((n) => (cols.includes(n) ? r[cols.indexOf(n)] : null)) } : { src: w.src });
     let body = rows.map((r) => `<tr class="${prev && !was.has(k(r)) ? "add" : ""}" data-why="${whyLink(target(r))}" title="Why?">${r.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
     body += gone.map((r) => `<tr class="del">${r.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
-    if (!rows.length && !gone.length) body = `<tr><td colspan="${Math.max(1, cols.length)}" class="muted">${cols.length ? "no results" : "false"}</td></tr>`;
+    body += undef.map((r) => `<tr class="undef" data-why="${whyLink(target(r))}" title="Undefined: neither true nor false. Why?">${r.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
+    if (!rows.length && !gone.length && !undef.length) body = `<tr><td colspan="${Math.max(1, cols.length)}" class="muted">${cols.length ? "no results" : "false"}</td></tr>`;
     if (!cols.length && rows.length) body = `<tr><td class="v-num">true</td></tr>`;
     h += `<div class="rel"><div class="rel-h"><span class="name">${esc(syntax.word("watch"))} ${esc(w.src)}</span><span class="kind">${rows.length} row${rows.length === 1 ? "" : "s"}</span></div>` +
       (err ? `<div class="errbox">${esc(err)}</div>` : `<div class="scroll"><table><thead><tr>${(cols.length ? cols : ["holds"]).map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`) + `</div>`;
