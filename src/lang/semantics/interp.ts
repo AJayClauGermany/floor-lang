@@ -180,7 +180,7 @@ export class Interp {
    * Each gets the caller's arguments, facts and clock, and the current depth of calls;
    * it returns the result, or undefined to have the interpreter run the function instead.
    */
-  readonly native = new Map<Closure, (args: Value[], ctx: Ctx, depth: number) => Value | undefined>();
+  readonly native = new WeakMap<Closure, (args: Value[], ctx: Ctx, depth: number) => Value | undefined>();
   private tooDeep(name: string, loc?: Loc): FloorError {
     return new FloorError(`Recursion too deep in ${name}: does it call itself forever, or on an argument that never gets smaller?`, loc);
   }

@@ -21,8 +21,10 @@
 // (`[x, ...xs]`, `++`) and records (`{...r, x: 1}`), reading a field (`r.x`, `c.x`),
 // `len` of a list or a string, ==, calls to other compiled functions and to numeric
 // builtins, `now`, tests of a relation (`p(x)`), `rel[k] == None`, and
-// `len([x for p(...)])`. Everything else (function values, comprehensions, `self`)
-// stays in the interpreter, and `compileFunctions` says why.
+// `len([x for p(...)])`; and function values: lambdas, named functions used as values,
+// calls of either, and `map`, `filter`, `fold`, `count`, `any`, `all` and `find`.
+// Everything else (comprehensions, `self`, `sortBy`, builtins as values) stays in the
+// interpreter, and `compileFunctions` says why.
 //
 // Everything but a number or a boolean is a WebAssembly garbage-collected value (GC,
 // in WebAssembly 3.0). A string is an array of UTF-16 code units, as in JavaScript, so
@@ -37,9 +39,16 @@
 //
 // A list is an array of the same `anyref`s, and a record a struct of two arrays, its
 // field names (strings) and their values, in the order the interpreter keeps them.
-// Nothing is ever changed once it is built, as in Floor. A string built from values
-// shows them exactly as the interpreter does (`show` in values.ts), numbers included;
-// a number too large to print exactly (2^53 and up) traps, and the interpreter prints it.
+// Nothing is ever changed once it is built, as in Floor.
+//
+// A closure is a struct holding its source's id, its name, the values it captured and a
+// typed reference to its code, one struct type per number of parameters; a call casts
+// to the one it needs and uses `call_ref`. A lambda is a function of its own. One that
+// comes out is the interpreter's Closure, which runs here when the interpreter calls it.
+//
+// A string built from values shows them exactly as the interpreter does (`show` in
+// values.ts), numbers included; a number too large to print exactly (2^53 and up)
+// traps, and the interpreter prints it.
 //
 // A compiled function gives exactly the interpreter's answer. It runs only when its
 // arguments have the kinds it was compiled for, and anything that would be an error
@@ -51,21 +60,24 @@
 import type { BodyItem, Decl, Expr, TypeExpr } from "../core/model.ts";
 import { FloorError } from "../core/errors.ts";
 import type { CompiledProgram } from "../semantics/checker.ts";
-import type { Ctx, Interp } from "../semantics/interp.ts";
+import { refs, type Ctx, type Interp } from "../semantics/interp.ts";
 import type { Ty } from "../semantics/types.ts";
-import { Closure, Ctor, Rec, Ref, tupleKey, type Value } from "../semantics/values.ts";
-import { assemble, Code, GC, OP, sleb, uleb, type Func, type FuncType, type Global, type Import, type ArrayType, type StructType, type ValType } from "./encode.ts";
+import { Closure, Ctor, Env, Rec, Ref, tupleKey, type Value } from "../semantics/values.ts";
+import { assemble, Code, GC, OP, sleb, uleb, type Func, type FuncType, type FuncTypeDef, type Global, type Import, type ArrayType, type StructType, type ValType } from "./encode.ts";
 
 /**
  * How a value is represented: `str` is an array of UTF-16 code units, `actor` a
  * struct holding its id, `ctor` a struct reference, `list` an array, `rec` a record's
- * struct, and `any` any of these, or a boxed number or boolean (see Gen.structs).
+ * struct, `fn` a closure, and `any` any of these, or a boxed number or boolean (see
+ * Gen.structs).
  */
-export type Kind = "num" | "bool" | "str" | "actor" | "ctor" | "list" | "rec" | "any";
+export type Kind = "num" | "bool" | "str" | "actor" | "ctor" | "list" | "rec" | "fn" | "any";
 /** Struct and array types (see Gen.structs): a constructor's tag, a boxed number, a string, a list, a record's names, a record, an actor, then one per number of fields. */
 const T_CTOR = 0, T_NUM = 1, T_STR = 2, T_LIST = 3, T_NAMES = 4, T_REC = 5, T_ACTOR = 6, T_FIRST_SHAPE = 7;
 const VT: Record<Kind, ValType> = {
-  num: "f64", bool: "i32", str: `ref ${T_STR}`, actor: `ref ${T_ACTOR}`, ctor: "ctor", list: `ref ${T_LIST}`, rec: `ref ${T_REC}`, any: "anyref",
+  num: "f64", bool: "i32", str: `ref ${T_STR}`, actor: `ref ${T_ACTOR}`, ctor: "ctor", list: `ref ${T_LIST}`, rec: `ref ${T_REC}`,
+  // a closure's struct type depends on its number of parameters: each call casts to the one it needs
+  fn: "anyref", any: "anyref",
 };
 /** Kinds whose values are numbers or booleans: everything else is a reference, and needs garbage collection. */
 const PLAIN = new Set<Kind>(["num", "bool"]);
@@ -94,6 +106,20 @@ export interface WasmBuild {
   reads: { field: string; rel: string; kinds: (Kind | null)[] }[];
   /** constructors, by tag; empty if no compiled function uses a constructor, list or record */
   ctors: { name: string; arity: number; fields: string[] }[];
+  /** what each closure the module makes is: a lambda, with the variables it captures, or a named function */
+  closures: ClosureSource[];
+}
+
+/** Where a closure comes from: enough for the interpreter to run it, if it must. */
+export interface ClosureSource {
+  /** "lambda", or the named function's name */
+  name: string;
+  params: string[];
+  body: Expr;
+  /** the variables a lambda captures, in the order its closure holds them */
+  captured: string[];
+  /** a lambda that reads facts or the clock (see Closure.open) */
+  open: boolean;
 }
 
 // ---------------------------------------------------------------- kinds
@@ -112,7 +138,7 @@ class K {
   seq = false;
 }
 const find = (k: K): K => (k.parent ? (k.parent = find(k.parent)) : k);
-const PLURAL: Record<Kind, string> = { num: "numbers", bool: "booleans", str: "strings", actor: "actors", ctor: "constructors", list: "lists", rec: "records", any: "values" };
+const PLURAL: Record<Kind, string> = { num: "numbers", bool: "booleans", str: "strings", actor: "actors", ctor: "constructors", list: "lists", rec: "records", fn: "functions", any: "values" };
 function unify(a: K, b: K): K {
   a = find(a); b = find(b);
   if (a === b) return a;
@@ -144,11 +170,13 @@ function kindOfAnnotation(t: TypeExpr | null | undefined, declared: Set<string>,
   if (t.k !== "tname") return null;
   if (declared.has(t.name) || t.name === "Option") return "ctor";
   if (classes.has(t.name)) return "actor";
-  if (!t.args.length) return t.name === "Number" ? "num" : t.name === "Bool" ? "bool" : t.name === "String" ? "str" : null;
+  if (!t.args.length) return t.name === "Number" ? "num" : t.name === "Bool" ? "bool" : t.name === "String" ? "str" : t.name === "Fn" ? "fn" : null;
   return null;
 }
 
 const NUM1 = new Set(["abs", "floor", "ceil", "sqrt", "round"]);
+/** Builtins that take a function, by their number of arguments; the function is the last, and each call of it takes one argument (fold's, two). */
+const HOF: Record<string, number> = { map: 2, filter: 2, fold: 3, count: 2, any: 2, all: 2, find: 2 };
 
 interface FnInfo {
   decl: Extract<Decl, { k: "fn" }>;
@@ -162,12 +190,21 @@ interface FnInfo {
 /** A relation read: which columns are bound, to what, and which are counted. */
 interface Read { rel: string; args: (Expr | null)[]; fresh: number[]; kinds: K[] }
 
+/** A lambda: the kinds of its parameters and result, and the variables it captures (with their kinds), in order. */
+interface Lambda { params: K[]; result: K; captured: { name: string; k: K }[] }
+
+/** An opaque kind: what is passed to or from a function value, or held in a field, can be anything. */
+const opaque = () => { const k = new K(); k.opaque = true; return k; };
+
 class Inference {
   readonly kinds = new Map<Expr, K>();
   readonly reads = new Map<Expr, Read>();
+  readonly lambdas = new Map<Expr, Lambda>();
+  /** how many arguments the closures the code makes or calls take: one struct type each */
+  readonly arities = new Set<number>();
   /** what can only be decided once every kind is known: checked by `validate` */
   private checks: { f: FnInfo; k: K; ok: (k: Kind) => boolean; why: string }[] = [];
-  constructor(private prog: CompiledProgram, private fns: Map<string, FnInfo>) {}
+  constructor(private prog: CompiledProgram, readonly fns: Map<string, FnInfo>) {}
   private get interp(): Interp { return this.prog.interp; }
 
   fn(f: FnInfo) {
@@ -225,7 +262,14 @@ class Inference {
       case "var": {
         const k = scope.get(e.name);
         if (k) return k;
-        throw new Skip(this.fns.has(e.name) || this.interp.globals.has(e.name) ? "uses a function as a value" : `uses '${e.name}'`);
+        const g = this.fns.get(e.name);
+        if (g) {
+          // a named function as a value: a closure of a function that calls it
+          this.arities.add(g.params.length);
+          f.calls.add(e.name);
+          return fixed("fn");
+        }
+        throw new Skip(this.interp.globals.has(e.name) ? `uses ${e.name} as a value, which isn't compiled` : `uses '${e.name}'`);
       }
       case "now": f.effects.add("time"); return fixed("num");
       case "unary": return e.op === "-" ? want(e.e, "num") : want(e.e, "bool");
@@ -283,7 +327,13 @@ class Inference {
         return out;
       }
       case "call": {
-        if (e.fn.k !== "var" || scope.has(e.fn.name)) throw new Skip("calls a function value");
+        if (e.fn.k !== "var" || scope.has(e.fn.name)) {
+          // a function value: what goes in and comes out can be anything
+          unify(this.expr(e.fn, scope, f), fixed("fn"));
+          e.args.forEach((a) => unify(this.expr(a, scope, f), opaque()));
+          this.arities.add(e.args.length);
+          return opaque();
+        }
         const name = e.fn.name;
         const callee = this.fns.get(name);
         if (callee) {
@@ -305,6 +355,13 @@ class Inference {
         if (name === "len" && e.args.length === 1) {
           sequence(this.expr(e.args[0], scope, f));
           return fixed("num");
+        }
+        if (HOF[name] === e.args.length) {
+          want(e.args[0], "list");
+          if (name === "fold") unify(this.expr(e.args[1], scope, f), opaque());
+          want(e.args[e.args.length - 1], "fn");
+          this.arities.add(name === "fold" ? 2 : 1);
+          return name === "map" || name === "filter" ? fixed("list") : name === "count" ? fixed("num") : name === "find" ? fixed("ctor") : name === "fold" ? opaque() : fixed("bool");
         }
         throw new Skip(`calls ${name}, which has no WebAssembly version yet`);
       }
@@ -339,7 +396,17 @@ class Inference {
         out.opaque = true;
         return out;
       }
-      case "lambda": throw new Skip("makes a function value");
+      case "lambda": {
+        // its own function: its parameters can be anything, and what it captures keeps its kind
+        const params = e.params.map(opaque);
+        const inner = new Map(scope);
+        e.params.forEach((p, i) => inner.set(p, params[i]));
+        const result = this.expr(e.body, inner, f);
+        const captured = [...refs(e)].filter((n) => scope.has(n)).map((name) => ({ name, k: scope.get(name)! }));
+        this.lambdas.set(e, { params, result, captured });
+        this.arities.add(params.length);
+        return fixed("fn");
+      }
       case "ref": return fixed("actor");
       case "self": throw new Skip("uses self");
       case "wild": throw new Skip("uses _ outside a pattern");
@@ -412,9 +479,12 @@ class Inference {
 
 const G_DEPTH = 0, G_FUEL = 1, G_TRAP = 2, G_FIRST_TEXT = 3;
 /** Helpers only the module's own code calls; the others are for its host. */
-const INTERNAL = new Set(["floor:text-eq", "floor:text-cmp", "floor:text-cat", "floor:join", "floor:num-text", "floor:quote", "floor:show", "floor:display", "floor:find", "floor:eq", "floor:concat", "floor:slice", "floor:merge", "floor:get"]);
+const INTERNAL = new Set([
+  "floor:text-eq", "floor:text-cmp", "floor:text-cat", "floor:join", "floor:num-text", "floor:quote", "floor:show", "floor:display", "floor:find", "floor:eq", "floor:concat", "floor:slice", "floor:merge", "floor:get",
+  ...Object.keys(HOF).map((n) => `floor:call-${n}`),
+]);
 /** The struct or array type of a kind's references. */
-const HEAP: Record<Exclude<Kind, "num" | "bool" | "any">, number> = { str: T_STR, actor: T_ACTOR, ctor: T_CTOR, list: T_LIST, rec: T_REC };
+const HEAP: Record<Exclude<Kind, "num" | "bool" | "fn" | "any">, number> = { str: T_STR, actor: T_ACTOR, ctor: T_CTOR, list: T_LIST, rec: T_REC };
 /** The interpreter's limit on nested calls (interp.ts). */
 const MAX_DEPTH = 3000;
 
@@ -428,6 +498,15 @@ class Gen {
   private shapes = new Map<number, number>();
   /** string constants: each an immutable global, made once when the module is instantiated */
   private texts = new Map<string, number>();
+  /** the struct every closure's extends (after the constructors' shapes), if the code makes or calls any */
+  private closure = -1;
+  /** by number of parameters: the type of a closure's code, and the closure's struct type */
+  private arities = new Map<number, { fn: number; clo: number }>();
+  /** what each closure is, by the id it holds */
+  readonly sources: ClosureSource[] = [];
+  private named = new Map<string, number>();
+  /** lambdas met in code: each becomes a function of its own, made by `closureFuncs` */
+  private pending: { e: Extract<Expr, { k: "lambda" }>; id: number }[] = [];
   constructor(
     private inf: Inference,
     private order: string[],
@@ -435,9 +514,21 @@ class Gen {
     readonly gc: boolean,
     /** every constructor, if `gc` */
     readonly ctors: { name: string; arity: number; fields: string[] }[],
+    /** whether a lambda reads facts or the clock */
+    private open: (e: Expr) => boolean,
   ) {
     this.tags = new Map(ctors.map((c, i) => [c.name, i]));
     for (const c of ctors) if (!this.shapes.has(c.arity)) this.shapes.set(c.arity, T_FIRST_SHAPE + this.shapes.size);
+    if (gc && inf.arities.size) {
+      this.closure = T_FIRST_SHAPE + this.shapes.size;
+      let next = this.closure + 1;
+      for (const n of [...inf.arities].sort((a, b) => a - b)) { this.arities.set(n, { fn: next, clo: next + 1 }); next += 2; }
+    }
+  }
+
+  /** The type of the code of a closure taking `n` arguments: its captured values, then each argument, to its result. */
+  private codeType(n: number): FuncType {
+    return { params: [VT.list, ...Array.from({ length: n }, () => "anyref" as const)], results: ["anyref"] };
   }
 
   /** Push the string constant `s`. */
@@ -464,8 +555,17 @@ class Gen {
    * a record (type 5: its names, an array of strings (type 4), and its values, a list),
    * an actor (type 6, holding its id), another constructor, or a value of the host's.
    */
-  structs(): (StructType | ArrayType)[] {
+  structs(): (StructType | ArrayType | FuncTypeDef)[] {
     if (!this.gc) return [];
+    // a closure: its source's id, its name (for show and ==), the values it captured, and,
+    // in the struct for its number of parameters, a reference to its code
+    const closures: (StructType | FuncTypeDef)[] = this.closure < 0 ? [] : [
+      { fields: ["i32", VT.str, VT.list], final: false },
+      ...[...this.arities.keys()].flatMap((n) => [
+        { func: this.codeType(n) },
+        { fields: ["i32" as const, VT.str, VT.list, `ref ${this.arities.get(n)!.fn}` as const], extends: this.closure, final: true },
+      ]),
+    ];
     return [
       { fields: ["i32"], final: false },
       { fields: ["f64"], final: true },
@@ -475,7 +575,89 @@ class Gen {
       { fields: [`ref ${T_NAMES}`, `ref ${T_LIST}`], final: true },
       { fields: [`ref ${T_STR}`], final: true },
       ...[...this.shapes.keys()].map((n) => ({ fields: ["i32" as const, ...Array.from({ length: n }, () => "anyref" as const)], extends: T_CTOR, final: true })),
+      ...closures,
     ];
+  }
+
+  /**
+   * Call the closure in local `f` (an `anyref`) with `n` arguments, which `args` pushes,
+   * each an `anyref`: its captured values, the arguments and its code, then `call_ref`.
+   * A value that isn't a closure taking `n` arguments traps.
+   */
+  private invoke(c: Code, f: number, n: number, args: () => void) {
+    const t = this.arities.get(n)!;
+    c.get(f).ref(GC.refCast, t.clo).gc(GC.structGet, t.clo, 2);
+    args();
+    c.get(f).ref(GC.refCast, t.clo).gc(GC.structGet, t.clo, 3);
+    c.op(OP.callRef, ...uleb(t.fn));
+  }
+
+  /** Push the closure of the named function `name`: no captured values, and a function that unboxes the arguments and calls it. */
+  private namedValue(c: Code, name: string) {
+    let id = this.named.get(name);
+    const decl = this.inf.fns.get(name)!.decl;
+    if (id === undefined) {
+      id = this.sources.length;
+      this.sources.push({ name, params: decl.params, body: decl.body, captured: [], open: false });
+      this.named.set(name, id);
+    }
+    c.i32(id);
+    this.text(c, name);
+    c.gc(GC.arrayNewFixed, T_LIST, 0);
+    this.refFixup(c, `floor:value ${name}`);
+    c.gc(GC.structNew, this.arities.get(decl.params.length)!.clo);
+  }
+
+  /**
+   * The functions closures run: one per lambda, and one per named function used as a
+   * value. Call it once every named function is generated; a lambda's may hold more.
+   */
+  closureFuncs(): { name: string; func: Func }[] {
+    const out: { name: string; func: Func }[] = [];
+    while (this.pending.length) {
+      const { e, id } = this.pending.shift()!;
+      out.push({ name: `floor:lambda ${id}`, func: this.lambda(e) });
+    }
+    for (const name of this.named.keys()) {
+      const f = this.inf.fns.get(name)!;
+      const code = new Code();
+      f.params.forEach((k, i) => { code.get(1 + i); this.unbox(code, kindOf(k)); });
+      this.callFixup(code, name);
+      this.box(code, kindOf(f.result));
+      out.push({ name: `floor:value ${name}`, func: { type: this.codeType(f.params.length), locals: [], code, ref: true } });
+    }
+    return out;
+  }
+
+  /** A lambda's function: its captured values, then its arguments, unboxed to the kinds its body uses them as. */
+  private lambda(e: Extract<Expr, { k: "lambda" }>): Func {
+    const lam = this.inf.lambdas.get(e)!;
+    const n = e.params.length;
+    const locals: ValType[] = [];
+    const local = (k: Kind) => { locals.push(VT[k]); return 1 + n + locals.length - 1; };
+    const code = new Code();
+    this.prologue(code);
+    const scope = new Map<string, number>();
+    lam.captured.forEach(({ name, k }, j) => {
+      const l = local(kindOf(k));
+      code.get(0).i32(j).gc(GC.arrayGet, T_LIST);
+      this.unbox(code, kindOf(k));
+      code.set(l);
+      scope.set(name, l);
+    });
+    e.params.forEach((p, i) => {
+      const k = kindOf(lam.params[i]);
+      if (VT[k] === "anyref") { scope.set(p, 1 + i); return; }
+      const l = local(k);
+      code.get(1 + i);
+      this.unbox(code, k);
+      code.set(l);
+      scope.set(p, l);
+    });
+    this.expr(e.body, scope, code, local);
+    this.box(code, kindOf(lam.result));
+    this.epilogue(code);
+    return { type: this.codeType(n), locals, code, ref: true };
   }
 
   /** Field `i` of the constructor value on the stack (`ctor` or `anyref`), as an `anyref`. */
@@ -491,11 +673,14 @@ class Gen {
     else if (k === "bool") c.gc(GC.refI31);
   }
 
-  /** Turn the `anyref` on the stack into a value of kind `k`: a trap if it isn't one, and the interpreter takes over. */
+  /**
+   * Turn the `anyref` on the stack into a value of kind `k`: a trap if it isn't one, and
+   * the interpreter takes over. A function value stays an `anyref`, cast when it is called.
+   */
   private unbox(c: Code, k: Kind) {
     if (k === "num") c.ref(GC.refCast, T_NUM).gc(GC.structGet, T_NUM, 0);
     else if (k === "bool") c.ref(GC.refCast, "i31").gc(GC.i31GetU);
-    else if (k !== "any") c.ref(GC.refCastNull, HEAP[k]);
+    else if (k !== "any" && k !== "fn") c.ref(GC.refCastNull, HEAP[k]);
   }
 
   /** Item `i` of the list on the stack (a `list` or an `anyref`), as an `anyref`. */
@@ -513,6 +698,13 @@ class Gen {
 
   private callFixup(c: Code, name: string) {
     c.op(OP.call);
+    this.fixups.push({ code: c, at: c.bytes.length, name });
+    c.op(0, 0, 0, 0, 0);
+  }
+
+  /** `ref.func` of a defined function, patched like a call. */
+  private refFixup(c: Code, name: string) {
+    c.op(OP.refFunc);
     this.fixups.push({ code: c, at: c.bytes.length, name });
     c.op(0, 0, 0, 0, 0);
   }
@@ -719,6 +911,11 @@ class Gen {
       setPart(at(4), () => last("}"));
     });
     sh.get(3); call(sh, "floor:join"); sh.op(OP.return, OP.end);
+    // a closure: "<fn name>", as the interpreter shows any function
+    if (this.closure >= 0) {
+      is(sh, 0, this.closure);
+      answer(sh, () => { this.text(sh, "<fn "); cast(sh, 0, this.closure).gc(GC.structGet, this.closure, 1); this.text(sh, ">"); sh.gc(GC.arrayNewFixed, T_LIST, 3); call(sh, "floor:join"); });
+    }
     sh.op(OP.unreachable);
     add("floor:show", ["anyref"], S, sh, ["i32", "i32", L]);
 
@@ -794,7 +991,17 @@ class Gen {
       call(eq, "floor:eq"); eq.op(OP.i32Eqz); no(eq);
     });
     eq.i32(1).op(OP.return, OP.end);
-    // a is the host's: unequal to any value of the module's own, else for the interpreter
+    // closures: equal if their names are (`key` in values.ts), so any two lambdas are; a
+    // value of the module's own of another kind isn't, and one of the host's may be
+    if (this.closure >= 0) {
+      is(eq, 0, this.closure).begin("if");
+      is(eq, 1, this.closure).begin("if");
+      cast(eq, 0, this.closure).gc(GC.structGet, this.closure, 1); cast(eq, 1, this.closure).gc(GC.structGet, this.closure, 1);
+      call(eq, "floor:text-eq"); eq.op(OP.return, OP.end);
+      for (const heap of [T_NUM, "i31", T_STR, T_ACTOR, T_CTOR, T_LIST, T_REC] as const) { is(eq, 1, heap); no(eq); }
+      eq.op(OP.unreachable, OP.end);
+    }
+    // a is the host's: unequal to any value of the module's own but a closure, else for the interpreter
     for (const heap of [T_NUM, "i31", T_STR, T_ACTOR, T_CTOR, T_LIST, T_REC] as const) { is(eq, 1, heap); no(eq); }
     eq.op(OP.unreachable);
     add("floor:eq", ["anyref", "anyref"], "i32", eq, ["f64", "f64", "i32", "i32"]);
@@ -815,6 +1022,55 @@ class Gen {
     slice.get(2).i32(0).get(0).get(1).get(0).gc(GC.arrayLen).get(1).op(OP.i32Sub).gc(GC.arrayCopy, T_LIST, T_LIST);
     slice.get(2);
     add("floor:slice", [L, "i32"], L, slice, [L]);
+
+    // ---- functions that take a function, as builtins.ts: each calls it on the items in order
+    const each = (c: Code, i: number, xs: number, body: () => void) => loop(c, i, () => { c.get(xs); len(c); }, body);
+    /** call the function in local f with item i of list xs; leave whether it said true */
+    const holds = (c: Code, f: number, xs: number, i: number) => { this.invoke(c, f, 1, () => c.get(xs).get(i).gc(GC.arrayGet, T_LIST)); this.unbox(c, "bool"); };
+    if (this.arities.has(1)) {
+      const mp = new Code();
+      mp.get(0); len(mp); mp.gc(GC.arrayNewDefault, T_LIST).set(3);
+      each(mp, 2, 0, () => { mp.get(3).get(2); this.invoke(mp, 1, 1, () => mp.get(0).get(2).gc(GC.arrayGet, T_LIST)); mp.gc(GC.arraySet, T_LIST); });
+      mp.get(3);
+      add("floor:call-map", [L, "anyref"], L, mp, ["i32", L]);
+
+      const fl = new Code();
+      fl.get(0); len(fl); fl.gc(GC.arrayNewDefault, T_LIST).set(3);
+      each(fl, 2, 0, () => {
+        holds(fl, 1, 0, 2);
+        fl.begin("if").get(3).get(4).get(0).get(2).gc(GC.arrayGet, T_LIST).gc(GC.arraySet, T_LIST).get(4).i32(1).op(OP.i32Add).set(4).op(OP.end);
+      });
+      fl.get(4).gc(GC.arrayNewDefault, T_LIST).set(5).get(5).i32(0).get(3).i32(0).get(4).gc(GC.arrayCopy, T_LIST, T_LIST).get(5);
+      add("floor:call-filter", [L, "anyref"], L, fl, ["i32", L, "i32", L]);
+
+      const ct = new Code();
+      each(ct, 2, 0, () => { holds(ct, 1, 0, 2); ct.begin("if").get(3).i32(1).op(OP.i32Add).set(3).op(OP.end); });
+      ct.get(3).op(OP.f64ConvertI32U);
+      add("floor:call-count", [L, "anyref"], "f64", ct, ["i32", "i32"]);
+
+      const an = new Code();
+      each(an, 2, 0, () => { holds(an, 1, 0, 2); answer(an, () => an.i32(1)); });
+      an.i32(0);
+      add("floor:call-any", [L, "anyref"], "i32", an, ["i32"]);
+
+      const al = new Code();
+      each(al, 2, 0, () => { holds(al, 1, 0, 2); al.op(OP.i32Eqz); no(al); });
+      al.i32(1);
+      add("floor:call-all", [L, "anyref"], "i32", al, ["i32"]);
+
+      // find: Some(the first item it holds for), or None
+      const fd = new Code();
+      each(fd, 2, 0, () => { holds(fd, 1, 0, 2); answer(fd, () => fd.i32(this.tags.get("Some")!).get(0).get(2).gc(GC.arrayGet, T_LIST).gc(GC.structNew, this.shapes.get(1)!)); });
+      fd.i32(this.tags.get("None")!).gc(GC.structNew, this.shapes.get(0)!);
+      add("floor:call-find", [L, "anyref"], "ctor", fd, ["i32"]);
+    }
+    if (this.arities.has(2)) {
+      // fold(xs, init, f): f(f(init, x0), x1)...
+      const fo = new Code();
+      each(fo, 3, 0, () => { this.invoke(fo, 2, 2, () => fo.get(1).get(0).get(3).gc(GC.arrayGet, T_LIST)); fo.set(1); });
+      fo.get(1);
+      add("floor:call-fold", [L, "anyref", "anyref"], "anyref", fo, ["i32"]);
+    }
 
     // floor:merge(base, add): base's fields in their order, with add's values for the
     // names add has, then add's other fields, as `{...base, add}` in the interpreter
@@ -866,6 +1122,7 @@ class Gen {
     fn("floor:host", ["externref"], "anyref", (c) => c.get(0).gc(GC.anyConvertExtern));
     fn("floor:kind", ["anyref"], "i32", (c) => {
       ([[T_NUM, 0], [T_STR, 1], ["i31", 2], [T_CTOR, 3], [T_LIST, 5], [T_REC, 6], [T_ACTOR, 7]] as const).forEach(([heap, n]) => { is(c, 0, heap); answer(c, () => c.i32(n)); });
+      if (this.closure >= 0) { is(c, 0, this.closure); answer(c, () => c.i32(8)); }
       c.i32(4);
     });
     fn("floor:num-of", ["anyref"], "f64", (c) => { c.get(0); this.unbox(c, "num"); });
@@ -905,6 +1162,16 @@ class Gen {
     for (const [n, t] of this.shapes) {
       for (let i = 0; i < n; i++) fn(`floor:field ${n} ${i}`, ["ctor"], "anyref", (c) => c.get(0).ref(GC.refCastNull, t).gc(GC.structGet, t, i + 1));
     }
+    // a closure: where it comes from and what it captured, so the interpreter can run it
+    // too; a way to call it; and the closure of each named function used as a value
+    if (this.closure >= 0) {
+      fn("floor:closure-src", ["anyref"], "i32", (c) => cast(c, 0, this.closure).gc(GC.structGet, this.closure, 0));
+      fn("floor:closure-env", ["anyref"], L, (c) => cast(c, 0, this.closure).gc(GC.structGet, this.closure, 2));
+      for (const n of this.arities.keys()) {
+        fn(`floor:apply ${n}`, ["anyref", ...Array.from({ length: n }, () => "anyref" as const)], "anyref", (c) => this.invoke(c, 0, n, () => { for (let i = 1; i <= n; i++) c.get(i); }));
+      }
+      for (const name of this.named.keys()) fn(`floor:fn-value ${name}`, [], "anyref", (c) => this.namedValue(c, name));
+    }
     return out;
   }
 
@@ -923,16 +1190,21 @@ class Gen {
     const params = f.params.map(kindOf);
     const local = (k: Kind) => { locals.push(VT[k]); return params.length + locals.length - 1; };
     const code = new Code();
-    // prologue: the interpreter's depth limit, then one unit of fuel
+    this.prologue(code);
+    const scope = new Map(f.decl.params.map((p, i) => [p, i] as const));
+    this.expr(f.decl.body, scope, code, local);
+    this.epilogue(code);
+    return { type: { params: params.map((k) => VT[k]), results: [VT[kindOf(f.result)]] }, locals, code, export: f.decl.name };
+  }
+
+  /** The interpreter's depth limit, then one unit of fuel: every function a call runs, named or a lambda, starts so. */
+  private prologue(code: Code) {
     code.gget(G_DEPTH).i32(MAX_DEPTH).op(OP.i32GeS).begin("if").op(OP.unreachable, OP.end);
     code.gget(G_DEPTH).i32(1).op(OP.i32Add).gset(G_DEPTH);
     code.gget(G_FUEL).i64(1).op(OP.i64Sub).gset(G_FUEL);
     code.gget(G_FUEL).i64(0).op(OP.i64LtS).begin("if").i32(1).gset(G_TRAP).op(OP.unreachable, OP.end);
-    const scope = new Map(f.decl.params.map((p, i) => [p, i] as const));
-    this.expr(f.decl.body, scope, code, local);
-    code.gget(G_DEPTH).i32(1).op(OP.i32Sub).gset(G_DEPTH);
-    return { type: { params: params.map((k) => VT[k]), results: [VT[kindOf(f.result)]] }, locals, code, export: f.decl.name };
   }
+  private epilogue(code: Code) { code.gget(G_DEPTH).i32(1).op(OP.i32Sub).gset(G_DEPTH); }
 
   /**
    * The helpers a module needs: those its functions call, and those its host needs to
@@ -951,7 +1223,7 @@ class Gen {
     };
     for (const f of defined) for (const n of calls.get(f.code) ?? []) visit(n);
     // a value that can hold anything needs every way to build and read one
-    const anything = ["any", "ctor", "list", "rec"].some((k) => crossing.has(k as Kind));
+    const anything = ["any", "ctor", "list", "rec", "fn"].some((k) => crossing.has(k as Kind));
     const text = crossing.has("str") || crossing.has("actor");
     for (const h of helpers) {
       const host = !INTERNAL.has(h.name);
@@ -992,7 +1264,26 @@ class Gen {
         return;
       }
       case "ref": this.text(c, e.name).gc(GC.structNew, T_ACTOR); return;
-      case "var": c.get(scope.get(e.name)!); return;
+      case "var": {
+        const l = scope.get(e.name);
+        if (l !== undefined) c.get(l);
+        else this.namedValue(c, e.name);
+        return;
+      }
+      case "lambda": {
+        // a closure: its id, its name, the values it captures, boxed, and its code
+        const lam = this.inf.lambdas.get(e)!;
+        const id = this.sources.length;
+        this.sources.push({ name: "lambda", params: e.params, body: e.body, captured: lam.captured.map((x) => x.name), open: this.open(e) });
+        this.pending.push({ e, id });
+        c.i32(id);
+        this.text(c, "lambda");
+        for (const { name, k } of lam.captured) { c.get(scope.get(name)!); this.box(c, kindOf(k)); }
+        c.gc(GC.arrayNewFixed, T_LIST, lam.captured.length);
+        this.refFixup(c, `floor:lambda ${id}`);
+        c.gc(GC.structNew, this.arities.get(e.params.length)!.clo);
+        return;
+      }
       case "now": c.call(this.imp("floor:time", "now", { params: [], results: ["f64"] })); return;
       case "unary":
         go(e.e);
@@ -1097,7 +1388,16 @@ class Gen {
         return;
       }
       case "call": {
-        const name = (e.fn as Extract<Expr, { k: "var" }>).name;
+        if (e.fn.k !== "var" || scope.has(e.fn.name)) {
+          // a function value: its arguments boxed, its result unboxed to what the code uses it as
+          const f = local("any");
+          go(e.fn);
+          c.set(f);
+          this.invoke(c, f, e.args.length, () => e.args.forEach((a) => { go(a); this.box(c, this.kind(a)); }));
+          this.unbox(c, this.kind(e));
+          return;
+        }
+        const name = e.fn.name;
         if (this.order.includes(name)) {
           e.args.forEach((a) => go(a));
           c.op(OP.call);
@@ -1107,6 +1407,12 @@ class Gen {
         }
         const read = this.inf.testReads.get(e.args);
         if (read) { this.read(read, scope, c, local); c.f64(0).op(OP.f64Gt); return; }
+        if (HOF[name] === e.args.length) {
+          e.args.forEach((a, i) => { go(a); if (name === "fold" && i === 1) this.box(c, this.kind(a)); });
+          this.callFixup(c, `floor:call-${name}`);
+          if (name === "fold") this.unbox(c, this.kind(e));
+          return;
+        }
         this.builtin(name, e.args, scope, c, local);
         return;
       }
@@ -1368,8 +1674,11 @@ export function compileFunctions(prog: CompiledProgram): WasmBuild {
   const gc = (k: K) => !PLAIN.has(kindOf(k));
   const usesCtors = [...fns.values()].some((f) => [...f.params, f.result].some(gc)) || [...inf!.kinds.values()].some(gc);
   const ctors = usesCtors ? [...prog.interp.ctors].map(([name, fields]) => ({ name, arity: fields.length, fields })) : [];
-  const gen = new Gen(inf!, order, usesCtors, ctors);
-  const defined = order.map((n) => gen.fn(fns.get(n)!));
+  const gen = new Gen(inf!, order, usesCtors, ctors, (e) => prog.interp.openLambdas.has(e));
+  const named = order.map((n) => gen.fn(fns.get(n)!));
+  const closures = gen.closureFuncs();
+  order.push(...closures.map((h) => h.name));
+  const defined = [...named, ...closures.map((h) => h.func)];
   const crossing = new Set<Kind>([...fns.values()].flatMap((f) => [...f.params, f.result].map(kindOf)));
   for (const r of gen.readImports) for (const k of r.kinds) if (k) crossing.add(k);
   const helpers = gen.prune(gen.helpers(), defined, crossing);
@@ -1399,6 +1708,7 @@ export function compileFunctions(prog: CompiledProgram): WasmBuild {
     imports: gen.imports.map(({ module, field }) => ({ module, field })),
     reads: gen.readImports,
     ctors,
+    closures: gen.sources,
   };
 }
 
@@ -1427,6 +1737,11 @@ export class WasmFunctions {
   private layouts: Map<string, { name: string; arity: number }>;
   /** actors by id, so that an actor that comes back is the object that went in */
   private actors = new Map<string, Ref>();
+  /** closures the module made, as the interpreter's, both ways: one comes back as the object that went out */
+  private closures = new WeakMap<object, Closure>();
+  private wasmClosures = new WeakMap<Closure, unknown>();
+  /** the interpreter these functions are installed in */
+  private interp?: Interp;
 
   constructor(build: WasmBuild, opts: WasmOptions = {}) {
     this.build = build;
@@ -1492,7 +1807,7 @@ export class WasmFunctions {
         }
         return new Rec(fields);
       }
-      case "any":
+      case "fn": case "any":
         switch (ex["floor:kind"](x) as number) {
           case 0: return ex["floor:num-of"](x) as number;
           case 1: return this.decode(ex["floor:text-of"](x), "str");
@@ -1501,9 +1816,48 @@ export class WasmFunctions {
           case 5: return this.decode(ex["floor:list-of"](x), "list");
           case 6: return this.decode(ex["floor:rec-of"](x), "rec");
           case 7: return this.decode(ex["floor:actor-of"](x), "actor");
+          case 8: return this.closure(x as object);
           default: return ex["floor:host-of"](x) as Value; // the host's own value, as it went in
         }
     }
+  }
+
+  /**
+   * A closure the module made, as the interpreter's: a named function is the program's
+   * own; a lambda is a new Closure of its source and the values it captured, which the
+   * interpreter runs here (through `floor:apply`) when it calls it.
+   */
+  private closure(x: object): Closure {
+    const known = this.closures.get(x);
+    if (known) return known;
+    const ex = this.exports;
+    const src = this.build.closures[ex["floor:closure-src"](x) as number];
+    let v: Closure;
+    const global = src.name !== "lambda" ? this.interp?.globals.get(src.name) : undefined;
+    if (global instanceof Closure) v = global;
+    else {
+      const env = ex["floor:closure-env"](x);
+      const vars = new Map(src.captured.map((n, i) => [n, this.decode(ex["floor:list-get"](env, i), "any")] as const));
+      v = new Closure(src.name, src.params, src.body, new Env(vars));
+      v.open = src.open;
+      this.interp?.native.set(v, (args, ctx, depth) => this.apply(x, args, ctx, depth));
+    }
+    this.closures.set(x, v);
+    this.wasmClosures.set(v, x);
+    return v;
+  }
+
+  /** A closure as the module's, if it can be one: one the module made, or a compiled function used as a value. */
+  private closureOf(v: Value): unknown {
+    if (!(v instanceof Closure)) return undefined;
+    const known = this.wasmClosures.get(v);
+    if (known !== undefined) return known;
+    const make = this.exports[`floor:fn-value ${v.name}`];
+    if (!make || this.interp?.globals.get(v.name) !== v) return undefined;
+    const x = make();
+    this.closures.set(x as object, v);
+    this.wasmClosures.set(v, x);
+    return x;
   }
 
   /** A Floor value as a WebAssembly one, or undefined if it isn't of kind `k`. */
@@ -1533,8 +1887,11 @@ export class WasmFunctions {
         names.forEach((n, i) => ex["floor:rec-set"](r, i, this.text(n), this.encode(v.fields[n], "any")));
         return r;
       }
+      case "fn": return this.closureOf(v);
       case "any": {
         const ex = this.exports;
+        const f = this.closureOf(v);
+        if (f !== undefined) return f;
         if (typeof v === "number") return ex["floor:num"](v);
         if (typeof v === "boolean") return ex["floor:bool"](v ? 1 : 0);
         if (typeof v === "string") return this.encode(v, "str");
@@ -1542,7 +1899,7 @@ export class WasmFunctions {
         if (v instanceof Ctor && this.layouts.has(v.name)) return this.encode(v, "ctor");
         if (Array.isArray(v)) return this.encode(v, "list");
         if (v instanceof Rec) return this.encode(v, "rec");
-        return ex["floor:host"](v); // a function: held, never opened
+        return ex["floor:host"](v); // a function of the host's: held, never opened or called
       }
     }
   }
@@ -1561,6 +1918,16 @@ export class WasmFunctions {
       if (x === undefined) return undefined;
       raw.push(x);
     }
+    return this.run(name, raw, f.result, ctx, depth);
+  }
+
+  /** Call a closure the module made, for the interpreter: as `call`, with every value an `anyref`. */
+  private apply(x: unknown, args: readonly Value[], ctx: Ctx, depth: number): Value | undefined {
+    if (!this.exports[`floor:apply ${args.length}`]) return undefined;
+    return this.run(`floor:apply ${args.length}`, [x, ...args.map((a) => this.encode(a, "any"))], "any", ctx, depth, "a lambda");
+  }
+
+  private run(name: string, raw: unknown[], result: Kind, ctx: Ctx, depth: number, label = name): Value | undefined {
     const g = this.instance.exports as Record<string, WebAssembly.Global & ((...a: unknown[]) => unknown)>;
     g["floor:depth"].value = depth;
     g["floor:fuel"].value = this.fuel;
@@ -1570,9 +1937,9 @@ export class WasmFunctions {
     try {
       const out = g[name](...raw);
       this.stats.calls++;
-      return this.decode(out, f.result);
+      return this.decode(out, result);
     } catch (e) {
-      if (g["floor:trap"].value === 1) throw new FloorError(`${name} ran out of fuel: it made more than ${this.fuel} calls, the limit its host set`);
+      if (g["floor:trap"].value === 1) throw new FloorError(`${label} ran out of fuel: it made more than ${this.fuel} calls, the limit its host set`);
       if (e instanceof Fallback || e instanceof WebAssembly.RuntimeError || e instanceof RangeError) {
         this.stats.fallbacks++;
         return undefined;
@@ -1585,6 +1952,7 @@ export class WasmFunctions {
 
   /** Make the interpreter run these functions here, wherever they are called from. */
   install(interp: Interp): this {
+    this.interp = interp;
     for (const f of this.build.fns) {
       const c = interp.globals.get(f.name);
       if (c instanceof Closure) interp.native.set(c, (args, ctx, depth) => this.call(f.name, args, ctx, depth));

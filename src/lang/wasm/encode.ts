@@ -27,6 +27,9 @@ export interface StructType { fields: ValType[]; extends?: number; final: boolea
 /** An array type, of mutable elements (so one can be filled once it is made; Floor never changes it after). `i16` is packed: UTF-16 code units. */
 export interface ArrayType { array: ValType | "i16" }
 
+/** A function type declared among the struct types, so a struct can hold a reference to such a function (a closure's code). */
+export interface FuncTypeDef { func: FuncType }
+
 /** Unsigned LEB128. */
 export function uleb(n: number): number[] {
   const out: number[] = [];
@@ -68,6 +71,7 @@ export const OP = {
   i64Sub: 0x7d, i64DivU: 0x80, i64RemU: 0x82,
   f64Abs: 0x99, f64Neg: 0x9a, f64Ceil: 0x9b, f64Floor: 0x9c, f64Sqrt: 0x9f,
   f64Add: 0xa0, f64Sub: 0xa1, f64Mul: 0xa2, f64Div: 0xa3, f64Min: 0xa4, f64Max: 0xa5, f64Copysign: 0xa6,
+  callRef: 0x14, refFunc: 0xd2,
   i32WrapI64: 0xa7, i64TruncF64S: 0xb0,
   f64ConvertI32S: 0xb7, f64ConvertI32U: 0xb8,
 } as const;
@@ -111,32 +115,38 @@ export class Code {
 export interface Import { module: string; field: string; type: FuncType }
 /** A global; `init` is a number, or the instructions of a constant expression (such as a string's `array.new_fixed`). */
 export interface Global { type: ValType; mutable: boolean; init: number | bigint | Code; export?: string }
-export interface Func { type: FuncType; locals: ValType[]; code: Code; export?: string }
+/** A defined function; `ref` if code takes a reference to it (`ref.func`), which the module must declare. */
+export interface Func { type: FuncType; locals: ValType[]; code: Code; export?: string; ref?: boolean }
 
 /**
  * Assemble a module. Imported functions are numbered first, then defined ones. Struct
  * types come first among types, so they keep the indices of `structs`; with any, the
- * first is the one a `ctor` value type refers to.
+ * first is the one a `ctor` value type refers to. A function whose type is one of the
+ * function types among them has that type.
  */
-export function assemble(imports: Import[], globals: Global[], funcs: Func[], structs: (StructType | ArrayType)[] = []): Uint8Array {
+export function assemble(imports: Import[], globals: Global[], funcs: Func[], structs: (StructType | ArrayType | FuncTypeDef)[] = []): Uint8Array {
   const types: FuncType[] = [];
+  const declared = structs.map((t) => ("func" in t ? JSON.stringify(t.func) : null));
   const typeIndex = (t: FuncType) => {
     const k = JSON.stringify(t);
+    const d = declared.indexOf(k);
+    if (d >= 0) return d;
     let i = types.findIndex((x) => JSON.stringify(x) === k);
     if (i < 0) { i = types.length; types.push(t); }
     return structs.length + i;
   };
+  const sig = (t: FuncType) => [0x60, ...vec(t.params.map(valtype)), ...vec(t.results.map(valtype))];
   const importEntries = imports.map((im) => [...name(im.module), ...name(im.field), 0x00, ...uleb(typeIndex(im.type))]);
   const funcEntries = funcs.map((f) => uleb(typeIndex(f.type)));
   const section = (id: number, body: number[]) => (body.length > 1 || body[0] !== 0 ? [id, ...uleb(body.length), ...body] : []);
 
-  const structSec = structs.map((t) => ("array" in t
+  const structSec = structs.map((t) => ("func" in t ? sig(t.func) : "array" in t
     ? [0x4f, 0x00, 0x5e, ...(t.array === "i16" ? [0x77] : valtype(t.array)), 0x01] // final, no supertype; mutable elements
     : [
       t.final ? 0x4f : 0x50, ...vec(t.extends === undefined ? [] : [uleb(t.extends)]),
       0x5f, ...vec(t.fields.map((f) => [...valtype(f), 0x00])), // 0x00: immutable
     ]));
-  const typeSec = vec([...structSec, ...types.map((t) => [0x60, ...vec(t.params.map(valtype)), ...vec(t.results.map(valtype))])]);
+  const typeSec = vec([...structSec, ...types.map(sig)]);
   const globalSec = vec(globals.map((g) => {
     const init = g.init instanceof Code ? g.init : new Code();
     if (g.init instanceof Code) { /* given */ } else if (g.type === "i32") init.i32(Number(g.init));
@@ -147,6 +157,9 @@ export function assemble(imports: Import[], globals: Global[], funcs: Func[], st
   const exports: number[][] = [];
   funcs.forEach((f, i) => { if (f.export) exports.push([...name(f.export), 0x00, ...uleb(imports.length + i)]); });
   globals.forEach((g, i) => { if (g.export) exports.push([...name(g.export), 0x03, ...uleb(i)]); });
+  // functions code takes a reference to: one declarative segment (flags 3, of funcref, 0x00)
+  const refs = funcs.flatMap((f, i) => (f.ref ? [uleb(imports.length + i)] : []));
+  const elemSec = refs.length ? vec([[0x03, 0x00, ...vec(refs)]]) : [0];
   const codeSec = vec(funcs.map((f) => {
     // locals, run-length encoded by type
     const runs: { n: number; t: ValType }[] = [];
@@ -166,6 +179,7 @@ export function assemble(imports: Import[], globals: Global[], funcs: Func[], st
     ...section(3, vec(funcEntries)),
     ...section(6, globalSec),
     ...section(7, vec(exports)),
+    ...section(9, elemSec),
     ...section(10, codeSec),
   ]);
 }

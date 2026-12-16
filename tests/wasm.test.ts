@@ -133,9 +133,42 @@ at 3 { @b <- add("pad", 1)  @a <- step(2) }
 at 4 { @b <- add("pad", 1)  @b <- step(0) }
 `;
 
+const functions = `
+fn inc(x) = x + 1
+fn scale(k) = (x) => x * k
+fn through(fs, x) = fold(fs, x, (acc, f) => f(acc))
+fn pipeline(k) = [inc, scale(k), (x) => x - k]
+fn run(k, x) = through(pipeline(k), x)
+fn evens(xs) = filter(xs, (x) => x % 2 == 0)
+fn labels(xs, tag) = map(xs, (x) => "{tag}:{x}")
+fn heavy(xs, limit) = count(xs, (x) => x > limit)
+fn has_neg(xs) = any(xs, (x) => x < 0)
+fn positive(xs) = all(xs, (x) => x > 0)
+fn first_over(xs, k) = find(xs, (x) => x > k)
+fn total(xs) = fold(xs, 0, (a, b) => a + b)
+fn twice(f, x) = f(f(x))
+
+actor Counter(tag) {
+  state xs = []
+  state k = 1
+  on add(n) { xs := xs ++ [n] }
+  on factor(n) { k := n }
+}
+rule stats(c, t, e, h) if Counter.xs(c, xs), t = total(xs), e = evens(xs), h = heavy(xs, 2)
+rule tags(c, ls) if Counter.xs(c, xs), ls = labels(xs, "n")
+rule flags(c, a, b, f) if Counter.xs(c, xs), Counter.k(c, k), a = has_neg(xs), b = positive(xs), f = first_over(xs, k)
+rule piped(c, v, w) if Counter.k(c, k), v = run(k, 10), w = twice(scale(k), 1)
+spawn @a = Counter("ana")
+spawn @b = Counter("ben")
+at 1 { @a <- add(3)  @b <- add(-1) }
+at 2 { @a <- add(4)  @a <- factor(2) }
+at 3 { @b <- add(6)  @b <- factor(5) }
+at 4 { @a <- add(1)  @b <- add(2) }
+`;
+
 describe("law: compiled functions give the same history", () => {
   // Compiling a function to WebAssembly must never change what a program does.
-  for (const [f, src] of [...examples, ["numeric functions", numeric] as const, ["constructors", constructors] as const, ["lists and records", structures] as const]) {
+  for (const [f, src] of [...examples, ["numeric functions", numeric] as const, ["constructors", constructors] as const, ["lists and records", structures] as const, ["function values", functions] as const]) {
     it(f, () => {
       const { plain, fast } = bothWays(src);
       expect(fast.history.length).toBe(plain.history.length);
@@ -176,6 +209,23 @@ describe("law: compiled functions give the same history", () => {
     expect(wasm.build.fns.map((f) => `${f.name}(${f.params.join(", ")}) -> ${f.result}`)).toEqual([
       "total(list) -> num", "names(list) -> list", "push(list, any) -> list", "biggest(list) -> ctor",
       "point(any, any) -> rec", "moved(rec, num) -> rec", "dist(any) -> num", "same_place(any, any) -> bool",
+    ]);
+    expect(wasm.stats.calls).toBeGreaterThan(50);
+    expect(wasm.stats.fallbacks).toBe(0);
+  });
+
+  it("the function value program really runs its functions, and its lambdas, in WebAssembly", () => {
+    const { wasm } = bothWays(functions);
+    expect(wasm.build.skipped).toEqual(new Map());
+    expect(wasm.build.fns.map((f) => `${f.name}(${f.params.join(", ")}) -> ${f.result}`)).toEqual([
+      "inc(num) -> num", "scale(num) -> fn", "through(list, any) -> any", "pipeline(num) -> list", "run(num, any) -> any",
+      "evens(list) -> list", "labels(list, any) -> list", "heavy(list, num) -> num", "has_neg(list) -> bool", "positive(list) -> bool",
+      "first_over(list, num) -> ctor", "total(list) -> any", "twice(fn, any) -> any",
+    ]);
+    // a lambda is a closure; inc, used as a value, is one too
+    expect(wasm.build.closures.map((c) => `${c.name}(${c.params}) [${c.captured}]`)).toEqual([
+      "lambda(x) [k]", "lambda(acc,f) []", "inc(x) []", "lambda(x) [k]", "lambda(x) []", "lambda(x) [tag]", "lambda(x) [limit]",
+      "lambda(x) []", "lambda(x) []", "lambda(x) [k]", "lambda(a,b) []",
     ]);
     expect(wasm.stats.calls).toBeGreaterThan(50);
     expect(wasm.stats.fallbacks).toBe(0);
@@ -435,6 +485,110 @@ fn nums(xs) = match xs { [] => 0, [x, ...rest] => x + nums(rest) }`);
     expect(show(w.call("with", [new Rec({ c: 1, a: 2 }), 3], {})!)).toBe(show(prog.interp.call(prog.interp.globals.get("with") as Closure, [new Rec({ c: 1, a: 2 }), 3])));
   });
 
+  it("on function values: made, captured, called, passed, shown and compared as the interpreter does", () => {
+    const prog = compile(`fn inc(x) = x + 1
+fn adder(n) = (x) => x + n
+fn compose(f, g) = (x) => f(g(x))
+fn twice(f, x) = f(f(x))
+fn mapped(xs, n) = map(xs, adder(n))
+fn composed(xs, n) = map(xs, compose(inc, adder(n)))
+fn kept(xs, v) = filter(xs, (x) => x == v)
+fn sum(xs) = fold(xs, 0, (a, b) => a + b)
+fn joined(xs) = fold(xs, "", (a, b) => "{a}{b}")
+fn some(xs, v) = any(xs, (x) => x == v)
+fn every(xs) = all(xs, (x) => x)
+fn howmany(xs) = count(xs, (x) => x > 0)
+fn found(xs, v) = find(xs, (x) => [x] == [v])
+fn pick(b, n) = if b then adder(n) else inc
+fn run(b, n, x) = pick(b, n)(x)
+fn same(b, c) = pick(b, 1) == pick(c, 2)
+fn shown(b) = "{pick(b, 1)} {[pick(b, 2)]}"
+fn nested(n) = (x) => (y) => x + y + n
+fn deep(n, a, b) = nested(n)(a)(b)
+fn holds(n) = [adder(n), Some(inc), {f: adder(n)}]
+fn applied(xs, f) = map(xs, f)
+fn calls(v, x) = match v { Some(f) => f(x), _ => x }
+fn first_call(xs, x) = match xs { [f, ..._] => f(x), _ => 0 }`);
+    const w = new WasmFunctions(compileFunctions(prog));
+    expect(Object.fromEntries(w.build.skipped)).toEqual({});
+    const leaves: Value[] = [0, -0, 1, 2, -3, NaN, "a", "", true, false];
+    const list = () => Array.from({ length: rand(5) }, () => pick(leaves));
+    // a function value as the interpreter makes it, or as the module made it and gave back
+    const made = (): Value => {
+      const g = prog.interp.globals;
+      switch (rand(4)) {
+        case 0: return g.get("inc")!;
+        case 1: return prog.interp.call(g.get("adder")!, [pick(leaves)]);
+        case 2: return w.call("adder", [rand(5)], {})!;
+        default: return pick(leaves);
+      }
+    };
+    const fits = (v: Value, k: string) =>
+      k === "any" || (k === "num" ? typeof v === "number" : k === "bool" ? typeof v === "boolean" : k === "list" ? Array.isArray(v) : k === "ctor" ? v instanceof Ctor : k === "fn" ? v instanceof Closure : false);
+    const kinds = new Map(w.build.fns.map((f) => [f.name, f.params]));
+    let compared = 0, failed = 0, elsewhere = 0;
+    for (let i = 0; i < 1500; i++) {
+      const n = rand(4) ? rand(5) : pick(leaves), b = rand(3) ? !!rand(2) : pick(leaves);
+      const calls: [string, Value[]][] = [
+        ["twice", [made(), pick(leaves)]], ["mapped", [list(), n]], ["composed", [list(), n]], ["kept", [list(), pick(leaves)]],
+        ["sum", [list()]], ["joined", [list()]], ["some", [list(), pick(leaves)]], ["every", [list()]], ["howmany", [list()]],
+        ["found", [list(), pick(leaves)]], ["run", [b, n, pick(leaves)]], ["same", [b, !!rand(2)]], ["shown", [b]],
+        ["deep", [n, pick(leaves), pick(leaves)]], ["holds", [n]], ["applied", [list(), made()]],
+        ["calls", [pick([new Ctor("Some", [made()]), new Ctor("None", [])]), pick(leaves)]], ["first_call", [pick([[made()], []]), pick(leaves)]],
+      ];
+      for (const [fn, args] of calls) {
+        let want: string;
+        try { want = show(prog.interp.call(prog.interp.globals.get(fn) as Closure, args)); } catch { want = "error"; }
+        const got = w.call(fn, args, {});
+        compared++;
+        if (!args.every((a, j) => fits(a, kinds.get(fn)![j])) || (got === undefined && want !== "error")) {
+          // the interpreter's to run: arguments of other kinds, or a function value only the interpreter can call
+          expect(got).toBeUndefined();
+          elsewhere++;
+          continue;
+        }
+        expect(got === undefined ? "error" : show(got), `${fn}(${args.map(show)})`).toBe(want);
+        if (want === "error") failed++;
+      }
+    }
+    expect(compared).toBe(27000);
+    expect(failed).toBeGreaterThan(1000); // adding strings to numbers, calling a number
+    expect(elsewhere).toBeGreaterThan(5000); // calls of lambdas the interpreter made, and arguments of other kinds
+    expect(compared - elsewhere).toBeGreaterThan(15000); // each an answer, or an error, checked against the interpreter's
+    expect(w.stats.calls).toBeGreaterThan(10000);
+  });
+
+  it("a closure crosses to the interpreter and back: it keeps what it captured, and runs in WebAssembly", () => {
+    const src = `fn adder(n) = (x) => x + n
+fn twice(f, x) = f(f(x))
+fn inc(x) = x + 1
+fn incs() = inc
+fn hold(x) = [x]
+fn call_first(xs) = match xs { [f, ..._] => f(1), _ => 0 }`;
+    const prog = compile(src);
+    const w = useWasm(prog);
+    const I = prog.interp, g = (n: string) => I.globals.get(n)!;
+    const add3 = I.call(g("adder"), [3]) as Closure;
+    expect(add3).toBeInstanceOf(Closure);
+    expect(add3.env.get("n")).toBe(3);
+    const before = { ...w.stats };
+    expect(I.call(add3, [4])).toBe(7); // the interpreter calls it, and it runs in the module
+    expect(I.call(g("twice"), [add3, 1])).toBe(7); // it goes back in as the module's own
+    expect(w.stats.calls - before.calls).toBe(2);
+    expect(w.stats.fallbacks).toBe(before.fallbacks);
+    // the same object every time, and a named function is the program's own
+    expect(w.call("hold", [add3], {})).toEqual([add3]);
+    expect((w.call("hold", [add3], {}) as Value[])[0]).toBe(add3);
+    expect(I.call(g("incs"), [])).toBe(g("inc"));
+    // a lambda the interpreter made is the interpreter's to call: held by the module, never opened
+    const theirs = compile(src).interp, own = theirs.call(theirs.globals.get("adder")!, [10]);
+    expect(w.call("twice", [own, 1], {})).toBeUndefined();
+    expect(I.call(g("twice"), [own, 1])).toBe(21);
+    expect((w.call("hold", [own], {}) as Value[])[0]).toBe(own);
+    expect(w.call("call_first", [[own]], {})).toBeUndefined();
+    expect(I.call(g("call_first"), [[own]])).toBe(11);
+  });
+
   it("on strings: built, shown, joined, measured, ordered and matched as the interpreter does", () => {
     const prog = compile(`type T = Leaf | One(x) | Two(a, b)
 fn say(x) = "{x}"
@@ -539,6 +693,20 @@ describe("limits and errors", () => {
     expect(fast.history[0].errors[0].message).toMatch(/Recursion too deep/);
   });
 
+  it("calls through lambdas count toward the depth limit, as in the interpreter", () => {
+    const src = "fn down(n) = if n == 0 then 0 else ((x) => 1 + down(x))(n - 1)\nrule d(down(100)) if now(0)\nrule e(down(1510)) if now(0)";
+    const prog = compile(src);
+    const wasm = useWasm(prog);
+    const fast = new Runtime(prog);
+    fast.init();
+    const plain = new Runtime(compile(src));
+    plain.init();
+    expect(fast.history[0].errors.map((e) => e.message)).toEqual(plain.history[0].errors.map((e) => e.message));
+    expect(fast.history[0].errors[0].message).toMatch(/Recursion too deep/);
+    expect(tickText(fast.history[0])).toEqual(tickText(plain.history[0]));
+    expect(wasm.stats.calls).toBe(1); // down(100), in the module; down(1510), 3020 calls deep, in neither
+  });
+
   it("a host can give each call a budget of fuel", () => {
     const prog = compile("fn fib(n) = if n < 2 then n else fib(n - 1) + fib(n - 2)");
     const w = new WasmFunctions(compileFunctions(prog), { fuel: 1000 });
@@ -566,13 +734,15 @@ fn greet(n) = "hi {n}"
 fn adder(n) = (x) => x + n
 fn before(a, b) = [a] < [b]
 fn twice(f, x) = f(f(x))
+fn absAll(xs) = map(xs, abs)
+fn sorted(xs) = sortBy(xs, (x) => x)
 fn ok(x) = x + 1`));
     expect(Object.fromEntries(b.skipped)).toEqual({
       squares: "builds a list from a query",
-      adder: "makes a function value",
       before: "orders lists with < or >",
-      twice: "calls a function value",
+      absAll: "uses abs as a value, which isn't compiled",
+      sorted: "calls sortBy, which has no WebAssembly version yet",
     });
-    expect(b.fns.map((f) => f.name)).toEqual(["area", "uses_area", "first", "radius", "shout", "greet", "ok"]);
+    expect(b.fns.map((f) => f.name)).toEqual(["area", "uses_area", "first", "radius", "shout", "greet", "adder", "twice", "ok"]);
   });
 });
