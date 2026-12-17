@@ -11,6 +11,7 @@ Floor has functions (`fn`) and rules (`rule`), and it has several equals signs: 
 - [The prototype](#the-prototype)
 - [How it works](#how-it-works)
 - [Where it stops](#where-it-stops)
+- [Trying it out](#trying-it-out)
 - [Next steps](#next-steps)
 - [Where the ideas come from](#where-the-ideas-come-from)
 
@@ -167,6 +168,21 @@ The work is in [src/lang/semantics/solve.ts](../src/lang/semantics/solve.ts), wi
 - **A rule's head doesn't run backwards.** `rule append(xs, ys, xs ++ ys)` lists rows from known lists; only functions are solved. This is the next step.
 - **Partiality.** Forwards, a function with no matching arm is an error. Backwards, as a relation, an argument with no matching arm just has no row. The prototype keeps the error forwards, so the two readings agree only where the function is total.
 
+## Trying it out
+
+The prototype is meant to be played with before it goes further. Start from [examples/09-equations.floor](../examples/09-equations.floor), in the playground or with `npm run floor -- examples/09-equations.floor`. The console takes equations directly: `square(x) = 16`, `xs ++ ys = [1, 2]`, `why side(2, s)` (it says why there is no answer).
+
+Things worth probing, and what each would tell us:
+
+- **Where the boundary falls.** Write functions you'd expect to run backwards and see which are refused. Is each refusal's reason clear enough to know what to change? `fn f(n) = if n == 0 then 1 else n * 10` solves (`f(n) = 1` gives 0 and 0.1), but `fn sign(x) = if x > 0 then 1 else 0` doesn't. Does that line feel principled, or arbitrary?
+- **Surprising answers.** A function run backwards can have more answers than you'd guess (`f(n) = 1` above), or none where you'd expect one (`square(x) = 2`, from float rounding). Which surprises are teaching moments, and which are traps?
+- **Mixing with a domain.** `x in range(0, 3), x + y = 10` works: the domain binds `x`, then the equation solves for `y`. Does it read naturally that order doesn't matter here, as elsewhere in queries?
+- **`==` that binds.** `rule seven(x) if x == 7` now works. Does it read better or worse than `x = 7`? Would one spelling for both be clearer, or does the difference help learners?
+- **`f(a, r)` against `f(a) = r`.** Both spellings work. Which do people reach for? If one never gets used, it can go.
+- **Errors in the right place.** An unsolvable equation is an error before the program runs. Is that better than solving what it can at run time and failing only on the values that need more?
+
+What breaks or feels wrong while trying these should decide which of the next steps come first.
+
 ## Next steps
 
 The prototype goes one way: functions become relations. Going the other way would give Floor one kind of definition.
@@ -175,7 +191,8 @@ The prototype goes one way: functions become relations. Going the other way woul
 2. **A function written as several equations is a keyed rule.** `fact_of(0) = 1` and `fact_of(n) = n * fact_of(n - 1) if n > 0` read as two rules for `fact_of(n, r)`, with `n` as the key. A rule's clauses are a union, and a function's equations are tried in order, but the key reconciles them. Floor already rejects a tick in which a keyed derived relation has two rows for one key, so overlapping equations that disagree are caught. Order would be needed only for an explicit `otherwise`.
 3. **Keyed relations called like functions.** `price("bread")` and `price["bread"]` could be one spelling: a relation with a key, called with its key, gives `Some(row)` or `None`.
 4. **Declared inverses** for built-ins and other functions that can't be solved from their body: `fn celsius(f) = (f - 32) * 5 / 9 inverse c => c * 9 / 5 + 32`, checked forwards like any other answer.
-5. **Modes in the effect report.** `--effects` could also list, for each function, the directions it runs in and how many answers each gives. That is Mercury's determinism: `square` backwards gives 0 to 2 answers, `celsius` backwards exactly one.
+5. **Small gaps from the prototype**, each cheap: `x == 1 or x == 2` binding (an equation as a leaf in `formulas.ts`), string templates whose holes are strings, and inverses for a few built-ins (`reverse`, `-`, `not`).
+6. **Modes in the effect report.** `--effects` could also list, for each function, the directions it runs in and how many answers each gives. That is Mercury's determinism: `square` backwards gives 0 to 2 answers, `celsius` backwards exactly one.
 
 The line to keep is the one in the first table: **expressions have one answer, queries have a set**. Verse and Curry remove it, so any expression can have several values or none. That makes the two sides one language, but every expression becomes a search, and Floor would lose its promise that expressions are deterministic and ticks are cheap. Keeping the line means relations and functions share one rule set (equations), while the search happens only where a query asks for it.
 
