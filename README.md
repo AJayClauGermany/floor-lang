@@ -7,7 +7,7 @@ Each paradigm gets the one job it does best, and they all share one model of sta
 | Paradigm | Its job in Floor | What Floor takes | What Floor leaves out |
 |---|---|---|---|
 | Functional | The maths, and the glue | Immutable values, pure functions, algebraic data types, pattern matching, method-style call chains, closures | Laziness; functions that read state or time |
-| Logic | State and knowledge | Facts in relations, Datalog-style rules, aggregation (stratified), negation (well-founded through cycles), queries in any direction | Prolog's cut, clause order, assert/retract during search |
+| Logic | State and knowledge | Facts in relations, Datalog-style rules, aggregation (stratified), negation (well-founded through cycles), queries in any direction, functions as relations that run backwards ([equations](docs/equations.md)) | Prolog's cut, clause order, assert/retract during search |
 | Object-oriented | Boundaries and side effects | Actors with encapsulated state, message passing, interfaces, polymorphism | Shared mutable fields, inheritance, object graphs as the data model |
 | Reactive | Time | Ticks, incremental re-derivation, edge-triggered `when` reactions, watches as signals | Callbacks and observers that run mid-update |
 
@@ -203,6 +203,7 @@ npm test
 | `src/lang/core/` | The semantic model (`model.ts`), errors, the `Frontend` interface the semantics uses to read and print code, and structural comparison |
 | `src/lang/semantics/values.ts`, `builtins.ts` | Immutable values and the pure standard library |
 | `src/lang/semantics/interp.ts` | Expressions, patterns, and the query planner/solver shared by every part of the language |
+| `src/lang/semantics/solve.ts` | Running functions backwards in queries: `square(x) = 16` gives x = -4 and x = 4, checked forwards; what can't be solved is a planning error |
 | `src/lang/semantics/checker.ts` | Checker: names, arities, safety, stratification |
 | `src/lang/semantics/temporal.ts`, `formulas.ts`, `clauses.ts` | Compiled away before checking: `once`, `historically` and `since` to rules over `prev`; `forall`, `or` and `not (…)` to ordinary queries; handler clauses to one handler with a `match` |
 | `src/lang/semantics/effects.ts` | Effects: what each declaration does, checked against one table of what each context allows |
@@ -221,6 +222,7 @@ npm test
 | `docs/effects.md` | Effects: how other languages track and handle them, and Floor's prototype |
 | `docs/syntax-survey.md` | How 40 other languages write Floor's concepts, what Floor took from them, and the two-letter challenge |
 | `docs/embedding.md` | Embedding: what the host brings and what the language keeps, host-driven ticks, and WebAssembly as a target, with the prototype and next steps |
+| `docs/equations.md` | Functions are relations: why a function is a keyed table and a rule an equation, Floor's equals signs as one equality with four quantifiers, and the prototype that lets queries run functions backwards. `tests/equations.test.ts` pins it down |
 | `docs/logics.md` | Other logics (modal, deontic, fuzzy, probabilistic, epistemic, three-valued, argumentation, future-time temporal logic in tests, ASP and more) written in Floor: which run, and where Floor breaks down. `tests/logics.test.ts` pins each verdict |
 | `docs/foundations.md` | The theory under each paradigm (lambda calculus, first-order and higher-order logic, synchronous languages and temporal logic, actors and Erlang), what Floor has of it, and what to bring in |
 
