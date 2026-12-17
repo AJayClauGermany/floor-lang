@@ -11,6 +11,7 @@ import type { TupleSet } from "./tuples.ts";
 import {
   Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type Value,
 } from "./values.ts";
+import { Solver } from "./solve.ts";
 
 /** Read access to relations. Absent in pure functions. */
 export interface DbView {
@@ -38,7 +39,8 @@ export interface Ctx {
 export type Step =
   | { k: "atom"; rel: string; args: Expr[]; delta: boolean; loc: Loc }
   | { k: "not"; rel: string; args: Expr[]; loc: Loc }
-  | { k: "bind"; pat: Expr; e: Expr; loc: Loc }
+  /** `solve`: `pat` is an expression with unknowns, run backwards from the value of `e` (see solve.ts). */
+  | { k: "bind"; pat: Expr; e: Expr; solve?: true; loc: Loc }
   | { k: "in"; pat: Expr; e: Expr; loc: Loc }
   | { k: "guard"; e: Expr; loc: Loc };
 
@@ -190,6 +192,7 @@ export class Interp {
   /** Functions declared `! reads` -> every relation they read (see effects.ts). */
   fnReads: ReadonlyMap<string, ReadonlySet<string>> = new Map();
   private depth = 0;
+  private wilds = 0;
   /**
    * Functions that run somewhere else, such as compiled to WebAssembly (wasm/functions.ts).
    * Each gets the caller's arguments, facts and clock, and the current depth of calls;
@@ -204,6 +207,9 @@ export class Interp {
   private atomItems = new WeakMap<Atom, BodyItem[]>();
 
   isRel = (n: string) => this.relations.has(n);
+
+  /** Runs expressions backwards, for `square(x) = 16` (see solve.ts). */
+  readonly solver = new Solver(this, (e) => (this.frontend ? `'${this.frontend.printExpr(e)}'` : "this"));
 
   /** The notation, for spelling keywords in error messages. */
   frontend: Frontend | null = null;
@@ -499,7 +505,19 @@ export class Interp {
       out = { k: it.k, atom: { ...it.atom, rel: itemRel(it) }, loc: it.loc };
     } else if ((it.k === "atom" || it.k === "not") && !this.relations.has(it.atom.rel)) {
       const isFnName = this.globals.has(it.atom.rel);
-      if (it.k === "atom" && isFnName) {
+      const f = this.globals.get(it.atom.rel);
+      const arity = f instanceof Closure ? f.params.length : f instanceof Builtin && typeof f.arity === "number" ? f.arity : -1;
+      if (isFnName && it.atom.args.length === arity + 1) {
+        // a function is a relation between its arguments and its result: f(a, r) is r = f(a)
+        const args = it.atom.args.slice(0, -1);
+        const call: Expr = { k: "call", fn: { k: "var", name: it.atom.rel, loc: it.atom.loc }, args, loc: it.atom.loc };
+        const result = it.atom.args[arity];
+        const loc = it.loc;
+        out = it.k === "atom"
+          ? { k: "bind", pat: result, e: call, loc }
+          // not f(a, r): no answer of r = f(a), which may have to run backwards (or hold a _)
+          : { k: "guard", e: { k: "call", fn: { k: "var", name: "%empty", loc }, args: [{ k: "comp", head: { k: "num", v: 0, loc }, body: [{ k: "bind", pat: result, e: call, loc }], loc }], loc }, loc };
+      } else if (it.k === "atom" && isFnName) {
         out = { k: "guard", e: { k: "call", fn: { k: "var", name: it.atom.rel, loc: it.atom.loc }, args: it.atom.args, loc: it.atom.loc }, loc: it.loc };
       } else if (it.k === "not" && isFnName) {
         out = {
@@ -510,6 +528,9 @@ export class Interp {
       } else {
         throw new FloorError(this.unknownRel(it.atom.rel), it.atom.loc);
       }
+    } else if (it.k === "guard" && it.e.k === "binary" && it.e.op === "==") {
+      // in a query there is one equality: `a == b` is the equation `a = b`, so it can bind
+      out = { k: "bind", pat: it.e.l, e: it.e.r, loc: it.loc };
     } else if (it.k === "guard" && it.e.k === "ctor" && this.kinds.has(it.e.name)) {
       out = { k: "atom", atom: { rel: it.e.name, args: it.e.args, loc: it.e.loc }, loc: it.loc };
     }
@@ -518,6 +539,11 @@ export class Interp {
       if (ar !== out.atom.args.length) {
         throw new FloorError(`Relation '${out.atom.rel}' has ${ar} column${ar === 1 ? "" : "s"} but is used with ${out.atom.args.length}`, out.atom.loc);
       }
+    }
+    if (out.k === "bind" && (hasWildExpr(out.pat) || hasWildExpr(out.e))) {
+      // `email(u, _) = a`: inside an expression to solve, each _ is an unknown nobody reads
+      const named = (e: Expr): Expr => (isPattern(e) ? e : nameWilds(e, () => `_%${++this.wilds}`));
+      out = { ...out, pat: named(out.pat), e: named(out.e) };
     }
     this.normCache.set(it, out);
     return out;
@@ -544,7 +570,15 @@ export class Interp {
       if (it.k === "atom") it.atom.args.forEach((a) => isPattern(a) && patVars(a, vars));
       if ((it.k === "bind" || it.k === "in") && isPattern(it.pat)) patVars(it.pat, vars);
       if (it.k === "bind" && !isPattern(it.pat) && isPattern(it.e)) patVars(it.e, vars);
+      // an equation can be solved for the unknowns of an expression: square(x) = 16
+      if (it.k === "bind") {
+        for (const side of [it.pat, it.e]) {
+          if (isPattern(side)) continue;
+          for (const n of refs(side)) if (!this.globals.has(n) && !this.relations.has(n) && !insideCompOnly(side, n)) vars.add(n);
+        }
+      }
     }
+    const cantSolve = new Map<number, string>();
     const deps = (e: Expr) => [...refs(e)].filter((n) => vars.has(n));
     const bound = new Set(bound0);
     const done = new Set<number>();
@@ -586,6 +620,16 @@ export class Interp {
             } else if (!isPattern(it.pat) && allBound(deps(it.pat)) && allBound(deps(it.e))) {
               score = 100;
               s = { k: "guard", e: { k: "binary", op: "==", l: it.pat, r: it.e, loc: it.loc }, loc: it.loc };
+            } else if (allBound(deps(it.pat)) !== allBound(deps(it.e))) {
+              // one side is known: run the other backwards, if it can be (see solve.ts)
+              const [unknownSide, knownSide] = allBound(deps(it.e)) ? [it.pat, it.e] : [it.e, it.pat];
+              const why = this.solver.whyNot(unknownSide, new Set(deps(unknownSide).filter((n) => !bound.has(n))));
+              if (why) cantSolve.set(i, why);
+              else {
+                cantSolve.delete(i);
+                score = 40;
+                s = { k: "bind", pat: unknownSide, e: knownSide, solve: true, loc: it.loc };
+              }
             }
             break;
           }
@@ -616,6 +660,23 @@ export class Interp {
         }
         const names = [...unbound].filter((n) => vars.has(n) && !bound.has(n));
         const first = rest[0];
+        const why = [...cantSolve].find(([i]) => !done.has(i));
+        const listed = rest.find((it) => it.k === "bind" && it.e.k === "call" && it.e.fn.k === "var" && isPattern(it.pat)
+          && this.globals.get(it.e.fn.name) instanceof Closure && !it.e.args.some((a) => allBound(deps(a))));
+        if (listed && listed.k === "bind" && listed.e.k === "call" && listed.e.fn.k === "var") {
+          const f = listed.e.fn.name;
+          throw new FloorError(
+            `Can't run this query: ${names.map((n) => `'${n}'`).join(", ")} ${names.length === 1 ? "is" : "are"} never bound. '${f}' is a function: it has a row for every possible argument, so its rows can't be listed. Give it its arguments, or its result if it can run backwards.`,
+            listed.loc,
+          );
+        }
+        const eq = why && items[why[0]];
+        if (why && eq && eq.k === "bind") {
+          throw new FloorError(
+            `Can't run this query: ${names.map((n) => `'${n}'`).join(", ") || "some variable"} ${names.length === 1 ? "is" : "are"} never bound, and ${this.frontend ? `'${this.frontend.printExpr(eq.pat)} = ${this.frontend.printExpr(eq.e)}'` : "an equation"} can't be solved for ${names.length === 1 ? "it" : "them"}: ${why[1]}. Bind ${names.length === 1 ? "it" : "them"} with a relation or 'x in list' first.`,
+            eq.loc,
+          );
+        }
         if (first.k === "not") {
           throw new FloorError(
             `Unsafe negation: ${names.map((n) => `'${n}'`).join(", ") || "a variable"} in 'not ${first.atom.rel}(...)' must also appear in a positive part of the query (use _ for "anything")`,
@@ -630,7 +691,8 @@ export class Interp {
       done.add(pick);
       steps.push(step);
       if (step.k === "atom") step.args.forEach((a) => isPattern(a) && patVars(a, bound));
-      if (step.k === "bind" || step.k === "in") patVars(step.pat, bound);
+      if (step.k === "bind" && step.solve) deps(step.pat).forEach((n) => bound.add(n));
+      else if (step.k === "bind" || step.k === "in") patVars(step.pat, bound);
     }
     for (const h of mustBind) {
       for (const n of refs(h)) {
@@ -647,7 +709,7 @@ export class Interp {
     }
     const order = new Set<string>();
     for (const it of items) itemRefs(it, order, new Set());
-    return { steps, locals: [...order, ...bound].filter((n, i, a) => a.indexOf(n) === i && bound.has(n) && !bound0.has(n)) };
+    return { steps, locals: [...order, ...bound].filter((n, i, a) => a.indexOf(n) === i && bound.has(n) && !bound0.has(n) && !n.startsWith("_%")) };
   }
 
   private checkName(n: string, vars: Set<string>, loc: Loc, e: Expr) {
@@ -675,6 +737,10 @@ export class Interp {
         if (this.truth(this.eval(s.e, env, ctx), s.loc, "A condition")) this.run(steps, i + 1, env, ctx, emit);
         return;
       case "bind": {
+        if (s.solve) {
+          for (const env2 of this.solver.solve(s.pat, this.eval(s.e, env, ctx), env, ctx)) this.run(steps, i + 1, env2, ctx, emit);
+          return;
+        }
         const env2 = this.match(s.pat, this.eval(s.e, env, ctx), env);
         if (env2) this.run(steps, i + 1, env2, ctx, emit);
         return;
@@ -781,6 +847,30 @@ export function keyedValue(row: readonly Value[], k: { keys: number[]; cols: str
 /** A call to %empty, which `forall` and `not (...)` compile to (formulas.ts). */
 export function isEmptyCall(e: Expr): e is Extract<Expr, { k: "call" }> {
   return e.k === "call" && e.fn.k === "var" && e.fn.name === "%empty";
+}
+
+/** Does an expression (not a pattern) use `_` outside comprehensions and lambdas? */
+function hasWildExpr(e: Expr): boolean {
+  let found = false;
+  nameWilds(e, () => { found = true; return "_"; });
+  return found;
+}
+
+/** The expression with each `_` (outside comprehensions and lambdas) replaced by a fresh variable. */
+function nameWilds(e: Expr, fresh: () => string): Expr {
+  const go = (x: Expr): Expr => {
+    switch (x.k) {
+      case "wild": return { k: "var", name: fresh(), loc: x.loc };
+      case "ctor": return { ...x, args: x.args.map(go) };
+      case "list": return { ...x, items: x.items.map(go), ...(x.rest ? { rest: go(x.rest) } : {}) };
+      case "record": return { ...x, fields: x.fields.map((f) => ({ ...f, value: go(f.value) })) };
+      case "call": return { ...x, args: x.args.map(go) };
+      case "binary": return { ...x, l: go(x.l), r: go(x.r) };
+      case "unary": return { ...x, e: go(x.e) };
+      default: return x; // match and let patterns keep their own _
+    }
+  };
+  return go(e);
 }
 
 function insideCompOnly(e: Expr, n: string): boolean {

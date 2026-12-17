@@ -1,0 +1,57 @@
+// Functions are relations: one equality for both.
+//
+// A function is a relation between its arguments and its result, with one
+// result for each argument. So a query can use `square` like any relation:
+// `square(x, y)` is the same item as `square(x) = y`, and it runs in
+// whichever direction what is known allows. docs/equations.md explains.
+
+fn square(x) = x * x
+fn celsius(f) = (f - 32) * 5 / 9
+fn email(user, host) = user ++ "@" ++ host
+fn reversed(xs) = match xs {
+  [] => [],
+  [h, ...t] => reversed(t) ++ [h],
+}
+
+// Forwards: the argument is known, so this is an ordinary call.
+rule squared(n, s) if n in [1, 2, 3], square(n, s)
+
+// Backwards: the result is known, so Floor solves for the argument. A function
+// run backwards is a relation, not a function: 16 has two square roots.
+fact area(16), area(9), area(-1)
+rule side(a, s) if area(a), square(s) = a
+
+// Linear arithmetic solves too: which Fahrenheit reading gives this Celsius?
+fact reading(100), reading(0), reading(-40)
+rule fahrenheit(c, f) if reading(c), celsius(f) = c
+
+// `++` splits a list or string every way it can (Prolog's append).
+fact address("ana@example.org"), address("ben@floor.dev")
+rule user_of(a, u) if address(a), email(u, _) = a
+rule halves(xs, ys) if xs ++ ys = [1, 2, 3]
+
+// Functions written by pattern matching run backwards arm by arm.
+rule backwards(xs) if reversed(xs) = ["c", "b", "a"]
+
+// In a query there is one equality: `==` is the same equation as `=`.
+rule seven(x) if x == 7
+
+watch squared(n, s)
+watch side(a, s)
+watch fahrenheit(c, f)
+watch user_of(a, u)
+watch halves(xs, ys)
+watch backwards(xs)
+
+// Every answer is checked by running the function forwards, so the forward
+// definition stays the truth: 2 has no square root that squares back to
+// exactly 2 in floating point, and -1 has none at all.
+test "functions run both ways" {
+  expect side(16, 4)
+  expect side(16, -4)
+  expect not side(-1, _)
+  expect fahrenheit(-40, -40)
+  expect user_of("ben@floor.dev", "ben")
+  expect backwards(["a", "b", "c"])
+  expect seven(7)
+}

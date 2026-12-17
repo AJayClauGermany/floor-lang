@@ -471,6 +471,12 @@ export class Explainer {
     if (s.k === "in") return { reason: Array.isArray(v) && !v.length ? `The list is empty${many}` : `No element matches${many}` };
     const held = [...patVars(s.pat)].filter((n) => e.has(n) && !n.startsWith("_")).map((n) => `${n} = ${show(e.get(n)!)}`).join(", ");
     if (v === undefined) return { reason: `It can't be evaluated${many}` };
+    if (s.k === "bind" && s.solve) {
+      // run backwards (see solve.ts): no value of the unknowns gives v
+      const unknown = [...refs(s.pat)].filter((n) => !e.has(n) && !interp.globals.has(n));
+      const text = this.prog.frontend?.printExpr(s.pat) ?? "it";
+      return { reason: `No value of ${unknown.join(", ")} makes ${text} equal ${show(v)}${many}` };
+    }
     return { reason: `It gives ${show(v)}${held ? `, but ${held}` : ", which doesn't match"}${many}` };
   }
 

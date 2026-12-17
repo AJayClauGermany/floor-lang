@@ -235,6 +235,13 @@ describe("logics Floor expresses", () => {
       expect(rt.undefinedFacts("win", 2).map((t) => show(t[0]))).toEqual(['"a"', '"b"']);
     });
   });
+
+  it("Prolog-style relations through functions: append in every direction", () => {
+    const rt = Floor.run(`fn append(xs, ys) = xs ++ ys`);
+    expect(rows(rt, `append(xs, ys, [1, 2])`)).toEqual(["[] [1, 2]", "[1] [2]", "[1, 2] []"]);
+    expect(rows(rt, `append([1], ys, [1, 2, 3])`)).toEqual(["[2, 3]"]);
+    expect(rows(rt, `append(xs, [3], [1, 2, 3])`)).toEqual(["[1, 2]"]);
+  });
 });
 
 describe("where Floor breaks down", () => {
@@ -276,11 +283,11 @@ describe("where Floor breaks down", () => {
     expect(compileError(`rule between(x) if x > 3, x < 6`)).toMatch(/Unknown name 'x'|never bound/);
   });
 
-  it("Prolog-style relations: rules don't run backwards through functions", () => {
+  it("Prolog-style relations: a rule's head doesn't run backwards (a function's body does)", () => {
     const rt = Floor.run(`
       fact list([1]), list([2])
       rule append(xs, ys, xs ++ ys) if list(xs), list(ys)`);
-    // only lists that are already known: append(xs, ys, [1, 2]) can't invent xs and ys
+    // a rule lists rows: append(xs, ys, [1, 2]) can't invent xs and ys
     expect(rows(rt, `append(xs, ys, [1, 2])`)).toEqual(["[1] [2]"]);
     expect(rows(rt, `append(xs, ys, [1, 2, 3])`)).toEqual([]);
   });

@@ -33,7 +33,7 @@ This pass also changed Floor in three places:
 | Disjunctive heads | Breaks | Not in the syntax | |
 | Existential rules (Datalog±, description logics) | Breaks | Not in the syntax; rules can't invent new individuals | |
 | Function symbols (Prolog terms) | Partly | Constructors in facts work, bounded recursion works | Unbounded recursion is cut off at 500 levels of nesting or 200,000 facts |
-| Prolog-style relations | Breaks | `append(xs, ys, xs ++ ys)` runs forwards only | Rules can't run backwards through functions, and there are no logic variables in data |
+| Prolog-style relations | **Partly (new)** | `fn append(xs, ys) = xs ++ ys` runs in every direction: `append(xs, ys, [1, 2])` lists the splits ([equations.md](equations.md)) | A rule's head still runs forwards only; solving stops at what has finitely many answers; no logic variables in data |
 | Higher-order logic (HiLog) | Breaks | Not in the syntax | Rules can't take relations as arguments |
 | Hypothetical reasoning | Partly | `without at N { ... }` in tests | No "assuming q, does p hold?" inside a query |
 | Linear logic | Runs (as handlers) | A handler that deletes and inserts is a linear rewrite (see foundations.md §2.4) | Not in rules, by design |
@@ -86,7 +86,7 @@ The failures fall into five groups. Each comes from a guarantee Floor makes on p
 
 There are also smaller gaps in notation, not in meaning:
 
-- **Prolog-style relations run in one direction.** `append(xs, ys, xs ++ ys)` derives forwards from lists that already exist. Floor's "queries in any direction" holds for stored relations, not for rules that compute through functions, because Floor values are ground: there are no logic variables in data.
+- **Prolog-style relations run in one direction, unless they are functions.** `rule append(xs, ys, xs ++ ys)` derives forwards from lists that already exist. Written as a function, `fn append(xs, ys) = xs ++ ys`, it is a relation a query can run backwards: `append(xs, ys, [1, 2])` gives every split. Floor solves against values, never with logic variables in data, so it runs backwards only what has finitely many answers (see [equations.md](equations.md)).
 - **No hypothetical queries.** `without at N` asks "what if this scene never happened?" in tests. λProlog's "assuming q, does p hold?" inside a query is missing (foundations.md §2.3).
 - **Facts and rules can't share a relation.** `fact bird("tweety")` plus `rule bird(x) if penguin(x)` is an error, and needs a base relation (`sparrow`) and a rule. This is deliberate (only actors change facts), but it is the first thing a Prolog programmer hits.
 - **`forall` through a cycle** needs a relation of its own, as described above.
