@@ -33,6 +33,7 @@ export class Printer {
   private pad(lvl: number) { return this.ind.repeat(lvl); }
   private get w() { return this.o.words; }
   private kw(word: string, rest: string) { return word ? `${word} ${rest}` : rest; }
+  private stateName(name: string) { return this.o.sigils === "explicit" ? `$${name}` : name; }
 
   // ---------- program and trivia ----------
 
@@ -220,7 +221,7 @@ export class Printer {
       if (m.s) {
         const s = m.s;
         const kw = [s.priv ? w.private : "", w.state].filter(Boolean).join(" ");
-        return [`${p}${kw ? kw + " " : ""}${s.name}${s.ty ? `: ${this.type(s.ty)}` : ""} = ${this.ex(s.init, { lvl: lvl + 1, min: 0, tail: true, oneLine: false })}`];
+        return [`${p}${kw ? kw + " " : ""}${this.stateName(s.name)}${s.ty ? `: ${this.type(s.ty)}` : ""} = ${this.ex(s.init, { lvl: lvl + 1, min: 0, tail: true, oneLine: false })}`];
       }
       const h = m.h!;
       const names = handlerNames(h);
@@ -231,7 +232,11 @@ export class Printer {
       const g = h.guard && (o.assign === "self" ? sugarSelfExpr(h.guard, fields, names) : h.guard);
       const guard = g ? ` if ${this.ex(g, { lvl, min: 1, tail: false, oneLine: false })}` : "";
       const signature = this.kw(w.on, `${h.name}${params}${effectList(h.effects)}${guard}`);
-      if (h.patch && body[0]?.k === "let") return [`${p}${signature} ${o.comparisons === "minimal" ? "=" : "=>"} ${this.ex(body[0].e, this.c0(lvl + 1))}`];
+      if (h.patch && body[0]?.k === "let" && body[0].e.k === "record") {
+        const patch = body[0].e;
+        const fields = patch.fields.map(f => ({ ...f, name: this.stateName(f.name) }));
+        return [`${p}${signature} ${o.comparisons === "minimal" ? "=" : "=>"} ${this.ex({ ...patch, fields }, this.c0(lvl + 1))}`];
+      }
       return this.block(signature, this.stmts(body, lvl + 2), lvl + 1, this.simpleStmts(body));
     });
     return this.block(header, inner, lvl, members.length === 1 && !!members[0].s && !this.hasTrivia(members[0]));
@@ -262,8 +267,8 @@ export class Printer {
     const args = (xs: Expr[]) => xs.map((a) => this.ex(a, this.c0(lvl))).join(", ");
     switch (s.k) {
       case "assign":
-        if (o.assign === "walrus") return [`${p}${s.name} := ${this.ex(s.e, c)}`];
-        if (o.assign === "equals") return [`${p}${s.name} = ${this.ex(s.e, c)}`];
+        if (o.assign === "walrus") return [`${p}${this.stateName(s.name)} := ${this.ex(s.e, c)}`];
+        if (o.assign === "equals" || o.sigils === "explicit") return [`${p}${this.stateName(s.name)} = ${this.ex(s.e, c)}`];
         return [`${p}${w.self}.${s.name} = ${this.ex(s.e, c)}`];
       case "let": {
         const lhs = this.ex(s.pat, { ...c, min: CMP + 1, tail: false });

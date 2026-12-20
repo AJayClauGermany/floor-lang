@@ -66,6 +66,7 @@ export function punctuation(o: SyntaxOptions): string[] {
   if (o.logicOps === "c") multi.push("&&", "||");
   const single = ["(", ")", "[", "]", "{", "}", ",", ".", ":", ";", "=", "<", ">", "+", "-", "*", "/", "%", "|", "_", "!", "&", "^", "?"];
   if (o.lambda === "backslash") single.push("\\");
+  if (o.sigils === "explicit") single.push("$");
   return [...multi.sort((a, b) => b.length - a.length), ...single];
 }
 

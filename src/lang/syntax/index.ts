@@ -7,6 +7,7 @@ import type { BodyItem, Decl, Expr, Program, Stmt, TypeExpr } from "../core/mode
 import { CLASSIC, PRESETS, RECOMMENDED, sameOptions, validate, type SyntaxOptions } from "./options.ts";
 import { parseExpr, parseProgram, parseQuery, parseStmts, reservedWords } from "./parser.ts";
 import { Printer } from "./printer.ts";
+import { Sigils } from "./sigils.ts";
 import { frontMatterOptions, parseFrontMatter, printFrontMatter, stripFrontMatter, withoutFrontMatter, type FrontMatter, type FrontMatterOptions } from "./frontmatter.ts";
 
 export * from "./options.ts";
@@ -31,7 +32,14 @@ export class Syntax implements Frontend {
   get reserved(): Set<string> { return (this._reserved ??= reservedWords(this.options)); }
 
   parse(src: string): Program { return parseProgram(src, this.options); }
-  print(p: Program): string { return this.printer.program(p); }
+  private sigils(decls?: Decl[]) {
+    const mode = this.options.sigils;
+    return mode && mode !== "current" ? new Sigils(mode === "explicit", decls) : undefined;
+  }
+  print(p: Program): string {
+    const marks = this.sigils(p.decls);
+    return this.printer.program(marks ? { ...p, decls: p.decls.map(d => marks.decl(d)) } : p);
+  }
 
   word(c: Concept): string {
     const o = this.options;
@@ -54,11 +62,11 @@ export class Syntax implements Frontend {
   parseQuery(src: string): BodyItem[] { return parseQuery(src, this.options); }
   parseExpr(src: string): Expr { return parseExpr(src, this.options); }
   parseStmts(src: string): Stmt[] { return parseStmts(src, this.options); }
-  printQuery(q: BodyItem[]): string { return this.printer.query(q, 0, true); }
-  printExpr(e: Expr): string { return this.printer.ex(e, { lvl: 0, min: 0, tail: false, oneLine: true }); }
+  printQuery(q: BodyItem[]): string { return this.printer.query(this.sigils()?.query(q) ?? q, 0, true); }
+  printExpr(e: Expr): string { return this.printer.ex(this.sigils()?.expr(e) ?? e, { lvl: 0, min: 0, tail: false, oneLine: true }); }
   printType(t: TypeExpr): string { return this.printer.type(t); }
-  printStmts(ss: Stmt[]): string { return this.printer.stmts(ss, 0).join("\n"); }
-  printHeader(d: Decl): string { return this.printer.header(d); }
+  printStmts(ss: Stmt[]): string { return this.printer.stmts(this.sigils()?.stmts(ss) ?? ss, 0).join("\n"); }
+  printHeader(d: Decl): string { return this.printer.header(this.sigils([d])?.decl(d) ?? d); }
 
   /** Names in a program that are keywords in this syntax, so it can't be written in it. */
   clashes(p: Program): string[] {

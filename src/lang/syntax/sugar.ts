@@ -7,9 +7,12 @@
 
 import type { Arm, BodyItem, Expr, Handler, Stmt } from "../core/model.ts";
 
-type Rewrite = (e: Expr, shadowed: ReadonlySet<string>) => Expr | null;
+export interface Rewrite {
+  (e: Expr, shadowed: ReadonlySet<string>): Expr | null;
+  query?(body: BodyItem[]): Rewrite;
+}
 
-function patNames(p: Expr, out: Set<string>) {
+export function patNames(p: Expr, out: Set<string>) {
   switch (p.k) {
     case "var": out.add(p.name); break;
     case "ctor": p.args.forEach((a) => patNames(a, out)); break;
@@ -40,7 +43,10 @@ export function rewriteStmts(stmts: Stmt[], shadow0: ReadonlySet<string>, f: Rew
       case "send": return { ...s, target: ex(s.target), args: s.args.map(ex) };
       case "emit": return { ...s, args: s.args.map(ex) };
       case "if": return { ...s, cond: ex(s.cond), then: rewriteStmts(s.then, shadow, f), else: s.else && rewriteStmts(s.else, shadow, f) };
-      case "for": return { ...s, body: rewriteBody(s.body, shadow, f), block: rewriteStmts(s.block, shadow, f) };
+      case "for": {
+        const inner = f.query?.(s.body) ?? f;
+        return { ...s, body: rewriteBody(s.body, shadow, inner), block: rewriteStmts(s.block, shadow, inner) };
+      }
       case "match": return {
         ...s,
         e: ex(s.e),
@@ -55,14 +61,18 @@ export function rewriteStmts(stmts: Stmt[], shadow0: ReadonlySet<string>, f: Rew
 }
 
 /** Query variables that are already bound are compared, not rebound, so queries don't shadow. */
-function rewriteBody(body: BodyItem[], shadow: ReadonlySet<string>, f: Rewrite): BodyItem[] {
+export function rewriteBody(body: BodyItem[], shadow: ReadonlySet<string>, f: Rewrite): BodyItem[] {
   const ex = (e: Expr) => rewriteExpr(e, shadow, f);
   return body.map((it): BodyItem => {
     switch (it.k) {
-      case "atom": case "not": return { ...it, atom: { ...it.atom, args: it.atom.args.map(ex) } };
+      case "atom": return { ...it, atom: { ...it.atom, args: it.atom.args.map(ex) }, since: it.since && { ...it.since, args: it.since.args.map(ex) } };
+      case "not": return { ...it, atom: { ...it.atom, args: it.atom.args.map(ex) } };
       case "bind": case "in": return { ...it, pat: ex(it.pat), e: ex(it.e) };
       case "guard": return { ...it, e: ex(it.e) };
-      case "forall": return { ...it, cond: rewriteBody(it.cond, shadow, f), then: rewriteBody(it.then, shadow, f) };
+      case "forall": {
+        const inner = f.query?.([...it.cond, ...it.then]) ?? f;
+        return { ...it, cond: rewriteBody(it.cond, shadow, inner), then: rewriteBody(it.then, shadow, inner) };
+      }
     }
   });
 }
@@ -101,7 +111,10 @@ export function rewriteExpr(e: Expr, shadow: ReadonlySet<string>, f: Rewrite): E
       e.params.forEach((p) => inner.add(p));
       return { ...e, body: rewriteExpr(e.body, inner, f) };
     }
-    case "comp": return { ...e, head: ex(e.head), body: rewriteBody(e.body, shadow, f) };
+    case "comp": {
+      const inner = f.query?.(e.body) ?? f;
+      return { ...e, head: rewriteExpr(e.head, shadow, inner), body: rewriteBody(e.body, shadow, inner) };
+    }
     case "lookup": return { ...e, keys: e.keys.map(ex) };
     default: return e;
   }

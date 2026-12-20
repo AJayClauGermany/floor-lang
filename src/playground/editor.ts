@@ -74,6 +74,11 @@ function floorLang(syntax: Syntax) {
       if (stream.match(/^[0-9]+(\.[0-9]+)?/)) return "number";
       if (stream.match(/^@[A-Za-z0-9_]+/)) return "objTag";
       for (const [w, g] of ops) if (w.length > 1 && stream.match(w)) return g;
+      if (o.sigils !== "current") {
+        if (stream.match(/^\?[a-z_]\w*/)) return "logicTag";
+        if (stream.match(/^&[a-z_]\w*/)) return "funTag";
+        if (o.sigils === "explicit" && stream.match(/^\$[a-z_]\w*/)) return "objTag";
+      }
       const m = stream.match(/^[A-Za-z_][A-Za-z0-9_]*/) as RegExpMatchArray | null;
       if (m) {
         const g = words.get(m[0]);

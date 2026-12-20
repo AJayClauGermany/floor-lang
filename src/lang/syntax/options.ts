@@ -23,6 +23,7 @@ export interface SyntaxOptions {
   blocks: "braces" | "indent" | "end";
   comments: "slash" | "hash" | "dash";
   interpolation: "brace" | "dollar" | "hash";
+  sigils: "current" | "minimal" | "explicit";
   // functional
   lambda: "arrow" | "backslash" | "python" | "bars";
   conditional: "then" | "ternary" | "python";
@@ -63,7 +64,7 @@ export const CLASSIC_WORDS: Record<Word, string> = {
 };
 
 export const CLASSIC: SyntaxOptions = {
-  blocks: "braces", comments: "slash", interpolation: "brace",
+  blocks: "braces", comments: "slash", interpolation: "brace", sigils: "current",
   lambda: "arrow", conditional: "then", match: "rust", chains: "pipe",
   logicOps: "words", equality: "double", comparisons: "full", concat: "plusplus", spread: "dots",
   rules: "neck", clauseKeywords: true, comprehension: "bar",
@@ -143,7 +144,7 @@ export const PRESETS: Preset[] = [
     label: "Two-letter",
     blurb: "The challenge: every keyword is two ASCII letters and every operator is one ASCII symbol.",
     options: {
-      blocks: "braces", comments: "hash", interpolation: "brace",
+      blocks: "braces", comments: "hash", interpolation: "brace", sigils: "current",
       lambda: "bars", conditional: "ternary", match: "python", chains: "method",
       logicOps: "single", equality: "single", comparisons: "minimal", concat: "caret", spread: "star",
       rules: "if", clauseKeywords: false, comprehension: "bar",
@@ -184,6 +185,15 @@ export interface Feature {
 }
 
 export const FEATURES: Feature[] = [
+  {
+    key: "sigils", group: "general", title: "Binding sigils",
+    help: "Mark query variables, function references and optionally actor state. @ana always names a specific actor.",
+    choices: [
+      { value: "current", label: "Current: x, square, mood", like: "Floor" },
+      { value: "minimal", label: "Minimal: ?x, &square, mood", like: "SPARQL variables and Elixir captures" },
+      { value: "explicit", label: "Explicit: ?x, &square, $mood", like: "SPARQL, Elixir and Ruby-style field markers" },
+    ],
+  },
   {
     key: "blocks", group: "general", title: "Blocks", help: "How the body of an actor, handler, match or reaction is delimited.",
     choices: [

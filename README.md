@@ -130,6 +130,20 @@ Print a program in another syntax, with front matter naming it, with `--convert 
 npm run floor -- examples/05-story.floor --convert python
 ```
 
+Try **Syntax > Binding sigils** in the playground to rewrite a program without changing its meaning. This option is independent of the two-letter `minimal` syntax preset. Set `sigils: minimal` or `sigils: explicit` in front matter, or preview a conversion without changing the source file:
+
+```bash
+npm run floor -- examples/10-roundtrip.floor --convert recommended --sigils explicit
+```
+
+| `sigils` | Query | Passing a function | Actor state |
+|---|---|---|---|
+| `current` (default) | `point(x)` | `xs.map(square)` | `n := n + 1` |
+| `minimal` | `point(?x)` | `xs.map(&square)` | `n := n + 1` |
+| `explicit` | `point(?x)` | `xs.map(&square)` | `$n := $n + 1` |
+
+The two opt-in profiles still accept unmarked names. The printer marks query variables throughout their scope, not parameters or local bindings. `&` marks a named function used as a value, including a computed relation, not a direct call or a stored table. `$` marks actor-owned state, including transition fields, not public queries such as `Counter.n(@ana, ?value)`. Concrete actor identities always use `@`. Use `--sigils` without `--convert` to run a file without front matter in that profile.
+
 Ask why a fact holds, or why nothing matches it, at the last tick:
 
 ```bash
