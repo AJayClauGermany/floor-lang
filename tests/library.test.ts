@@ -256,8 +256,10 @@ describe("the library of relations", () => {
     const lib = relationsLibrary();
     const sets = ["set_union(d, d, x)", "set_intersection(d, d, x)", "set_difference(d, d, x)", "set_complement(d, d, x)", "set_product(d, d, x, y)", "set_image(r, d, y)",
       "set_subset_gap(d, d, x)", "set_subset(d, d)", "set_equal(d, d)", "set_disjoint(d, d)", "span_values(r, x)", "span_gap(r, d, x)", "span_restrict(r, d, x)",
-      "span_union(r, s, lo, hi)", "span_intersection(r, s, lo, hi)", "span_difference(r, s, lo, hi)", "span_normal(r, lo, hi)", "span_size(r, n)"];
-    const prog = compile(program(new Set([pair(1, 2)]), new Set(), [1]) + sets.map((q) => `watch ${q}`).join("\n"));
+      "span_union(r, s, lo, hi)", "span_intersection(r, s, lo, hi)", "span_difference(r, s, lo, hi)", "span_normal(r, lo, hi)", "span_size(r, n)",
+      "possibly(d, r, a)", "necessarily(d, r, a)", "satisfiable(d)", "noisy_or(r, p)", "weight_gap(r, h, w)", "normalize(r, h, p)", "no_support(r)",
+      "normalize_by(t, g, h, p)", "no_support_by(t, g)"];
+    const prog = compile(program(new Set([pair(1, 2)]), new Set(), [1]) + "relation t(g, h, w)\n" + sets.map((q) => `watch ${q}`).join("\n"));
     const names = new Set(lib.decls.flatMap((d) => (d.k === "rule" ? [d.head.rel] : [])));
     for (const n of names) expect(prog.generics.generics.has(n), n).toBe(true);
     expect(lib.decls.every((d) => d.k === "rule")).toBe(true);

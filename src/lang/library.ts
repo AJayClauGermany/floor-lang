@@ -97,6 +97,26 @@ relation span_difference(a: Relation, b: Relation, lo, hi) if
   span_runs(span_gap(b, span_restrict(a, span_near(a, b))), span_near(a, b), lo, hi)
 relation span_normal(s: Relation, lo, hi) if span_union(s, s, lo, hi)
 relation span_size(s: Relation, n) if n = sum([hi - lo + 1 for span_normal(s, lo, hi)])
+
+// Worlds: valid(w) lists the worlds that satisfy a model, holds(w, a) what is so in each.
+// A claim is necessary only if some world exists: with none, nothing is claimed.
+relation possibly(valid: Relation, holds: Relation, a) if valid(w), holds(w, a)
+relation necessarily(valid: Relation, holds: Relation, a) if possibly(valid, holds, a), forall valid(v) { holds(v, a) }
+relation satisfiable(valid: Relation) if valid(_)
+
+// Evidence and weights. Each names the column that tells rows apart (the source, the
+// hypothesis), so equal values from different rows are counted, not merged.
+// cause(source, p): the chance that at least one of independent causes happens.
+relation noisy_or(cause: Relation, p) if p = 1 - [1 - q for cause(source, q)].fold(1, (acc, v) => acc * v)
+// weight(h, w): one row per hypothesis h, of mutually exclusive ones. Normalized when some
+// weight is positive; a zero weight stays a hypothesis, with probability 0.
+relation weight_gap(weight: Relation, h, w) if weight(h, w), w < 0
+relation weight_gap(weight, h, w) if functional_gap(weight, h, w, _)
+relation normalize(weight: Relation, h, p) if weight(h, w), z = sum([v for weight(g, v)]), z > 0, p = w / z
+relation no_support(weight: Relation) if not normalize(weight, _, _)
+// weight(group, h, w): the same, once per group, such as an observer.
+relation normalize_by(weight: Relation, group, h, p) if weight(group, h, w), z = sum([v for weight(group, g, v)]), z > 0, p = w / z
+relation no_support_by(weight: Relation, group) if weight(group, _, _), not normalize_by(weight, group, _, _)
 `;
 
 let parsed: Program | undefined;
