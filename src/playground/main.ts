@@ -272,7 +272,7 @@ function errorList(): string {
   const box = (cls: string, e: FloorError) =>
     `<div class="${cls}">${e.loc ? `<button data-line="${e.loc.line}" data-col="${e.loc.col}">line ${e.loc.line}</button>` : ""}${esc(e.message)}</div>`;
   if (errors.length) return errors.map((e) => box("errbox", e)).join("");
-  return (prog?.warnings ?? []).map((e) => box("warnbox", e)).join("");
+  return [...(prog?.warnings ?? []).map((e) => box("warnbox", e)), ...(prog?.hints ?? []).map((e) => box("hintbox", e))].join("");
 }
 
 function renderPanel() {

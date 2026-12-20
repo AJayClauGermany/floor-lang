@@ -156,7 +156,8 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; }
 .viol.warn { background: var(--panel2); color: var(--warn); }
 .errbox { padding: 8px 10px; border-radius: 8px; margin: 4px 0; background: var(--del); color: var(--err); }
 .warnbox { padding: 8px 10px; border-radius: 8px; margin: 4px 0; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--ink); border-left: 3px solid var(--warn); }
-.warnbox button { min-height: 28px; padding: 0 8px; margin-right: 8px; font-family: var(--mono); font-size: 12px; }
+.warnbox button, .hintbox button { min-height: 28px; padding: 0 8px; margin-right: 8px; font-family: var(--mono); font-size: 12px; }
+.hintbox { padding: 6px 10px; border-radius: 8px; margin: 4px 0; background: var(--panel2); color: var(--muted); border-left: 3px solid var(--line); font-size: 13px; }
 th .ty { display: block; font-family: var(--mono); font-weight: 400; font-size: 11px; color: var(--logic); opacity: .85; }
 th .ty.declared { font-weight: 600; opacity: 1; }
 th .keycol { font-family: var(--mono); font-weight: 400; font-size: 10px; padding: 0 4px; border-radius: 3px; border: 1px solid currentColor; opacity: .7; }

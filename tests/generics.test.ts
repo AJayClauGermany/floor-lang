@@ -248,6 +248,24 @@ describe("relation arguments from a host", () => {
     expect(rt.select("reach[inverse[road]]", [4, null]).map((t) => t[1])).toEqual([1, 2, 3]);
     expect(formatWhy(rt.why("reach(inverse(road), 3, 1)")[0])).toContain("inverse(road, 2, 1)");
   });
+  it("selects by the name people read, the same rows as the internal name", () => {
+    expect(rt.select("reach(road)", [1, null])).toEqual(rt.select("reach[road]", [1, null]));
+    expect(rt.select("reach(inverse(road))", [4, null])).toEqual(rt.select("reach[inverse[road]]", [4, null]));
+    expect(rt.select("reach(road)", [1, null], 0).map((t) => t[1])).toEqual([2, 3]);
+    expect(rt.relation("reach(road)")).toEqual(rt.relation("reach[road]"));
+    expect(rt.undefinedFacts("reach(road)")).toEqual([]);
+    // a plain alias of a use names the same relation
+    expect(rt.select("trip", [1, null])).toEqual(rt.select("reach[road]", [1, null]));
+    expect(() => rt.select("reach(road)", [1])).toThrow(/'reach\(road\)' needs 2 columns/);
+  });
+  it("never makes a use the program doesn't have, by any name", () => {
+    const before = [...rt.prog.generics.instances.keys()];
+    expect(() => rt.select("reach(inverse(inverse(road)))", [null, null])).toThrow(/never uses reach\(inverse\(inverse\(road\)\)\)/);
+    expect(() => rt.select("inverse(road, x)", [null, null])).toThrow(/takes 1 relation \(r\), but here it has 2/);
+    expect(() => rt.select("reach[friends]", [null, null])).toThrow();
+    expect([...rt.prog.generics.instances.keys()]).toEqual(before);
+    expect(rt.history.length).toBe(2);
+  });
 });
 
 describe("what a relation parameter can't be", () => {
@@ -316,5 +334,81 @@ watch trip(1, y)
       expect(samePrograms(model, syntax.parse(text)), p.id).toBe(true);
       expect(Floor.run(text, { syntax }).history.map((t) => sorted(t.derived.get("up")?.sorted())), p.id).toEqual(want);
     }
+  });
+});
+
+describe("declared relation parameters", () => {
+  const error = (src: string) => {
+    try { compile(src); } catch (e) { if (e instanceof CompileErrors) return e.errors.map((x) => x.message).join("\n"); throw e; }
+    throw new Error("expected an error");
+  };
+  const REACH = `
+fact trusts("Ana", "Ben"), trusts("Ben", "Cara")
+relation reach(edge: Relation, x, y) if edge(x, y)
+relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
+rule trusted(a, b) if reach(trusts, a, b)
+`;
+
+  it("mean what the inferred form means", () => {
+    const marked = Floor.run(REACH);
+    const inferred = Floor.run(REACH.replace("edge: Relation", "edge"));
+    expect(sorted(marked.relation("trusted"))).toBe(sorted(inferred.relation("trusted")));
+    expect(marked.prog.generics.generics.get("reach")!.params).toEqual([0]);
+    expect(marked.prog.generics.generics.get("reach")!.declared).toEqual([[]]);
+    expect(inferred.prog.generics.generics.get("reach")!.declared).toEqual([null]);
+    expect(formatWhy(marked.why('trusted("Ana", "Cara")')[0])).toBe(formatWhy(inferred.why('trusted("Ana", "Cara")')[0]));
+  });
+
+  it("make a column take relations even when no rule uses it as one", () => {
+    // without the mark, `tag` would have a value column and no instances
+    const rt = Floor.run(`fact node(1), node(2), a(9)\nrelation tag(r: Relation, x) if node(x)\nrule q(x) if tag(a, x)`);
+    expect(rt.prog.generics.instances.has("tag[a]")).toBe(true);
+    expect(sorted(rt.relation("q"))).toBe("1 2");
+  });
+
+  it.each([
+    ["used as a value", `fact s(1)\nrelation p(r: Relation, x) if r(x), r == 3\nrule q(x) if p(s, x)`, /'r' is used here as a value, but p's first column is a relation/],
+    ["given a relation of another arity", `${REACH}fact triple(1, 2, 3)\nrelation hop(edge: Relation(Any, Any), x, y) if edge(x, y)\nrule t(x, y) if hop(triple, x, y)`, /hop\(…\) declares 'edge' as a relation with 2 columns, but 'triple' has 3/],
+    ["given columns of other types", `${REACH}relation hop(edge: Relation(Number, Number), x, y) if edge(x, y)\nrule t(x, y) if hop(trusts, x, y)`, /declares 'edge' as Relation\(Number, Number\), but the first column of 'trusts' is String/],
+    ["a value's type", `fn f(x: Relation) = x`, /Relation isn't the type of a value/],
+    ["a column's type", `relation hop(edge: Relation(Relation), x) if edge(x)`, /Relation isn't the type of a value/],
+    ["a value type in a rule", `relation p(r: Relation, x: Number) if r(x)`, /Declare column types, keys and min\/max on a separate relation signature/],
+    ["unmarked in a signature", `relation p(r, x: Number)\nrelation p(r, x) if r(x)\nfact s(1)\nrule q(x) if p(s, x)`, /mark the relations: relation p\(r: Relation, x\)/],
+    ["a signature with no rules", `relation p(r: Relation, x: Number)`, /needs rules that say what it holds/],
+    ["a key", `relation p(r: Relation key, x)\nrelation p(r, x) if r(x)\nfact s(1)\nrule q(x) if p(s, x)`, /can't be a key or a min or max column/],
+  ])("are refused when %s", (_, src, msg) => {
+    expect(error(src)).toMatch(msg);
+  });
+
+  it("give each use the types, keys and min or max column of a signature", () => {
+    const rt = Floor.run(`
+      fact road("village", "harbour", 4), road("harbour", "lighthouse", 3), road("village", "lighthouse", 9)
+      fact ferry(1, 2, 1), ferry(2, 3, 1), ferry(1, 3, 5)
+      relation shortest(edge: Relation(Any, Any, Number), x, y, d: min)
+      relation shortest(edge, x, y, d) if edge(x, y, d)
+      relation shortest(edge, x, z, n) if shortest(edge, x, y, d), edge(y, z, e), n = d + e
+      rule by_road(x, y, d) if shortest(road, x, y, d)
+      rule by_ferry(x, y, d) if shortest(ferry, x, y, d)
+      at 1 { delete road("harbour", "lighthouse", 3) }
+    `);
+    expect(sorted(rt.relation("by_road", 0))).toBe('"harbour","lighthouse",3 "village","harbour",4 "village","lighthouse",7');
+    expect(sorted(rt.relation("by_road"))).toBe('"village","harbour",4 "village","lighthouse",9');
+    expect(sorted(rt.relation("by_ferry"))).toBe("1,2,1 1,3,2 2,3,1");
+    expect(rt.prog.rels.get("shortest[road]")!.lattice).toEqual({ col: 2, fn: "min" });
+    // a declared column type is checked in each use, as in a relation written by hand
+    expect(error(`relation tagged(r: Relation, x: String)\nrelation tagged(r, x) if r(x)\nfact n(1)\nrule q(x) if tagged(n, x)`)).toMatch(/String/);
+  });
+
+  it("round trip in every preset and sigil profile", () => {
+    const src = `${REACH}relation shortest(edge: Relation(Any, Any, Number), x, y, d: min)\nrelation shortest(edge, x, y, d) if edge(x, y, d)\n`;
+    const model = compile(src).source;
+    for (const p of PRESETS) {
+      for (const sigils of ["current", "minimal", "explicit"] as const) {
+        const syntax = new Syntax({ ...p.options, sigils });
+        const text = syntax.print(model);
+        expect(samePrograms(model, syntax.parse(text)), `${p.id} ${sigils}`).toBe(true);
+      }
+    }
+    expect(new Syntax(PRESETS.find((p) => p.id === "recommended")!.options).print(model)).toContain("relation reach(edge: Relation, x, y) if edge(x, y)");
   });
 });

@@ -42,7 +42,8 @@ export type How =
   | { k: "spawned"; since: number } // an actor's kind or constructor argument
   | { k: "clock" }
   | { k: "prev"; tick: number; why?: Why } // read with prev: it held at the end of `tick`
-  | { k: "rule"; rule: number; src: string; loc: Loc; bindings: [string, Value][]; premises: Premise[]; view: boolean } // view: a check's, reaction's or watch's query
+  // view: a check's, reaction's or watch's query. library: a library rule as the library writes it; loc is then where the program uses it
+  | { k: "rule"; rule: number; src: string; loc: Loc; bindings: [string, Value][]; premises: Premise[]; view: boolean; library?: string }
   | { k: "unknown"; reason: string };
 
 export type Premise =
@@ -71,6 +72,8 @@ export interface Miss {
   rule: number;
   src: string;
   loc: Loc;
+  /** A library rule, as the library writes it; `loc` is where the program uses it. */
+  library?: string;
   /** The body item that ruled out every candidate, in the program's notation. */
   item?: string;
   itemLoc?: Loc;
@@ -196,7 +199,7 @@ export class Explainer {
       if (!found) continue;
       const premises = this.premises(rule, found, db, r, depth, budget);
       const bindings = [...found.names()].filter((n) => !n.startsWith("_")).sort().map((n) => [n, found.get(n)!] as [string, Value]);
-      return { rel, tuple, text, how: { k: "rule", rule: rule.id, src: rule.src, loc: rule.decl.loc, bindings, premises, view: !!info.view } };
+      return { rel, tuple, text, how: { k: "rule", rule: rule.id, src: rule.src, loc: rule.decl.loc, bindings, premises, view: !!info.view, ...(rule.library ? { library: rule.library } : {}) } };
     }
     return { rel, tuple, text, how: { k: "unknown", reason: "No rule gives it now (it may have been derived from an error's fallback)" } };
   }
@@ -402,7 +405,7 @@ export class Explainer {
 
   private miss(rule: RuleInfo, pattern: Pattern, db: DbView, now?: number): Miss {
     const interp = this.prog.interp;
-    const base = { rule: rule.id, src: rule.src, loc: rule.decl.loc, tried: [] as [string, Value][][] };
+    const base = { rule: rule.id, src: rule.src, loc: rule.decl.loc, ...(rule.library ? { library: rule.library } : {}), tried: [] as [string, Value][][] };
     let env: Env | null = env0;
     for (let i = 0; i < pattern.length; i++) {
       const p = rule.head.args[i], v = pattern[i];
@@ -543,7 +546,8 @@ export function formatWhy(w: Why, indent = ""): string {
     case "input": lines.push(`${head}  — inserted at tick ${how.since}${how.by ? ` by ${how.by.from}` : ""}`); break;
     case "unknown": lines.push(`${head}  — ${how.reason}`); break;
     case "rule": {
-      lines.push(`${head}  — ${how.view ? "its query holds" : "by the rule"} at line ${how.loc.line}${how.bindings.length ? `, with ${how.bindings.map(([n, v]) => `${n} = ${show(v)}`).join(", ")}` : ""}`);
+      const by = how.view ? `its query holds at line ${how.loc.line}` : how.library ? `by the library's rule \`${how.library}\`, used at line ${how.loc.line}` : `by the rule at line ${how.loc.line}`;
+      lines.push(`${head}  — ${by}${how.bindings.length ? `, with ${how.bindings.map(([n, v]) => `${n} = ${show(v)}`).join(", ")}` : ""}`);
       for (const p of how.premises) {
         if (p.k === "fact") lines.push(p.why ? formatWhy(p.why, indent + "  ") : `${indent}  ${p.text}`);
         else if (p.k === "absent") lines.push(`${indent}  ${p.item}: no ${p.text}`);
@@ -574,6 +578,6 @@ export function formatWhyNot(w: WhyNot): string {
     return `${w.text} does not hold: ${w.rel} keeps the ${b.fn === "min" ? "smallest" : "largest"} ${b.col}, and ${w.rel}(${b.tuple.map(show).join(", ")}) has a ${b.fn === "min" ? "smaller" : "larger"} one`;
   }
   if (!w.rules.length) return `${w.text}: no rule gives ${w.rel}`;
-  const where = (m: Miss) => (m.rule < 0 ? "" : `rule at line ${m.loc.line}: `);
+  const where = (m: Miss) => (m.rule < 0 ? "" : m.library ? `the library's rule \`${m.library}\`, used at line ${m.loc.line}: ` : `rule at line ${m.loc.line}: `);
   return [`${w.text} does not hold:`, ...w.rules.map((m) => `  ${where(m)}${m.item ? `${m.item} — ` : ""}${m.reason}`)].join("\n");
 }

@@ -3,7 +3,7 @@
 import type { BodyItem, Decl, Expr, Stmt, TestItem } from "../core/model.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { BUILTINS } from "../semantics/builtins.ts";
-import { definedNames, relationParams, relationRefs } from "../semantics/generics.ts";
+import { declaredParams, definedNames, relationParams, relationRefs } from "../semantics/generics.ts";
 import { handlerNames, patNames, rewriteBody, rewriteExpr, rewriteStmts, type Rewrite } from "./sugar.ts";
 
 export type Marks = Map<number, { mark: string; name: string; loc: Loc }>;
@@ -20,7 +20,7 @@ export class Sigils {
     for (const d of decls ?? []) if (d.k === "fn") this.functions.add(d.name);
     if (decls) {
       const rules = decls.filter((d): d is Extract<Decl, { k: "rule" }> => d.k === "rule");
-      this.params = relationParams(rules).params;
+      this.params = relationParams(rules, declaredParams(decls)).params;
       this.defined = definedNames({ decls });
       for (const r of rules) if (!this.params.has(r.head.rel)) this.defined.add(r.head.rel);
     }

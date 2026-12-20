@@ -335,3 +335,88 @@ describe("stage 5a: Bayesian refinement per observer", () => {
     expect(lighthouse(rt)).toBeCloseTo(0.5, 12);
   });
 });
+
+// ---------- the library's definitions for stages 4 to 5a, against the baselines ----------
+
+describe("the library's worlds and evidence agree with the baselines", () => {
+  it("possibly, necessarily and satisfiable, as written by hand", () => {
+    const world = (edges: readonly (readonly [number, number])[], fixed = "") => `
+      fact node(0), node(1), node(2)
+      fact ${edges.map(([a, b]) => `adj(${a}, ${b})`).join(", ")}
+      rule bits(0, []) if node(_)
+      rule bits(i + 1, xs ++ [c]) if bits(i, xs), i < 3, c in [0, 1]
+      rule world(w) if bits(3, w)
+      rule clash(w) if world(w), adj(a, b), nth(w, a) = nth(w, b)
+      ${fixed}
+      rule valid(w) if world(w), not clash(w)
+      rule color(w, [i, c]) if valid(w), node(i), Some(c) = nth(w, i)
+      watch possibly(valid, color, a)
+      watch necessarily(valid, color, a)
+      watch satisfiable(valid)
+    `;
+    for (const [edges, fixed] of [[[[0, 1], [1, 2]], ""], [[[0, 1], [1, 2]], "rule clash(w) if world(w), nth(w, 0) = Some(1)"], [[[0, 1], [1, 2], [0, 2]], ""]] as const) {
+      const lib = Floor.run(world(edges, fixed));
+      const hand = Floor.run(MODAL + world(edges, fixed));
+      for (const q of ["possibly(valid, color, a)", "necessarily(valid, color, a)", "satisfiable(valid)"]) expect(rows(lib, q), q).toEqual(rows(hand, q));
+      expect(lib.prog.hints).toEqual([]);
+      expect(hand.prog.hints.map((h) => h.message.split(" ")[0])).toEqual(["'possibly'", "'necessarily'", "'satisfiable'"]);
+    }
+    const c = Floor.run(experiment("C")[1] + "watch necessarily(stable, proven, a)\n");
+    expect(rows(c, "necessarily(stable, proven, a)")).toEqual(rows(c, "certain(a)"));
+  });
+
+  it("noisy_or combines causes by source", () => {
+    const rt = Floor.run(`
+      fact told("ana", "storm", 0.5), told("ben", "storm", 0.5), told("cara", "fire", 0.5)
+      relation cause(source, p) if told(_, source, p)
+      watch noisy_or(cause, p)
+      at 1 { delete told("cara", "fire", 0.5) }
+      at 2 { delete told("ana", "storm", 0.5)  delete told("ben", "storm", 0.5) }
+    `);
+    expect([0, 1, 2].map((t) => rows(rt, "noisy_or(cause, p)", t))).toEqual([["0.75"], ["0.5"], ["0"]]);
+  });
+
+  it("normalize gives Bayes' rule over weighted roots, and keeps a zero weight as probability 0", () => {
+    for (const [a, b] of [[1, 1], [1, 9], [0, 3]]) {
+      const rt = Floor.run(`
+        fact root(-4, ${a}), root(4, ${b})
+        watch normalize(root, x, p)
+        watch weight_gap(root, x, w)
+        rule none() if no_support(root)
+      `);
+      const p = new Map(rt.query("normalize(root, x, p)").rows.map((r) => [r[0] as number, r[1] as number]));
+      expect(p.get(-4)).toBeCloseTo(a / (a + b), 12);
+      expect(p.get(4)).toBeCloseTo(b / (a + b), 12);
+      expect(rows(rt, "weight_gap(root, x, w)")).toEqual([]);
+      expect(rows(rt, "none()")).toEqual([]);
+    }
+    const bad = Floor.run(`fact w("a", 1), w("a", 2), w("b", -1), w("c", 0)\nwatch weight_gap(w, h, x)\nrule none() if no_support(z)\nfact z("a", 0)`);
+    expect(rows(bad, "weight_gap(w, h, x)")).toEqual(['"a" 1', '"a" 2', '"b" -1']);
+    expect(rows(bad, "none()")).toEqual([""]);
+  });
+
+  it("normalize counts an assignment derived twice once, and keeps equal weights apart", () => {
+    const rt = Floor.run(`
+      fact root(-4, 1), root(4, 3), even(-2, 1), even(2, 1)
+      relation w(x, v) if root(x, v)
+      relation w(x, v) if root(x, v), x > 0
+      watch normalize(w, x, p)
+      watch normalize(even, x, p)
+    `);
+    expect(rows(rt, "normalize(w, x, p)")).toEqual(["-4 0.25", "4 0.75"]);
+    expect(rows(rt, "normalize(even, x, p)")).toEqual(["-2 0.5", "2 0.5"]);
+  });
+
+  it("normalize_by gives experiment E's beliefs per observer, and its conflicts", () => {
+    const rt = Floor.run(experiment("E")[0] + "\nwatch normalize_by(weight, a, place, p)\nwatch no_support_by(weight, a)\n");
+    for (let t = 0; t < rt.history.length; t++) {
+      for (const who of ["@ana", "@ben"]) {
+        const lib = new Map(rt.query(`normalize_by(weight, ${who}, place, p)`, t).rows.filter((r) => (r[1] as number) > 0).map((r) => [r[0] as string, r[1] as number]));
+        const hand = new Map(rt.query(`belief(${who}, place, p)`, t).rows.map((r) => [r[0] as string, r[1] as number]));
+        expect([...lib.keys()].sort(), `${who} at ${t}`).toEqual([...hand.keys()].sort());
+        for (const [place, p] of hand) expect(lib.get(place), `${who} ${place} at ${t}`).toBeCloseTo(p, 12);
+        expect(rows(rt, `no_support_by(weight, ${who})`, t), `${who} at ${t}`).toEqual(rows(rt, `conflict(${who})`, t));
+      }
+    }
+  });
+});

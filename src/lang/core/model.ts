@@ -85,6 +85,13 @@ export type TypeExpr =
 /** Annotations of a parameter list, by position; absent when nothing is annotated. */
 export type Annotations = (TypeExpr | null)[];
 
+/**
+ * `Relation`, or `Relation(T, …)` with its columns' types: the annotation of a column that
+ * takes a relation, not a value. It has no meaning as the type of a value.
+ */
+export const isRelationType = (t: TypeExpr | null | undefined): t is Extract<TypeExpr, { k: "tname" }> =>
+  !!t && t.k === "tname" && t.name === "Relation";
+
 // ---------- effects ----------
 
 /**
@@ -205,7 +212,12 @@ export type Decl = (
    */
   | { k: "alias"; name: string; of: string; cols?: string[]; args?: string[]; loc: Loc }
   | { k: "fact"; atoms: Atom[]; loc: Loc }
-  | { k: "rule"; head: Atom; body: BodyItem[]; loc: Loc; asRelation?: true }
+  /**
+   * `types`: only in the `relation` form, and only `Relation` (or `Relation(T, …)`):
+   * `relation reach(edge: Relation, x, y) if edge(x, y)` declares a relation parameter
+   * that would otherwise be inferred from the body (semantics/generics.ts).
+   */
+  | { k: "rule"; head: Atom; body: BodyItem[]; loc: Loc; asRelation?: true; types?: Annotations }
   /** A check. `message` is a string expression evaluated in each solution. */
   | { k: "check"; level: "never" | "warn"; message: Expr; body: BodyItem[]; loc: Loc }
   | { k: "when"; body: BodyItem[]; block: Stmt[]; loc: Loc }

@@ -233,7 +233,7 @@ npm test
 | `src/lang/core/` | The semantic model (`model.ts`), errors, the `Frontend` interface the semantics uses to read and print code, and structural comparison |
 | `src/lang/semantics/values.ts`, `builtins.ts` | Immutable values and the pure standard library |
 | `src/lang/semantics/relations.ts` | The relation catalog shared by tables, derived views, actor fields and computed graphs |
-| `src/lang/semantics/generics.ts`, `src/lang/library.ts` | Rules that take relations, each use expanded into an ordinary relation before checking; and Floor's library of relations (closure, inverse, transitivity_gap, reflexive, …), written that way in Floor |
+| `src/lang/semantics/generics.ts`, `src/lang/library.ts` | Rules that take relations, each use expanded into an ordinary relation before checking; and Floor's library of relations (closure, inverse, transitivity_gap, reflexive, sets, integer spans, possible worlds, evidence and weights), written that way in Floor |
 | `src/lang/semantics/interp.ts` | Expressions, patterns, and the query planner/solver shared by every part of the language |
 | `src/lang/semantics/solve.ts` | Running functions backwards in queries: `square(x) = 16` gives x = -4 and x = 4, checked forwards; what can't be solved is a planning error |
 | `src/lang/semantics/checker.ts` | Checker: names, arities, safety, stratification |
@@ -257,7 +257,8 @@ npm test
 | `docs/equations.md` | Functions are relations: why a function is a keyed table and a rule an equation, Floor's equals signs as one equality with four quantifiers, and the prototype that lets queries run functions backwards. `tests/equations.test.ts` pins it down |
 | `docs/logics.md` | Other logics (modal, deontic, fuzzy, probabilistic, epistemic, three-valued, argumentation, future-time temporal logic in tests, ASP and more) written in Floor: which run, and where Floor breaks down. `tests/logics.test.ts` pins each verdict |
 | [Trying relations that take relations](docs/relations-guide.md) | A hands-on walkthrough of rules over relations and the relation library, step by step, with what to look for while trying it |
-| [Relation research and roadmap](docs/relation-roadmap.md) | Runnable experiments on relations as data, finite models and alternative worlds, with a staged implementation and testing plan |
+| [Relation research and roadmap](docs/relation-roadmap.md) | The unifying goal (ordinary, possible, constrained, weighted and probabilistic values as relations), the decisions taken and their reasons, runnable experiments on relations as data, finite models and alternative worlds, a staged implementation and testing plan, and the open questions |
+| [Parallel values](docs/parallel-values.md), [Relations as values](docs/first-class.md) | Research for the roadmap: three ways to carry alternatives through expressions, compared on the same behaviours, and what storing a relation, function, expression or constraint as a value would mean. Prototypes in `experiments/`, checked by `tests/alternatives.test.ts`; nothing in `src/` uses them |
 | `docs/foundations.md` | The theory under each paradigm (lambda calculus, first-order and higher-order logic, synchronous languages and temporal logic, actors and Erlang), what Floor has of it, and what to bring in |
 
 ## Status

@@ -147,7 +147,7 @@ export class Printer {
         return [`${p}${o.clauseKeywords ? `${w.fact} ` : ""}${atoms}`];
       }
       case "rule":
-        if (d.asRelation) return [`${p}${w.rel} ${this.atom(d.head, lvl)} ${this.neck()} ${this.query(d.body, lvl)}`];
+        if (d.asRelation || d.types) return [`${p}${w.rel} ${this.atom(d.head, lvl, false, true, d.types)} ${this.neck()} ${this.query(d.body, lvl)}`];
         return [`${p}${o.clauseKeywords ? `${w.rule} ` : ""}${this.atom(d.head, lvl, false, o.clauseKeywords)} ${this.neck()} ${this.query(d.body, lvl)}`];
       case "check":
         return [`${p}${d.level === "never" ? w.never : w.warn} ${this.ex(d.message, this.c0(lvl))} ${this.neck()} ${this.query(d.body, lvl)}`];
@@ -338,9 +338,11 @@ export class Printer {
   // ---------- queries ----------
 
   /** `subjectOk`: false where `a.knows(b)` can't be read back, at the start of a bare fact or rule. */
-  atom(a: Atom, lvl: number, oneLine = false, subjectOk = true): string {
+  /** `types`: a rule head's annotations, `reach(edge: Relation, x, y)`. */
+  atom(a: Atom, lvl: number, oneLine = false, subjectOk = true, types?: Annotations): string {
     const name = a.rel === "now" ? this.w.now : a.rel;
-    const arg = (x: Expr) => this.ex(x, { lvl, min: 0, tail: false, oneLine });
+    const arg = (x: Expr, i = -1) => this.ex(x, { lvl, min: 0, tail: false, oneLine }) + (types?.[i] ? `: ${this.type(types[i]!)}` : "");
+    if (types) return `${name}(${a.args.map(arg).join(", ")})`;
     if (a.dot && subjectOk && this.o.chains === "method" && a.args.length && a.rel !== "now" && !a.rel.includes(".")) {
       const [s0, ...rest] = a.args;
       // `Calm.knows(x)` would read as actor state, and `3.knows(x)` as a number
