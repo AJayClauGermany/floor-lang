@@ -16,6 +16,7 @@ import { desugarPast, type Hidden } from "./temporal.ts";
 import { desugarFormulas } from "./formulas.ts";
 import { SENDER, mergeClauses } from "./clauses.ts";
 import { expandGenerics, type Generic, type Generics, type Instance } from "./generics.ts";
+import { comprehensionHints } from "./hints.ts";
 
 /** prev: a hidden input holding another relation as it was at the end of the previous tick */
 export type RelKind = "base" | "derived" | "state" | "kind" | "clock" | "prev";
@@ -814,9 +815,12 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     fns, types,
     typing: { rels: new Map(), fields: new Map(), fns: new Map(), ctorOwner: new Map(), emits: new Map(), ctors: new Map() },
     warnings: [],
-    hints: generic.shadowed.map((x) => new FloorError(
-      `'${x.name}' is also the name of a library definition, ${x.name}(${x.lib.head.args.map((a) => (a.k === "var" ? a.name : "…")).join(", ")}). ` +
-        `Here '${x.name}' means this program's own; rename it to use the library's.`, x.loc, "check")),
+    hints: [
+      ...generic.shadowed.map((x) => new FloorError(
+        `'${x.name}' is also the name of a library definition, ${x.name}(${x.lib.head.args.map((a) => (a.k === "var" ? a.name : "…")).join(", ")}). ` +
+          `Here '${x.name}' means this program's own; rename it to use the library's.`, x.loc, "check")),
+      ...comprehensionHints(source, frontend),
+    ].sort((a, b) => (a.loc?.offset ?? 0) - (b.loc?.offset ?? 0)),
     effects,
     generics: { generics: generic.generics, instances: generic.instances },
     ...(opts.library ? { library: opts.library } : {}),

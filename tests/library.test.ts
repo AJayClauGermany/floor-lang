@@ -451,3 +451,30 @@ describe("integer spans", () => {
     expect(at0("kept(lo, hi)")).toEqual([0, 4, 6]);
   });
 });
+
+describe("comprehensions over evidence", () => {
+  const src = `
+    fact cause("rain", 0.5), cause("sprinkler", 0.5)
+    fn product(xs) = xs.fold(1, (acc, v) => acc * v)
+    rule merged(p) if p = 1 - product([1 - q for cause(_, q)])
+    rule by_source(p) if p = 1 - product([1 - q for cause(s, q)])
+    rule weight(t) if t = sum([q for cause(_, q)])
+    rule strongest(t) if t = max([q for cause(_, q)])
+    rule kinds(n) if n = len([s for cause(s, _)])
+  `;
+  it("keep one element per distinct binding, as before", () => {
+    const rt = Floor.run(src);
+    expect(rt.relation("merged")).toEqual([[0.5]]);
+    expect(rt.relation("by_source")).toEqual([[0.75]]);
+    expect(rt.relation("weight")).toEqual([[0.5]]);
+    expect(rt.relation("kinds")).toEqual([[2]]);
+  });
+  it("get a hint where '_' merges rows that are then added or multiplied", () => {
+    const hints = compile(src).hints;
+    expect(hints.map((h) => h.loc?.line)).toEqual([4, 6]);
+    expect(hints[0].message).toBe("In [1 - q for cause(_, q)], rows of 'cause' that differ only at '_' give one element, so product combines equal values once. If each row should count, name that column: cause(source, q)");
+    expect(hints[1].message).toMatch(/so sum combines equal values once/);
+    // max, min and a count of distinct names don't depend on how many rows there are
+    expect(compile(`fact cause("a", 1)\nrule t(x) if x = max([q for cause(_, q)])\nrule n(k) if k = len([s for cause(s, _)])`).hints).toEqual([]);
+  });
+});
