@@ -152,3 +152,186 @@ describe("experiment E: two observers, one report", () => {
     }
   });
 });
+
+// ---------- baselines for the later stages, in today's Floor ----------
+
+describe("stage 2: projection keeps support", () => {
+  it("removing one root removes its pair, but not the magnitude the other still supports", () => {
+    const rt = Floor.run(`
+      relation root(x)
+      fact root(-4), root(4)
+      relation paired(x, y) if root(x), y = abs(x)
+      relation magnitude(y) if paired(_, y)
+      at 1 { delete root(-4) }
+      at 2 { delete root(4) }
+    `);
+    expect([0, 1, 2].map((t) => rows(rt, "paired(x, y)", t))).toEqual([["-4 4", "4 4"], ["4 4"], []]);
+    expect([0, 1, 2].map((t) => rows(rt, "magnitude(y)", t))).toEqual([["4"], ["4"], []]);
+  });
+});
+
+/** Possible and necessary over any set of worlds: one definition, given the worlds and what holds in each. */
+const MODAL = `
+relation possibly(valid, holds, a) if valid(w), holds(w, a)
+relation necessarily(valid, holds, a) if possibly(valid, holds, a), forall valid(v) { holds(v, a) }
+relation satisfiable(valid) if valid(_)
+`;
+
+describe("stage 4: several answers in one snapshot", () => {
+  const coloring = (edges: [number, number][], n: number, fixed = "") => Floor.run(`${MODAL}
+    fact ${Array.from({ length: n }, (_, i) => `node(${i})`).join(", ")}
+    ${edges.length ? `fact ${edges.map(([a, b]) => `adj(${a}, ${b})`).join(", ")}` : ""}
+    rule bits(0, []) if node(_)
+    rule bits(i + 1, xs ++ [c]) if bits(i, xs), i < ${n}, c in [0, 1]
+    rule world(w) if bits(${n}, w)
+    rule clash(w) if world(w), adj(a, b), nth(w, a) = nth(w, b)
+    ${fixed}
+    rule valid(w) if world(w), not clash(w)
+    rule color(w, [i, c]) if valid(w), node(i), Some(c) = nth(w, i)
+    watch possibly(valid, color, a)
+    watch necessarily(valid, color, a)
+    watch satisfiable(valid)
+  `);
+  it("keeps each node's colors joined to its world", () => {
+    const path = coloring([[0, 1], [1, 2]], 3);
+    expect(rows(path, "valid(w)")).toEqual(["[0, 1, 0]", "[1, 0, 1]"]);
+    // each node can have either color, but nothing is necessary
+    expect(rows(path, "possibly(valid, color, a)").length).toBe(6);
+    expect(rows(path, "necessarily(valid, color, a)")).toEqual([]);
+    // joined on the world, adjacent nodes never share a color
+    expect(rows(path, "valid(w), color(w, [0, c]), color(w, [1, c])")).toEqual([]);
+  });
+  it("tells a unique answer from none", () => {
+    const one = coloring([[0, 1], [1, 2]], 3, "rule clash(w) if world(w), nth(w, 0) = Some(1)");
+    expect(rows(one, "necessarily(valid, color, a)")).toEqual(["[0, 0]", "[1, 1]", "[2, 0]"]);
+    const triangle = coloring([[0, 1], [1, 2], [0, 2]], 3);
+    expect(rows(triangle, "satisfiable(valid)")).toEqual([]);
+    // with no worlds, nothing is claimed necessary: possible guards the forall
+    expect(rows(triangle, "necessarily(valid, color, a)")).toEqual([]);
+  });
+  it("gives a positive loop with no support one stable model, the empty one", () => {
+    const rt = Floor.run(`${MODAL}
+      rule candidate([p, q]) if p in [0, 1], q in [0, 1]
+      rule assumed([1, q], "p") if candidate([1, q])
+      rule assumed([p, 1], "q") if candidate([p, 1])
+      rule proven(w, "p") if proven(w, "q")
+      rule proven(w, "q") if proven(w, "p")
+      relation mismatch(w) if assumed(w, a), not proven(w, a)
+      relation stable(w) if candidate(w), not mismatch(w)
+      rule nothing(w, "") if candidate(w)
+      watch possibly(stable, proven, a)
+    `);
+    expect(rows(rt, "stable(w)")).toEqual(["[0, 0]"]);
+    expect(rows(rt, "possibly(stable, proven, a)")).toEqual([]);
+  });
+  it("is the same definition as for experiment C's stable models", () => {
+    const rt = Floor.run(experiment("C")[1] + MODAL + "watch necessarily(stable, proven, a)\n");
+    expect(rows(rt, "necessarily(stable, proven, a)")).toEqual(rows(rt, "certain(a)"));
+  });
+});
+
+/**
+ * Bayes' rule over any finite weight relation: weight(h, w) for mutually exclusive
+ * hypotheses h. The sum names h: a comprehension lists distinct bindings of its named
+ * variables, so [w for weight(_, w)] would count two hypotheses of equal weight once.
+ * The weight must be one row per hypothesis: sum its alternatives first. `ungrouped`
+ * lists the hypotheses that break this, with the library's functional_gap.
+ */
+const BAYES = `
+relation total(weight, z) if z = sum([w for weight(h, w)])
+relation posterior(weight, h, p) if weight(h, w), total(weight, z), z > 0, w > 0, p = w / z
+relation unsupported(weight) if total(weight, 0)
+relation ungrouped(weight, h) if functional_gap(weight, h, _, _)
+`;
+
+describe("stage 5: evidence and aggregation", () => {
+  it("combines independent causes by their sources, not by who retold them", () => {
+    const rt = Floor.run(`
+      fact told("ana", "storm", 0.5), told("ben", "storm", 0.5), told("cara", "fire", 0.5)
+      relation cause(source, p) if told(_, source, p)
+      rule chance(p) if p = 1 - product([1 - q for cause(s, q)])
+      rule best(p) if p = max([q for cause(s, q)])
+      rule merged(p) if p = 1 - product([1 - q for cause(_, q)])
+      fn product(xs) = xs.fold(1, (acc, v) => acc * v)
+      at 1 { delete told("cara", "fire", 0.5) }
+    `);
+    // two tellers of one storm are one cause: 1 - 0.5 * 0.5
+    expect(rows(rt, "chance(p)", 0)).toEqual(["0.75"]);
+    expect(rows(rt, "best(p)", 0)).toEqual(["0.5"]);
+    // with the source left out, the two causes are one solution of the comprehension
+    expect(rows(rt, "merged(p)", 0)).toEqual(["0.5"]);
+    expect(rows(rt, "chance(p)", 1)).toEqual(["0.5"]);
+  });
+
+  it("keeps an assignment's identity until its weight is summed", () => {
+    const rt = Floor.run(`${BAYES}
+      fact root(-4, 1), root(4, 1)
+      rule kept(y, sum([w for root(x, w), abs(x) == y])) if root(r, _), y = abs(r)
+      relation early(y, w) if root(x, w), y = abs(x)
+      rule collapsed(y, sum([w for early(y, w)])) if early(y, _)
+    `);
+    expect(rows(rt, "kept(y, w)")).toEqual(["4 2"]);
+    expect(rows(rt, "collapsed(y, w)")).toEqual(["4 1"]); // projected too early: half the mass is gone
+  });
+
+  it.each([[1, 1], [1, 9]])("weights the roots %i:%i, against explicit enumeration", (a, b) => {
+    const rt = Floor.run(`${BAYES}
+      fact root(-4, ${a}), root(4, ${b})
+      rule same(d, sum([w for root(x, w), x - x == d])) if root(r, _), d = r - r
+      relation split(d, w) if root(x, w), d = x - x
+      watch ungrouped(split, d)
+      rule pair([x, y], w) if root(x, wx), root(y, wy), w = wx * wy
+      rule diff(d, sum([w for pair([x, y], w), x - y == d])) if pair([a, b], _), d = a - b
+      relation positive(b, w) if root(x, w), b = x > 0
+      relation given_positive(x, w) if root(x, w), x > 0
+      relation by_diff(d, w) if diff(d, w)
+      watch posterior(same, d, p)
+      watch posterior(by_diff, d, p)
+      watch posterior(positive, b, p)
+      watch posterior(given_positive, x, p)
+    `);
+    const z = a + b, close = (q: string) => new Map(rt.query(q).rows.map((r) => [show(r[0]), r[1] as number]));
+    const diffs = close("posterior(by_diff, d, p)");
+    expect(diffs.get("-8")).toBeCloseTo((a * b) / z ** 2, 12);
+    expect(diffs.get("0")).toBeCloseTo((a * a + b * b) / z ** 2, 12);
+    expect(diffs.get("8")).toBeCloseTo((a * b) / z ** 2, 12);
+    expect(rows(rt, "posterior(same, d, p)")).toEqual(["0 1"]);
+    expect(rows(rt, "ungrouped(split, d)")).toEqual(a === b ? [] : ["0"]);
+    expect(close("posterior(positive, b, p)").get("true")).toBeCloseTo(b / z, 12);
+    expect(rows(rt, "posterior(given_positive, x, p)")).toEqual(["4 1"]);
+  });
+});
+
+describe("stage 5a: Bayesian refinement per observer", () => {
+  const story = (extra: string) => Floor.run(`${BAYES}
+    fact prior("lighthouse", 0.5), prior("harbour", 0.3), prior("village", 0.2)
+    fact rates("report", 0.8, 0.2), rates("second report", 0.8, 0.2)
+    relation likelihood(e, h, p) if rates(e, hit, miss), prior(h, _), p = if h == "lighthouse" then hit else miss
+    fn product(xs) = xs.fold(1, (acc, v) => acc * v)
+    rule weight(h, p * product([q for seen(e), likelihood(e, h, q)])) if prior(h, p)
+    warn "no likelihood for {e} under {h}" if seen(e), prior(h, _), not likelihood(e, h, _)
+    watch posterior(weight, h, p)
+    ${extra}
+  `);
+  const lighthouse = (rt: Runtime, t?: number) => rt.query('posterior(weight, "lighthouse", p)', t).rows[0]?.[0] as number;
+
+  it("raises belief with a second independent report, and restores it when retracted", () => {
+    const rt = story(`relation seen(e)
+      at 1 { insert seen("report") }
+      at 2 { insert seen("report") }
+      at 3 { insert seen("second report") }
+      at 4 { delete seen("second report") }`);
+    expect(lighthouse(rt, 0)).toBeCloseTo(0.5, 12);
+    expect(lighthouse(rt, 1)).toBeCloseTo(4 / 5, 12);
+    expect(lighthouse(rt, 2)).toBeCloseTo(4 / 5, 12); // the same observation twice is one fact
+    expect(lighthouse(rt, 3)).toBeCloseTo(16 / 17, 12);
+    expect(lighthouse(rt, 4)).toBeCloseTo(4 / 5, 12);
+  });
+
+  it("reports evidence the model has no likelihood for, instead of skipping it", () => {
+    const rt = story(`fact seen("rumour")`);
+    expect(rt.history[0].violations.map((v) => v.message)).toContain('no likelihood for rumour under lighthouse');
+    // the product silently skipped it: this is why the check is needed
+    expect(lighthouse(rt)).toBeCloseTo(0.5, 12);
+  });
+});

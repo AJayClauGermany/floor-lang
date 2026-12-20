@@ -131,7 +131,7 @@ function uses(x: unknown, name: string, params: ReadonlyMap<string, readonly num
 export function relationParams(rules: readonly RuleDecl[]): { params: Map<string, number[]>; heads: Map<string, number> } {
   const has = (m: Map<string, number[]>, rel: string, i: number) => m.get(rel)?.includes(i) ?? false;
   const add = (m: Map<string, number[]>, rel: string, i: number) => m.set(rel, [...(m.get(rel) ?? []), i].sort((x, y) => x - y));
-  const headVar = (r: RuleDecl, i: number) => { const a = r.head.args[i]; return a.k === "var" ? a.name : null; };
+  const headVar = (r: RuleDecl, i: number) => { const a = r.head.args[i]; return a?.k === "var" ? a.name : null; };
   const heads = new Map<string, number>();
   for (const r of rules) if (!heads.has(r.head.rel)) heads.set(r.head.rel, r.head.args.length);
   let params = new Map<string, number[]>();
@@ -212,7 +212,7 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
 
   const { params, heads } = relationParams(rules);
   const has = (m: Map<string, number[]>, rel: string, i: number) => m.get(rel)?.includes(i) ?? false;
-  const headVar = (r: RuleDecl, i: number) => { const a = r.head.args[i]; return a.k === "var" ? a.name : null; };
+  const headVar = (r: RuleDecl, i: number) => { const a = r.head.args[i]; return a?.k === "var" ? a.name : null; };
   for (const r of borrowed) if (!params.has(r.head.rel)) borrowed.delete(r);
   rules.splice(0, rules.length, ...own, ...borrowed);
   // a column used as a relation in one rule and as a value in another is a mistake, not a value
@@ -467,7 +467,7 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
       const r = borrowed.has(rule0) ? relocate(rule0, inst.loc) : rule0;
       g.params.forEach((pos, j) => {
         const p = r.head.args[pos];
-        if (p.k === "var") env.set(p.name, { name: inst.args[j], text: inst.shown[j] });
+        if (p?.k === "var") env.set(p.name, { name: inst.args[j], text: inst.shown[j] });
       });
       const rule = attempt((): RuleDecl | null => {
         const body = subst(r.body, env, false);
