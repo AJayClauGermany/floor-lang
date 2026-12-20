@@ -8,6 +8,7 @@ import { indentWithTab } from "@codemirror/commands";
 import { Tag, tags as t } from "@lezer/highlight";
 import type { Concept } from "../lang/index.ts";
 import type { Syntax } from "../lang/index.ts";
+import { recordWord } from "../lang/syntax/options.ts";
 
 const funTag = Tag.define();
 const logicTag = Tag.define();
@@ -30,6 +31,8 @@ function floorLang(syntax: Syntax) {
   const o = syntax.options;
   // Words every syntax reserves, plus the ones this syntax's choices add.
   const words = new Map<string, Group>([["in", "funTag"], ["if", "funTag"], ["at", "reactTag"]]);
+  words.set("scene", "reactTag");
+  words.set(recordWord(o), "objTag");
   if (o.match === "haskell") words.set("of", "funTag");
   if (o.lambda === "python") words.set("lambda", "funTag");
   if (o.blocks === "end") { words.set("do", "funTag"); words.set("end", "funTag"); }
@@ -71,6 +74,11 @@ function floorLang(syntax: Syntax) {
       if (stream.match(/^[0-9]+(\.[0-9]+)?/)) return "number";
       if (stream.match(/^@[A-Za-z0-9_]+/)) return "objTag";
       for (const [w, g] of ops) if (w.length > 1 && stream.match(w)) return g;
+      if (o.sigils !== "current") {
+        if (stream.match(/^\?[a-z_]\w*/)) return "logicTag";
+        if (stream.match(/^&[a-z_]\w*/)) return "funTag";
+        if (o.sigils === "explicit" && stream.match(/^\$[a-z_]\w*/)) return "objTag";
+      }
       const m = stream.match(/^[A-Za-z_][A-Za-z0-9_]*/) as RegExpMatchArray | null;
       if (m) {
         const g = words.get(m[0]);

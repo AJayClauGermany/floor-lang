@@ -81,6 +81,90 @@ describe("presets", () => {
   }
 });
 
+describe("binding sigils", () => {
+  const src = `
+    relation square(x) => x * x
+    show [2, 3].map(square)
+    fact point(2)
+    actor Counter(label) {
+      state n = 0
+      on add(offset) {
+        for point(x) {
+          n := n + x + offset
+          emit result("{label}: {n}, {x}")
+        }
+      }
+      on reset(n) => { n: n }
+    }
+    spawn @a = Counter("A")
+    relation current(v) if Counter.n(@a, v)
+    scene "Test" { @a <- add(5) }
+  `;
+  const profile = (sigils: SyntaxOptions["sigils"]) => new Syntax({ ...DEFAULT_SYNTAX.options, sigils });
+
+  it("leaves the default grammar unchanged", () => {
+    expect(DEFAULT_SYNTAX.options.sigils).toBe("current");
+    for (const text of ["watch point(?x)", "show &abs", "actor A() { state $n = 1 }"]) {
+      expect(() => DEFAULT_SYNTAX.parse(text)).toThrow();
+    }
+  });
+
+  for (const mode of ["minimal", "explicit"] as const) {
+    const syn = profile(mode);
+    it(`${mode}: converts scoped bindings and accepts them in console input`, () => {
+      const printed = convert(src, DEFAULT_SYNTAX, syn, { frontMatter: true });
+      expect(printed).toContain(`sigils: ${mode}`);
+      expect(printed).toContain(".map(&square)");
+      expect(printed).toContain("relation current(?v) if Counter.n(@a, ?v)");
+      const field = mode === "minimal" ? "n" : "$n";
+      expect(printed).toContain(`state ${field} = 0`);
+      expect(printed).toContain(`${field} := ${field} + ?x + offset`);
+      expect(printed).toContain(mode === "minimal" ? "on reset(n) => {n}" : "on reset(n) => {$n: n}");
+      expect(printed).toContain(`"{label}: {${field}}, {?x}"`);
+      const rt = Floor.run(printed);
+      expect(rt.query("current(?x)")).toEqual({ cols: ["x"], rows: [[7]] });
+      expect(rt.evalExpr("[3].map(&square)")).toEqual([9]);
+      expect(rt.perform("for current(?v) { emit saw(?v) }").effects[0].args).toEqual([7]);
+      expect(convert(printed, syn, DEFAULT_SYNTAX, { frontMatter: false })).toBe(DEFAULT_SYNTAX.print(DEFAULT_SYNTAX.parse(src)));
+    });
+
+    it(`${mode}: preserves all example programs and their results`, () => {
+      for (const ex of examples) {
+        const { core, text, back } = roundTrip(ex.src, syn);
+        expect(samePrograms(core, back), ex.name).toBe(true);
+        expect(syn.print(back), ex.name).toBe(text);
+        expect(fingerprint(Floor.run(text, { syntax: syn })), ex.name).toEqual(fingerprint(Floor.run(ex.src)));
+      }
+    });
+  }
+
+  it("preserves operators, patterns and shadowed variables across presets", () => {
+    const source = src + `
+      fn apply(square, xs) = xs.map(square)
+      rule flag(x, if x > 0 and x < 10 then x else 0) if point(x)
+      when point(x) { let value = [1].map(x => x + 1)  emit result(x, value) }
+    `;
+    for (const p of PRESETS) {
+      const syn = new Syntax({ ...p.options, sigils: "explicit" });
+      const { core, back, text } = roundTrip(source, syn);
+      expect(samePrograms(core, back), p.id).toBe(true);
+      expect(syn.print(back), p.id).toBe(text);
+    }
+    const text = convert(source, DEFAULT_SYNTAX, profile("explicit"));
+    expect(text).toContain("xs.map(square)");
+    expect(text).toContain("[1].map(x => x + 1)");
+    expect(text).toContain("emit result(?x, value)");
+  });
+
+  it("rejects misleading markers without treating them as new bindings", () => {
+    const syn = profile("explicit");
+    expect(() => syn.parse("fn f(x) = ?x")).toThrow(/query variable/);
+    expect(() => syn.parse("fact p(1)\nshow &p")).toThrow(/function passed as a value/);
+    expect(() => syn.parse("actor A() { state $n = 1 on f(n) { emit seen($n) } }")).toThrow(/actor state field/);
+    expect(() => profile("minimal").parse("actor A() { state $n = 1 }")).toThrow();
+  });
+});
+
 describe("random combinations of options", () => {
   // A small deterministic PRNG so failures are reproducible.
   const rng = (seed: number) => () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);

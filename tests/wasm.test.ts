@@ -200,7 +200,7 @@ describe("law: compiled functions give the same history", () => {
   it("the story's functions run in WebAssembly, building its strings too", () => {
     const { wasm } = bothWays(examples.find(([f]) => f === "05-story.floor")![1]);
     expect(wasm.build.skipped).toEqual(new Map());
-    expect(wasm.build.fns.map((f) => `${f.name}(${f.params.join(", ")}) -> ${f.result}`)).toEqual(["feel(ctor, ctor) -> ctor", "describe(ctor) -> str"]);
+    expect(wasm.build.fns.map((f) => `${f.name}(${f.params.join(", ")}) -> ${f.result}`)).toEqual(["fade(num, num) -> num", "feel(ctor, ctor) -> ctor", "describe(ctor) -> str"]);
     expect(wasm.stats.calls).toBeGreaterThan(20);
     expect(wasm.stats.fallbacks).toBe(0); // "angry at @dov": the actor is shown in the module
   });

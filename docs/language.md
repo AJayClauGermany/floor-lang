@@ -67,6 +67,21 @@ watch ancestor(who, "Cy")
 - Relations are declared by `relation`, or implicitly by their first `fact`, rule head or `insert`. A relation used in a query that is never declared or produced is an error ("Did you mean ...?").
 - `rule head(args) if body` derives `head` for every solution of `body`. Head arguments may be expressions (`rule gen(c, g + 1) if ...`), comprehensions included (`rule total(g, sum([x for item(g, x)])) if group(g)`): variables only a comprehension uses are its own.
 
+### One Relation Interface
+
+```floor
+relation price(item key, cents)                       // stored
+fact price("bread", 300)
+relation double(n: Number): Number => n * 2           // computed on demand
+relation offer(item key, cost)
+relation offer(item, cost) if price(item, p), double(p, cost)  // derived
+watch offer(item, cost)
+```
+
+`double(300, cost)` queries the graph of the function, `double(300)` evaluates it, and `double[300]` returns `Some(600)`. The last form also works for `price["bread"]` and `offer["bread"]`. Switching between a keyed table and a formula need not change a query. A computed definition is a function (`fn` works too); all its inputs make up the key. Its result is the last column. Use `! reads` or `! time` for the same effects as a function. A derived definition with `if` is a rule. Use a separate signature for keys or types and `rule` for head expressions or patterns.
+
+Hosts can inspect `rt.prog.catalog.values()` or `rt.relInfo(name)` and call `rt.select(name, pattern, tick?)` with one Floor value per column or `null` to leave a column open. `rt.select("double", [null, 600])` returns `[[300, 600]]`. The planner can solve [some equations](equations.md) backwards. It rejects requests to list an unbounded graph rather than materializing an infinite table. `rt.relation(name, tick?)` lists a finite snapshot table.
+
 ### Keys
 
 ```floor
@@ -79,7 +94,7 @@ on add(item, qty) {
 
 - `key` after a column makes it part of the relation's key: the relation has at most one row per key. `key` is only a keyword there, so it can still be a name.
 - Inserting a row whose key is already there replaces the old row (an *upsert*). If one tick inserts the same key twice, the last insert wins. `delete` works as before.
-- `rel[k]` (with one value per key column, `rel[k1, k2]`) looks a row up: `Some(v)` if there is one, else `None`. `v` is the other column's value, or a record of the other columns when there are several (`Some({qty: 3, price: 1.5})`). It can be used in rules, handlers and reactions, but not in functions, which are pure.
+- `rel[k]` (with one value per key column, `rel[k1, k2]`) looks a row up: `Some(v)` if there is one, else `None`. `v` is the other column's value, or a record of the other columns when there are several (`Some({qty: 3, price: 1.5})`). Table lookups require `reads`; computed lookups inherit the effects of their definition.
 - Two facts in the program with the same key are an error. If rules give a keyed relation two rows with one key, that is a violation like a `never` check, and the tick is rolled back.
 - "Why not" says when a row was replaced, and by which row.
 
@@ -225,6 +240,8 @@ Each solution is a violation; `{name}` in the message is replaced by the variabl
 
 ## Objects
 
+Records and actors are both objects. A **record** is an immutable value with named fields. An **actor** has a stable identity and owns its state across ticks.
+
 ```floor
 interface Account { deposit(amount)  withdraw(amount) }
 
@@ -238,7 +255,7 @@ spawn @bob = Checking("Bob")
 ```
 
 - `actor Name(params) [: Interface, ...] { members }`. Members are `state field = expr` (initial value, a pure expression of the parameters), `private state ...`, and `on message(params) { statements }`.
-- Constructor parameters are immutable. Public state and parameters are visible to queries as `Name.field(actor, value)`; private state is not. No other code can write an actor's state, and `@ana.mood` is an error: send a message or query its public state.
+- Constructor parameters are immutable. Public state and parameters are relations keyed by actor identity. `Character.mood(c, m)` enumerates matching rows; `Character.mood[@ana]` returns `Some(m)` or `None` if no matching actor exists. Both read the same snapshot, including inside a handler. Private fields have neither form. No other code can write an actor's state, and `@ana.mood` is an error.
 - `spawn @name = Class(args)` creates an actor at tick 0. Inside handlers, `let x = spawn Class(args)` creates one at the end of the tick.
 - **Clauses.** Several handlers for one message are clauses, tried in order as in Erlang: the first whose patterns match the arguments and whose guard holds runs.
 
@@ -283,15 +300,64 @@ watch together(a, b)
 - `watch query` names a live query, shown in the playground and available to hosts through `Runtime.watch`.
 - `now` is the current tick number in statements; rules read it through the `now(t)` relation.
 
+### Records and Transitions
+
+```floor
+record Pair(left: Number, right: Number)
+actor Switch() {
+  state a = 1
+  state b = 2
+  on swap() => { a: b, b: a }
+}
+spawn @s = Switch()
+scene "Swap" { @s <- swap() }
+scene "Observe" {}
+test "state follows inputs" {
+  expect Switch.a(@s, 2) at "Swap"
+  without "Swap" { expect Switch.a(@s, 1) at "Observe" }
+}
+```
+
+`record Pair(left: Number, right: Number)` is shorthand for `type Pair = Pair(left: Number, right: Number)`. `Pair(1, 2)` is a named record, distinct from the anonymous record `{left: 1, right: 2}`. Both support field access and structural equality. Records can be stored in relation rows but cannot be spawned or messaged.
+
+An actor's `=>` handler computes the whole next-state record against the current local draft before replacing any fields. Omitted fields stay unchanged. Use a block handler to also send messages, record facts or emit effects.
+
+Each `scene "name"` supplies input for one tick in source order, starting at tick 1. An empty scene lets time pass and queued messages arrive. Names must be unique. Use `at "name"` in expectations and `without "name"` to suppress that input without renumbering the timeline. Use numbered `at N` blocks instead for sparse schedules; the two forms cannot be mixed.
+
+### Actor-only checking
+
+Named scenes enforce ownership throughout the program. Without scenes, use `--actor-only` on the CLI or `{ actorOnly: true }` with `Floor.compile`, `Floor.start`, `Floor.run` or `Floor.test` to enforce it. Otherwise numbered `at` blocks and handlers can still write shared tables in delivery order.
+
+```floor
+relation note(who key, topic key, text)
+actor Reader() {
+  state edits = 0
+  on remember(topic, text) ! emits {
+    edits := edits + 1
+    insert note(self, topic, text)
+    emit saved(topic)
+  }
+  on forget() { delete note(self, _, _) }
+}
+spawn @ana = Reader()
+at 1 { @ana <- remember("light", "out") }
+```
+
+Top-level facts and spawns seed tick 0. After that, `at` has the same permissions as console input: read, use time, send and emit. Only handlers can create actors or change data. A write must use `self` literally in the first column of the underlying relation (after resolving aliases). Any key must include that column. Thus neither `delete note(_, _, _)` nor an upsert on `topic` alone can erase another reader's notes.
+
+Local `state` and owned `writes` are inferred even when a handler lists only its other effects, as in `! emits` above. Both still appear in `--effects`. Functions remain pure unless they explicitly declare reads or time.
+
+Inside `remember`, `edits` sees the draft, but `Reader.edits[self]` and `note[self, topic]` read the previous snapshot. At commit, rules and watches see the new rows together. In [The Lighthouse](../examples/05-story.floor), `evidence` stores immutable reports. `fade(p, age)` computes `p / (1 + age / 64)`, halving the weight after 64 ticks. `confidence` takes the strongest current account, and `knows` applies a threshold. `invalid_report` is an ordinary query; `never` specifies what to do if it has answers. This is a deterministic confidence model, not random sampling or an assumption that repeated accounts are independent.
+
 ### One tick
 
 1. `at` blocks for this tick run.
 2. Messages are delivered in order: those sent last tick, then those from `at` blocks. Each handler reads the database as it was at the start of the tick. An actor's own state is the exception: messages to the same actor are handled one at a time, and each sees the updates of the last. A handler that fails is skipped as a whole and logged.
 3. All buffered changes are applied together: inserts and deletes in order, actor state, spawns, the clock.
 4. The reactive core re-derives rules (see [design.md](design.md)).
-5. `never` and `warn` checks run. A `never` violation rolls the tick back.
-6. `when` reactions fire for new solutions.
-7. Effects go to the host.
+5. `never` and `warn` checks run. A `never` violation discards the proposed changes, including allocated actor IDs. Time still advances and temporal views are updated.
+6. On accepted ticks, `when` reactions fire for new solutions.
+7. Effects, including those from console input, go to the host only after commit.
 
 Tick 0 is the initial state: facts, top-level spawns, and their consequences. A program runs until no messages are pending and no `at` blocks remain (the playground stops at 200 ticks).
 

@@ -170,7 +170,7 @@ describe("keys", () => {
     ]);
     expect(errors(`relation r(a key, b key, c)\nrule s(x) if r(x, _, _), y = r[x]`)).toEqual(["'r' is keyed by a and b, so r[…] needs 2 values"]);
     expect(errors(`fn xs() = 1\nrule s(x) if x = xs[0]`)).toEqual([
-      "'xs[…]' looks up a row by its key, but there is no relation 'xs'. For the n-th element of a list, use nth(list, n).",
+      "'xs' computes a result from 0 inputs, but this lookup supplies 1",
     ]);
     expect(errors(`relation r(a: String key, b)\nrule s(y) if r("a", _), y = r[1]`)).toEqual(["Column 'a' of r holds strings, never numbers"]);
   });

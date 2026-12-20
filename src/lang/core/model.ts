@@ -155,6 +155,8 @@ export type Stmt = (
  * holds runs. The checker merges them into one handler (semantics/clauses.ts).
  */
 export interface Handler {
+  /** Print hint: a simultaneous next-state record, lowered to let and assign. */
+  patch?: true;
   name: string;
   /** Parameter names; with `pats`, the names of the plain-name parameters and `_` for the others. */
   params: string[];
@@ -190,9 +192,9 @@ export interface MessageSig {
 export interface Lattice { col: number; fn: "min" | "max" }
 
 export type Decl = (
-  | { k: "type"; name: string; ctors: { name: string; fields: string[]; types?: Annotations }[]; loc: Loc }
+  | { k: "type"; name: string; ctors: { name: string; fields: string[]; types?: Annotations }[]; loc: Loc; asRecord?: true }
   /** `effects`: declared with `!`; a function without them is pure. */
-  | { k: "fn"; name: string; params: string[]; types?: Annotations; ret?: TypeExpr; effects?: EffectKind[]; body: Expr; loc: Loc }
+  | { k: "fn"; name: string; params: string[]; types?: Annotations; ret?: TypeExpr; effects?: EffectKind[]; body: Expr; loc: Loc; asRelation?: true }
   /** `keys`: the indexes of the key columns: at most one row per key, and inserting replaces. */
   /** `lattice`: a `min`/`max` column: one row per value of the other columns, keeping the best. */
   | { k: "rel"; name: string; cols: string[]; types?: Annotations; keys?: number[]; lattice?: Lattice; loc: Loc }
@@ -203,7 +205,7 @@ export type Decl = (
    */
   | { k: "alias"; name: string; of: string; cols?: string[]; args?: string[]; loc: Loc }
   | { k: "fact"; atoms: Atom[]; loc: Loc }
-  | { k: "rule"; head: Atom; body: BodyItem[]; loc: Loc }
+  | { k: "rule"; head: Atom; body: BodyItem[]; loc: Loc; asRelation?: true }
   /** A check. `message` is a string expression evaluated in each solution. */
   | { k: "check"; level: "never" | "warn"; message: Expr; body: BodyItem[]; loc: Loc }
   | { k: "when"; body: BodyItem[]; block: Stmt[]; loc: Loc }
@@ -221,7 +223,7 @@ export type Decl = (
       loc: Loc;
     }
   | { k: "spawn"; name: string; cls: string; args: Expr[]; loc: Loc }
-  | { k: "at"; tick: number; label?: string; block: Stmt[]; loc: Loc }
+  | { k: "at"; tick: number; label?: string; scene?: true; block: Stmt[]; loc: Loc }
   | { k: "show"; e: Expr; loc: Loc }
   | { k: "watch"; body: BodyItem[]; loc: Loc }
   /** Assertions about the program's timeline, run by the test runner, not by the program. */
@@ -243,13 +245,13 @@ export type Decl = (
  */
 export type TestItem = (
   | {
-    k: "expect"; neg: boolean; body: BodyItem[]; at?: number; by?: number;
+    k: "expect"; neg: boolean; body: BodyItem[]; at?: number; by?: number; sceneName?: string;
     over?: "always" | "eventually";
     leadsTo?: { body: BodyItem[]; within?: number };
     after?: BodyItem[];
     loc: Loc;
   }
-  | { k: "without"; tick: number; items: TestItem[]; loc: Loc }
+  | { k: "without"; tick: number; sceneName?: string; items: TestItem[]; loc: Loc }
 ) & { c?: Trivia };
 
 export interface Program {

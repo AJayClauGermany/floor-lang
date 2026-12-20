@@ -7,8 +7,9 @@
 import { EFFECTS } from "../core/model.ts";
 import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, EffectKind, Expr, Handler, Lattice, MessageSig, Past, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
 import { lex, FloorError, type Lexed, type Loc, type Token } from "./lexer.ts";
-import { activeWords, type SyntaxOptions, type Word } from "./options.ts";
+import { activeWords, recordWord, type SyntaxOptions, type Word } from "./options.ts";
 import { desugarSelf, desugarSelfExpr, handlerNames } from "./sugar.ts";
+import { Sigils, type Marks } from "./sigils.ts";
 
 /** Words that are keywords only in certain places, so they stay usable as names elsewhere. */
 const CONTEXTUAL: Word[] = ["show", "watch", "state", "private", "on", "implements"];
@@ -24,45 +25,70 @@ export function reservedWords(o: SyntaxOptions): Set<string> {
   return out;
 }
 
-type Ctx = { o: SyntaxOptions; reserved: Set<string> };
+type Ctx = { o: SyntaxOptions; reserved: Set<string>; marks: Marks };
+
+function context(o: SyntaxOptions): Ctx {
+  return { o, reserved: reservedWords(o), marks: new Map() };
+}
 
 function lexWith(src: string, c: Ctx, base?: Loc, layout = true): Lexed {
   return lex(src, c.o, { reserved: c.reserved, layout, base });
 }
 
 export function parseProgram(src: string, o: SyntaxOptions): Program {
-  const c = { o, reserved: reservedWords(o) };
-  return new Parser(lexWith(src, c), c).program();
+  const c = context(o);
+  const program = new Parser(lexWith(src, c), c).program();
+  if (c.marks.size) {
+    const sigils = new Sigils(o.sigils === "explicit", program.decls, c.marks);
+    program.decls.forEach(d => sigils.decl(d));
+    sigils.check();
+  }
+  return program;
 }
 
 export function parseQuery(src: string, o: SyntaxOptions): BodyItem[] {
-  const c = { o, reserved: reservedWords(o) };
+  const c = context(o);
   const p = new Parser(lexWith(src, c), c);
   p.skipSeps();
   const body = p.body();
   p.skipSeps();
   p.expectEof();
+  if (c.marks.size) {
+    const sigils = new Sigils(false, undefined, c.marks);
+    sigils.query(body);
+    sigils.check();
+  }
   return body;
 }
 
 export function parseExpr(src: string, o: SyntaxOptions): Expr {
-  const c = { o, reserved: reservedWords(o) };
+  const c = context(o);
   const p = new Parser(lexWith(src, c), c);
   p.skipSeps();
   const e = p.expr();
   p.skipSeps();
   p.expectEof();
+  if (c.marks.size) {
+    const sigils = new Sigils(false, undefined, c.marks);
+    sigils.expr(e);
+    sigils.check();
+  }
   return e;
 }
 
 export function parseStmts(src: string, o: SyntaxOptions): Stmt[] {
-  const c = { o, reserved: reservedWords(o) };
+  const c = context(o);
   const p = new Parser(lexWith(src, c), c);
   const out: Stmt[] = [];
   while (true) {
     p.skipSeps();
     if (p.atEof()) break;
     out.push(p.stmt());
+  }
+  if (c.marks.size) {
+    const sigils = new Sigils(false, undefined, c.marks);
+    sigils.stmts(out);
+    sigils.check();
   }
   return out;
 }
@@ -137,6 +163,12 @@ class Parser {
     }
     return this.next();
   }
+  // Parse punctuation only at a name position: '?' and '&' can also be infix.
+  private marked(mark: string, at = 0): boolean {
+    const t = this.peek(at), id = this.peek(at + 1);
+    return (mark === "$" ? this.o.sigils === "explicit" : this.o.sigils === "minimal" || this.o.sigils === "explicit")
+      && this.isP(mark, t) && id.kind === "ident" && id.loc.offset === t.loc.end;
+  }
   expectUpper(what = "a capitalised name"): Token {
     if (this.t.kind !== "upper") this.err(`Expected ${what} but found ${this.describe(this.t)}`);
     return this.next();
@@ -174,12 +206,14 @@ class Parser {
   }
 
   /** `(a: T, b)`: names, and their annotations if any is annotated. `keys`: allow the key modifier. */
-  typedParams(what = "a parameter name", keys = false): { names: string[]; types?: Annotations; keys?: number[]; lattice?: Lattice } {
+  typedParams(what = "a parameter name", keys = false): { names: string[]; types?: Annotations; keys?: number[]; lattice?: Lattice; marked?: Token } {
     this.expectP("(");
     const types: Annotations = [];
     const keyCols: number[] = [];
     let lattice: Lattice | undefined;
+    let marked: Token | undefined;
     const names = this.commaList(")", () => {
+      if (keys && this.marked("?")) marked = this.next();
       const n = this.expectIdent(what).value;
       let ty: TypeExpr | null = null;
       if (this.isP(":")) {
@@ -195,7 +229,7 @@ class Parser {
       types.push(ty);
       return n;
     });
-    return { names, ...(types.some((t) => t) ? { types } : {}), ...(keyCols.length ? { keys: keyCols } : {}), ...(lattice ? { lattice } : {}) };
+    return { names, marked, ...(types.some((t) => t) ? { types } : {}), ...(keyCols.length ? { keys: keyCols } : {}), ...(lattice ? { lattice } : {}) };
   }
 
   /**
@@ -403,6 +437,17 @@ class Parser {
   }
 
   // ----- program -----
+  private scenes = new Map<string, number>();
+
+  private sceneName(): string {
+    const token = this.next();
+    const parts = token.parts!;
+    if (!parts.length || parts.some(p => typeof p !== "string") || !parts.join("").trim()) {
+      this.err("A scene needs a non-empty name without interpolation", token);
+    }
+    return parts.join("");
+  }
+
   program(): Program {
     const decls: Decl[] = [];
     while (true) {
@@ -414,6 +459,21 @@ class Parser {
       decls.push(this.trivia(d, lead));
     }
     const rest = this.rest();
+    const resolve = (items: TestItem[]) => {
+      for (const it of items) {
+        if (it.sceneName !== undefined) {
+          const tick = this.scenes.get(it.sceneName);
+          if (tick === undefined) throw new FloorError(`Unknown scene '${it.sceneName}'`, it.loc, "syntax");
+          if (it.k === "without") it.tick = tick;
+          else it.at = tick;
+        }
+        if (it.k === "without") resolve(it.items);
+      }
+    };
+    for (const d of decls) {
+      if (d.k === "at" && !d.scene && this.scenes.size) throw new FloorError("Use either ordered scenes or numbered ticks, not both", d.loc, "syntax");
+      if (d.k === "test") resolve(d.items);
+    }
     const prog: Program = { decls };
     if (rest.length) prog.c = { trailing: rest };
     return prog;
@@ -445,6 +505,13 @@ class Parser {
     const o = this.o;
     const bare = o.clauseKeywords === false || o.words.fn === "";
     const ctxWord = (c: Word) => this.isWord(c) && !(bare && this.isP("(", this.peek()));
+    if (this.isFixed(recordWord(o)) && this.peek().kind === "upper") {
+      this.next();
+      const name = this.next().value;
+      const fields = this.typedParams("a field name");
+      if (new Set(fields.names).size !== fields.names.length) this.err(`Duplicate field in record '${name}'`, t);
+      return { k: "type", name, ctors: [{ name, fields: fields.names, types: fields.types }], asRecord: true, loc: this.span(start) };
+    }
     if (this.isWord("type")) {
       this.next();
       const name = this.expectUpper("a type name").value;
@@ -470,6 +537,23 @@ class Parser {
         return { k: "alias", name, of: this.expectIdent("the name of the relation it stands for").value, loc: this.span(start) };
       }
       const cols = this.typedParams("a column name", true);
+      if (cols.marked && !this.isNeck()) this.err("Use '?' in a rule, not in a column or parameter declaration", cols.marked);
+      const arrow = o.comparisons === "minimal" ? ">" : "=>";
+      if (this.isP(arrow) || this.isP("!") || this.isP(":")) {
+        if (cols.keys || cols.lattice) this.err("A computed relation is keyed by all its inputs");
+        let ret: TypeExpr | undefined;
+        if (this.isP(":")) { this.next(); ret = this.typeExpr(); }
+        const effects = this.effects();
+        this.expectP(arrow);
+        return { k: "fn", name, params: cols.names, types: cols.types, ret, effects, body: this.expr(), asRelation: true, loc: this.span(start) };
+      }
+      if (this.isNeck()) {
+        if (cols.types || cols.keys || cols.lattice) this.err("Declare column types, keys and min/max on a separate relation signature");
+        const args = cols.names.map(name => ({ k: "var" as const, name, loc: start }));
+        const head = { rel: name, args, loc: this.span(start) };
+        this.next();
+        return { k: "rule", head, body: this.body(), asRelation: true, loc: this.span(start) };
+      }
       if (this.isP("=")) {
         // relation child_of(c, p) = parent(p, c)
         if (cols.types || cols.keys || cols.lattice) this.err(`An alias can't declare types or keys: they belong to the relation it stands for`);
@@ -519,6 +603,14 @@ class Parser {
       this.next();
       this.expectWord("spawn");
       return { k: "spawn", ...this.spawnRest(), name, loc: this.span(start) };
+    }
+    if ((this.isFixed("scene") || this.isFixed("at")) && this.peek().kind === "string") {
+      this.next();
+      const label = this.sceneName();
+      if (this.scenes.has(label)) this.err(`Duplicate scene '${label}'`, t);
+      const tick = this.scenes.size + 1;
+      this.scenes.set(label, tick);
+      return { k: "at", scene: true, tick, label, block: this.stmtBlock(), loc: this.span(start) };
     }
     if (this.isFixed("at") && this.peek().kind === "number") {
       this.next();
@@ -582,7 +674,11 @@ class Parser {
         return { k: "expect", neg, body, after: this.body(), loc: this.span(start) };
       }
       if (over) return { k: "expect", neg, body, over, loc: this.span(start) };
-      if (this.isFixed("at")) { this.next(); return { k: "expect", neg, body, at: this.tickNumber("at"), loc: this.span(start) }; }
+      if (this.isFixed("at")) {
+        this.next();
+        if (this.peek(0).kind === "string") return { k: "expect", neg, body, sceneName: this.sceneName(), loc: this.span(start) };
+        return { k: "expect", neg, body, at: this.tickNumber("at"), loc: this.span(start) };
+      }
       if (this.t.kind === "ident" && this.t.value === "by" && this.peek().kind === "number") {
         this.next();
         return { k: "expect", neg, body, by: this.tickNumber("by"), loc: this.span(start) };
@@ -591,6 +687,7 @@ class Parser {
     }
     if (this.t.kind === "ident" && this.t.value === w.without) {
       this.next();
+      if (this.peek(0).kind === "string") return { k: "without", tick: 0, sceneName: this.sceneName(), items: this.block(() => this.testItem()), loc: this.span(start) };
       this.expectFixed("at");
       const tick = this.tickNumber("at");
       return { k: "without", tick, items: this.block(() => this.testItem()), loc: this.span(start) };
@@ -657,9 +754,10 @@ class Parser {
       const mstart = this.t.loc;
       let priv = false;
       if (this.isWord("private")) { this.next(); priv = true; }
-      const stateKw = o.words.state ? this.isWord("state") : this.t.kind === "ident" && (this.isP("=", this.peek()) || this.isP(":", this.peek()));
+      const stateKw = o.words.state ? this.isWord("state") : this.marked("$") || this.t.kind === "ident" && (this.isP("=", this.peek()) || this.isP(":", this.peek()));
       if (stateKw) {
         if (o.words.state) this.next();
+        if (this.marked("$")) this.next();
         const f = this.expectIdent("a state field name").value;
         let ty: TypeExpr | undefined;
         if (this.isP(":")) { this.next(); ty = this.typeExpr(); }
@@ -676,8 +774,9 @@ class Parser {
         const effects = this.effects();
         let guard: Expr | undefined;
         if (this.isFixed("if")) { this.next(); guard = this.binary(0); }
-        const body = this.stmtBlock();
-        return { kind: "h", m: { name: m, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(effects ? { effects } : {}), ...(ps.pats ? { pats: ps.pats } : {}), ...(guard ? { guard } : {}), body, loc: this.span(mstart) } };
+        const patch = this.isP("=>") || this.isP("=");
+        const body = patch ? this.transition() : this.stmtBlock();
+        return { kind: "h", m: { name: m, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(effects ? { effects } : {}), ...(ps.pats ? { pats: ps.pats } : {}), ...(guard ? { guard } : {}), ...(patch ? { patch: true } : {}), body, loc: this.span(mstart) } };
       }
       const st = o.words.state ? `'${o.words.state}'` : "a field";
       const on = o.words.on ? `'${o.words.on}'` : "a handler";
@@ -698,6 +797,23 @@ class Parser {
       }
     }
     return { k: "actor", name, params, ...(ps.types ? { types: ps.types } : {}), implements: impls, state, handlers, order, loc: this.span(start) };
+  }
+
+  /** Evaluate the entire record before any assignment. '%' cannot occur in a source name. */
+  private transition(): Stmt[] {
+    this.next();
+    if (!this.isP("{")) this.err("A transition needs a next-state record, like { n: n + 1 }");
+    const e = this.record(true);
+    if (e.k !== "record" || e.spread) this.err("List the fields to change explicitly in a transition");
+    const pat: Expr = { k: "var", name: "%next", loc: e.loc };
+    const out: Stmt[] = [{ k: "let", pat, e, loc: e.loc }];
+    const seen = new Set<string>();
+    for (const { name, value } of e.fields) {
+      if (seen.has(name)) throw new FloorError(`Transition sets '${name}' twice`, value.loc, "syntax");
+      seen.add(name);
+      out.push({ k: "assign", name, e: { k: "field", obj: pat, name, loc: value.loc }, loc: value.loc });
+    }
+    return out;
   }
 
   // ----- atoms & queries -----
@@ -752,7 +868,7 @@ class Parser {
    */
   private ctxBefore(words: readonly ("prev" | Past | "since")[], at = 0): "prev" | Past | "since" | null {
     const t = this.peek(at), n = this.peek(at + 1);
-    if (t.kind !== "ident" || !(n.kind === "ident" || n.kind === "upper" || n.kind === "ref" || this.isWord("self", n))) return null;
+    if (t.kind !== "ident" || !(n.kind === "ident" || n.kind === "upper" || n.kind === "ref" || this.isWord("self", n) || this.marked("?", at + 1) || this.marked("$", at + 1))) return null;
     return words.find((w) => t.value === this.o.words[w]) ?? null;
   }
   private temporal(at = 0) { return this.ctxBefore(["prev", "once", "historically"], at) as "prev" | Past | null; }
@@ -777,7 +893,7 @@ class Parser {
     const start = this.t.loc;
     // `forall cond { then }`: contextual, so `forall` followed by `(` or an operator is a name
     const n = this.peek();
-    if (this.t.kind === "ident" && this.t.value === this.o.words.forall && (n.kind === "ident" || n.kind === "upper" || n.kind === "ref" || this.isWord("self", n) || this.isNot(n))) {
+    if (this.t.kind === "ident" && this.t.value === this.o.words.forall && (n.kind === "ident" || n.kind === "upper" || n.kind === "ref" || this.isWord("self", n) || this.isNot(n) || this.marked("?", 1) || this.marked("$", 1))) {
       this.next();
       const cond = this.body();
       if (!this.isP("{")) this.err(`Expected '{' after the query of '${this.o.words.forall}', like ${this.o.words.forall} friend(a, f) { knows(f, s) }`);
@@ -798,7 +914,7 @@ class Parser {
       if (!atom) throw new FloorError(`'${word}' must be followed by a relation, like ${word} place(c, p)`, it.loc);
       return { k: neg ? "not" : "atom", atom, ...(pre === "prev" ? { prev: true as const } : { past: pre }), loc: this.span(start) };
     }
-    if (this.isNot() && (["ident", "upper", "ref"].includes(this.peek().kind) || this.isWord("now", this.peek()) || this.isWord("self", this.peek()))) {
+    if (this.isNot() && (["ident", "upper", "ref"].includes(this.peek().kind) || this.isWord("now", this.peek()) || this.isWord("self", this.peek()) || this.marked("?", 1) || this.marked("$", 1))) {
       // `not rel(...)` is negation; `not expr` (e.g. not (a > b)) is a condition.
       const save = this.i;
       this.next();
@@ -887,6 +1003,12 @@ class Parser {
       const e = this.binary(0);
       const arms = this.block<Arm<Stmt[]>>(() => this.arm(() => this.armStmts()), o.match === "haskell" ? "of" : undefined);
       return { k: "match", e, arms, loc: this.span(start) };
+    }
+    if (this.marked("$") && this.isP(o.assign === "walrus" ? ":=" : "=", this.peek(2))) {
+      this.next();
+      const name = this.next().value;
+      this.next();
+      return { k: "assign", name, e: this.expr(), loc: this.span(start) };
     }
     if (o.assign === "walrus" && t.kind === "ident" && this.isP(":=", this.peek())) {
       this.next(); this.next();
@@ -1200,6 +1322,13 @@ class Parser {
         return { k: "var", name: t.value, loc: t.loc };
       case "upper": {
         this.next();
+        if (this.isP(".") && this.peek().kind === "ident" && this.isP("[", this.peek(2)) && this.peek(2).loc.offset === this.peek().loc.end) {
+          this.next();
+          const field = this.next().value;
+          this.next();
+          const keys = this.commaList("]", () => this.expr());
+          return { k: "lookup", rel: `${t.value}.${field}`, keys, loc: this.span(start) };
+        }
         if (this.isP(".") && this.peek().kind === "ident" && this.isP("(", this.peek(2))) {
           this.next();
           const f = this.next().value;
@@ -1221,6 +1350,13 @@ class Parser {
         }
         break;
       case "punct":
+        if (this.marked("?") || this.marked("&") || this.marked("$")) {
+          this.next();
+          const name = this.next().value;
+          const loc = this.span(start);
+          this.c.marks.set(loc.offset, { mark: t.value, name, loc });
+          return { k: "var", name, loc };
+        }
         if (t.value === "_") { this.next(); return { k: "wild", loc: t.loc }; }
         if (t.value === "(") {
           this.next();
@@ -1282,7 +1418,7 @@ class Parser {
     }
   }
 
-  record(): Expr {
+  record(transition = false): Expr {
     const start = this.next().loc; // {
     this.nest++;
     let spread: Expr | undefined;
@@ -1293,6 +1429,7 @@ class Parser {
       if (this.isP(",")) this.next();
     }
     while (!this.isP("}")) {
+      if (transition && this.marked("$")) this.next();
       const name = this.expectIdent("a field name").value;
       if (this.isP(":")) {
         this.next();

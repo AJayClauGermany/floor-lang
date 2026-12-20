@@ -4,12 +4,16 @@
 //   Each tick is one scene.        Rules keep the facts consistent.
 //   Consequences ripple forward into later scenes by themselves.
 //
-// Try it: delete scene 3 (Ben never comes to the lighthouse) and watch
-// who ends up knowing the secret, and who Dov ends up threatening.
+// Try it: remove Ben's message from "Ben comes to help" and watch who
+// ends up knowing the secret, and who Dov ends up threatening.
 
 // ── Functional: what an event does to a character ────────────────
 type Mood = Calm | Afraid | Angry(at: Character) | Grieving(whom: Character)
 type Event = Storm | Threat(by: Character) | Kindness(by: Character) | Loss(of: Character)
+
+// A report is a value, not an actor. Its original weight never changes.
+record Report(weight: Number, heard: Number)
+relation fade(p: Number, age: Number): Number => p / (1 + age / 64)
 
 // A plot event is a pure function from one mood to the next.
 fn feel(mood: Mood, event: Event): Mood = match event {
@@ -37,16 +41,13 @@ actor Character(name) {
     insert went(self, to, now)
     emit narrate("{name} goes to the {to}.")
   }
-  on experience(event: Event) {
-    mood := feel(mood, event)
-    emit narrate("{name} is {describe(mood)}.")
-  }
+  on experience(event: Event) => { mood: feel(mood, event) }
   on witness(secret: String) {
-    insert knows(self, secret)
+    insert evidence(self, secret, Report(1, now))
     emit narrate("{name} sees that {secret}.")
   }
-  on learn(secret: String, teller: String) {
-    insert knows(self, secret)
+  on learn(secret: String, teller: String, p: Number) {
+    insert evidence(self, secret, Report(p, now))
     emit narrate("{teller} tells {name} that {secret}.")
   }
   on die() {
@@ -67,11 +68,18 @@ spawn @dov  = Character("Dov")
 
 // ── Logic: facts and rules about the world ───────────────────────
 relation role(who, duty)
-relation knows(who, secret)
+relation evidence(who: Character, secret: String, account: Report)
 relation went(who, place, tick)
 relation died(who, tick)
 fact role(@cara, "keeper")
 fact friends(@ana, @cara), friends(@ben, @ana), friends(@ben, @cara)
+
+// A report is a fact; belief is a conclusion. Keep the strongest account,
+// not a sum: Ana and Cara's accounts of the lamp have the same source.
+relation report(c, s, p) if evidence(c, s, Report(p, _))
+relation confidence(who, secret, p: max)
+relation confidence(c, s, p) if evidence(c, s, Report(initial, heard)), now(t), fade(initial, t - heard, p)
+relation knows(c, s) if confidence(c, s, p), p >= 0.5
 
 rule friend(a, b) if friends(a, b) or friends(b, a)
 rule alive(c) if Character.alive(c, true)
@@ -89,14 +97,17 @@ rule status(name, place, feeling) if
 
 // ── Consistency: the story must not contradict itself ────────────
 // `never` rejects the whole scene; `warn` only flags it.
+relation invalid_report(c, s, p) if report(c, s, p), (p < 0 or p > 1)
+never "Confidence {p} must be between zero and one" if invalid_report(_, _, p)
 never "{who} walks to the {p} after dying" if
   died(c, t1), went(c, p, t2), t2 > t1, Character.name(c, who)
 warn "The light is out: the lighthouse has no living keeper" if now(_), not light_is_on()
 
 // ── Reactive: consequences ripple forward ────────────────────────
-// Secrets spread whenever people meet.
-when together(a, b), knows(a, s), not knows(b, s), Character.name(a, teller) {
-  b <- learn(s, teller)
+// Each retelling retains three quarters of the teller's confidence.
+// Character.name[a] is the same snapshot as Character.name(a, teller).
+when together(a, b), knows(a, s), not report(b, s, _), confidence(a, s, p), Some(teller) = Character.name[a] {
+  b <- learn(s, teller, p * 0.75)
 }
 // Dov threatens anyone who knows the secret and crosses his path.
 when together(@dov, x), knows(x, "the lamp was put out on purpose") {
@@ -106,36 +117,42 @@ when together(@dov, x), knows(x, "the lamp was put out on purpose") {
 when died(c, _), friend(c, f), alive(f) {
   f <- experience(Loss(c))
 }
+when Character.mood(c, m), prev Character.mood(c, old), m != old, Character.name(c, name) {
+  emit narrate("{name} is {describe(m)}.")
+}
 
 // ── The plot: one scene per tick ─────────────────────────────────
-at 1 "Arrival" {
+scene "Arrival" {
   @dov <- go("harbour")
   @ana <- go("lighthouse")
   @cara <- go("lighthouse")
 }
-at 2 "The storm" {
+scene "The storm" {
   for Character(c) { c <- experience(Storm) }
   @cara <- witness("the lamp was put out on purpose")
 }
-at 3 "Ben comes to help" {
+scene "Ben comes to help" {
   @ben <- go("lighthouse")
 }
-at 4 "Morning at the harbour" {
+scene "Morning at the harbour" {
   @ben <- go("harbour")
 }
-at 5 "The old keeper's heart gives out" {
+scene "The old keeper's heart gives out" {
   @cara <- die()
 }
-at 7 "Ana keeps the light" {
+// No new input: let the reactions to Cara's death arrive.
+scene "Grief" {}
+scene "Ana keeps the light" {
   @ana <- take_over("keeper")
   @ana <- experience(Kindness(@ben))
 }
-at 8 "A continuity error, on purpose" {
+scene "A continuity error, on purpose" {
   @cara <- go("harbour")
 }
 
 watch status(name, place, feeling)
 watch knows(who, secret)
+watch confidence(who, secret, p)
 watch together(a, b)
 
 // `prev` reads a relation as it was at the end of the last tick: who moved?
@@ -147,12 +164,18 @@ watch moved(name, from, to)
 rule grudge(name, against) if once Character.mood(c, Angry(a)), Character.name(c, name), Character.name(a, against)
 watch grudge(name, against)
 
-// A test runs the story and checks its timeline. `without at 3` runs it again
-// without scene 3: the "what if Ben never came?" experiment, written down.
+// Leave one scene's input out without moving the other scenes.
 test "Dov learns the secret only because Ben came to help" {
-  expect knows(@dov, _) by 6
-  expect not knows(@dov, _) at 3
-  without at 3 {
+  expect confidence(@cara, _, 1) at "The storm"
+  expect confidence(@ana, _, 0.75) at "Ben comes to help"
+  expect confidence(@ben, _, p), p < 0.75 at "Morning at the harbour"
+  expect not knows(@dov, _) at "Morning at the harbour"
+  expect knows(@dov, _) at "The old keeper's heart gives out"
+  expect grudge("Ben", "Dov") at "Grief"
+  expect light_is_on() at "Ana keeps the light"
+  expect Character.place(@cara, "lighthouse") at "A continuity error, on purpose"
+  without "Ben comes to help" {
     expect not knows(@dov, _)
+    expect not grudge("Ben", "Dov")
   }
 }

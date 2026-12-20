@@ -124,7 +124,15 @@ export interface WatchInfo {
   loc: Loc;
 }
 
+export interface CheckOptions {
+  /** Only handlers may mutate, and only rows belonging to the receiving actor. */
+  actorOnly?: boolean;
+}
+
 export interface CompiledProgram {
+  /** All queryable definitions, including graphs that are only computed on demand. */
+  readonly catalog: Interp["catalog"];
+  readonly actorOnly: boolean;
   /** The program the semantics runs: aliases resolved, temporal operators compiled to rules, formulas to queries. */
   ast: Program;
   /** The program as written. */
@@ -211,7 +219,8 @@ export class CompileErrors extends Error {
  * Check a semantic model and prepare it to run. `frontend` is optional: it is only
  * used to spell keywords in messages and to print display text.
  */
-export function compileProgram(ast: Program, frontend: Frontend | null = null): CompiledProgram {
+export function compileProgram(ast: Program, frontend: Frontend | null = null, opts: CheckOptions = {}): CompiledProgram {
+  const actorOnly = !!opts.actorOnly || ast.decls.some(d => d.k === "at" && d.scene);
   const q = (c: Concept, fallback?: string) => quoteWord(frontend, c, fallback);
   const written = new Map<Decl, Decl>(); // a declaration as written, before its aliases were resolved
   const header = (d: Decl) => (frontend ? frontend.printHeader(written.get(d) ?? d) : d.k);
@@ -243,7 +252,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
   for (const [d, w] of temporal.written) written.set(d, written.get(w) ?? w);
   for (const [d, w] of formulas.written) written.set(d, written.get(w) ?? w);
   for (const [d, w] of clauses.written) written.set(d, written.get(w) ?? w);
-  const rels = new Map<string, RelInfo>();
+  const rels = interp.catalog.tables;
   const actors = new Map<string, ActorClass>();
   const interfaces = new Map<string, { name: string; msgs: { name: string; params: string[] }[] }>();
   const fns: string[] = [];
@@ -258,8 +267,9 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
       }
       return prev;
     }
+    // Each public field is a partial function from actor identity to value.
+    if (info.kind === "state") info.keys = [0];
     rels.set(info.name, info);
-    interp.relations.set(info.name, info.arity);
     return info;
   };
 
@@ -276,7 +286,9 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
           }
           break;
         case "fn":
+          if (rels.has(d.name)) throw new FloorError(`'${d.name}' is already a table, so it can't also be a function`, d.loc);
           if (interp.globals.has(d.name) && fns.includes(d.name)) throw new FloorError(`Function '${d.name}' is defined twice`, d.loc);
+          interp.catalog.define(d);
           interp.globals.set(d.name, new Closure(d.name, d.params, d.body, globalEnv));
           fns.push(d.name);
           break;
@@ -308,6 +320,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
           break;
         }
         case "rel": {
+          if (interp.catalog.get(d.name)?.kind === "computed") throw new FloorError(`'${d.name}' is a function, so it can't also be a relation`, d.loc);
           if (rels.has(d.name)) throw new FloorError(`Relation '${d.name}' is declared twice`, d.loc);
           const seen = new Set<string>();
           for (const c of d.cols) {
@@ -324,7 +337,6 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
             if (group.length) keys = group;
           }
           addRel({ name: d.name, arity: d.cols.length, cols: d.cols, kind: "base", loc: d.loc, ...(d.types ? { types: d.types } : {}), ...(keys ? { keys } : {}), ...(d.lattice ? { lattice: d.lattice } : {}) });
-          if (keys) interp.keyed.set(d.name, { keys, cols: d.cols });
           break;
         }
       }
@@ -439,7 +451,18 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
       if (d.k === "fact") for (const a of d.atoms) baseOnly(implicit(a, "base"), a.loc, "fact");
       const stmtsOf = d.k === "actor" ? d.handlers.flatMap((h) => h.body) : d.k === "at" ? d.block : [];
       walkStmts(stmtsOf, (s) => {
-        if (s.k === "insert" || s.k === "retract") baseOnly(implicit(s.atom, "base"), s.atom.loc, s.k);
+        if (s.k !== "insert" && s.k !== "retract") return;
+        const info = implicit(s.atom, "base");
+        baseOnly(info, s.atom.loc, s.k);
+        if (!actorOnly || d.k !== "actor") return;
+        // Check canonical column order after alias expansion. An upsert must
+        // never evict a different actor's row, even if the payload matches.
+        if (s.atom.args[0]?.k !== "self") {
+          throw new FloorError(`Only the owner can change '${info.name}': put ${q("self")} in the first column or send the owner a message.`, s.atom.loc);
+        }
+        if (info.keys && !info.keys.includes(0)) {
+          throw new FloorError(`The key of '${info.name}' must include its owner '${info.cols[0]}' so actors cannot replace each other's rows.`, info.loc);
+        }
       });
     });
   }
@@ -477,14 +500,11 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
   for (const d of ast.decls) {
     for (const e of findAll(d, (x) => x.k === "lookup") as Extract<Expr, { k: "lookup" }>[]) {
       attempt(() => {
-        const info = rels.get(e.rel);
-        if (!info) {
-          if (interp.globals.has(e.rel) || !interp.relations.has(e.rel)) {
-            throw new FloorError(`'${e.rel}[…]' looks up a row by its key, but there is no relation '${e.rel}'. For the n-th element of a list, use nth(list, n).`, e.loc);
-          }
-        }
+        const info = interp.catalog.get(e.rel);
+        if (!info) throw new FloorError(`'${e.rel}[…]' looks up a row by its key, but there is no relation '${e.rel}'. For the n-th element of a list, use nth(list, n).`, e.loc);
         if (!info?.keys) throw new FloorError(`'${e.rel}' has no key columns, so it can't be looked up with ${e.rel}[…]. Mark its key columns with ${q("key")}, like ${e.rel}(${info?.cols[0] ?? "id"} ${frontend ? frontend.word("key") : "key"}, …)`, e.loc);
         if (info.keys.length !== e.keys.length) {
+          if (info.kind === "computed") throw new FloorError(`'${e.rel}' computes a result from ${info.keys.length} inputs, but this lookup supplies ${e.keys.length}`, e.loc);
           throw new FloorError(`'${e.rel}' is keyed by ${info.keys.map((i) => info.cols[i]).join(" and ")}, so ${e.rel}[…] needs ${info.keys.length} value${info.keys.length === 1 ? "" : "s"}`, e.loc);
         }
       });
@@ -500,7 +520,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
     e.phase = "check";
     errors.push(e);
     effectBad.add(d);
-  });
+  }, actorOnly);
   for (const [name, effs] of effects.fnEffects) {
     const f = interp.globals.get(name);
     if (effs.length && f instanceof Closure) f.open = true; // reads facts or the clock (of whoever calls it)
@@ -735,7 +755,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
   });
 
   const prog: CompiledProgram = {
-    ast, source, shown: formulas.shown, frontend, interp, rels, strata, rules, facts, actors, interfaces,
+    ast, source, actorOnly, shown: formulas.shown, frontend, interp, catalog: interp.catalog, rels, strata, rules, facts, actors, interfaces,
     spawns: ast.decls.filter((d): d is Extract<Decl, { k: "spawn" }> => d.k === "spawn"),
     ats: ast.decls.filter((d): d is Extract<Decl, { k: "at" }> => d.k === "at").sort((a, b) => a.tick - b.tick),
     whens, checks, watches,

@@ -12,6 +12,7 @@ import {
   Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type Value,
 } from "./values.ts";
 import { Solver } from "./solve.ts";
+import { RelationCatalog } from "./relations.ts";
 
 /** Read access to relations. Absent in pure functions. */
 export interface DbView {
@@ -160,7 +161,10 @@ export function exprRelations(
     case "let": walk(e.value); walk(e.body); break;
     case "match": walk(e.e); e.arms.forEach((a) => { if (a.guard) walk(a.guard); walk(a.body); }); break;
     case "lambda": walk(e.body); break;
-    case "lookup": if (isRel(e.rel)) out.add(e.rel); e.keys.forEach(walk); break;
+    case "lookup":
+      if (isRel(e.rel)) out.add(e.rel);
+      else fnReads?.get(e.rel)?.forEach((r) => out.add(r));
+      e.keys.forEach(walk); break;
     case "comp":
       walk(e.head);
       for (const it of e.body) {
@@ -179,10 +183,8 @@ export class Interp {
   readonly globals = new Map<string, Value>(BUILTINS);
   /** constructor name -> field names */
   readonly ctors = new Map<string, string[]>([["Some", ["value"]], ["None", []]]);
-  /** relation name -> arity */
-  readonly relations = new Map<string, number>();
-  /** relations with key columns: which columns, and every column's name */
-  readonly keyed = new Map<string, { keys: number[]; cols: string[] }>();
+  readonly catalog = new RelationCatalog();
+  readonly relations = this.catalog.tables;
   /** actor class and interface names, usable as unary membership relations */
   readonly kinds = new Set<string>();
   /** alias -> the relation it stands for (see aliases.ts) */
@@ -349,14 +351,16 @@ export class Interp {
         return sols.map((s) => this.eval(e.head, s, ctx));
       }
       case "lookup": {
-        if (!ctx.db) throw new FloorError(PURE_MSG, e.loc);
-        const k = this.keyed.get(e.rel);
-        if (!k) throw new FloorError(`'${e.rel}' has no key columns`, e.loc);
+        const k = this.catalog.get(e.rel);
+        if (!k?.keys) throw new FloorError(`'${e.rel}' has no key columns`, e.loc);
+        if (e.keys.length !== k.keys.length) throw new FloorError(`'${e.rel}' needs ${k.keys.length} key value(s)`, e.loc);
         const vals = e.keys.map((x) => this.eval(x, env, ctx));
+        if (k.kind === "computed") return new Ctor("Some", [this.call(this.globals.get(k.name)!, vals, e.loc, ctx)]);
+        if (!ctx.db) throw new FloorError(PURE_MSG, e.loc);
         const rows = ctx.db.get(e.rel)?.lookup(k.keys, vals) ?? [];
         if (!rows.length) return new Ctor("None", []);
         if (rows.length > 1) throw new FloorError(`'${e.rel}' has ${rows.length} rows for the key ${vals.map(show).join(", ")}`, e.loc);
-        return new Ctor("Some", [keyedValue(rows[0], k)]);
+        return new Ctor("Some", [keyedValue(rows[0], { keys: k.keys, cols: k.cols })]);
       }
     }
   }
@@ -506,7 +510,8 @@ export class Interp {
     } else if ((it.k === "atom" || it.k === "not") && !this.relations.has(it.atom.rel)) {
       const isFnName = this.globals.has(it.atom.rel);
       const f = this.globals.get(it.atom.rel);
-      const arity = f instanceof Closure ? f.params.length : f instanceof Builtin && typeof f.arity === "number" ? f.arity : -1;
+      const graph = this.catalog.get(it.atom.rel);
+      const arity = graph?.kind === "computed" ? graph.keys.length : f instanceof Builtin && typeof f.arity === "number" ? f.arity : -1;
       if (isFnName && it.atom.args.length === arity + 1) {
         // a function is a relation between its arguments and its result: f(a, r) is r = f(a)
         const args = it.atom.args.slice(0, -1);
@@ -535,7 +540,7 @@ export class Interp {
       out = { k: "atom", atom: { rel: it.e.name, args: it.e.args, loc: it.e.loc }, loc: it.loc };
     }
     if (out.k === "atom" || out.k === "not") {
-      const ar = this.relations.get(out.atom.rel)!;
+      const ar = this.relations.get(out.atom.rel)!.arity;
       if (ar !== out.atom.args.length) {
         throw new FloorError(`Relation '${out.atom.rel}' has ${ar} column${ar === 1 ? "" : "s"} but is used with ${out.atom.args.length}`, out.atom.loc);
       }
@@ -642,7 +647,7 @@ export class Interp {
             const isBound = (a: Expr) => !isPattern(a) || (a.k !== "wild" && allBound(patVars(a)));
             const boundArgs = it.atom.args.filter(isBound).length;
             // a keyed atom with its whole key bound gives at most one row: run it early
-            const keys = this.keyed.get(it.atom.rel)?.keys;
+            const keys = this.relations.get(it.atom.rel)?.keys;
             const oneRow = keys !== undefined && keys.every((c) => it.atom.args[c] !== undefined && isBound(it.atom.args[c]));
             score = i === forced ? 1000 : oneRow ? 89 : 60 + boundArgs - (readLast?.has(it.atom.rel) ? 0.5 : 0);
             s = { k: "atom", rel: it.atom.rel, args: it.atom.args, delta: i === forced, loc: it.loc };

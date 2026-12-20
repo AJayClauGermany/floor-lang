@@ -64,9 +64,16 @@ export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestRes
     const k = [...ticks].sort((a, b) => a - b).join(",");
     let rt = runs.get(k);
     if (!rt) {
-      const p = ticks.length
-        ? compileProgram({ ...prog.source, decls: prog.source.decls.filter((d) => d.k !== "test" && !(d.k === "at" && ticks.includes(d.tick))) }, prog.frontend)
-        : prog;
+      let p = prog;
+      if (ticks.length) {
+        // A named scene keeps its time slot even when it is the last input.
+        const decls = prog.source.decls.flatMap(d => {
+          if (d.k === "test") return [];
+          if (d.k !== "at" || !ticks.includes(d.tick)) return [d];
+          return d.scene ? [{ ...d, block: [] }] : [];
+        });
+        p = compileProgram({ ...prog.source, decls }, prog.frontend, { actorOnly: prog.actorOnly });
+      }
       rt = new Runtime(p, { maxTicks: opts.maxTicks });
       rt.run(opts.maxTicks);
       runs.set(k, rt);
@@ -79,7 +86,7 @@ export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestRes
   const query = (body: BodyItem[]) => (fe ? fe.printQuery(body) : "…");
 
   const check = (it: Extract<TestItem, { k: "expect" }>, without: number[]): ExpectResult => {
-    const when = it.at !== undefined ? ` at ${it.at}` : it.by !== undefined ? ` by ${it.by}` : "";
+    const when = it.sceneName ? ` at ${JSON.stringify(it.sceneName)}` : it.at !== undefined ? ` at ${it.at}` : it.by !== undefined ? ` by ${it.by}` : "";
     const q = query(it.body);
     const src = it.leadsTo
       ? `${word("expect")} ${q} ${word("leads_to")} ${query(it.leadsTo.body)}${it.leadsTo.within !== undefined ? ` ${word("within")} ${it.leadsTo.within}` : ""}`

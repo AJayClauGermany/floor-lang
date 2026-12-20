@@ -12,7 +12,7 @@ Each paradigm gets the one job it does best, and they all share one model of sta
 | Reactive | Time | Ticks, incremental re-derivation, edge-triggered `when` reactions, watches as signals | Callbacks and observers that run mid-update |
 
 ```
- Outside world ──events──▶  Objects / actors  ──effects──▶ Outside world
+  Outside world ──events──▶      Actors       ──effects──▶ Outside world
                                │        ▲
                           new facts   actions (when)
                                ▼        │
@@ -24,11 +24,13 @@ Each paradigm gets the one job it does best, and they all share one model of sta
 
 ## A taste
 
-The headline example is a story world. Characters are actors, plot events are messages, rules keep the facts straight, and consequences ripple into later scenes by themselves ([full program](examples/05-story.floor)).
+Floor has two kinds of objects: **records** are immutable values, and **actors** own state that can change between ticks. In the [story example](examples/05-story.floor), characters are actors and their eyewitness reports are records.
 
 ```floor
 type Mood = Calm | Afraid | Angry(at) | Grieving(whom)
 type Event = Storm | Threat(by) | Kindness(by) | Loss(of)
+record Report(weight: Number, heard: Number)
+relation fade(p: Number, age: Number): Number => p / (1 + age / 64)
 
 // Functional: a plot event is a pure function from one mood to the next.
 fn feel(mood, event) = match event {
@@ -38,30 +40,43 @@ fn feel(mood, event) = match event {
   Loss(of) => Grieving(of),
 }
 
-// Objects: a character owns its state and reacts to events.
+// Actors own transitions. Reports are immutable values.
 actor Character(name) {
   state mood = Calm
   state place = "village"
   on go(to) { place := to  insert went(self, to, now) }
-  on experience(event) { mood := feel(mood, event) }
-  on learn(secret, teller) { insert knows(self, secret) }
+  on experience(event) => { mood: feel(mood, event) }
+  on learn(secret, teller, p: Number) { insert evidence(self, secret, Report(p, now)) }
 }
 
 // Logic: derived facts. Actor state is visible to rules, read-only.
+relation confidence(who, secret, p: max)
+relation confidence(c, s, p) if evidence(c, s, Report(initial, heard)), now(t), fade(initial, t - heard, p)
+relation knows(c, s) if confidence(c, s, p), p >= 0.5
 rule together(a, b) if Character.place(a, p), Character.place(b, p), a != b
 
 // Logic: the story must not contradict itself (rolls the scene back).
 never "{who} walks after dying" if died(c, t1), went(c, _, t2), t2 > t1, Character.name(c, who)
 
 // Reactive: secrets spread whenever people meet, scene after scene.
-when together(a, b), knows(a, s), not knows(b, s), Character.name(a, teller) {
-  b <- learn(s, teller)
+when together(a, b), knows(a, s), not evidence(b, s, _), confidence(a, s, p), Some(teller) = Character.name[a] {
+  b <- learn(s, teller, p * 0.75)
 }
 
-at 3 "Ben comes to help" { @ben <- go("lighthouse") }
+scene "Ben comes to help" { @ben <- go("lighthouse") }
 ```
 
-Delete scene 3 in the playground and six later ticks change: Ben never learns the secret, so he never passes it to Dov, so Dov never threatens him.
+Cara witnesses the event with confidence 1. Ben hears it from Ana (0.5625) and Cara (about 0.7385). The strongest report wins. As time passes, confidence falls even though neither report changes. Remove Ben's message in "Ben comes to help" and Dov never learns the secret or threatens him.
+
+Named scenes run in order and enforce **actor-only checking**. The story tests refer to scenes by name, including a second run `without "Ben comes to help"`:
+
+```bash
+npm run floor -- examples/05-story.floor --test
+```
+
+The [round-trip side story](examples/10-roundtrip.floor) uses `sender <- acknowledged(...)` to reply without passing a return address. Ana changes how she tells the story after Ben replies. Ben counts Dov's retelling as the same evidence, but Cara's independent account raises his confidence. Run `npm run floor -- examples/10-roundtrip.floor --ticks` to follow the messages.
+
+For host-driven programs without scenes, `Floor.start(source, { actorOnly: true })` enforces the same rule. A handler can change its own fields and rows starting with `self`. Other actors see only the published snapshot. See [actor-only checking](docs/language.md#actor-only-checking).
 
 To see the whole language at a glance, read **[Learn X in Y minutes, where X = Floor](docs/learn.md)**: every part of Floor in one commented program that runs, and the same program in every other syntax.
 
@@ -115,6 +130,20 @@ Print a program in another syntax, with front matter naming it, with `--convert 
 npm run floor -- examples/05-story.floor --convert python
 ```
 
+Try **Syntax > Binding sigils** in the playground to rewrite a program without changing its meaning. This option is independent of the two-letter `minimal` syntax preset. Set `sigils: minimal` or `sigils: explicit` in front matter, or preview a conversion without changing the source file:
+
+```bash
+npm run floor -- examples/10-roundtrip.floor --convert recommended --sigils explicit
+```
+
+| `sigils` | Query | Passing a function | Actor state |
+|---|---|---|---|
+| `current` (default) | `point(x)` | `xs.map(square)` | `n := n + 1` |
+| `minimal` | `point(?x)` | `xs.map(&square)` | `n := n + 1` |
+| `explicit` | `point(?x)` | `xs.map(&square)` | `$n := $n + 1` |
+
+The two opt-in profiles still accept unmarked names. The printer marks query variables throughout their scope, not parameters or local bindings. `&` marks a named function used as a value, including a computed relation, not a direct call or a stored table. `$` marks actor-owned state, including transition fields, not public queries such as `Counter.n(@ana, ?value)`. Concrete actor identities always use `@`. Use `--sigils` without `--convert` to run a file without front matter in that profile.
+
 Ask why a fact holds, or why nothing matches it, at the last tick:
 
 ```bash
@@ -157,6 +186,7 @@ rt.watch("total(t)", ({ rows }, tick, { added, removed }) => render(rows)); // c
 rt.send("@me", "add", ["apple", 3]);              // an event from the outside world
 rt.step();                                         // advance one tick
 rt.query("line(item, cost)");                      // query any tick: rt.query(q, tick)
+rt.select("line", ["apple", null]);               // match a row without parsing source; null leaves a column open
 rt.why("line(item, cost)");                        // why each answer holds; rt.whyNot(q) when there is none
 rt.history;                                        // every tick: messages, effects, changes, state
 ```
@@ -202,6 +232,7 @@ npm test
 |---|---|
 | `src/lang/core/` | The semantic model (`model.ts`), errors, the `Frontend` interface the semantics uses to read and print code, and structural comparison |
 | `src/lang/semantics/values.ts`, `builtins.ts` | Immutable values and the pure standard library |
+| `src/lang/semantics/relations.ts` | The relation catalog shared by tables, derived views, actor fields and computed graphs |
 | `src/lang/semantics/interp.ts` | Expressions, patterns, and the query planner/solver shared by every part of the language |
 | `src/lang/semantics/solve.ts` | Running functions backwards in queries: `square(x) = 16` gives x = -4 and x = 4, checked forwards; what can't be solved is a planning error |
 | `src/lang/semantics/checker.ts` | Checker: names, arities, safety, stratification |
@@ -224,6 +255,7 @@ npm test
 | `docs/embedding.md` | Embedding: what the host brings and what the language keeps, host-driven ticks, and WebAssembly as a target, with the prototype and next steps |
 | `docs/equations.md` | Functions are relations: why a function is a keyed table and a rule an equation, Floor's equals signs as one equality with four quantifiers, and the prototype that lets queries run functions backwards. `tests/equations.test.ts` pins it down |
 | `docs/logics.md` | Other logics (modal, deontic, fuzzy, probabilistic, epistemic, three-valued, argumentation, future-time temporal logic in tests, ASP and more) written in Floor: which run, and where Floor breaks down. `tests/logics.test.ts` pins each verdict |
+| [Relation research and roadmap](docs/relation-roadmap.md) | Runnable experiments on relations as data, finite models and alternative worlds, with a staged implementation and testing plan |
 | `docs/foundations.md` | The theory under each paradigm (lambda calculus, first-order and higher-order logic, synchronous languages and temporal logic, actors and Erlang), what Floor has of it, and what to bring in |
 
 ## Status

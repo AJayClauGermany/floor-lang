@@ -1,8 +1,10 @@
 // Command-line runner:
 //   node --experimental-transform-types --no-warnings src/cli.ts file.floor [--ticks] [--types] [--effects] [--why <fact or query>] [--syntax <preset>] [--convert <preset> [--pin] [--bare]] [--test]
 // --syntax names the notation the file is written in, if it has no front matter (default: recommended).
+// --sigils chooses binding markers for --convert output, or for unpinned input when running.
 // --types prints the type of every relation column (declared or inferred), and marks key and min/max columns.
 // --effects prints what each declaration can do besides compute a value, from pure to changes.
+// --actor-only restricts mutation to actors and their own rows.
 // --why explains, at the last tick, why a fact holds or why nothing matches it.
 // --convert prints the program in another notation instead of running it, starting with front
 // matter that names that notation (--pin names the default syntax by its version; --bare leaves
@@ -18,7 +20,7 @@ import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, conver
 
 const args = process.argv.slice(2);
 const opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--why", "--wasm-out"].includes(args[i - 1]));
+const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--sigils", "--why", "--wasm-out"].includes(args[i - 1]));
 const verbose = args.includes("--ticks");
 const presetSyntax = (id: string | undefined) => {
   if (id === undefined) return new Syntax();
@@ -30,15 +32,25 @@ const presetSyntax = (id: string | undefined) => {
   return new Syntax(p.options);
 };
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--syntax <preset>] [--convert <preset> [--pin] [--bare]] [--test]");
+  console.error("usage: npm run floor -- <file.floor> [--actor-only] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
   process.exit(2);
 }
 const src = readFileSync(file, "utf8");
-const syntax = presetSyntax(opt("--syntax"));
+const withSigils = (base: Syntax) => {
+  if (!args.includes("--sigils")) return base;
+  const sigils = opt("--sigils");
+  if (sigils !== "current" && sigils !== "minimal" && sigils !== "explicit") {
+    console.error("--sigils expects current, minimal or explicit");
+    process.exit(2);
+  }
+  return new Syntax({ ...base.options, sigils });
+};
+const base = presetSyntax(opt("--syntax"));
+const syntax = opt("--convert") ? base : withSigils(base);
 if (opt("--convert")) {
   try {
     // the file's front matter, if it has one, says what it is written in
-    process.stdout.write(convert(src, syntax, presetSyntax(opt("--convert")), { frontMatter: !args.includes("--bare"), pin: args.includes("--pin") }));
+    process.stdout.write(convert(src, syntax, withSigils(presetSyntax(opt("--convert"))), { frontMatter: !args.includes("--bare"), pin: args.includes("--pin") }));
   } catch (e) {
     if (e instanceof FloorError) { console.error(`${file}:${e.describe()}`); process.exit(1); }
     throw e;
@@ -47,7 +59,7 @@ if (opt("--convert")) {
 }
 let prog;
 try {
-  prog = compile(src, { syntax });
+  prog = compile(src, { syntax, actorOnly: args.includes("--actor-only") });
 } catch (e) {
   if (e instanceof CompileErrors) {
     for (const err of e.errors) console.error(`${file}:${err.describe()}`);

@@ -1,0 +1,100 @@
+// Notation only. Classify names once per scope, independently of premise order.
+// The parser checks written markers; the printer decorates a throwaway copy.
+import type { BodyItem, Decl, Expr, Stmt, TestItem } from "../core/model.ts";
+import { FloorError, type Loc } from "../core/errors.ts";
+import { BUILTINS } from "../semantics/builtins.ts";
+import { handlerNames, patNames, rewriteBody, rewriteExpr, rewriteStmts, type Rewrite } from "./sugar.ts";
+
+export type Marks = Map<number, { mark: string; name: string; loc: Loc }>;
+
+export class Sigils {
+  private functions = new Set(BUILTINS.keys());
+  private empty = new Set<string>();
+
+  constructor(private explicit: boolean, decls?: Decl[], private marks: Marks = new Map()) {
+    for (const d of decls ?? []) if (d.k === "fn") this.functions.add(d.name);
+    // Console fragments rely on the running program to resolve user functions.
+    if (!decls) for (const { mark, name } of marks.values()) if (mark === "&") this.functions.add(name);
+  }
+
+  private scope(fields = this.empty, logical?: Set<string>): Rewrite {
+    const visit: Rewrite = (e, locals) => {
+      // Direct calls keep their ordinary spelling, unlike passing a function.
+      if (e.k === "call" && e.fn.k === "var") {
+        return { ...e, args: e.args.map(a => rewriteExpr(a, locals, visit)) };
+      }
+      if (e.k !== "var" || locals.has(e.name)) return null;
+      const name = e.name;
+      const prefix = fields.has(name) ? (this.explicit ? "$" : "")
+        : logical?.has(name) ? "?" : this.functions.has(name) ? "&" : logical ? "?" : "";
+      if (this.marks.get(e.loc.offset)?.mark === prefix) this.marks.delete(e.loc.offset);
+      return prefix ? { ...e, name: prefix + name } : null;
+    };
+    visit.query = body => {
+      // A query pattern may bind a name also used by a global function.
+      const bindings = new Set(logical);
+      for (const it of body) {
+        if (it.k === "atom" && !this.functions.has(it.atom.rel)) {
+          it.atom.args.forEach(a => patNames(a, bindings));
+        } else if (it.k === "bind" || it.k === "in") patNames(it.pat, bindings);
+        else if (it.k === "guard" && (it.e.k === "ctor" || it.e.k === "qcall")) {
+          it.e.args.forEach(a => patNames(a, bindings));
+        }
+      }
+      return this.scope(fields, bindings);
+    };
+    return visit;
+  }
+
+  expr(e: Expr) { return rewriteExpr(e, this.empty, this.scope()); }
+  stmts(ss: Stmt[]) { return rewriteStmts(ss, this.empty, this.scope()); }
+  query(body: BodyItem[]) { return rewriteBody(body, this.empty, this.scope().query!(body)); }
+
+  private test(it: TestItem): TestItem {
+    if (it.k === "without") return { ...it, items: it.items.map(t => this.test(t)) };
+    return { ...it, body: this.query(it.body),
+      after: it.after && this.query(it.after),
+      leadsTo: it.leadsTo && { ...it.leadsTo, body: this.query(it.leadsTo.body) } };
+  }
+
+  decl(d: Decl): Decl {
+    switch (d.k) {
+      case "fn": return { ...d, body: rewriteExpr(d.body, new Set(d.params), this.scope()) };
+      case "show": return { ...d, e: this.expr(d.e) };
+      case "watch": return { ...d, body: this.query(d.body) };
+      case "at": return { ...d, block: this.stmts(d.block) };
+      case "spawn": return { ...d, args: d.args.map(a => this.expr(a)) };
+      case "fact": return { ...d, atoms: d.atoms.map(a => ({ ...a, args: a.args.map(x => this.expr(x)) })) };
+      case "test": return { ...d, items: d.items.map(it => this.test(it)) };
+      case "rule": case "when": case "check": {
+        const visit = this.scope().query!(d.body);
+        const body = rewriteBody(d.body, this.empty, visit);
+        const ex = (x: Expr) => rewriteExpr(x, this.empty, visit);
+        if (d.k === "rule") return { ...d, body, head: { ...d.head, args: d.head.args.map(ex) } };
+        if (d.k === "when") return { ...d, body, block: rewriteStmts(d.block, this.empty, visit) };
+        return { ...d, body, message: ex(d.message) };
+      }
+      case "actor": {
+        const fields = new Set(d.state.map(s => s.name));
+        const visit = this.scope(fields);
+        const params = new Set(d.params);
+        const state = d.state.map(s => ({ ...s, init: rewriteExpr(s.init, params, visit) }));
+        const handlers = d.handlers.map(h => {
+          const locals = new Set([...params, ...handlerNames(h), "sender"]);
+          const guard = h.guard && rewriteExpr(h.guard, locals, visit);
+          const body = rewriteStmts(h.body, locals, visit);
+          return { ...h, body, guard };
+        });
+        return { ...d, state, handlers };
+      }
+      default: return d;
+    }
+  }
+
+  check() {
+    for (const { mark, loc } of this.marks.values()) {
+      const role = mark === "?" ? "a query variable" : mark === "$" ? "an actor state field" : "a function passed as a value";
+      throw new FloorError(`Use '${mark}' only for ${role}.`, loc, "syntax");
+    }
+  }
+}

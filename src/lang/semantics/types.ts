@@ -1004,7 +1004,11 @@ class Typer {
         return FN;
       }
       case "lookup": {
-        const info = this.p.rels.get(e.rel);
+        const info = this.p.catalog.get(e.rel);
+        if (info?.kind === "computed") {
+          const fn: Expr = { k: "var", name: e.rel, loc: e.loc };
+          return option(this.call({ k: "call", fn, args: e.keys, loc: e.loc }, c));
+        }
         const keyTys = e.keys.map((k) => this.expr(k, c));
         if (!info?.keys) return ANY;
         const cols = this.columns(e.rel);
