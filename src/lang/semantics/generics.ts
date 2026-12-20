@@ -17,11 +17,12 @@
 // What a parameter can't be: a value chosen at run time (a variable bound by a query, or
 // a string), a relation written to (rules derive only their own head), or a private field.
 
-import type { Atom, Decl, Expr, Program } from "../core/model.ts";
+import { isRelationType, type Atom, type Decl, type Expr, type Program, type TypeExpr } from "../core/model.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 
 type RuleDecl = Extract<Decl, { k: "rule" }>;
 type AliasDecl = Extract<Decl, { k: "alias" }>;
+type RelDecl = Extract<Decl, { k: "rel" }>;
 
 /** A definition with relation parameters. `params`: the head columns that are relations. */
 export interface Generic {
@@ -32,6 +33,15 @@ export interface Generic {
   rules: RuleDecl[];
   /** The parameters' names in the first rule, for messages. */
   names: string[];
+  /**
+   * What each parameter was declared as, by parameter: `edge: Relation` gives `[]` (any
+   * columns), `edge: Relation(String, String)` its column types; null where it was inferred.
+   */
+  declared: (TypeExpr[] | null)[];
+  /** `relation reach(edge: Relation, x: String, y: String)`: the signature, if it has one. */
+  signature?: RelDecl;
+  /** It is the library's: its rules' places are in the library's text, not the program's. */
+  library?: true;
 }
 
 /** One use of a generic definition: the relation it became. */
@@ -47,6 +57,8 @@ export interface Instance {
   arity: number;
   /** Where it was first asked for. */
   loc: Loc;
+  /** Its definition is the library's, not the program's: its rules have no line in the program. */
+  library?: true;
 }
 
 export interface Generics {
@@ -60,6 +72,10 @@ export interface Expanded extends Generics {
   written: Map<Decl, Decl>;
   /** Each rule written for an instance -> that instance. */
   origin: Map<Decl, Instance>;
+  /** Each rule written for an instance of a library definition -> the library's rule, as the library has it. */
+  library: Map<Decl, RuleDecl>;
+  /** Names the program gives something of its own that the library also defines: the program's wins. */
+  shadowed: { name: string; loc: Loc; lib: RuleDecl }[];
 }
 
 /** How deeply instances may nest, `reach[inverse[inverse[…]]]`, before expansion is said not to end. */
@@ -123,15 +139,38 @@ function uses(x: unknown, name: string, params: ReadonlyMap<string, readonly num
 }
 
 /**
+ * The columns a program says take relations: `relation reach(edge: Relation, x, y) if …`
+ * in a rule, or `relation reach(edge: Relation, x: String, y: String)` as a signature. Each
+ * maps to its annotation. A column marked in any rule is marked for the whole definition.
+ */
+export function declaredParams(decls: readonly Decl[]): Map<string, Map<number, Extract<TypeExpr, { k: "tname" }>>> {
+  const out = new Map<string, Map<number, Extract<TypeExpr, { k: "tname" }>>>();
+  for (const d of decls) {
+    const name = d.k === "rule" ? d.head.rel : d.k === "rel" ? d.name : null;
+    const types = d.k === "rule" || d.k === "rel" ? d.types : undefined;
+    if (name === null || !types) continue;
+    types.forEach((t, i) => {
+      if (!isRelationType(t)) return;
+      const m = out.get(name) ?? new Map();
+      if (!m.has(i)) m.set(i, t);
+      out.set(name, m);
+    });
+  }
+  return out;
+}
+
+/**
  * Which head columns of which rules take relations. A column does if no rule uses it as a
  * value, treating what it is passed to as relations too (the largest such set), and some
  * rule uses it as a relation, directly or by passing it on to another such column.
- * `heads`: each head's number of columns.
+ * A column `declared` as a relation takes relations whatever the rules do with it: a rule
+ * that uses it as a value is then reported, not reread. `heads`: each head's number of columns.
  */
-export function relationParams(rules: readonly RuleDecl[]): { params: Map<string, number[]>; heads: Map<string, number> } {
+export function relationParams(rules: readonly RuleDecl[], declared: ReadonlyMap<string, ReadonlyMap<number, unknown>> = declaredParams(rules)): { params: Map<string, number[]>; heads: Map<string, number> } {
   const has = (m: Map<string, number[]>, rel: string, i: number) => m.get(rel)?.includes(i) ?? false;
   const add = (m: Map<string, number[]>, rel: string, i: number) => m.set(rel, [...(m.get(rel) ?? []), i].sort((x, y) => x - y));
   const headVar = (r: RuleDecl, i: number) => { const a = r.head.args[i]; return a?.k === "var" ? a.name : null; };
+  const isDeclared = (rel: string, i: number) => declared.get(rel)?.has(i) ?? false;
   const heads = new Map<string, number>();
   for (const r of rules) if (!heads.has(r.head.rel)) heads.set(r.head.rel, r.head.args.length);
   let params = new Map<string, number[]>();
@@ -144,7 +183,7 @@ export function relationParams(rules: readonly RuleDecl[]): { params: Map<string
       const next = new Map<string, number[]>();
       for (const [rel, ps] of cand) {
         for (const i of ps) {
-          const ok = rules.filter((r) => r.head.rel === rel).every((r) => {
+          const ok = isDeclared(rel, i) || rules.filter((r) => r.head.rel === rel).every((r) => {
             const v = headVar(r, i);
             // a constant there is reported below, if the column turns out to take relations
             return v === null || !uses([r.body, r.head.args.filter((_, j) => j !== i)], v, cand, heads).value;
@@ -154,8 +193,9 @@ export function relationParams(rules: readonly RuleDecl[]): { params: Map<string
       }
       cand = next;
     }
-    // of those, the ones some rule uses as a relation
+    // of those, the ones declared, and the ones some rule uses as a relation
     const found = new Map<string, number[]>();
+    for (const [rel, ps] of cand) for (const i of ps) if (isDeclared(rel, i)) add(found, rel, i);
     for (let changed = true; changed;) {
       changed = false;
       for (const [rel, ps] of cand) {
@@ -184,12 +224,19 @@ export function relationParams(rules: readonly RuleDecl[]): { params: Map<string
  * ordinary relation with its own rules. Problems are reported and the use left as it is.
  */
 export function expandGenerics(ast: Program, report: (e: FloorError) => void, library?: Program): Expanded {
-  const empty: Expanded = { ast, generics: new Map(), instances: new Map(), written: new Map(), origin: new Map() };
   const own = ast.decls.filter((d): d is RuleDecl => d.k === "rule");
   // the library's definitions, for the names the program doesn't give anything itself
   const taken = definedNames(ast);
   for (const r of own) taken.add(r.head.rel);
   const offered = (library?.decls ?? []).filter((d): d is RuleDecl => d.k === "rule" && !taken.has(d.head.rel));
+  // a name of the program's own that the library also has: the program's wins, which a tool can point out
+  const shadowed: Expanded["shadowed"] = [];
+  for (const lib of library?.decls ?? []) {
+    if (lib.k !== "rule" || !taken.has(lib.head.rel) || shadowed.some((x) => x.name === lib.head.rel)) continue;
+    const loc = definitionLoc(ast, lib.head.rel);
+    if (loc) shadowed.push({ name: lib.head.rel, loc, lib });
+  }
+  const empty: Expanded = { ast, generics: new Map(), instances: new Map(), written: new Map(), origin: new Map(), library: new Map(), shadowed };
   // only what the program names, and what that uses in turn
   const wanted = new Set<string>();
   const want = (x: unknown) => walk(x, (o) => {
@@ -210,14 +257,39 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
   }
   const rules = [...own, ...borrowed];
 
-  const { params, heads } = relationParams(rules);
+  const fail = (msg: string, loc: Loc) => report(new FloorError(msg, loc));
+  // `Relation` marks a column that takes relations; it is not the type of a value
+  const userTypes = new Set(ast.decls.flatMap((d) => (d.k === "type" ? [d.name] : [])));
+  if (!userTypes.has("Relation")) {
+    const misplaced = (x: unknown) => walk(x, (o) => {
+      if (o.k === "tname" && o.name === "Relation") {
+        fail("Relation isn't the type of a value: it marks a relation's column that takes a relation, like relation reach(edge: Relation, x, y)", o.loc as Loc);
+        return false;
+      }
+    });
+    for (const d of [...ast.decls, ...borrowed]) {
+      const types = d.k === "rule" || d.k === "rel" ? d.types : undefined;
+      if (d.k === "rule" || d.k === "rel") (types ?? []).forEach((t) => misplaced(isRelationType(t) ? t.args : t));
+      else misplaced(d);
+    }
+  }
+  const declared = userTypes.has("Relation") ? new Map() : declaredParams([...ast.decls, ...borrowed]);
+  const signatures = new Map<string, RelDecl>();
+  for (const d of ast.decls) {
+    if (d.k !== "rel" || !declared.has(d.name)) continue;
+    if (signatures.has(d.name)) continue; // a second signature is reported as for any relation
+    signatures.set(d.name, d);
+    if (!rules.some((r) => r.head.rel === d.name)) fail(`'${d.name}' takes relations, so it needs rules that say what it holds for them`, d.loc);
+  }
+
+  const { params, heads } = relationParams(rules, declared);
   const has = (m: Map<string, number[]>, rel: string, i: number) => m.get(rel)?.includes(i) ?? false;
   const headVar = (r: RuleDecl, i: number) => { const a = r.head.args[i]; return a?.k === "var" ? a.name : null; };
   for (const r of borrowed) if (!params.has(r.head.rel)) borrowed.delete(r);
   rules.splice(0, rules.length, ...own, ...borrowed);
   // a column used as a relation in one rule and as a value in another is a mistake, not a value
-  const fail = (msg: string, loc: Loc) => report(new FloorError(msg, loc));
   const defined = definedNames(ast);
+  for (const n of signatures.keys()) defined.delete(n);
   const mixed = new Set<string>();
   for (const r of rules) {
     r.head.args.forEach((a, i) => {
@@ -236,8 +308,19 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
   const bad = new Set<string>();
   for (const [name, ps] of params) {
     const own = rules.filter((r) => r.head.rel === name);
-    const g: Generic = { name, params: ps, arity: own[0].head.args.length, rules: own, names: [] };
+    const sig = signatures.get(name);
+    const g: Generic = {
+      name, params: ps, arity: own[0].head.args.length, rules: own, names: [],
+      declared: ps.map((i) => declared.get(name)?.get(i)?.args ?? null),
+      ...(sig ? { signature: sig } : {}),
+      ...(own.some((r) => borrowed.has(r)) ? { library: true as const } : {}),
+    };
     g.names = ps.map((i) => { const a = own[0].head.args[i]; return a.k === "var" ? a.name : `#${i + 1}`; });
+    if (sig && sig.cols.length !== g.arity) { fail(`'${name}' has ${sig.cols.length} columns in its signature, but ${g.arity} in its rules (line ${own[0].loc.line})`, sig.loc); bad.add(name); }
+    if (sig) ps.forEach((i, j) => {
+      if (!isRelationType(sig.types?.[i])) { fail(`${name}'s ${ordinal(i)} column takes relations (it is used as one on line ${own[0].loc.line}), so the signature must mark it: ${sig.cols[i]}: Relation`, sig.loc); bad.add(name); }
+      else if (sig.keys?.includes(i) || sig.lattice?.col === i) { fail(`'${g.names[j]}' takes relations, so it can't be a key or a min or max column`, sig.loc); bad.add(name); }
+    });
     for (const r of own) {
       const names: string[] = [];
       for (const i of ps) {
@@ -263,7 +346,7 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
   const fix = (n: string, k: number) => { if (!arity.has(n)) arity.set(n, k); };
   for (const d of ast.decls) {
     switch (d.k) {
-      case "rel": known.add(d.name); arity.set(d.name, d.cols.length); break;
+      case "rel": if (!signatures.has(d.name)) { known.add(d.name); arity.set(d.name, d.cols.length); } break;
       case "fn": known.add(d.name); fix(d.name, d.params.length + 1); tests.set(d.name, d.params.length); break;
       case "alias": aliases.set(d.name, d); known.add(d.name); if (d.cols) fix(d.name, d.cols.length); break;
       case "interface": known.add(d.name); fix(d.name, 1); break;
@@ -283,7 +366,11 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
       }
     });
     if (d.k === "fact") for (const a of d.atoms) if (generics.has(a.rel)) fail(`'${a.rel}' is computed by its rules for each relation it is given, so it can't have facts`, a.loc);
-    if ((d.k === "rel" || d.k === "fn") && generics.has(d.name)) fail(`'${d.name}' takes relations as parameters, so it can't also be declared as ${d.k === "fn" ? "a function" : "a table"}`, d.loc);
+    if (d.k === "fn" && generics.has(d.name)) fail(`'${d.name}' takes relations as parameters, so it can't also be declared as a function`, d.loc);
+    if (d.k === "rel" && generics.has(d.name) && !signatures.has(d.name)) {
+      const g = generics.get(d.name)!;
+      fail(`'${d.name}' takes relations as parameters, so it can't also be declared as a table. To give its other columns types, mark the relations: relation ${d.name}(${d.cols.map((c, i) => (g.params.includes(i) ? `${c}: Relation` : c)).join(", ")})`, d.loc);
+    }
   }
 
   // 4. instances, made on demand
@@ -340,6 +427,12 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
     if (have) return have;
     const d = 1 + Math.max(0, ...args.map((a) => depth.get(a.name) ?? 0));
     if (d > MAX_DEPTH) throw new FloorError(`Making '${g.name}' for these relations never ends: its rules pass it ever larger relations (${args.map((a) => a.text).join(", ")})`, loc);
+    // `edge: Relation(String, String)` says how many columns the relation it is given has
+    g.declared.forEach((cols, j) => {
+      const n = arity.get(args[j].name);
+      if (!cols?.length || n === undefined || n === cols.length || tests.get(args[j].name) === cols.length) return;
+      throw new FloorError(`${g.name}(…) declares '${g.names[j]}' as a relation with ${cols.length} column${cols.length === 1 ? "" : "s"}, but '${args[j].text}' has ${n}`, loc);
+    });
     // the parameter's arity, wherever the definition uses it as an atom, must be the argument's
     for (const r of g.rules) {
       g.params.forEach((pos, j) => {
@@ -353,7 +446,10 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
         });
       });
     }
-    const inst: Instance = { name, of: g.name, args: args.map((a) => a.name), shown: args.map((a) => a.text), arity: g.arity - g.params.length, loc };
+    const inst: Instance = {
+      name, of: g.name, args: args.map((a) => a.name), shown: args.map((a) => a.text), arity: g.arity - g.params.length, loc,
+      ...(g.rules.some((r) => borrowed.has(r)) ? { library: true as const } : {}),
+    };
     instances.set(name, inst);
     depth.set(name, d);
     arity.set(name, inst.arity);
@@ -424,9 +520,11 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
   // 5. rewrite the program; then write each instance's rules, which may ask for more
   const written = new Map<Decl, Decl>();
   const origin = new Map<Decl, Instance>();
+  const fromLibrary = new Map<Decl, RuleDecl>();
   const decls: Decl[] = [];
   for (const d of ast.decls) {
     if (d.k === "rule" && generics.has(d.head.rel)) continue; // a definition: only its instances run
+    if (d.k === "rel" && signatures.has(d.name) && generics.has(d.name)) continue; // given to each instance below
     if (d.k === "alias" && !d.args && generics.has(d.of)) {
       const g = generics.get(d.of)!;
       fail(`'${d.of}' takes ${g.params.length === 1 ? "a relation" : "relations"}, so an alias must give ${g.params.length === 1 ? "it" : "them"}: relation ${d.name} = ${d.of}(${g.names.join(", ")})`, d.loc);
@@ -461,6 +559,22 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
   for (let i = 0; i < queue.length; i++) {
     const inst = queue[i];
     const g = generics.get(inst.of)!;
+    // the signature's other columns, with their types, keys and min or max, are the instance's
+    const sig = g.signature;
+    if (sig && !bad.has(g.name) && (sig.types?.some((t, k) => t && !g.params.includes(k)) || sig.keys || sig.lattice)) {
+      const keep = sig.cols.map((_, k) => k).filter((k) => !g.params.includes(k));
+      const at = (k: number) => keep.indexOf(k);
+      const types = keep.map((k) => sig.types?.[k] ?? null);
+      const keys = sig.keys?.map(at);
+      const decl: RelDecl = {
+        k: "rel", name: inst.name, cols: keep.map((k) => sig.cols[k]), loc: sig.loc,
+        ...(types.some((t) => t) ? { types } : {}),
+        ...(keys?.length ? { keys } : {}),
+        ...(sig.lattice ? { lattice: { ...sig.lattice, col: at(sig.lattice.col) } } : {}),
+      };
+      written.set(decl, sig);
+      decls.push(decl);
+    }
     for (const rule0 of g.rules) {
       const env = new Map<string, Arg>();
       // the library's text isn't the program's: its rules are placed where they are used
@@ -473,18 +587,36 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
         const body = subst(r.body, env, false);
         const head = { ...r.head, rel: inst.name, args: r.head.args.filter((_, k) => !g.params.includes(k)) };
         delete (head as { dot?: true }).dot;
-        return { ...r, head, body, asRelation: undefined };
+        return { ...r, head, body, asRelation: undefined, types: undefined };
       }, null);
       if (!rule) continue;
       if (!rule.asRelation) delete rule.asRelation;
+      delete rule.types;
       const shownHead = { ...r.head, args: withParams(g, inst.shown.map((t) => ({ k: "var", name: t, loc: r.loc }) as Expr), r.head.args.filter((_, k) => !g.params.includes(k))) };
       written.set(rule, { ...r, head: shownHead, body: attempt(() => subst(r.body, env, true), r.body) });
       origin.set(rule, inst);
+      if (borrowed.has(rule0)) fromLibrary.set(rule, rule0);
       decls.push(rule);
     }
   }
   const same = decls.length === ast.decls.length && decls.every((d, i) => d === ast.decls[i]);
-  return { ast: same ? ast : { ...ast, decls }, generics, instances, written, origin };
+  return { ast: same ? ast : { ...ast, decls }, generics, instances, written, origin, library: fromLibrary, shadowed };
+}
+
+/** Where a program first gives `name` a meaning of its own. */
+function definitionLoc(ast: Program, name: string): Loc | undefined {
+  for (const d of ast.decls) {
+    if ((d.k === "rel" || d.k === "fn" || d.k === "alias" || d.k === "interface" || d.k === "actor") && d.name === name) return d.loc;
+    if (d.k === "rule" && d.head.rel === name) return d.head.loc;
+    if (d.k === "fact") { const a = d.atoms.find((x) => x.rel === name); if (a) return a.loc; }
+    if (d.k === "actor") { const f = [...d.params, ...d.state.map((x) => x.name)].find((x) => `${d.name}.${x}` === name); if (f) return d.loc; }
+  }
+  let at: Loc | undefined;
+  for (const d of ast.decls) {
+    walk(d, (o) => { if (!at && (o.k === "insert" || o.k === "retract") && (o.atom as Atom | undefined)?.rel === name) at = (o.atom as Atom).loc; });
+    if (at) return at;
+  }
+  return undefined;
 }
 
 /**
@@ -548,7 +680,23 @@ export function resolveInstances<T>(x: T, g: Generics, alias: (name: string) => 
   return go(x) as T;
 }
 
-/** `x` with every location in it moved to `loc`. */
+/**
+ * The relation a host names as it is written, `reach(trusts)` or `reach(inverse(road))`:
+ * the instance the program made for that use. Null if `e` doesn't name a definition. Like
+ * a query, this never makes an instance: one the program doesn't use is an error.
+ */
+export function instanceNamed(e: Expr, g: Generics, alias: (name: string) => string = (n) => n): string | null {
+  if (e.k !== "call" || e.fn.k !== "var") return null;
+  const gen = g.generics.get(e.fn.name);
+  if (!gen) return null;
+  if (e.args.length !== gen.params.length) {
+    throw new FloorError(`'${gen.name}' takes ${gen.params.length} relation${gen.params.length === 1 ? "" : "s"} (${gen.names.join(", ")}), but here it has ${e.args.length}: name a use like ${gen.name}(${gen.names.join(", ")})`, e.loc);
+  }
+  const cols = Array.from({ length: gen.arity - gen.params.length }, (_, i): Expr => ({ k: "var", name: `%column${i}`, loc: e.loc }));
+  const atom: Atom = { rel: gen.name, args: withParams(gen, e.args, cols), loc: e.loc };
+  return resolveInstances(atom, g, alias).rel;
+}
+
 /**
  * The expressions under `x` that name relations rather than values: a definition's
  * relation parameters in its heads, and what is passed at those columns. A callee the
@@ -579,6 +727,7 @@ export function relationRefs(x: unknown, params: ReadonlyMap<string, readonly nu
   return out;
 }
 
+/** `x` with every location in it moved to `loc`. */
 function relocate<T>(x: T, loc: Loc): T {
   const go = (v: unknown): unknown => {
     if (!v || typeof v !== "object") return v;

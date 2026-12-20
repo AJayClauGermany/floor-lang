@@ -267,7 +267,11 @@ describe("the default syntax", () => {
     expect(DEFAULT_SYNTAX.name).toBe("recommended");
     for (const ex of examples) {
       const core = DEFAULT_SYNTAX.parse(ex.src);
-      expect(() => CLASSIC_SYNTAX.parse(ex.src), ex.name).toThrow();
+      // An example may happen to be valid Classic too (12-dilemma uses nothing that
+      // differs); then it must mean the same program there.
+      let classic: ReturnType<typeof CLASSIC_SYNTAX.parse> | null = null;
+      try { classic = CLASSIC_SYNTAX.parse(ex.src); } catch { /* written in Recommended only */ }
+      if (classic) expect(samePrograms(classic, core), ex.name).toBe(true);
       expect(samePrograms(CLASSIC_SYNTAX.parse(CLASSIC_SYNTAX.print(core)), core), ex.name).toBe(true);
     }
   });

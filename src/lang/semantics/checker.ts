@@ -10,7 +10,7 @@ import { Interp, exprRelations, isEmptyCall, isPattern, patVars, prevRel, refs, 
 import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import { Closure, Env, isFn, key, show, tupleKey, type Value } from "./values.ts";
-import { inferTypes, printType, type Ty, type TypeInfo } from "./types.ts";
+import { declaredTy, inferTypes, isEmpty, meet, printType, within, type Ty, type TypeInfo } from "./types.ts";
 import { EFFECTS, checkEffects, type EffectResult } from "./effects.ts";
 import { desugarPast, type Hidden } from "./temporal.ts";
 import { desugarFormulas } from "./formulas.ts";
@@ -63,6 +63,8 @@ export interface RuleInfo {
   /** relations read inside `forall` or `not (...)` (also in exprReads) */
   formulaReads: Set<string>;
   src: string;
+  /** A rule of a library definition: that rule as the library writes it. Its place is where the program uses it. */
+  library?: string;
 }
 
 export interface Stratum {
@@ -170,6 +172,8 @@ export interface CompiledProgram {
   typing: TypeInfo;
   /** Problems that don't stop the program, such as a match that misses a case. */
   warnings: FloorError[];
+  /** Notes a tool may show that are not problems, such as a name of the program's own that the library also has. */
+  hints: FloorError[];
   /** What each declaration can do besides compute a value (semantics/effects.ts). */
   effects: EffectResult;
   /** Definitions with relation parameters, and the instances the program uses (semantics/generics.ts). */
@@ -592,10 +596,12 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
         if (findExpr(h, (e) => e.k === "wild", true)) throw new FloorError(`${q("wild")} can't be used in a rule head: every column needs a value`, h.loc);
       }
       const gen = temporal.generated.get(d);
-      rules.push({ id: rules.length, decl: d, head: d.head, plan, deltaPlans, posAtoms, nonPos, exprReads, formulaReads, src: gen ? generatedSrc(gen) : header(d) });
+      const lib = libraryOf.get(written.get(d) ?? d);
+      rules.push({ id: rules.length, decl: d, head: d.head, plan, deltaPlans, posAtoms, nonPos, exprReads, formulaReads, src: gen ? generatedSrc(gen) : header(d), ...(lib ? { library: libraryRule(lib, frontend) } : {}) });
   };
   // a rule written for an instance says which one, and where it was asked for
   const instanceOf = new Map([...generic.origin].map(([rule, inst]) => [generic.written.get(rule) ?? rule, inst]));
+  const libraryOf = new Map([...generic.library].map(([rule, lib]) => [generic.written.get(rule) ?? rule, lib]));
   const inInstance = (d: Decl, f: () => void) => () => {
     const inst = instanceOf.get(written.get(d) ?? d);
     try { f(); } catch (e) {
@@ -603,7 +609,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
         // a function given as a relation can test a value, not list them
         const fn = inst.args.find((a) => fns.includes(a));
         if (fn && /never bound|Unknown name/.test(e.message) && !e.message.includes(`'${fn}' is a function`)) e.message += ` '${fn}' is a function: it can test a value it is given, but not list the values it holds.`;
-        e.message += ` (in ${inst.of}(${inst.shown.join(", ")}), used on line ${inst.loc.line})`;
+        e.message += ` (in ${inst.library ? "the library's " : ""}${inst.of}(${inst.shown.join(", ")}), used on line ${inst.loc.line})`;
       }
       throw e;
     }
@@ -808,6 +814,9 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     fns, types,
     typing: { rels: new Map(), fields: new Map(), fns: new Map(), ctorOwner: new Map(), emits: new Map(), ctors: new Map() },
     warnings: [],
+    hints: generic.shadowed.map((x) => new FloorError(
+      `'${x.name}' is also the name of a library definition, ${x.name}(${x.lib.head.args.map((a) => (a.k === "var" ? a.name : "…")).join(", ")}). ` +
+        `Here '${x.name}' means this program's own; rename it to use the library's.`, x.loc, "check")),
     effects,
     generics: { generics: generic.generics, instances: generic.instances },
     ...(opts.library ? { library: opts.library } : {}),
@@ -817,9 +826,45 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   const typed = inferTypes(prog);
   if (typed.errors.length) throw new CompileErrors(dedupe(typed.errors.map((e) => inDefinition(e, generic))));
   prog.typing = typed.info;
+  const declaredColumns = relationArgTypes(prog, generic);
+  if (declaredColumns.length) throw new CompileErrors(declaredColumns);
   prog.warnings = typed.warnings;
   return prog;
 }
+
+/** A library rule as people read it, without a keyword: `closure(r, x, z) if closure(r, x, y), r(y, z)`. */
+function libraryRule(lib: Extract<Decl, { k: "rule" }>, fe: Frontend | null): string {
+  if (!fe) return lib.head.rel;
+  const text = fe.printHeader({ ...lib, asRelation: undefined, types: undefined } as Decl);
+  const kw = `${fe.word("rule")} `;
+  return text.startsWith(kw) ? text.slice(kw.length) : text;
+}
+
+/**
+ * `edge: Relation(String, String)`: each relation given there must have columns of those
+ * types, as far as types are known. Checked once the given relation's columns are inferred.
+ */
+function relationArgTypes(prog: CompiledProgram, g: Generics): FloorError[] {
+  const out: FloorError[] = [];
+  const show = (t: Ty) => printType(t, prog.typing.ctorOwner);
+  for (const inst of g.instances.values()) {
+    const def = g.generics.get(inst.of);
+    def?.declared.forEach((cols, j) => {
+      if (!cols?.length) return;
+      const have = columnTys(prog, inst.args[j]);
+      if (have.length !== cols.length) return;
+      cols.forEach((t, k) => {
+        const want = declaredTy(prog, t);
+        if (within(have[k], want)) return;
+        const never = !have[k].any && isEmpty(meet(have[k], want));
+        out.push(new FloorError(`${inst.of}(…) declares '${def.names[j]}' as Relation(${cols.map((c) => show(declaredTy(prog, c))).join(", ")}), but the ${ordinalWord(k)} column of '${inst.shown[j]}' ${have[k].any ? "could be anything" : `${never ? "is" : "could be"} ${show(have[k])}`}`, inst.loc, "check"));
+      });
+    });
+  }
+  return out;
+}
+
+const ordinalWord = (i: number) => ["first", "second", "third", "fourth", "fifth", "sixth"][i] ?? `${i + 1}th`;
 
 /**
  * An error inside a definition with relation parameters names the uses it could come
@@ -828,7 +873,8 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
 function inDefinition(e: FloorError, g: { generics: Map<string, Generic>; instances: Map<string, Instance> }): FloorError {
   const at = e.loc?.offset;
   if (at === undefined || / \(in [^)]*\), used on line \d+\)$/.test(e.message)) return e;
-  const def = [...g.generics.values()].find((d) => d.rules.some((r) => r.loc.offset <= at && at < r.loc.end));
+  // a library definition's rules have places in the library's text: its errors are placed where it is used
+  const def = [...g.generics.values()].find((d) => !d.library && d.rules.some((r) => r.loc.offset <= at && at < r.loc.end));
   if (!def) return e;
   const uses = [...g.instances.values()].filter((i) => i.of === def.name);
   if (uses.length === 1) e.message += ` (in ${def.name}(${uses[0].shown.join(", ")}), used on line ${uses[0].loc.line})`;

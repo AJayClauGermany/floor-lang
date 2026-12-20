@@ -16,7 +16,7 @@ import { SENDER } from "./clauses.ts";
 import { NONE, SOME } from "./builtins.ts";
 import { checkInputEffects } from "./effects.ts";
 import { reorder, resolveAliases } from "./aliases.ts";
-import { resolveInstances } from "./generics.ts";
+import { instanceNamed, resolveInstances } from "./generics.ts";
 import { resolvePast } from "./temporal.ts";
 import { resolveFormulas } from "./formulas.ts";
 import type { Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
@@ -771,13 +771,27 @@ export class Runtime {
    * Input from outside (the console, a host) with the program's aliases resolved and its
    * temporal operators reading the program's hidden relations and its formulas compiled, as the checker does for the program.
    */
+  /** A plain alias's relation; any other name as it is. */
+  private alias = (n: string) => { const a = this.prog.interp.aliases.get(n); return a && !a.perm ? a.rel : n; };
+
+  /**
+   * A relation as a host names it: by its own name, a plain alias, or a definition given
+   * relations as people read it, `reach(trusts)`, as well as by its internal name `reach[trusts]`.
+   */
+  private relName(name: string): string {
+    if (this.relInfo(name)) return name;
+    const plain = this.alias(name);
+    if (plain !== name) return plain;
+    if (!name.includes("(") || !this.prog.generics.generics.size) return name;
+    return instanceNamed(this.fe.parseExpr(name), this.prog.generics, this.alias) ?? name;
+  }
+
   private resolve<T extends object>(x: T): T {
     let r = this.resolved.get(x) as T | undefined;
     if (!r) {
       const aliases = this.prog.interp.aliases;
       const interp = this.prog.interp;
-      const alias = (n: string) => { const a = aliases.get(n); return a && !a.perm ? a.rel : n; };
-      r = resolveInstances(x, this.prog.generics, alias);
+      r = resolveInstances(x, this.prog.generics, this.alias);
       r = resolvePast(aliases.size ? resolveAliases(r, aliases) : r, this.hidden, (w) => this.prog.frontend?.word(w) ?? w) as T;
       r = resolveFormulas(r, { isRel: (n) => interp.relations.has(n), isFn: (n) => interp.globals.has(n), isKind: (n) => interp.kinds.has(n) });
       this.resolved.set(x, r);
@@ -927,11 +941,12 @@ export class Runtime {
 
   /** The facts of a relation that are neither true nor false at a tick (the well-founded semantics), sorted. */
   undefinedFacts(name: string, tick?: number): Tuple[] {
-    return this.record(tick).undef.get(name)?.sorted().map(copyRow) ?? [];
+    return this.record(tick).undef.get(this.relName(name))?.sorted().map(copyRow) ?? [];
   }
 
-  /** Contents of one relation at a tick, sorted. */
+  /** Contents of one relation at a tick, sorted. `reach(trusts)` names a use of a definition. */
   relation(name: string, tick?: number): Tuple[] {
+    name = this.relName(name);
     const r = this.record(tick);
     if (this.relInfo(name)?.kind === "computed") throw new FloorError(`'${name}' is computed on demand. Use select with its inputs or a solvable result.`);
     const set = r.derived.get(name) ?? r.base.get(name);
@@ -944,9 +959,11 @@ export class Runtime {
   /** Match a row in any relation. Null leaves a column open. The ordinary
    * planner decides whether to scan, look up a key, compute or solve. */
   select(name: string, pattern: readonly (Value | null)[], tick?: number): Tuple[] {
+    const written = name;
+    name = this.relName(name);
     const info = this.relInfo(name);
     if (!info) throw new FloorError(this.interp.unknownRel(name));
-    if (pattern.length !== info.arity) throw new FloorError(`'${name}' needs ${info.arity} columns`);
+    if (pattern.length !== info.arity) throw new FloorError(`'${written}' needs ${info.arity} columns`);
     const bound = new Map<string, Value>();
     const args = pattern.map((v, i) => {
       const column = `%column${i}`;

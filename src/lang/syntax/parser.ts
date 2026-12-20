@@ -4,7 +4,7 @@
 // operators exist, how blocks are delimited, and how sugar (pipes, method calls,
 // `<=`, `!=`, `self.field`) becomes plain model nodes.
 
-import { EFFECTS } from "../core/model.ts";
+import { EFFECTS, isRelationType } from "../core/model.ts";
 import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, EffectKind, Expr, Handler, Lattice, MessageSig, Past, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
 import { lex, FloorError, type Lexed, type Loc, type Token } from "./lexer.ts";
 import { activeWords, recordWord, type SyntaxOptions, type Word } from "./options.ts";
@@ -564,11 +564,14 @@ class Parser {
         return { k: "fn", name, params: cols.names, types: cols.types, ret, effects, body: this.expr(), asRelation: true, loc: this.span(start) };
       }
       if (this.isNeck()) {
-        if (cols.types || cols.keys || cols.lattice) this.err("Declare column types, keys and min/max on a separate relation signature");
+        // a rule may mark which columns take relations; value types belong on a signature
+        if (cols.keys || cols.lattice || cols.types?.some((t) => t && !isRelationType(t))) {
+          this.err("Declare column types, keys and min/max on a separate relation signature (a rule can only mark a column that takes relations, like edge: Relation)");
+        }
         const args = cols.names.map(name => ({ k: "var" as const, name, loc: start }));
         const head = { rel: name, args, loc: this.span(start) };
         this.next();
-        return { k: "rule", head, body: this.body(), asRelation: true, loc: this.span(start) };
+        return { k: "rule", head, body: this.body(), asRelation: true, ...(cols.types ? { types: cols.types } : {}), loc: this.span(start) };
       }
       if (this.isP("=")) {
         // relation child_of(c, p) = parent(p, c)

@@ -68,6 +68,7 @@ try {
   throw e;
 }
 for (const w of prog.warnings) console.error(`${file}:${w.describe()} (warning)`);
+for (const h of prog.hints) console.error(`${file}:${h.describe()} (hint)`);
 if (args.includes("--test")) {
   const results = runTests(prog);
   console.log(formatTests(results));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compile, Floor, PRESETS, RELATIONS_LIBRARY, relationsLibrary, readSource, samePrograms, show, Syntax, type Runtime } from "../src/lang/index.ts";
+import { compile, CompileErrors, Floor, formatWhy, formatWhyNot, PRESETS, RELATIONS_LIBRARY, relationsLibrary, readSource, samePrograms, show, Syntax, type Runtime } from "../src/lang/index.ts";
 
 // Floor's library of relations (src/lang/library.ts) is written in Floor, with relation
 // parameters. Each definition is checked here against a direct calculation in JavaScript,
@@ -222,6 +222,34 @@ describe("the library of relations", () => {
     expect(mine.relation("q")).toEqual([[2, 3]]);
     // only what a program uses is expanded
     expect([...Floor.compile(`fact e(1, 2)\nrule q() if transitive(e)`).generics.instances.keys()]).toEqual(["transitive[e]", "transitivity_gap[e]"]);
+  });
+
+  it("says, without stopping the program, when one of its names is the program's own", () => {
+    const own = Floor.run(`fact e(1, 2), e(2, 3)\nrule closure(x, y) if e(x, y)\nrule q(y) if closure(1, y)`);
+    expect(own.prog.hints.map((h) => [h.loc?.line, h.message])).toEqual([
+      [2, "'closure' is also the name of a library definition, closure(r, x, y). Here 'closure' means this program's own; rename it to use the library's."],
+    ]);
+    expect(own.prog.warnings).toEqual([]);
+    expect(own.relation("q")).toEqual([[2]]);
+    const fn = compile(`fn total(xs) = xs.fold(0, (a, b) => a + b)\nshow total([1, 2])`);
+    expect(fn.hints.map((h) => h.loc?.line)).toEqual([1]);
+    expect(fn.hints[0].message).toMatch(/total\(r, d\)/);
+    // a program that uses the library, or names nothing it has, gets no hint
+    expect(compile(`fact e(1, 2)\nrule q(y) if closure(e, 1, y)`).hints).toEqual([]);
+    expect(compile(`fact e(1, 2)`).hints).toEqual([]);
+  });
+
+  it("explains its rules as the library writes them, at the line that uses them", () => {
+    const rt = Floor.run(`fact trusts("Ana", "Ben"), trusts("Ben", "Cara")\nrule everyone(a, b) if closure(trusts, a, b)`);
+    const why = formatWhy(rt.why('everyone("Ana", "Cara")')[0]);
+    expect(why).toContain("closure(trusts, \"Ana\", \"Cara\")  — by the library's rule `closure(r, x, z) if closure(r, x, y), r(y, z)`, used at line 2");
+    expect(rt.why('closure(trusts, "Ana", "Cara")')[0].how).toMatchObject({ k: "rule", library: "closure(r, x, z) if closure(r, x, y), r(y, z)", loc: { line: 2 } });
+    const not = formatWhyNot(rt.whyNot('closure(trusts, "Cara", x)'));
+    expect(not).toContain("the library's rule `closure(r, x, y) if r(x, y)`, used at line 2: trusts(x, y)");
+    // an error inside a library definition says so, and where it was used
+    try { compile(`relation sq(n) => n * n\nrule q(y) if closure(sq, 2, y)`); throw new Error("expected an error"); } catch (e) {
+      expect((e as CompileErrors).errors.map((x) => [x.loc?.line, x.message.replace(/.*\(in /, "(in ")])).toEqual([[2, "(in the library's closure(sq), used on line 2)"]]);
+    }
   });
 
   it("is made only of definitions, and reads back the same in every preset", () => {

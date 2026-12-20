@@ -73,6 +73,7 @@ function how(rt: Runtime, w: Why, h: WhyHelpers): string {
     case "unknown": return h.esc(x.reason);
     case "rule": {
       const line = `<button class="linkish" data-line="${x.loc.line}" data-col="${x.loc.col}">line ${x.loc.line}</button>`;
+      if (x.library) return `by the library's rule <span class="mono">${h.esc(x.library)}</span>, used at ${line}`;
       return x.view ? `its query holds (${line})` : `by the rule at ${line}`;
     }
   }
