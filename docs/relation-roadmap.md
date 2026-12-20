@@ -1,10 +1,89 @@
 # How far can Floor's relations go?
 
-Research report and implementation plan. Original baseline: `c7b4362`. Experiment E and the weighted root calculations were verified on `04ea12e`. The roadmap stages are proposals, not a language specification.
+Research report and implementation plan. Original baseline: `c7b4362`. Experiment E and the weighted root calculations were verified on `04ea12e`. Stages 1 to 3 are implemented on top of `ad960b8`; see [Progress](#progress). The remaining stages are proposals, not a language specification.
 
 **Start by making one relational definition reusable across several named relations.** Floor already knows how to check a mathematical law, compute a closure, and compare small possible worlds. What it cannot do directly is accept an arbitrary table as an argument to a rule. Resolve that first, before adding a solver or a keyword for each law.
 
 The first deliverable should be a single definition of transitive closure used on two different graphs. It must produce the same answers, explanations and reactive updates as two handwritten definitions. If compile-time substitution suffices, stop there rather than adding runtime predicate dispatch.
+
+## Progress
+
+Stages 1 to 3, the first useful release, are implemented. The later stages have regression baselines in today's Floor but no new mechanism. Everything below runs in `npm test`.
+
+| Step | State | Where |
+|---|---|---|
+| Verification 1: experiments A to E as fixtures | **Done.** The tests read the `floor` blocks of this document, and compare every result with an independent calculation in JavaScript (bit-mask census, brute-force reduct, root enumeration, Bayes' rule per tick). | [roadmap tests](../tests/roadmap.test.ts) |
+| 1. Relation references | **Done**, as compile-time specialization. | [generics.ts](../src/lang/semantics/generics.ts), [generic tests](../tests/generics.test.ts) |
+| Verification 2: one vertical slice, measured | **Done** (below). | |
+| 2. Relational algebra | **Done**, as a library of definitions written in Floor; no new primitive operators. | [library.ts](../src/lang/library.ts), [library tests](../tests/library.test.ts) |
+| 3. Explicit domains | **Done** for domains given as relations or as Boolean tests. Interval arithmetic on integer domains is not started. | [library tests](../tests/library.test.ts) |
+| 3a. Parallel values | Not started: it needs a notation decision (see [Decisions to review](#decisions-to-review)). | |
+| 4. Hypothetical worlds | Baselines: two-colouring of a path, a triangle with none, a unique solution, an unsupported positive loop, and one `possibly`/`necessarily` definition shared with experiment C. | [roadmap tests](../tests/roadmap.test.ts) |
+| 5, 5a. Evidence, Bayesian refinement | Baselines: independent causes by source, assignment identity until summing, the weighted roots at `1:1` and `1:9`, a second report giving `16/17`, retraction, and a check for missing likelihoods. | [roadmap tests](../tests/roadmap.test.ts) |
+| 5b, 6, 7 | Not started. | |
+
+### What stage 1 became
+
+The definition needs no new syntax. A head column is a **relation parameter** when its rule's body uses it as a relation and no rule for that relation uses it as a value:
+
+```floor
+relation reach(edge, x, y) if edge(x, y)
+relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
+rule trusted(a, b) if reach(trusts, a, b)
+relation route = reach(road)
+```
+
+That program failed before ("'edge' is never bound"), so no program that ran changes meaning. Each use becomes an ordinary relation, `reach[trusts]`, with its own rules, before aliases, temporal operators and formulas are compiled. The engine, the checker's later passes, types, effects, explanations and the host contract never see a parameter. The only new syntax is the alias form that names an instance, `relation route = reach(road)`, and the sigil profiles, which leave relation names unmarked.
+
+Answers to the questions stage 1 asked before coding:
+
+- **Specialization or dispatch?** Specialization. Soufflé's components take types and component names and connect through enclosing scope, then flatten by prefixing names; Flix's first-class constraint sets fix predicate names and abstract over the rest with row types. Neither takes a relation as a rule's argument. HiLog's reading does, with first-order meaning, and no case in this report needs a relation chosen at run time.
+- **Live definition or frozen rows?** Live: an instance is a relation like any other, so it is read at whatever tick the query asks for. An actor field passed as `Person.likes` reads that tick's field. Frozen rows would need an explicit operation, and nothing here needed one.
+- **What can be passed?** A table, a derived relation, an alias, an actor class, a public field, a computed relation (listed only when given its inputs), a Boolean function (tested, never listed), another definition given its relations (`reach(inverse(trusts), …)`), or the caller's own parameter. Not a query variable, a string, a type such as `Number`, or a private field.
+- **What fails, and how?** Each is a compile error with a location, tested: unknown relation, a value chosen by a query, a relation of another arity, a function that can't be listed (`… (in reach(sq), used on line 4)`), a fact or write into a definition, a lookup by key, a parameter used as a value in another rule, a private field, an alias without its relations, incompatible column types, and expansion that never ends (depth 8).
+
+**Measured** (a 150-edge chain for each of two graphs, closure of both, six delete-and-insert ticks; Node 22, median of three runs):
+
+| Form | Rules | Compile | Run | Derivations at tick 0 | Derivations per edit tick |
+|---|---:|---:|---:|---:|---|
+| Generic, two uses | 6 | 3.0 ms | 195 ms | 45,300 | 1,460 to 2,820 |
+| Written out by hand | 6 | 2.4 ms | 169 ms | 45,300 | identical |
+| Tagged `edge(r, x, y)` (experiment A) | 6 | 3.1 ms | 280 ms | 45,600 | one more per tick |
+
+The generic form does exactly the handwritten work; run times differ by noise. The tagged encoding copies every edge into `edge` and joins on the tag. Expansion costs about 0.6 ms of compile time here, and nothing for a program that uses no definition (it returns the program unchanged). A random test drives 25 programs with ten definitions (closure, mutual recursion, well-founded `win`, aggregates, `forall`, `prev`) over stored, derived and self-dependent relations: rows and undefined facts match the handwritten program at every tick, incremental evaluation matches evaluation from scratch, and watch deltas are the same.
+
+### What stages 2 and 3 became
+
+The library is ordinary Floor: [library.ts](../src/lang/library.ts) holds 32 definitions in 37 rules, which a program uses without declaring them. Only the definitions a program names, and what they use, are expanded, and a program's own definition of a name wins. Each property is paired with its counterexamples (`transitive(r)` and `transitivity_gap(r, x, y, z)`), as this report recommended. Experiment A rewritten with it:
+
+```text
+relation same = identity(person)
+rule t() if transitive(trusts)            // no: transitivity_gap(trusts, "Ana", "Ben", "Cara")
+rule s() if reflexive(same, person)       // yes
+rule e() if subset(empty, trusts)         // yes, with relation empty(x, y) declared and empty
+```
+
+Tests: every definition against a direct calculation on 60 random pairs of relations with random domains; twelve laws on 30 more (inverse twice, associativity of composition, `inverse(compose(r, s)) = compose(inverse(s), inverse(r))`, closure idempotent and transitive, complement twice within the domain, and more); every relation over 0 to 2 elements, giving the census counts, and 40 sampled over 3; deletion of one of two supporting paths with watch deltas; undefined input passed through exactly as handwritten rules pass it; a missing edge between actors found without changing them.
+
+Domains are unary relations or Boolean tests. Spawning an actor with no edges makes `reflexive(knows, Person)` false and grows `identity(Person)`; a spawn rolled back by `never` changes neither; old ticks keep their answers. `restrict(r, allowed, x, y)` with `allowed(x) => x >= 0 and x <= 1000000 and x != 3 and x != 5` tests membership without listing a million values, and `reflexive(r, allowed)` is refused because it would have to list them. `Number` is refused as a domain: a type is not an enumeration. If membership is undefined (well-founded), `complement` and `reflexive` are undefined, not false.
+
+### Findings from the baselines
+
+- **A comprehension keeps distinct bindings of its named variables, not distinct rows.** `[1 - p for cause(_, p)]` over two independent causes of `0.5` has one element, so noisy-or gives `0.5`, not `0.75`. The same applies to `sum([w for weight(_, w)])`: two hypotheses of equal weight count once. This is exactly the early projection the weighted-projection paragraph of stage 2 warns about, but the language makes it look harmless. Writing the source or hypothesis as a named variable fixes it, and the fixtures pin both forms.
+- **A weight relation must have one row per hypothesis.** `same(d, w)` with rows `(0, 1)` and `(0, 9)` normalizes into two posteriors for `d = 0`. A user-written definition can check this with the library: `relation ungrouped(weight, h) if functional_gap(weight, h, _, _)`.
+- **One definition of possible and necessary serves every world set.** `necessarily(valid, holds, a)`, guarded by `possibly`, gives the same answer for experiment C's stable models as its hand-written `certain`, and nothing for a triangle with no colouring.
+
+## Decisions to review
+
+These are the points where I chose a default to keep going, or stopped. Each changes what programs mean or how they read.
+
+1. **Inferred, not marked, relation parameters.** A column becomes a parameter because of how it is used. That keeps definitions ordinary rules, but a reader can't tell `reach(edge, x, y)`'s first column apart from a value column without reading the body. Alternatives: a type annotation (`edge: Relation`), or a sigil (`&edge`, as the explicit profile marks functions).
+2. **Instance names.** Internally `reach[trusts]`; shown as `reach(trusts, …)` everywhere a person reads it; selected by the host as `rt.select("reach[trusts]", …)`. The host can't create an instance the program doesn't use.
+3. **The library is always available,** shadowed by the program's own names, with no import. Names (`closure`, `union`, `subset`, `total`, …) may clash with what learners expect to define themselves; their own definition silently wins. An explicit `use relations` or a prefix is the alternative.
+4. **One arity per definition.** `union` is for binary relations only. Unary set operations (for domains: union, intersection and difference of integer ranges, stage 3's interval work) would need separate names or definitions generic over the number of columns.
+5. **Comprehensions and `_`.** Should `[p for cause(_, p)]` keep one element per row of `cause`, as SQL's `SELECT p` would, rather than per distinct `p`? Bag semantics would remove the pitfall above but change existing aggregates (`len([y for edge(x, y)])` already counts distinct `y`, which is what it means today).
+6. **Stage 3a notation.** `let x where square(x, 16)` needs a decision on whether alternatives are a new expression form or a shorter way to write a query, before any prototype.
+7. **Are relations ever values?** Everything here is compile time. Storing a relation in a fact, returning one from a function or choosing one by a query needs relations as first-class values (Datafun, Flix), with incremental maintenance of each. No experiment in this report needs it yet.
 
 ## Findings
 
@@ -13,7 +92,7 @@ The [relation catalog](../src/lang/semantics/relations.ts) puts tables and compu
 | Question | What worked on the baseline | Boundary |
 |---|---|---|
 | Can a function take a predicate? | A Boolean function or a lambda such as `(x, y) => buddy(x, y)` can test supplied arguments. | Passing the table `buddy` itself as a value fails. A membership test does not enumerate unknown arguments. |
-| Can a rule take a relation? | A common `edge(r, x, y)` table lets rules vary `r` as data. | In `relation find(r, x, y) if r(x, y)`, the checker treats `r` as a fixed relation name, not a parameter. |
+| Can a rule take a relation? | A common `edge(r, x, y)` table lets rules vary `r` as data. **Now:** `relation find(r, x, y) if r(x, y)` takes a relation, specialized for each use ([progress](#what-stage-1-became)). | On the baseline, the checker treated `r` as a fixed relation name, not a parameter. A relation still can't be chosen at run time. |
 | Can a formula run backwards? | With `fade(p, age) => p / (1 + age / 64)`, `fade(0.8, age, 0.4)` finds `64`; `fade(p, 64, 0.4)` finds `0.8`. | An open graph such as `square(x, y)` cannot simply be listed. Reversibility depends on the expression and the supplied arguments. |
 | Can equations constrain one another? | Adding `x in range(0, 11)` to `x + y = 10, x - y = 2` makes the solution `(6, 4)` available. | Without a binding, neither equation is individually solvable by the current planner, even though the system has a unique solution. |
 | Can Floor optimize? | For integers `x,y` from 0 to 4 with `x + y >= 4`, generating plans, taking `: min` of `2*x + 3*y` and joining back gives `(4, 0, 8)`. | Finding the best generated row is not the same as pruning a search before generating rows. |

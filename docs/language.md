@@ -211,6 +211,39 @@ rule a.knows_of(c) if a.friends_with(b), b.friends(c), a != c
 - An alias can stand for another alias. It can't share a name with a relation, function, actor class or interface, or stand for a function.
 - An alias is only another name. Explanations, the State tab and errors about the relation's columns use the relation's own name; the program keeps the name you wrote.
 
+### Relations that take relations
+
+A column can take a relation instead of a value. Write the definition once:
+
+```floor
+relation reach(edge, x, y) if edge(x, y)
+relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
+
+rule trusted(a, b) if reach(trusts, a, b)        // stored rows
+rule relies_on(a, b) if reach(leans_on, a, b)    // a derived relation
+rule way(a, b) if reach(Villager.trusts, a, b)   // an actor's field
+relation route = reach(road)                     // an instance with a name of its own
+relation back(to, from) = reach(road, from, to)  // and its columns in another order
+```
+
+- A head column is a **relation parameter** when the rule's body uses it as a relation (`edge(x, y)`, `not edge(…)`, `edge[k]`, or passing it on, `reach(edge, …)`) and no rule for that relation uses it as a value. Nothing marks it. A column used as a relation in one rule and as a value in another is an error.
+- A relation argument is anything a query can name: a table, a derived relation, an alias, an actor class (`Villager`), a public field (`Villager.trusts`), a computed relation (`square`), or a definition given its relations (`reach(inverse(trusts), a, b)`). A Boolean function can be given where a relation is only tested, not listed: `restrict(r, allowed, x, y)` with `relation allowed(x) => x >= 0 and x != 3`.
+- Each use is made into an ordinary relation before the program runs. `reach(trusts, a, b)` is the relation `reach[trusts](a, b)`, with its own copy of reach's rules. So two uses never share rows, stratification, types, effects, incremental updates and explanations treat it like rules written out by hand, and the same use twice is one relation. This is HiLog's reading (higher-order syntax, first-order meaning), Soufflé's component expansion without the copying of inputs.
+- A relation is chosen when the program is written. A variable bound by a query, or a string, can't be passed: `pick(r), reach(r, a, b)` is an error. The host and the console can query the instances the program uses (`reach(trusts, x, y)`, or `rt.select("reach[trusts]", …)`), but can't make new ones, because that would add rules to a running program.
+- A definition only derives: it can't have facts, and `insert` and `delete` can't name it. Private fields can't be passed.
+- A definition is checked as each use makes it, and an error in it says which: `… (in reach(sq), used on line 4)`. Expansion that would never end (a definition passing itself ever larger relations) is an error.
+- Explanations, the State tab and test reports show instances as written, `reach(trusts, "Ana", "Cara")`.
+
+**The library.** Floor defines the usual relations this way, in Floor ([src/lang/library.ts](../src/lang/library.ts)). A program uses them without declaring anything, pays only for the ones it uses, and its own definitions of the same names come first.
+
+| Kind | Definitions |
+|---|---|
+| Transformations | `inverse(r)`, `compose(r, s)`, `union(r, s)`, `intersection(r, s)`, `difference(r, s)`, `closure(r)`, `symmetric_closure(r)` |
+| Properties, and their counterexamples | `transitive(r)` / `transitivity_gap(r, x, y, z)`, `symmetric` / `symmetry_gap`, `antisymmetric` / `antisymmetry_gap`, `functional` / `functional_gap`, `subset(r, s)` / `subset_gap`, `equal(r, s)` |
+| Relative to a domain `d` | `identity(d)`, `restrict(r, d)`, `domain_gap(r, d)`, `reflexive(r, d)` / `reflexivity_gap`, `irreflexive` / `irreflexivity_gap`, `total(r, d)` / `totality_gap`, `complement(r, d)`, `reflexive_closure(r, d)`, `preorder(r, d)`, `partial_order(r, d)`, `equivalence(r, d)` |
+
+A property says yes or no; its gap says why not. `transitivity_gap(trusts, a, b, c)` lists each `a` trusting `b` trusting `c` without `a` trusting `c`, so a query can show them, a `watch` follow them and `never` forbid them. Nothing adds the missing pair: that is `closure`. Reflexivity, totality and complement need a domain, because they depend on which individuals exist: spawning an actor with no edges makes `reflexive(knows, Person)` false.
+
 ### Subject first
 
 Any atom can be written with its first argument in front, the way method-style calls are: `a.friends(b)` is `friends(a, b)`. This reads as subject, verb, object, so it suits relations named for what they say about their first column:
