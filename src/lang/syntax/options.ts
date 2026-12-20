@@ -49,6 +49,8 @@ export interface SyntaxOptions {
 
 export type OptionKey = Exclude<keyof SyntaxOptions, "words">;
 
+export const recordWord = (o: SyntaxOptions) => o.comparisons === "minimal" || o.words.actor === "record" ? "rc" : "record";
+
 export const CLASSIC_WORDS: Record<Word, string> = {
   type: "type", fn: "fn", let: "let", then: "then", else: "else", match: "match", case: "case",
   true: "true", false: "false", show: "show", rel: "rel", fact: "fact", rule: "rule", never: "never",

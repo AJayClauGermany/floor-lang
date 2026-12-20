@@ -434,7 +434,7 @@ class Inference {
   }
 
   private bound(rel: string, args: Expr[], scope: Map<string, K>, f: FnInfo, fresh: (a: Expr, i: number) => boolean): Read {
-    const arity = this.interp.relations.get(rel);
+    const arity = this.interp.relations.get(rel)?.arity;
     if (arity === undefined) throw new Skip(`reads ${rel}`);
     if (args.length !== arity || arity > 30) throw new Skip(`reads ${rel} with ${args.length} columns`);
     f.effects.add("reads");
@@ -462,9 +462,10 @@ class Inference {
 
   /** `rel[k] == None`. */
   private lookup(e: Extract<Expr, { k: "lookup" }>, scope: Map<string, K>, f: FnInfo) {
-    const keyed = this.interp.keyed.get(e.rel);
-    if (!keyed || keyed.keys.length !== e.keys.length) throw new Skip(`looks up ${e.rel}`);
-    const args: Expr[] = keyed.cols.map((_, i) => { const j = keyed.keys.indexOf(i); return j >= 0 ? e.keys[j] : { k: "wild", loc: e.loc }; });
+    const keyed = this.interp.relations.get(e.rel);
+    const keys = keyed?.keys;
+    if (!keyed || !keys || keys.length !== e.keys.length) throw new Skip(`looks up ${e.rel}`);
+    const args: Expr[] = keyed.cols.map((_, i) => { const j = keys.indexOf(i); return j >= 0 ? e.keys[j] : { k: "wild", loc: e.loc }; });
     this.reads.set(e, this.bound(e.rel, args, scope, f, () => false));
   }
 

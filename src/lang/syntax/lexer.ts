@@ -57,7 +57,7 @@ export function punctuation(o: SyntaxOptions): string[] {
   if (o.rules === "neck") multi.push(":-");
   if (o.assign === "walrus") multi.push(":=");
   if (o.send === "arrow") multi.push("<-");
-  if (o.lambda === "arrow" || o.match === "rust") multi.push("=>");
+  multi.push("=>"); // computed relations and actor transitions in every preset
   if (o.lambda === "backslash" || o.match === "haskell") multi.push("->");
   if (o.chains === "pipe") multi.push("|>");
   if (o.concat === "plusplus") multi.push("++");

@@ -30,6 +30,7 @@ export { CONTEXTS, EFFECTS, EFFECT_MEANING, TIERS, tierOf } from "./semantics/ef
 export type { Context as EffectContext, EffectResult, EffectRow, Use as EffectUse } from "./semantics/effects.ts";
 export type { Ty, TypeInfo } from "./semantics/types.ts";
 export type { CompiledProgram, RelInfo, Stratum, RuleInfo } from "./semantics/checker.ts";
+export type { Relation, RelationCatalog, ComputedRelation } from "./semantics/relations.ts";
 export { Runtime } from "./semantics/runtime.ts";
 export type { Message, TickRecord, Origin, Effect, Violation, MessageLog, QueryResult, QueryChange, WatchCallback, RuntimeOptions, ActorSnap } from "./semantics/runtime.ts";
 export { FloorError } from "./core/errors.ts";

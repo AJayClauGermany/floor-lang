@@ -5,7 +5,7 @@
 // and comments and blank lines are put back where they were.
 
 import type { Annotations, Arm, Atom, BodyItem, Decl, Expr, Handler, Lattice, Past, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
-import type { SyntaxOptions } from "./options.ts";
+import { recordWord, type SyntaxOptions } from "./options.ts";
 import { handlerNames, sugarSelf, sugarSelfExpr } from "./sugar.ts";
 
 /** Builtins printed as methods (`xs.map(f)`) when chains are "method". */
@@ -130,8 +130,10 @@ export class Printer {
     const w = this.w;
     switch (d.k) {
       case "type":
+        if (d.asRecord) return [`${p}${recordWord(o)} ${d.name}${this.params(d.ctors[0].fields, d.ctors[0].types)}`];
         return [`${p}${w.type} ${d.name} = ${d.ctors.map((c) => c.name + (c.fields.length ? this.params(c.fields, c.types) : "")).join(" | ")}`];
       case "fn":
+        if (d.asRelation) return [`${p}${w.rel} ${d.name}${this.params(d.params, d.types)}${d.ret ? `: ${this.type(d.ret)}` : ""}${effectList(d.effects)} ${o.comparisons === "minimal" ? ">" : "=>"} ${this.ex(d.body, { lvl, min: 0, tail: true, oneLine: false })}`];
         return [`${p}${this.kw(w.fn, `${d.name}${this.params(d.params, d.types)}`)}${d.ret ? `: ${this.type(d.ret)}` : ""}${effectList(d.effects)} = ${this.ex(d.body, { lvl, min: 0, tail: true, oneLine: false })}`];
       case "rel":
         return [`${p}${w.rel} ${d.name}${this.params(d.cols, d.types, d.keys, d.lattice)}`];
@@ -143,6 +145,7 @@ export class Printer {
         return [`${p}${o.clauseKeywords ? `${w.fact} ` : ""}${atoms}`];
       }
       case "rule":
+        if (d.asRelation) return [`${p}${w.rel} ${this.atom(d.head, lvl)} ${this.neck()} ${this.query(d.body, lvl)}`];
         return [`${p}${o.clauseKeywords ? `${w.rule} ` : ""}${this.atom(d.head, lvl, false, o.clauseKeywords)} ${this.neck()} ${this.query(d.body, lvl)}`];
       case "check":
         return [`${p}${d.level === "never" ? w.never : w.warn} ${this.ex(d.message, this.c0(lvl))} ${this.neck()} ${this.query(d.body, lvl)}`];
@@ -157,6 +160,7 @@ export class Printer {
         return [o.spawn === "decl" ? `${p}${w.spawn} @${d.name} = ${call}` : `${p}@${d.name} = ${w.spawn} ${call}`];
       }
       case "at":
+        if (d.scene) return this.block(`${o.comparisons === "minimal" ? "at" : "scene"} ${this.strLit(d.label!)}`, this.stmts(d.block, lvl + 1), lvl, this.simpleStmts(d.block));
         return this.block(`at ${d.tick}${d.label !== undefined ? ` ${this.strLit(d.label)}` : ""}`, this.stmts(d.block, lvl + 1), lvl, this.simpleStmts(d.block));
       case "show":
         return [`${p}${w.show} ${this.ex(d.e, { lvl, min: 0, tail: true, oneLine: false })}`];
@@ -171,13 +175,13 @@ export class Printer {
     const w = this.w;
     return this.nodes(items, lvl, (it) => {
       const p = this.pad(lvl);
-      if (it.k === "without") return this.block(`${w.without} at ${it.tick}`, this.testItems(it.items, lvl + 1), lvl, false);
+      if (it.k === "without") return this.block(`${w.without} ${it.sceneName ? this.strLit(it.sceneName) : `at ${it.tick}`}`, this.testItems(it.items, lvl + 1), lvl, false);
       if (it.leadsTo) {
         const within = it.leadsTo.within !== undefined ? ` ${w.within} ${it.leadsTo.within}` : "";
         return [`${p}${w.expect} ${this.query(it.body, lvl)} ${w.leads_to} ${this.query(it.leadsTo.body, lvl)}${within}`];
       }
       if (it.after) return [`${p}${w.expect} ${this.query(it.body, lvl)} ${w.only_after} ${this.query(it.after, lvl)}`];
-      const when = it.at !== undefined ? ` at ${it.at}` : it.by !== undefined ? ` by ${it.by}` : "";
+      const when = it.sceneName ? ` at ${this.strLit(it.sceneName)}` : it.at !== undefined ? ` at ${it.at}` : it.by !== undefined ? ` by ${it.by}` : "";
       return [`${p}${w.expect} ${it.over ? `${w[it.over]} ` : ""}${it.neg ? this.notWord() : ""}${this.query(it.body, lvl)}${when}`];
     });
   }
@@ -226,7 +230,9 @@ export class Printer {
         : this.params(h.params, h.types);
       const g = h.guard && (o.assign === "self" ? sugarSelfExpr(h.guard, fields, names) : h.guard);
       const guard = g ? ` if ${this.ex(g, { lvl, min: 1, tail: false, oneLine: false })}` : "";
-      return this.block(this.kw(w.on, `${h.name}${params}${effectList(h.effects)}${guard}`), this.stmts(body, lvl + 2), lvl + 1, this.simpleStmts(body));
+      const signature = this.kw(w.on, `${h.name}${params}${effectList(h.effects)}${guard}`);
+      if (h.patch && body[0]?.k === "let") return [`${p}${signature} ${o.comparisons === "minimal" ? "=" : "=>"} ${this.ex(body[0].e, this.c0(lvl + 1))}`];
+      return this.block(signature, this.stmts(body, lvl + 2), lvl + 1, this.simpleStmts(body));
     });
     return this.block(header, inner, lvl, members.length === 1 && !!members[0].s && !this.hasTrivia(members[0]));
   }

@@ -156,6 +156,11 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
       case "ctor": if (interp.kinds.has(e.name)) key(e.args, e.name); e.args.forEach((a) => walk(a, shadow)); return;
       case "qcall": key(e.args, `${e.cls}.${e.name}`); e.args.forEach((a) => walk(a, shadow)); return;
       case "lookup": {
+        if (prog.catalog.get(e.rel)?.kind === "computed") {
+          interp.fnReads.get(e.rel)?.forEach(rel => reads.push({ rel }));
+          e.keys.forEach(a => walk(a, shadow));
+          return;
+        }
         // keyed by the first key that is a rule variable, at that key column
         const info = prog.rels.get(e.rel);
         const cols = info?.keys ?? [];

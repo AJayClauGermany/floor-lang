@@ -88,14 +88,18 @@ describe("actor-only transitions", () => {
     const src = readFileSync(new URL("../examples/05-story.floor", import.meta.url), "utf8");
     expect(Floor.test(src, actorOnly).map(t => t.passed)).toEqual([true]);
     const rt = Floor.run(src, actorOnly);
-    expect(rt.query("report(@ben, _, p)", 4).rows).toEqual([[0.5625], [0.75]]);
+    const strongest = 0.75 / (1 + 1 / 64);
+    expect(rt.query("report(@ben, _, p)", 4).rows).toEqual([[0.5625], [strongest]]);
+    expect(rt.query("confidence(@ben, _, p)", 5).rows).toEqual([[strongest / (1 + 1 / 64)]]);
     rt.send("@ben", "learn", ["rumour", "Ana", 0.4]);
     expect(rt.step().sent).toBe(0);
     expect(rt.query('knows(@ben, "rumour")').rows).toEqual([]);
     rt.send("@ben", "learn", ["rumour", "Ana", 1.2]);
     rt.send("@ben", "go", ["village"]);
     expect(rt.step()).toMatchObject({ rejected: true, effects: [], sent: 0 });
-    expect(rt.query('confidence(@ben, "rumour", p)').rows).toEqual([[0.4]]);
+    // The invalid input rolled back, but one tick of time passed.
+    expect(rt.query('report(@ben, "rumour", p)').rows).toEqual([[0.4]]);
+    expect(rt.query('confidence(@ben, "rumour", p)').rows).toEqual([[0.4 / (1 + 1 / 64)]]);
     expect(show(rt.evalExpr("Character.place[@ben]"))).toBe('Some("harbour")');
   });
 

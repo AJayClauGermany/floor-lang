@@ -12,7 +12,7 @@ Each paradigm gets the one job it does best, and they all share one model of sta
 | Reactive | Time | Ticks, incremental re-derivation, edge-triggered `when` reactions, watches as signals | Callbacks and observers that run mid-update |
 
 ```
- Outside world ──events──▶  Objects / actors  ──effects──▶ Outside world
+  Outside world ──events──▶      Actors       ──effects──▶ Outside world
                                │        ▲
                           new facts   actions (when)
                                ▼        │
@@ -24,11 +24,13 @@ Each paradigm gets the one job it does best, and they all share one model of sta
 
 ## A taste
 
-The headline example is a story world. Characters are actors, plot events are messages, rules keep the facts straight, and consequences ripple into later scenes by themselves ([full program](examples/05-story.floor)).
+Floor has two kinds of objects: **records** are immutable values, and **actors** own state that can change between ticks. In the [story example](examples/05-story.floor), characters are actors and their eyewitness reports are records.
 
 ```floor
 type Mood = Calm | Afraid | Angry(at) | Grieving(whom)
 type Event = Storm | Threat(by) | Kindness(by) | Loss(of)
+record Report(weight: Number, heard: Number)
+relation fade(p: Number, age: Number): Number => p / (1 + age / 64)
 
 // Functional: a plot event is a pure function from one mood to the next.
 fn feel(mood, event) = match event {
@@ -38,41 +40,41 @@ fn feel(mood, event) = match event {
   Loss(of) => Grieving(of),
 }
 
-// Objects: a character owns its state and reacts to events.
+// Actors own transitions. Reports are immutable values.
 actor Character(name) {
   state mood = Calm
   state place = "village"
   on go(to) { place := to  insert went(self, to, now) }
-  on experience(event) { mood := feel(mood, event) }
-  on learn(secret, teller, p) { insert report(self, secret, p) }
+  on experience(event) => { mood: feel(mood, event) }
+  on learn(secret, teller, p: Number) { insert evidence(self, secret, Report(p, now)) }
 }
 
 // Logic: derived facts. Actor state is visible to rules, read-only.
 relation confidence(who, secret, p: max)
-rule confidence(c, s, p) if report(c, s, p)
-rule knows(c, s) if confidence(c, s, p), p >= 0.5
+relation confidence(c, s, p) if evidence(c, s, Report(initial, heard)), now(t), fade(initial, t - heard, p)
+relation knows(c, s) if confidence(c, s, p), p >= 0.5
 rule together(a, b) if Character.place(a, p), Character.place(b, p), a != b
 
 // Logic: the story must not contradict itself (rolls the scene back).
 never "{who} walks after dying" if died(c, t1), went(c, _, t2), t2 > t1, Character.name(c, who)
 
 // Reactive: secrets spread whenever people meet, scene after scene.
-when together(a, b), knows(a, s), not knows(b, s), confidence(a, s, p), Some(teller) = Character.name[a] {
+when together(a, b), knows(a, s), not evidence(b, s, _), confidence(a, s, p), Some(teller) = Character.name[a] {
   b <- learn(s, teller, p * 0.75)
 }
 
-at 3 "Ben comes to help" { @ben <- go("lighthouse") }
+scene "Ben comes to help" { @ben <- go("lighthouse") }
 ```
 
-Cara witnesses the event with confidence 1. Ben hears it from both Ana (0.5625) and Cara (0.75). The strongest report wins, so Dov hears it from Ben with confidence 0.5625 on tick 5. Delete scene 3 and Ben never comes to the lighthouse: Dov never learns the secret or threatens him.
+Cara witnesses the event with confidence 1. Ben hears it from Ana (0.5625) and Cara (about 0.7385). The strongest report wins. As time passes, confidence falls even though neither report changes. Remove Ben's message in "Ben comes to help" and Dov never learns the secret or threatens him.
 
-Run this story with **actor-only checking** to enforce the ownership boundary:
+Named scenes run in order and enforce **actor-only checking**. The story tests refer to scenes by name, including a second run `without "Ben comes to help"`:
 
 ```bash
-npm run floor -- examples/05-story.floor --actor-only --test
+npm run floor -- examples/05-story.floor --test
 ```
 
-For embedding, use `Floor.start(source, { actorOnly: true })`. In this mode, scenes can send messages but cannot write facts or spawn actors. A handler can change its own fields and rows starting with `self`. Other actors see only the published snapshot. The default still accepts programs with shared table writes. See [actor-only checking](docs/language.md#actor-only-checking).
+For host-driven programs without scenes, `Floor.start(source, { actorOnly: true })` enforces the same rule. A handler can change its own fields and rows starting with `self`. Other actors see only the published snapshot. See [actor-only checking](docs/language.md#actor-only-checking).
 
 To see the whole language at a glance, read **[Learn X in Y minutes, where X = Floor](docs/learn.md)**: every part of Floor in one commented program that runs, and the same program in every other syntax.
 
@@ -168,6 +170,7 @@ rt.watch("total(t)", ({ rows }, tick, { added, removed }) => render(rows)); // c
 rt.send("@me", "add", ["apple", 3]);              // an event from the outside world
 rt.step();                                         // advance one tick
 rt.query("line(item, cost)");                      // query any tick: rt.query(q, tick)
+rt.select("line", ["apple", null]);               // match a row without parsing source; null leaves a column open
 rt.why("line(item, cost)");                        // why each answer holds; rt.whyNot(q) when there is none
 rt.history;                                        // every tick: messages, effects, changes, state
 ```
@@ -213,6 +216,7 @@ npm test
 |---|---|
 | `src/lang/core/` | The semantic model (`model.ts`), errors, the `Frontend` interface the semantics uses to read and print code, and structural comparison |
 | `src/lang/semantics/values.ts`, `builtins.ts` | Immutable values and the pure standard library |
+| `src/lang/semantics/relations.ts` | The relation catalog shared by tables, derived views, actor fields and computed graphs |
 | `src/lang/semantics/interp.ts` | Expressions, patterns, and the query planner/solver shared by every part of the language |
 | `src/lang/semantics/solve.ts` | Running functions backwards in queries: `square(x) = 16` gives x = -4 and x = 4, checked forwards; what can't be solved is a planning error |
 | `src/lang/semantics/checker.ts` | Checker: names, arities, safety, stratification |

@@ -294,7 +294,10 @@ class Ctxt {
           if (out.slice(before).some((u) => u.effect === "reads" || u.effect === "time")) this.interp.openLambdas.add(x);
           return;
         }
-        case "lookup": out.push(this.reads(x.rel, x.loc)); x.keys.forEach((k) => walk(k, b)); return;
+        case "lookup":
+          if (this.interp.catalog.get(x.rel)?.kind === "computed") out.push(...this.named(x.rel, x.loc, new Set()));
+          else out.push(this.reads(x.rel, x.loc));
+          x.keys.forEach((k) => walk(k, b)); return;
         case "comp": {
           const inner = new Set(b);
           out.push(...this.body(x.body, inner));

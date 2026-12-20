@@ -7,7 +7,7 @@
 import { EFFECTS } from "../core/model.ts";
 import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, EffectKind, Expr, Handler, Lattice, MessageSig, Past, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
 import { lex, FloorError, type Lexed, type Loc, type Token } from "./lexer.ts";
-import { activeWords, type SyntaxOptions, type Word } from "./options.ts";
+import { activeWords, recordWord, type SyntaxOptions, type Word } from "./options.ts";
 import { desugarSelf, desugarSelfExpr, handlerNames } from "./sugar.ts";
 
 /** Words that are keywords only in certain places, so they stay usable as names elsewhere. */
@@ -403,6 +403,17 @@ class Parser {
   }
 
   // ----- program -----
+  private scenes = new Map<string, number>();
+
+  private sceneName(): string {
+    const token = this.next();
+    const parts = token.parts!;
+    if (!parts.length || parts.some(p => typeof p !== "string") || !parts.join("").trim()) {
+      this.err("A scene needs a non-empty name without interpolation", token);
+    }
+    return parts.join("");
+  }
+
   program(): Program {
     const decls: Decl[] = [];
     while (true) {
@@ -414,6 +425,21 @@ class Parser {
       decls.push(this.trivia(d, lead));
     }
     const rest = this.rest();
+    const resolve = (items: TestItem[]) => {
+      for (const it of items) {
+        if (it.sceneName !== undefined) {
+          const tick = this.scenes.get(it.sceneName);
+          if (tick === undefined) throw new FloorError(`Unknown scene '${it.sceneName}'`, it.loc, "syntax");
+          if (it.k === "without") it.tick = tick;
+          else it.at = tick;
+        }
+        if (it.k === "without") resolve(it.items);
+      }
+    };
+    for (const d of decls) {
+      if (d.k === "at" && !d.scene && this.scenes.size) throw new FloorError("Use either ordered scenes or numbered ticks, not both", d.loc, "syntax");
+      if (d.k === "test") resolve(d.items);
+    }
     const prog: Program = { decls };
     if (rest.length) prog.c = { trailing: rest };
     return prog;
@@ -445,6 +471,13 @@ class Parser {
     const o = this.o;
     const bare = o.clauseKeywords === false || o.words.fn === "";
     const ctxWord = (c: Word) => this.isWord(c) && !(bare && this.isP("(", this.peek()));
+    if (this.isFixed(recordWord(o)) && this.peek().kind === "upper") {
+      this.next();
+      const name = this.next().value;
+      const fields = this.typedParams("a field name");
+      if (new Set(fields.names).size !== fields.names.length) this.err(`Duplicate field in record '${name}'`, t);
+      return { k: "type", name, ctors: [{ name, fields: fields.names, types: fields.types }], asRecord: true, loc: this.span(start) };
+    }
     if (this.isWord("type")) {
       this.next();
       const name = this.expectUpper("a type name").value;
@@ -470,6 +503,22 @@ class Parser {
         return { k: "alias", name, of: this.expectIdent("the name of the relation it stands for").value, loc: this.span(start) };
       }
       const cols = this.typedParams("a column name", true);
+      const arrow = o.comparisons === "minimal" ? ">" : "=>";
+      if (this.isP(arrow) || this.isP("!") || this.isP(":")) {
+        if (cols.keys || cols.lattice) this.err("A computed relation is keyed by all its inputs");
+        let ret: TypeExpr | undefined;
+        if (this.isP(":")) { this.next(); ret = this.typeExpr(); }
+        const effects = this.effects();
+        this.expectP(arrow);
+        return { k: "fn", name, params: cols.names, types: cols.types, ret, effects, body: this.expr(), asRelation: true, loc: this.span(start) };
+      }
+      if (this.isNeck()) {
+        if (cols.types || cols.keys || cols.lattice) this.err("Declare column types, keys and min/max on a separate relation signature");
+        const args = cols.names.map(name => ({ k: "var" as const, name, loc: start }));
+        const head = { rel: name, args, loc: this.span(start) };
+        this.next();
+        return { k: "rule", head, body: this.body(), asRelation: true, loc: this.span(start) };
+      }
       if (this.isP("=")) {
         // relation child_of(c, p) = parent(p, c)
         if (cols.types || cols.keys || cols.lattice) this.err(`An alias can't declare types or keys: they belong to the relation it stands for`);
@@ -519,6 +568,14 @@ class Parser {
       this.next();
       this.expectWord("spawn");
       return { k: "spawn", ...this.spawnRest(), name, loc: this.span(start) };
+    }
+    if ((this.isFixed("scene") || this.isFixed("at")) && this.peek().kind === "string") {
+      this.next();
+      const label = this.sceneName();
+      if (this.scenes.has(label)) this.err(`Duplicate scene '${label}'`, t);
+      const tick = this.scenes.size + 1;
+      this.scenes.set(label, tick);
+      return { k: "at", scene: true, tick, label, block: this.stmtBlock(), loc: this.span(start) };
     }
     if (this.isFixed("at") && this.peek().kind === "number") {
       this.next();
@@ -582,7 +639,11 @@ class Parser {
         return { k: "expect", neg, body, after: this.body(), loc: this.span(start) };
       }
       if (over) return { k: "expect", neg, body, over, loc: this.span(start) };
-      if (this.isFixed("at")) { this.next(); return { k: "expect", neg, body, at: this.tickNumber("at"), loc: this.span(start) }; }
+      if (this.isFixed("at")) {
+        this.next();
+        if (this.peek(0).kind === "string") return { k: "expect", neg, body, sceneName: this.sceneName(), loc: this.span(start) };
+        return { k: "expect", neg, body, at: this.tickNumber("at"), loc: this.span(start) };
+      }
       if (this.t.kind === "ident" && this.t.value === "by" && this.peek().kind === "number") {
         this.next();
         return { k: "expect", neg, body, by: this.tickNumber("by"), loc: this.span(start) };
@@ -591,6 +652,7 @@ class Parser {
     }
     if (this.t.kind === "ident" && this.t.value === w.without) {
       this.next();
+      if (this.peek(0).kind === "string") return { k: "without", tick: 0, sceneName: this.sceneName(), items: this.block(() => this.testItem()), loc: this.span(start) };
       this.expectFixed("at");
       const tick = this.tickNumber("at");
       return { k: "without", tick, items: this.block(() => this.testItem()), loc: this.span(start) };
@@ -676,8 +738,9 @@ class Parser {
         const effects = this.effects();
         let guard: Expr | undefined;
         if (this.isFixed("if")) { this.next(); guard = this.binary(0); }
-        const body = this.stmtBlock();
-        return { kind: "h", m: { name: m, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(effects ? { effects } : {}), ...(ps.pats ? { pats: ps.pats } : {}), ...(guard ? { guard } : {}), body, loc: this.span(mstart) } };
+        const patch = this.isP("=>") || this.isP("=");
+        const body = patch ? this.transition() : this.stmtBlock();
+        return { kind: "h", m: { name: m, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(effects ? { effects } : {}), ...(ps.pats ? { pats: ps.pats } : {}), ...(guard ? { guard } : {}), ...(patch ? { patch: true } : {}), body, loc: this.span(mstart) } };
       }
       const st = o.words.state ? `'${o.words.state}'` : "a field";
       const on = o.words.on ? `'${o.words.on}'` : "a handler";
@@ -698,6 +761,23 @@ class Parser {
       }
     }
     return { k: "actor", name, params, ...(ps.types ? { types: ps.types } : {}), implements: impls, state, handlers, order, loc: this.span(start) };
+  }
+
+  /** Evaluate the entire record before any assignment. '%' cannot occur in a source name. */
+  private transition(): Stmt[] {
+    this.next();
+    if (!this.isP("{")) this.err("A transition needs a next-state record, like { n: n + 1 }");
+    const e = this.record();
+    if (e.k !== "record" || e.spread) this.err("List the fields to change explicitly in a transition");
+    const pat: Expr = { k: "var", name: "%next", loc: e.loc };
+    const out: Stmt[] = [{ k: "let", pat, e, loc: e.loc }];
+    const seen = new Set<string>();
+    for (const { name, value } of e.fields) {
+      if (seen.has(name)) throw new FloorError(`Transition sets '${name}' twice`, value.loc, "syntax");
+      seen.add(name);
+      out.push({ k: "assign", name, e: { k: "field", obj: pat, name, loc: value.loc }, loc: value.loc });
+    }
+    return out;
   }
 
   // ----- atoms & queries -----

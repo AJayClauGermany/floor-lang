@@ -24,9 +24,10 @@ import type { AggState } from "./aggregates.ts";
 import { isPattern, patVars, queryNames, type Ctx, type DbView } from "./interp.ts";
 import { Contracts, printTypeExpr, senderName } from "./contracts.ts";
 import { Explainer, type ExplainLimits, type Why, type WhyNot } from "./explain.ts";
-import { FloorError, type Loc } from "../core/errors.ts";
+import { FloorError, NOWHERE, type Loc } from "../core/errors.ts";
 import type { Frontend } from "../core/frontend.ts";
-import type { ActorClass, CompiledProgram, RelInfo } from "./checker.ts";
+import type { ActorClass, CompiledProgram } from "./checker.ts";
+import type { Relation } from "./relations.ts";
 import { TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
 import { Closure, Ctor, Env, Rec, Ref, display, isFn, key, show, tupleKey, type Value } from "./values.ts";
 
@@ -929,12 +930,31 @@ export class Runtime {
   /** Contents of one relation at a tick, sorted. */
   relation(name: string, tick?: number): Tuple[] {
     const r = this.record(tick);
+    if (this.relInfo(name)?.kind === "computed") throw new FloorError(`'${name}' is computed on demand. Use select with its inputs or a solvable result.`);
     const set = r.derived.get(name) ?? r.base.get(name);
     if (!set) throw new FloorError(this.interp.unknownRel(name));
     return set.sorted().map(copyRow);
   }
 
-  relInfo(name: string): RelInfo | undefined { return this.prog.rels.get(name); }
+  relInfo(name: string): Relation | undefined { return this.prog.catalog.get(name); }
+
+  /** Match a row in any relation. Null leaves a column open. The ordinary
+   * planner decides whether to scan, look up a key, compute or solve. */
+  select(name: string, pattern: readonly (Value | null)[], tick?: number): Tuple[] {
+    const info = this.relInfo(name);
+    if (!info) throw new FloorError(this.interp.unknownRel(name));
+    if (pattern.length !== info.arity) throw new FloorError(`'${name}' needs ${info.arity} columns`);
+    const bound = new Map<string, Value>();
+    const args = pattern.map((v, i) => {
+      const column = `%column${i}`;
+      if (v !== null) bound.set(column, v);
+      return { k: "var" as const, name: column, loc: NOWHERE };
+    });
+    const r = this.record(tick);
+    const body: BodyItem[] = [{ k: "atom", atom: { rel: name, args, loc: NOWHERE }, loc: NOWHERE }];
+    const answers = this.interp.solutions(body, new Env(bound), { db: this.view(r.base, r.derived), now: r.tick });
+    return answers.map(env => args.map(a => copyData(env.get(a.name)!)));
+  }
 }
 
 export interface QueryResult {

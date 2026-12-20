@@ -14,16 +14,20 @@ fn feel(mood, e) = match e {           // pure: same input, same output
 show [1, 2, 3].map(x => x * 2).sum()
 show [x * x for x in range(1, 5) if x > 2]  // comprehension
 show {...person, age: person.age + 1}  // records are immutable`,
-  logic: `fact parent("Ada", "Ben"), parent("Ben", "Cy")
+  logic: `relation fade(p, age) => p / (1 + age / 64) // computed on demand
+relation current(c, p) if report(c, initial, heard), now(t), fade(initial, t - heard, p)
+fact parent("Ada", "Ben"), parent("Ben", "Cy")
 rule ancestor(a, d) if parent(a, d)
 rule ancestor(a, d) if parent(a, m), ancestor(m, d)
 rule leaf(p) if parent(_, p), not parent(p, _)     // negation
 rule kids(p, n) if parent(p, _), n = len([c for parent(p, c)])  // aggregate
 watch ancestor(who, "Cy")                           // a live query`,
-  objects: `interface Account { deposit(amount) }
+  objects: `record Receipt(amount, tick)        // immutable value
+interface Account { deposit(amount) }
 actor Savings(owner) : Account {
   state balance = 0                 // public: rules see Savings.balance(a, b)
   private state notes = []          // hidden from rules
+  on clear() => { balance: 0 }      // next fields, computed together
   on deposit(amount) {
     balance := balance + amount     // the actor's own state
     insert ledger(self, amount, now) // a fact, applied at the end of the tick
@@ -37,7 +41,7 @@ spawn @alice = Savings("Alice")`,
 }
 never "{who} is overdrawn" if balance(who, b), b < 0  // rolls the tick back
 warn "No keeper" if now(_), not keeper(_)            // only flags it
-at 3 "The storm" { @ana <- go("lighthouse") }       // scheduled input`,
+scene "The storm" { @ana <- go("lighthouse") }      // ordered input`,
 };
 
 export function guideHtml(syntax: Syntax): string {
@@ -56,8 +60,8 @@ export function guideHtml(syntax: Syntax): string {
 <p>Floor gives each paradigm the one job it does best, and they all share one model of state: <strong>immutable facts that change only between ticks</strong>.</p>
 
 <div class="diagram" aria-label="How the parts fit together">
-  <div class="box world">Outside world: <code>at</code> blocks, the console, a host program</div>
-  <div class="box objs">Objects (actors): receive messages, change their own state and facts, emit effects</div>
+  <div class="box world">Outside world: scenes, the console, a host program</div>
+  <div class="box objs">Actors receive messages, change their own state and facts, emit effects</div>
   <div class="core">
     <div class="box pure">Facts<br><small>immutable relations</small></div>
     <div class="box pure">Rules<br><small>Datalog-style logic</small></div>
@@ -75,12 +79,13 @@ ${code("functional")}
 ${code("logic")}
 <p>Body order never matters: Floor plans each query. Aggregates are <em>stratified</em>, so a result can't flip back and forth. A plain <code>not</code> may go through a cycle (<code>win(x) if move(x, y), not win(y)</code>): then each fact is true, false, or <em>undefined</em>, shown hatched (the well-founded semantics). Rules always terminate unless arithmetic in a head keeps inventing values (Floor stops at a limit).</p>
 
-<h3 class="p-obj">Objects: actors and messages</h3>
+<h3 class="p-obj">Objects: records and actors</h3>
 ${code("objects")}
-<p>An actor is a stable identity whose state is a series of immutable values. No one else can write its state; rules can read the public part. Interfaces give polymorphism without inheritance, and are relations too: <code>Account(a)</code>.</p>
+<p>A record is an immutable value with named fields. An actor has a stable identity and owns its state across ticks. No one else can write its state; rules can read the public part. Interfaces give polymorphism without inheritance, and are relations too: <code>Account(a)</code>.</p>
 
 <h3 class="p-react">Reactive: ticks and reactions</h3>
 ${code("reactive")}
+<p>Named scenes run in source order, one per tick. In a scene program, only actors change their fields and rows beginning with their own identity. Use numbered <code>at</code> blocks instead for sparse schedules.</p>
 
 <h3>Effects: what each place may do</h3>
 <p>Code never changes the world while it runs: it asks, and the tick decides. So each place you write code allows some effects and not others, and you can see where a program moves from computing to changing things.</p>
@@ -95,7 +100,7 @@ ${code("reactive")}
 
 <h3>What happens in one tick</h3>
 <ol>
-  <li><code>at</code> blocks for this tick run.</li>
+  <li>The scene or numbered input for this tick runs.</li>
   <li>Queued messages are delivered, one at a time. Handlers read the state as it was at the start of the tick; an actor sees its own updates.</li>
   <li>All buffered changes are applied together.</li>
   <li>Rules are re-derived, skipping rule groups whose inputs didn't change.</li>

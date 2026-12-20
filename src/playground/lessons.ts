@@ -190,7 +190,7 @@ export const LESSONS: Lesson[] = [
 <ul class="paradigms">
   <li><span class="p-fun">Functional</span> for computing values: pure functions, no changes.</li>
   <li><span class="p-logic">Logic</span> for knowledge: facts in tables, and rules that derive more facts.</li>
-  <li><span class="p-obj">Objects</span> for things that change: actors that own state and receive messages.</li>
+  <li><span class="p-obj">Objects</span> include immutable records and actors that own state and receive messages.</li>
   <li><span class="p-react">Reactive</span> for time: the program moves in steps called <em>ticks</em>, and keeps everything up to date.</li>
 </ul>
 <p>The code in the editor is a working program. It runs again as you type, so there is no Run button.
