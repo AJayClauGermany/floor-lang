@@ -1,0 +1,50 @@
+// Relations that take relations: who trusts whom in the village.
+//
+// A rule can take a relation as a column. `reach` below is written once and used for
+// two different relations; each use becomes a relation of its own before the program
+// runs. Floor's library defines the usual ones the same way (closure, inverse,
+// transitivity_gap, reflexive, ...), and a program pays only for the ones it uses.
+
+actor Villager(name) {
+  state trusts = None
+  on trust(other) => { trusts: Some(other) }
+  on doubt() => { trusts: None }
+}
+
+spawn @ana = Villager("Ana")
+spawn @ben = Villager("Ben")
+spawn @cara = Villager("Cara")
+spawn @dov = Villager("Dov")
+
+relation leans_on(a, b) if Villager.trusts(a, Some(b))
+fact road("village", "harbour"), road("harbour", "lighthouse")
+
+// One definition, two relations: one stored, one computed from actor state.
+relation reach(edge, x, y) if edge(x, y)
+relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
+rule relies_on(a, b) if reach(leans_on, a, b)
+relation route = reach(road)
+
+// The library: a property, its counterexamples, and the same relation turned around.
+rule chains_close() if transitive(leans_on)
+rule leaned_on_by(b, a) if inverse(leans_on, b, a)
+rule self_reliant(v) if Villager(v), not reflexivity_gap(reach(leans_on), Villager, v)
+
+warn "{who} trusts someone who trusts {other}, but not {other}" if
+  transitivity_gap(leans_on, a, _, c), Villager.name(a, who), Villager.name(c, other)
+watch relies_on(a, b)
+
+scene "Ana trusts Ben" { @ana <- trust(@ben) }
+scene "Ben trusts Cara" { @ben <- trust(@cara) }
+scene "Cara trusts Ana" { @cara <- trust(@ana) }
+scene "Ben has doubts" { @ben <- doubt() }
+
+test "trust" {
+  expect route("village", "lighthouse")
+  expect relies_on(@ana, @cara) at "Ben trusts Cara"
+  expect not chains_close() at "Ben trusts Cara"
+  expect self_reliant(@ana) at "Cara trusts Ana"
+  expect not self_reliant(@dov)
+  expect not relies_on(@ana, @cara) at "Ben has doubts"
+  without "Ben trusts Cara" { expect not relies_on(@ana, @cara) at "Cara trusts Ana" }
+}

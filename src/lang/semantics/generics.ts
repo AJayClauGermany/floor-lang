@@ -122,42 +122,13 @@ function uses(x: unknown, name: string, params: ReadonlyMap<string, readonly num
   return { rel, value };
 }
 
-// ---------- the pass ----------
-
 /**
- * Find the program's generic definitions and replace every use with an instance: an
- * ordinary relation with its own rules. Problems are reported and the use left as it is.
+ * Which head columns of which rules take relations. A column does if no rule uses it as a
+ * value, treating what it is passed to as relations too (the largest such set), and some
+ * rule uses it as a relation, directly or by passing it on to another such column.
+ * `heads`: each head's number of columns.
  */
-export function expandGenerics(ast: Program, report: (e: FloorError) => void, library?: Program): Expanded {
-  const empty: Expanded = { ast, generics: new Map(), instances: new Map(), written: new Map(), origin: new Map() };
-  const own = ast.decls.filter((d): d is RuleDecl => d.k === "rule");
-  // the library's definitions, for the names the program doesn't give anything itself
-  const taken = definedNames(ast);
-  for (const r of own) taken.add(r.head.rel);
-  const offered = (library?.decls ?? []).filter((d): d is RuleDecl => d.k === "rule" && !taken.has(d.head.rel));
-  // only what the program names, and what that uses in turn
-  const wanted = new Set<string>();
-  const want = (x: unknown) => walk(x, (o) => {
-    if (isAtom(o)) wanted.add(o.rel);
-    else if (o.k === "var") wanted.add(o.name as string);
-    else if (o.k === "alias") wanted.add(o.of as string);
-  });
-  if (offered.length) want(ast.decls);
-  const borrowed = new Set<RuleDecl>();
-  for (let changed = true; changed;) {
-    changed = false;
-    for (const r of offered) {
-      if (borrowed.has(r) || !wanted.has(r.head.rel)) continue;
-      borrowed.add(r);
-      want(r.body);
-      changed = true;
-    }
-  }
-  const rules = [...own, ...borrowed];
-
-  // 1. which head columns are relations. A column is one if no rule uses it as a value,
-  // treating what it is passed to as relations too (the largest such set), and some rule
-  // uses it as a relation, directly or by passing it on to another such column.
+export function relationParams(rules: readonly RuleDecl[]): { params: Map<string, number[]>; heads: Map<string, number> } {
   const has = (m: Map<string, number[]>, rel: string, i: number) => m.get(rel)?.includes(i) ?? false;
   const add = (m: Map<string, number[]>, rel: string, i: number) => m.set(rel, [...(m.get(rel) ?? []), i].sort((x, y) => x - y));
   const headVar = (r: RuleDecl, i: number) => { const a = r.head.args[i]; return a.k === "var" ? a.name : null; };
@@ -203,6 +174,45 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
     params = found;
     if (same) break;
   }
+  return { params, heads };
+}
+
+// ---------- the pass ----------
+
+/**
+ * Find the program's generic definitions and replace every use with an instance: an
+ * ordinary relation with its own rules. Problems are reported and the use left as it is.
+ */
+export function expandGenerics(ast: Program, report: (e: FloorError) => void, library?: Program): Expanded {
+  const empty: Expanded = { ast, generics: new Map(), instances: new Map(), written: new Map(), origin: new Map() };
+  const own = ast.decls.filter((d): d is RuleDecl => d.k === "rule");
+  // the library's definitions, for the names the program doesn't give anything itself
+  const taken = definedNames(ast);
+  for (const r of own) taken.add(r.head.rel);
+  const offered = (library?.decls ?? []).filter((d): d is RuleDecl => d.k === "rule" && !taken.has(d.head.rel));
+  // only what the program names, and what that uses in turn
+  const wanted = new Set<string>();
+  const want = (x: unknown) => walk(x, (o) => {
+    if (isAtom(o)) wanted.add(o.rel);
+    else if (o.k === "var") wanted.add(o.name as string);
+    else if (o.k === "alias") wanted.add(o.of as string);
+  });
+  if (offered.length) want(ast.decls);
+  const borrowed = new Set<RuleDecl>();
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const r of offered) {
+      if (borrowed.has(r) || !wanted.has(r.head.rel)) continue;
+      borrowed.add(r);
+      want(r.body);
+      changed = true;
+    }
+  }
+  const rules = [...own, ...borrowed];
+
+  const { params, heads } = relationParams(rules);
+  const has = (m: Map<string, number[]>, rel: string, i: number) => m.get(rel)?.includes(i) ?? false;
+  const headVar = (r: RuleDecl, i: number) => { const a = r.head.args[i]; return a.k === "var" ? a.name : null; };
   for (const r of borrowed) if (!params.has(r.head.rel)) borrowed.delete(r);
   rules.splice(0, rules.length, ...own, ...borrowed);
   // a column used as a relation in one rule and as a value in another is a mistake, not a value
@@ -532,6 +542,36 @@ export function resolveInstances<T>(x: T, g: Generics, alias: (name: string) => 
 }
 
 /** `x` with every location in it moved to `loc`. */
+/**
+ * The expressions under `x` that name relations rather than values: a definition's
+ * relation parameters in its heads, and what is passed at those columns. A callee the
+ * program doesn't define (one from the library) is taken to take relations wherever it
+ * is given the name of one. Notation uses this, to leave relation names unmarked.
+ */
+export function relationRefs(x: unknown, params: ReadonlyMap<string, readonly number[]>, defined: ReadonlySet<string>, isFn: (n: string) => boolean): Set<Expr> {
+  const out = new Set<Expr>();
+  const named = (e: Expr): boolean =>
+    (e.k === "var" && defined.has(e.name)) || (e.k === "call" && e.fn.k === "var" && !defined.has(e.fn.name) && !isFn(e.fn.name) && e.args.some(named));
+  const relArg = (e: Expr) => {
+    if (e.k === "var") out.add(e);
+    else if (e.k === "call" && e.fn.k === "var") e.args.forEach(relArg);
+  };
+  walk(x, (o) => {
+    if (o.k === "rule") {
+      const head = o.head as Atom;
+      params.get(head.rel)?.forEach((i) => { if (head.args[i]?.k === "var") out.add(head.args[i]); });
+    }
+    if (!isAtom(o) && o.k !== "call") return;
+    const fn = o.k === "call" ? (o.fn as Expr) : null;
+    const callee = isAtom(o) ? o.rel : fn!.k === "var" ? fn!.name : null;
+    if (callee === null) return;
+    const args = o.args as Expr[];
+    const ps = params.get(callee) ?? (!defined.has(callee) && !isFn(callee) ? args.flatMap((a, i) => (named(a) ? [i] : [])) : []);
+    ps.forEach((i) => { if (args[i]) relArg(args[i]); });
+  });
+  return out;
+}
+
 function relocate<T>(x: T, loc: Loc): T {
   const go = (v: unknown): unknown => {
     if (!v || typeof v !== "object") return v;
@@ -545,7 +585,7 @@ function relocate<T>(x: T, loc: Loc): T {
 }
 
 /** Names a program gives relations, before any definition is expanded. */
-function definedNames(ast: Program): Set<string> {
+export function definedNames(ast: Program): Set<string> {
   const out = new Set<string>(["now"]);
   for (const d of ast.decls) {
     if (d.k === "rel" || d.k === "fn" || d.k === "alias" || d.k === "interface" || d.k === "actor") out.add(d.name);
@@ -554,6 +594,27 @@ function definedNames(ast: Program): Set<string> {
     walk(d, (o) => { if ((o.k === "insert" || o.k === "retract") && o.atom) out.add((o.atom as Atom).rel); });
   }
   return out;
+}
+
+/** `x` with each instance written as its definition given relations: reach[road](a, b) as reach(road, a, b). */
+export function showInstances<T>(x: T, g: Generics): T {
+  if (!g.instances.size) return x;
+  const go = (v: unknown): unknown => {
+    if (!v || typeof v !== "object") return v;
+    if (Array.isArray(v)) return v.map(go);
+    const o = v as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(o)) out[k] = k === "loc" || k === "c" ? val : go(val);
+    const inst = isAtom(o) ? g.instances.get(o.rel) : undefined;
+    const def = inst && g.generics.get(inst.of);
+    if (inst && def) {
+      out.rel = inst.of;
+      out.args = withParams(def, inst.shown.map((name) => ({ k: "var", name, loc: o.loc }) as Expr), out.args as Expr[]);
+      delete out.written;
+    }
+    return out;
+  };
+  return go(x) as T;
 }
 
 function ordinal(i: number) {

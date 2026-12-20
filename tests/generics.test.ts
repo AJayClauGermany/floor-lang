@@ -295,6 +295,18 @@ relation back(to, from) = reach(road, from, to)
 rule up(x, y) if reach(inverse(road), x, y)
 watch trip(1, y)
 `;
+  it("leaves relations unmarked in the sigil profiles", () => {
+    const model = compile(src).source;
+    for (const sigils of ["minimal", "explicit"] as const) {
+      const syntax = new Syntax({ ...PRESETS.find((p) => p.id === "recommended")!.options, sigils });
+      const text = syntax.print(model);
+      expect(text).toContain("relation reach(r, ?x, ?z) if reach(r, ?x, ?y), r(?y, ?z)");
+      expect(text).toContain("rule up(?x, ?y) if reach(inverse(road), ?x, ?y)");
+      expect(samePrograms(model, syntax.parse(text)), sigils).toBe(true);
+      expect(() => syntax.parse(text.replace("reach(inverse(road)", "reach(inverse(?road)"))).toThrow(/only for a query variable/);
+    }
+  });
+
   it("round trips in every preset", () => {
     const model = compile(src).source;
     const want = Floor.run(src).history.map((t) => sorted(t.derived.get("up")?.sorted()));

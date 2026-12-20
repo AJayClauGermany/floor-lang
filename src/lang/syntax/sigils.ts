@@ -3,6 +3,7 @@
 import type { BodyItem, Decl, Expr, Stmt, TestItem } from "../core/model.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { BUILTINS } from "../semantics/builtins.ts";
+import { definedNames, relationParams, relationRefs } from "../semantics/generics.ts";
 import { handlerNames, patNames, rewriteBody, rewriteExpr, rewriteStmts, type Rewrite } from "./sugar.ts";
 
 export type Marks = Map<number, { mark: string; name: string; loc: Loc }>;
@@ -10,9 +11,19 @@ export type Marks = Map<number, { mark: string; name: string; loc: Loc }>;
 export class Sigils {
   private functions = new Set(BUILTINS.keys());
   private empty = new Set<string>();
+  /** Relation parameters, and relations passed to them: names of relations, never marked. */
+  private params = new Map<string, number[]>();
+  private defined = new Set<string>();
+  private relNames = new Set<Expr>();
 
   constructor(private explicit: boolean, decls?: Decl[], private marks: Marks = new Map()) {
     for (const d of decls ?? []) if (d.k === "fn") this.functions.add(d.name);
+    if (decls) {
+      const rules = decls.filter((d): d is Extract<Decl, { k: "rule" }> => d.k === "rule");
+      this.params = relationParams(rules).params;
+      this.defined = definedNames({ decls });
+      for (const r of rules) if (!this.params.has(r.head.rel)) this.defined.add(r.head.rel);
+    }
     // Console fragments rely on the running program to resolve user functions.
     if (!decls) for (const { mark, name } of marks.values()) if (mark === "&") this.functions.add(name);
   }
@@ -23,7 +34,7 @@ export class Sigils {
       if (e.k === "call" && e.fn.k === "var") {
         return { ...e, args: e.args.map(a => rewriteExpr(a, locals, visit)) };
       }
-      if (e.k !== "var" || locals.has(e.name)) return null;
+      if (e.k !== "var" || locals.has(e.name) || this.relNames.has(e)) return null;
       const name = e.name;
       const prefix = fields.has(name) ? (this.explicit ? "$" : "")
         : logical?.has(name) ? "?" : this.functions.has(name) ? "&" : logical ? "?" : "";
@@ -35,7 +46,7 @@ export class Sigils {
       const bindings = new Set(logical);
       for (const it of body) {
         if (it.k === "atom" && !this.functions.has(it.atom.rel)) {
-          it.atom.args.forEach(a => patNames(a, bindings));
+          it.atom.args.forEach(a => { if (!this.relNames.has(a)) patNames(a, bindings); });
         } else if (it.k === "bind" || it.k === "in") patNames(it.pat, bindings);
         else if (it.k === "guard" && (it.e.k === "ctor" || it.e.k === "qcall")) {
           it.e.args.forEach(a => patNames(a, bindings));
@@ -58,6 +69,7 @@ export class Sigils {
   }
 
   decl(d: Decl): Decl {
+    this.relNames = relationRefs(d, this.params, this.defined, (n) => this.functions.has(n));
     switch (d.k) {
       case "fn": return { ...d, body: rewriteExpr(d.body, new Set(d.params), this.scope()) };
       case "show": return { ...d, e: this.expr(d.e) };
