@@ -602,7 +602,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
       if (inst && e instanceof FloorError) {
         // a function given as a relation can test a value, not list them
         const fn = inst.args.find((a) => fns.includes(a));
-        if (fn && /never bound|Unknown name/.test(e.message)) e.message += ` '${fn}' is a function: it can test a value it is given, but not list the values it holds.`;
+        if (fn && /never bound|Unknown name/.test(e.message) && !e.message.includes(`'${fn}' is a function`)) e.message += ` '${fn}' is a function: it can test a value it is given, but not list the values it holds.`;
         e.message += ` (in ${inst.of}(${inst.shown.join(", ")}), used on line ${inst.loc.line})`;
       }
       throw e;

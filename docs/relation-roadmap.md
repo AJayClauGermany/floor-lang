@@ -1,6 +1,6 @@
 # How far can Floor's relations go?
 
-Research report and implementation plan. Original baseline: `c7b4362`. Experiment E and the weighted root calculations were verified on `04ea12e`. Stages 1 to 3 are implemented on top of `ad960b8`; see [Progress](#progress). The remaining stages are proposals, not a language specification.
+Research report and implementation plan. Original baseline: `c7b4362`. Experiment E and the weighted root calculations were verified on `04ea12e`. Stages 1 to 3 are implemented on top of `ad960b8`; see [Progress](#progress), and [the hands-on guide](relations-guide.md) to try them. The remaining stages are parked until the [open questions](#open-questions-for-later-review) are reviewed; they are proposals, not a language specification.
 
 **Start by making one relational definition reusable across several named relations.** Floor already knows how to check a mathematical law, compute a closure, and compare small possible worlds. What it cannot do directly is accept an arbitrary table as an argument to a rule. Resolve that first, before adding a solver or a keyword for each law.
 
@@ -8,7 +8,7 @@ The first deliverable should be a single definition of transitive closure used o
 
 ## Progress
 
-Stages 1 to 3, the first useful release, are implemented. The later stages have regression baselines in today's Floor but no new mechanism. Everything below runs in `npm test`.
+Stages 1 to 3, the first useful release, are implemented, with a [hands-on guide](relations-guide.md) whose programs run in `npm test`. Everything else is **parked**: closed for this round, to be reopened after the release has been tried and the [open questions](#open-questions-for-later-review) answered. Stages 4 to 5a keep their regression baselines in today's Floor, so the eventual mechanism has answers to match. Everything below runs in `npm test`.
 
 | Step | State | Where |
 |---|---|---|
@@ -16,11 +16,11 @@ Stages 1 to 3, the first useful release, are implemented. The later stages have 
 | 1. Relation references | **Done**, as compile-time specialization. | [generics.ts](../src/lang/semantics/generics.ts), [generic tests](../tests/generics.test.ts) |
 | Verification 2: one vertical slice, measured | **Done** (below). | |
 | 2. Relational algebra | **Done**, as a library of definitions written in Floor; no new primitive operators. | [library.ts](../src/lang/library.ts), [library tests](../tests/library.test.ts) |
-| 3. Explicit domains | **Done** for domains given as relations or as Boolean tests. Interval arithmetic on integer domains is not started. | [library tests](../tests/library.test.ts) |
-| 3a. Parallel values | Not started: it needs a notation decision (see [Decisions to review](#decisions-to-review)). | |
-| 4. Hypothetical worlds | Baselines: two-colouring of a path, a triangle with none, a unique solution, an unsupported positive loop, and one `possibly`/`necessarily` definition shared with experiment C. | [roadmap tests](../tests/roadmap.test.ts) |
-| 5, 5a. Evidence, Bayesian refinement | Baselines: independent causes by source, assignment identity until summing, the weighted roots at `1:1` and `1:9`, a second report giving `16/17`, retraction, and a check for missing likelihoods. | [roadmap tests](../tests/roadmap.test.ts) |
-| 5b, 6, 7 | Not started. | |
+| 3. Explicit domains | **Done** for domains given as relations or as Boolean tests. Interval arithmetic on integer domains is **parked** (question 4). | [library tests](../tests/library.test.ts) |
+| 3a. Parallel values | **Parked**: it needs a notation decision (question 6). | |
+| 4. Hypothetical worlds | **Parked**, with baselines: two-colouring of a path, a triangle with none, a unique solution, an unsupported positive loop, and one `possibly`/`necessarily` definition shared with experiment C. | [roadmap tests](../tests/roadmap.test.ts) |
+| 5, 5a. Evidence, Bayesian refinement | **Parked**, with baselines: independent causes by source, assignment identity until summing, the weighted roots at `1:1` and `1:9`, a second report giving `16/17`, retraction, and a check for missing likelihoods. | [roadmap tests](../tests/roadmap.test.ts) |
+| 5b, 6, 7 | **Parked**, not started. | |
 
 ### What stage 1 became
 
@@ -73,17 +73,35 @@ Domains are unary relations or Boolean tests. Spawning an actor with no edges ma
 - **A weight relation must have one row per hypothesis.** `same(d, w)` with rows `(0, 1)` and `(0, 9)` normalizes into two posteriors for `d = 0`. A user-written definition can check this with the library: `relation ungrouped(weight, h) if functional_gap(weight, h, _, _)`.
 - **One definition of possible and necessary serves every world set.** `necessarily(valid, holds, a)`, guarded by `possibly`, gives the same answer for experiment C's stable models as its hand-written `certain`, and nothing for a triangle with no colouring.
 
-## Decisions to review
+## Open questions for later review
 
-These are the points where I chose a default to keep going, or stopped. Each changes what programs mean or how they read.
+These are the points where I chose a default to keep going, or stopped. Each changes what programs mean or how they read, so each is yours to decide. The release works with the defaults below; [the guide](relations-guide.md#what-to-look-for-while-trying-it) says what to look for while trying it. Nothing parked starts until these are answered.
 
-1. **Inferred, not marked, relation parameters.** A column becomes a parameter because of how it is used. That keeps definitions ordinary rules, but a reader can't tell `reach(edge, x, y)`'s first column apart from a value column without reading the body. Alternatives: a type annotation (`edge: Relation`), or a sigil (`&edge`, as the explicit profile marks functions).
-2. **Instance names.** Internally `reach[trusts]`; shown as `reach(trusts, …)` everywhere a person reads it; selected by the host as `rt.select("reach[trusts]", …)`. The host can't create an instance the program doesn't use.
-3. **The library is always available,** shadowed by the program's own names, with no import. Names (`closure`, `union`, `subset`, `total`, …) may clash with what learners expect to define themselves; their own definition silently wins. An explicit `use relations` or a prefix is the alternative.
-4. **One arity per definition.** `union` is for binary relations only. Unary set operations (for domains: union, intersection and difference of integer ranges, stage 3's interval work) would need separate names or definitions generic over the number of columns.
-5. **Comprehensions and `_`.** Should `[p for cause(_, p)]` keep one element per row of `cause`, as SQL's `SELECT p` would, rather than per distinct `p`? Bag semantics would remove the pitfall above but change existing aggregates (`len([y for edge(x, y)])` already counts distinct `y`, which is what it means today).
-6. **Stage 3a notation.** `let x where square(x, 16)` needs a decision on whether alternatives are a new expression form or a shorter way to write a query, before any prototype.
-7. **Are relations ever values?** Everything here is compile time. Storing a relation in a fact, returning one from a function or choosing one by a query needs relations as first-class values (Datafun, Flix), with incremental maintenance of each. No experiment in this report needs it yet.
+1. **Should relation parameters be marked?**
+   - *Default now:* they are inferred. A column becomes a parameter because of how the body uses it, so a definition stays an ordinary rule.
+   - *Cost:* a reader can't tell `reach(edge, x, y)`'s first column from a value column without reading the body.
+   - *Alternatives:* a type annotation (`edge: Relation`), or a sigil (`&edge`, as the explicit profile marks functions).
+2. **How should a use be named, and what may the host do with it?**
+   - *Default now:* the internal name is `reach[trusts]`. It is shown as `reach(trusts, …)` everywhere a person reads it: Why, State, Dataflow, `--types` and test reports. The host selects it as `rt.select("reach[trusts]", …)`.
+   - *Limit:* the host can't create a use the program doesn't have.
+   - *Open:* should `select` accept the written form, and should the host ever make new uses?
+3. **Should the library be implicit?**
+   - *Default now:* it is always available with no import, and the program's own names shadow it silently.
+   - *Cost:* names such as `closure`, `union`, `subset` and `total` may clash with what learners expect to define themselves.
+   - *Alternatives:* an explicit `use relations`, a prefix, or a warning when a program shadows a library name.
+   - *Also open:* library rules report the line that used them, since they have no line in the user's file. Is that the right place for their explanations and errors?
+4. **Should a definition have one arity?**
+   - *Default now:* yes. `union` is for binary relations only.
+   - *Open:* unary set operations (union, intersection and difference of domains, and stage 3's interval work on integer domains) need separate names, or definitions generic over the number of columns.
+5. **Should comprehensions count rows or bindings?**
+   - *Default now:* one element per distinct binding of the named variables. So `[p for cause(_, p)]` merges equal `p`, and noisy-or over two causes of `0.5` gives `0.5`, not `0.75`.
+   - *Alternative:* bag semantics, as SQL's `SELECT p`, which would remove the pitfall.
+   - *Cost:* it would change existing aggregates. `len([y for edge(x, y)])` counts distinct `y` today.
+6. **What notation should stage 3a use?**
+   - `let x where square(x, 16)` needs a decision first: are alternatives a new expression form, or a shorter way to write a query?
+7. **Should relations ever be values?**
+   - *Default now:* everything is resolved at compile time.
+   - *Open:* storing a relation in a fact, returning one from a function, or choosing one by a query needs first-class relations (Datafun, Flix), with incremental maintenance of each. No experiment here needs it yet.
 
 ## Findings
 
@@ -287,6 +305,8 @@ The order below is a sequence of experiments. Stages 1 to 3 form the first usefu
 
 ### 1. Relation references
 
+**Status: done** ([progress](#what-stage-1-became)).
+
 **Goal:** Write one rule against a relation parameter and reuse it without tags or copied rows. Start with named, read-only parameters resolved at compile time. This is a step toward first-class relations, not yet arbitrary values that can be stored, returned or chosen at runtime.
 
 **Before coding:** Compare [Souffle component expansion](https://souffle-lang.github.io/components) with [Flix first-class constraints](https://doc.flix.dev/fixpoints.html) and [Floor's higher-order design notes](foundations.md). Identify a real case that needs dynamic selection rather than specialization. Decide whether a reference means a live definition evaluated at the caller's tick or frozen rows from a particular tick. Start with the former; require an explicit operation for the latter.
@@ -296,6 +316,8 @@ The order below is a sequence of experiments. Stages 1 to 3 form the first usefu
 **Pass when:** The same definition works over stored and derived edges, with no cross-talk between instances. An actor field reads the requested tick. A computed predicate works when supplied enough inputs; unsupported scans, arity mismatches, incompatible columns and hidden effects fail clearly. Updates and deletions invalidate exactly the relevant results. Compare with handwritten rules, including an indirect dependency cycle.
 
 ### 2. Relational algebra
+
+**Status: done** ([progress](#what-stages-2-and-3-became)).
 
 **Goal:** Make reusable properties and transformations a library. Start with inverse, composition, union, intersection, difference, inclusion, transitivity witnesses and transitive closure. Keep reflexive closure and complement for stage 3.
 
@@ -308,6 +330,8 @@ The order below is a sequence of experiments. Stages 1 to 3 form the first usefu
 **Pass when:** Generic and handwritten forms agree on rows, undefined facts and watch deltas. A `why` explanation identifies the original edges. A missing direct edge yields a witness without altering either actor. Introduce primitive operators only if ordinary rules cannot preserve semantics or measurements justify them.
 
 ### 3. Explicit domains
+
+**Status: done** for relations and Boolean tests; interval arithmetic parked (question 4).
 
 **Goal:** Give reflexivity, identity, totality and complement a precise universe. A type describes admissible values; it need not provide a way to enumerate them.
 
@@ -322,6 +346,8 @@ Distinguish the **domain** (admissible values), **support** (currently positive 
 **Pass when:** All census counts match and a missing self-edge identifies the affected individual. For two-valued finite inputs, complement twice returns the original relation within scope. Unknown membership must not silently become false.
 
 ### 3a. Parallel values in pure expressions
+
+**Status: parked** until question 6 is answered.
 
 **Goal:** Investigate carrying zero, one or many numeric alternatives through ordinary arithmetic without explicit collection operations. Revisit the [equation design's single-answer boundary](equations.md#next-steps) without changing the default behavior of functions, lists or handlers.
 
@@ -345,6 +371,8 @@ Distinguish the **domain** (admissible values), **support** (currently positive 
 
 ### 4. Hypothetical worlds
 
+**Status: parked.** Baselines in the [roadmap tests](../tests/roadmap.test.ts).
+
 **Goal:** Explore several explanations or plans without running several live timelines. Begin with explicit world IDs, proposed facts, violations, valid worlds and queries for possible and necessary conclusions.
 
 **Before coding:** Compare [Alloy model finding](https://alloy.readthedocs.io/en/latest/language/commands.html), [clingo's grounding and solving](https://potassco.org/clingo/) and [Floor's temporal tests](../src/lang/semantics/testing.ts). Choose the question first: satisfying assignments, stable models and replay without a scene are different operations. For stable models, study Gelfond and Lifschitz, *The Stable Model Semantics for Logic Programming* (1988), before generalizing experiment C.
@@ -358,6 +386,8 @@ For weighted worlds, specify which mutually exclusive assignments carry prior ma
 **Pass when:** Candidates cannot leak facts across worlds or touch live actor IDs, queues, effects, history or watches. Only an explicitly selected action sent as a normal message can change the live world. Exhaustion, no models and a budget cutoff have distinct reports. Never claim necessity from a partial search.
 
 ### 5. Evidence and aggregation
+
+**Status: parked.** Baselines in the [roadmap tests](../tests/roadmap.test.ts); question 5 decides how weights are collected.
 
 **Goal:** Separate how evidence combines along a derivation from how competing derivations combine. Keep confidence decay as a normal function. Start with existing operations, not a probability keyword.
 
@@ -389,6 +419,8 @@ Use the [round-trip story](../examples/10-roundtrip.floor) to distinguish a tell
 
 ### 5a. Bayesian refinement per actor
 
+**Status: parked.** Baselines in the [roadmap tests](../tests/roadmap.test.ts).
+
 **Goal:** Derive beliefs from actor-owned observations, not by overwriting the world or repeatedly multiplying yesterday's posterior by the entire history. Start with finite, mutually exclusive and exhaustive hypotheses. Group by observer, subject and question, including the time the question refers to. Experiment E fixes all but the observer.
 
 **Model:** For a hypothesis `h`, compute `w(h) = prior(h) * P(observations | h)`, `Z = sum_h w(h)` and, only for `Z > 0`, `posterior(h) = w(h) / Z`. Hard constraints contribute 0 or 1. Soft factors can favor some assignments; call the result a Bayesian posterior only when the factors represent a justified likelihood model. Multiplying individual likelihoods requires conditional independence given the hypothesis, or an explicit conditional factorization.
@@ -404,6 +436,8 @@ Use the [round-trip story](../examples/10-roundtrip.floor) to distinguish a tell
 
 ### 5b. Joint distributions and inference
 
+**Status: parked**, not started.
+
 **Goal:** Represent a factor as a relation from a tuple of variables to a finite nonnegative weight. Join factors on shared variables, multiply compatible factors once, sum over hidden variables and normalize the requested results. Start with explicit joint rows as the correctness reference. Keep a distinction between a Bayesian network's conditional distributions and a general factor graph's weights.
 
 **First test:** Ben and Cara each have an independent uniform prior over harbour and lighthouse. The four assignments start at `0.25` each. A hard `together` factor leaves two, each with posterior `0.5`. Observing Ben at the harbour must then put Cara there with probability 1. Removing `together` leaves Cara at `0.5`. Separate single-person distributions cannot distinguish these cases.
@@ -413,6 +447,8 @@ Use the [round-trip story](../examples/10-roundtrip.floor) to distinguish a tell
 **Pass when:** Exact variable elimination matches enumeration for every small test graph, including shared causes, deterministic constraints, disconnected components and cycles. Compare elimination orders by peak intermediate rows and runtime. Test long chains of small likelihoods against a high-precision reference; compare rescaling and log-space summation so numerical underflow is not mistaken for impossible evidence. Defer approximate inference until an exact baseline and accuracy budget exist.
 
 ### 6. Constraint propagation
+
+**Status: parked**, not started.
 
 **Goal:** Reduce candidate generation without changing the solution set. Start with finite integer domains, equalities and bounds. Treat general simultaneous equations and continuous models as separate research problems.
 
@@ -429,6 +465,8 @@ Use stage 3's integer domains and stage 3a's binding semantics together. With `x
 **Pass when:** No valid answers are lost, no invalid ones added, all optimal ties survive and premise order does not change results. Demonstrate fewer explored candidates on representative workloads. Do not promise that propagation alone will solve an unbounded simultaneous system.
 
 ### 7. Optional solver integration
+
+**Status: parked**, not started.
 
 **Goal:** Use specialized search only where earlier benchmarks show a need. Keep the language embeddable and the default runtime independent of external solvers.
 

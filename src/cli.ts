@@ -78,7 +78,9 @@ if (args.includes("--types")) {
     if (info.view || info.past) continue;
     if (info.kind === "prev") continue;
     const types = columnTypes(prog, name);
-    console.log(`${name}(${info.cols.map((c, i) => `${c}: ${types[i]}${info.lattice ? (info.lattice.col === i ? ` ${info.lattice.fn}` : "") : info.keys?.includes(i) ? " key" : ""}`).join(", ")})`);
+    const cols = info.cols.map((c, i) => `${c}: ${types[i]}${info.lattice ? (info.lattice.col === i ? ` ${info.lattice.fn}` : "") : info.keys?.includes(i) ? " key" : ""}`);
+    // An instance is shown as its definition called with its relations: reach(trusts, x: String, y: String).
+    console.log(info.instance ? `${info.instance.of}(${[...info.instance.shown, ...cols].join(", ")})` : `${name}(${cols.join(", ")})`);
   }
 }
 if (args.includes("--effects")) {

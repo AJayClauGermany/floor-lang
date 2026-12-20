@@ -525,8 +525,15 @@ export function resolveInstances<T>(x: T, g: Generics, alias: (name: string) => 
         const name = instanceName(e.fn.name, inner.map((a) => a.name));
         return { name, text: `${e.fn.name}(${inner.map((a) => a.text).join(", ")})` };
       }
+      // A definition the program never uses (a library one it doesn't name, say) has no instance to read.
+      if (e.k === "call" && e.fn.k === "var") {
+        const use = `${gen.name}(${gen.params.map((i) => textOf(args[i])).join(", ")})`;
+        throw new FloorError(`The program never uses ${use}, so it has no rows. Use it in a rule, or name it: relation … = ${use}`, e.loc);
+      }
       throw new FloorError(`'${gen.name}' needs a relation's name here`, e.loc);
     };
+    const textOf = (e: Expr): string =>
+      e.k === "var" || e.k === "ctor" ? e.name : e.k === "field" && e.obj.k === "ctor" ? `${e.obj.name}.${e.name}` : e.k === "call" && e.fn.k === "var" ? `${e.fn.name}(${e.args.map(textOf).join(", ")})` : "…";
     const rels = gen.params.map((i) => relOf(args[i]));
     const name = instanceName(gen.name, rels.map((r) => r.name));
     // an alias argument names the instance its relation made

@@ -371,7 +371,7 @@ function relTable(name: string, rec: TickRecord, prev: TickRecord | null, cols: 
   const info = prog!.rels.get(name)!;
   const kind = info.kind === "derived" ? "rule" : info.kind === "state" ? "actor state" : info.kind === "kind" ? "actors of this kind" : info.kind === "clock" ? "clock" : "facts";
   const chg = d && (d.added.length || d.removed.length) ? `<span class="chg"><span class="a">+${d.added.length}</span> <span class="r">−${d.removed.length}</span></span>` : "";
-  return `<div class="rel"><div class="rel-h"><span class="name">${esc(name)}</span><span class="kind">${kind} · ${rows.length}${undef.length ? ` · ${undef.length} undefined` : ""}</span>${chg}</div>` +
+  return `<div class="rel"><div class="rel-h"><span class="name">${esc(info.instance ? relLabel(prog!, name) : name)}</span><span class="kind">${kind} · ${rows.length}${undef.length ? ` · ${undef.length} undefined` : ""}</span>${chg}</div>` +
     `<div class="scroll"><table><thead><tr>${cols.map((c, i) => {
       const lat = info.lattice;
       const isKey = lat

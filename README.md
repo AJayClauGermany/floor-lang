@@ -256,6 +256,7 @@ npm test
 | `docs/embedding.md` | Embedding: what the host brings and what the language keeps, host-driven ticks, and WebAssembly as a target, with the prototype and next steps |
 | `docs/equations.md` | Functions are relations: why a function is a keyed table and a rule an equation, Floor's equals signs as one equality with four quantifiers, and the prototype that lets queries run functions backwards. `tests/equations.test.ts` pins it down |
 | `docs/logics.md` | Other logics (modal, deontic, fuzzy, probabilistic, epistemic, three-valued, argumentation, future-time temporal logic in tests, ASP and more) written in Floor: which run, and where Floor breaks down. `tests/logics.test.ts` pins each verdict |
+| [Trying relations that take relations](docs/relations-guide.md) | A hands-on walkthrough of rules over relations and the relation library, step by step, with what to look for while trying it |
 | [Relation research and roadmap](docs/relation-roadmap.md) | Runnable experiments on relations as data, finite models and alternative worlds, with a staged implementation and testing plan |
 | `docs/foundations.md` | The theory under each paradigm (lambda calculus, first-order and higher-order logic, synchronous languages and temporal logic, actors and Erlang), what Floor has of it, and what to bring in |
 

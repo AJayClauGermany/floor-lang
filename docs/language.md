@@ -213,7 +213,7 @@ rule a.knows_of(c) if a.friends_with(b), b.friends(c), a != c
 
 ### Relations that take relations
 
-A column can take a relation instead of a value. Write the definition once:
+A column can take a relation instead of a value ([a hands-on walkthrough](relations-guide.md)). Write the definition once:
 
 ```floor
 relation reach(edge, x, y) if edge(x, y)
