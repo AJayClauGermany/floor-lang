@@ -29,6 +29,7 @@
 import type { BodyItem, TestItem } from "../core/model.ts";
 import type { Loc } from "../core/errors.ts";
 import { REFERENCE_WORDS, type Concept } from "../core/frontend.ts";
+import { showInstances } from "./generics.ts";
 import { FloorError } from "../core/errors.ts";
 import { CompileErrors, compileProgram, type CompiledProgram } from "./checker.ts";
 import { Runtime } from "./runtime.ts";
@@ -72,7 +73,7 @@ export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestRes
           if (d.k !== "at" || !ticks.includes(d.tick)) return [d];
           return d.scene ? [{ ...d, block: [] }] : [];
         });
-        p = compileProgram({ ...prog.source, decls }, prog.frontend, { actorOnly: prog.actorOnly });
+        p = compileProgram({ ...prog.source, decls }, prog.frontend, { actorOnly: prog.actorOnly, library: prog.library });
       }
       rt = new Runtime(p, { maxTicks: opts.maxTicks });
       rt.run(opts.maxTicks);
@@ -83,7 +84,7 @@ export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestRes
   const fe = prog.frontend;
   const word = (c: Concept) => fe?.word(c) ?? REFERENCE_WORDS[c];
   const notText = () => { const n = word("not"); return /^[a-z]/i.test(n) ? `${n} ` : n; };
-  const query = (body: BodyItem[]) => (fe ? fe.printQuery(body) : "…");
+  const query = (body: BodyItem[]) => (fe ? fe.printQuery(showInstances(body, prog.generics)) : "…");
 
   const check = (it: Extract<TestItem, { k: "expect" }>, without: number[]): ExpectResult => {
     const when = it.sceneName ? ` at ${JSON.stringify(it.sceneName)}` : it.at !== undefined ? ` at ${it.at}` : it.by !== undefined ? ` by ${it.by}` : "";

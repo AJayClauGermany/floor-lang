@@ -34,13 +34,13 @@ This pass also changed Floor in three places:
 | Existential rules (Datalog±, description logics) | Breaks | Not in the syntax; rules can't invent new individuals | |
 | Function symbols (Prolog terms) | Partly | Constructors in facts work, bounded recursion works | Unbounded recursion is cut off at 500 levels of nesting or 200,000 facts |
 | Prolog-style relations | **Partly (new)** | `fn append(xs, ys) = xs ++ ys` runs in every direction: `append(xs, ys, [1, 2])` lists the splits ([equations.md](equations.md)) | A rule's head still runs forwards only; solving stops at what has finitely many answers; no logic variables in data |
-| Higher-order logic (HiLog) | Breaks | Not in the syntax | Rules can't take relations as arguments |
+| Higher-order logic (HiLog) | **Runs (new)** | `relation reach(edge, x, y) if edge(x, y)`: a column that takes a relation, specialized for each use before checking ([language.md](language.md#relations-that-take-relations)) | The relation is fixed when the program is written; no relation chosen at run time, stored or returned; a definition has one number of columns |
 | Hypothetical reasoning | Partly | `without at N { ... }` in tests | No "assuming q, does p hold?" inside a query |
 | Linear logic | Runs (as handlers) | A handler that deletes and inserts is a linear rewrite (see foundations.md §2.4) | Not in rules, by design |
 
 ## The logics that run
 
-**Modal logic.** A Kripke frame is two relations: `world(w)` and `sees(w, v)`. "Necessarily p" is `forall sees(w, v) { true_in(v, p) }`, and "possibly p" is `sees(w, v), true_in(v, p)`. Modalities nest by naming the inner one as a rule. As in modal logic K, a world that sees no other has every proposition necessary. Properties of the frame (reflexive for T, transitive for S4) are rules over `sees`.
+**Modal logic.** A Kripke frame is two relations: `world(w)` and `sees(w, v)`. "Necessarily p" is `forall sees(w, v) { true_in(v, p) }`, and "possibly p" is `sees(w, v), true_in(v, p)`. Modalities nest by naming the inner one as a rule. As in modal logic K, a world that sees no other has every proposition necessary. Properties of the frame come from the library: `reflexive(sees, world)` for T, `transitive(sees)` for 4, and `reflexivity_gap(sees, world, w)` names the worlds that break T.
 
 **Deontic logic.** Obligations and prohibitions are relations. Permission is the absence of a prohibition (`not forbidden`), and a violation is a rule that joins what happened with what was forbidden. A contrary-to-duty obligation ("if you break it, pay a fine") is a rule over violations, which ordinary deontic logic finds paradoxical (Chisholm) and Datalog finds easy. `warn` reports violations. `never` would forbid them outright, by rolling back the tick that causes one.
 
@@ -80,7 +80,7 @@ The failures fall into five groups. Each comes from a guarantee Floor makes on p
 
 **3. Monotone recursion only.** Aggregates may recurse only through `min` and `max` columns, because those are lattices and the fixpoint is guaranteed. Sum, count, product and noisy-or through recursion are rejected, which rules out ProbLog-style inference, PageRank as rules, and "count the paths". A `: sum` column over a *stratified* derivation count is possible, but recursive sums diverge on cycles. The principled extension is Datafun or Flix's user-defined lattices, which needs proofs of monotonicity.
 
-**4. Relations are first-order.** Rules can't take a relation as an argument, so `closure(parent)` and `closure(road)` are two copies of the same two rules. HiLog-style generic rules, expanded before checking, would fix this without changing the engine (foundations.md §2.3, cost M).
+**4. Relations are first-order at run time.** A rule can now take a relation as a column, so `closure(parent)` and `closure(road)` are one definition (HiLog, foundations.md §2.3). Each use is expanded before checking, so the engine never sees a relation as a value: a query can't choose which relation to read, a relation can't be stored in a fact or returned by a function, and one definition can't be used at two numbers of columns (`union` is for binary relations). Those need relations as first-class values, which is Datafun's direction.
 
 **5. Rules only look back.** Rules see the past (`prev`, `once`, `historically`, `since`), never the future: a tick's answer can't wait for one that hasn't happened. The future belongs to tests, which see the whole run, and now have LTL's `always` and `eventually` and the response and precedence patterns (below). What is still missing there is nesting (`always eventually q`, "q keeps coming back") and `until`.
 
@@ -115,7 +115,7 @@ This is where Floor's reactive side and its logic meet. A `when` reacts to an an
 ## What to do next, cheapest first
 
 1. ~~Future-time operators in tests~~: **done**, see below.
-2. **Generic rules (HiLog)**: M, an expansion pass before the checker. It closes group 4.
+2. ~~Generic rules (HiLog)~~: **done** (`semantics/generics.ts`), with a library of relations written in Floor (`src/lang/library.ts`). What is left of group 4 needs relations as values.
 3. **Hypothetical queries in `why` and the console** (`why not p assuming q`): M. Persistent relations make the assumed database cheap.
 4. **Incremental well-founded evaluation**: M. Groups with undefined facts, and everything downstream of them, are recomputed today. Strata that read a well-founded group but don't depend on its undefined facts could stay incremental.
 5. **More lattices**: S–M per lattice. A `: union` (set) column and a bounded `: or` for booleans would cover more of Flix and Datafun's examples. Probability through recursion stays out, since it is not a lattice.

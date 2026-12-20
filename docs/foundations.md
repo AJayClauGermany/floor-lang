@@ -209,6 +209,8 @@ relation reachable = closure(road)
 
 Each use (`closure(parent)`) becomes an ordinary relation (`closure[parent]`) before anything else runs, like Soufflé's components or C++ templates. Because the relation argument is known at compile time, stratification, types and incremental maintenance are unaffected. **For learners:** "transitive closure" becomes a thing you define once and name, which is how mathematicians think about it. **Cost:** M (an expansion pass before the checker, and a printer that keeps the generic form).
 
+**Done** (`semantics/generics.ts`), without the curried syntax. A column is a relation parameter when the body uses it as a relation and no rule uses it as a value, so the definition is an ordinary rule, `relation closure(r, a, b) if r(a, b)`, and a use is an ordinary atom, `closure(parent, a, b)`. Instances are named with the alias form: `relation ancestor = closure(parent)`. Nothing printed needed to change except that alias form and the sigil profiles, which leave relation names unmarked. Floor's library of relations is written this way ([language.md](language.md#relations-that-take-relations)).
+
 **λProlog: hypothetical and universal goals** (Miller and Nadathur, hereditary Harrop formulas). Bodies may contain `D => G` ("assuming D, prove G") and `∀x. G`. Floor already has the counterfactual version in tests: `without at 3 { expect ... }` re-runs the program without scene 3. A query-level form would let the Why tab and the console answer "what if?":
 
 ```

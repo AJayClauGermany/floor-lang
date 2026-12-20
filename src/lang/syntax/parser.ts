@@ -499,6 +499,17 @@ class Parser {
     return this.toks[this.toks.length - 1];
   }
 
+  /** A column, or a relation given to a definition: `trusts`, `Character`, `Character.place`. */
+  private aliasArg(): string {
+    if (this.t.kind === "upper") {
+      const cls = this.next().value;
+      if (!this.isP(".")) return cls;
+      this.next();
+      return `${cls}.${this.expectIdent("a field name").value}`;
+    }
+    return this.expectIdent("a column or relation name").value;
+  }
+
   decl(): Decl {
     const t = this.t;
     const start = t.loc;
@@ -534,7 +545,12 @@ class Parser {
       const name = this.expectIdent("a relation name").value;
       if (this.isP("=")) {
         this.next();
-        return { k: "alias", name, of: this.expectIdent("the name of the relation it stands for").value, loc: this.span(start) };
+        const of = this.expectIdent("the name of the relation it stands for").value;
+        if (!this.isP("(")) return { k: "alias", name, of, loc: this.span(start) };
+        // relation trust_reach = reach(trusts): a definition given the relations it takes
+        this.next();
+        const args = this.commaList(")", () => this.aliasArg());
+        return { k: "alias", name, of, args, loc: this.span(start) };
       }
       const cols = this.typedParams("a column name", true);
       if (cols.marked && !this.isNeck()) this.err("Use '?' in a rule, not in a column or parameter declaration", cols.marked);
@@ -560,7 +576,7 @@ class Parser {
         this.next();
         const of = this.expectIdent("the name of the relation it stands for").value;
         this.expectP("(", `after '${of}': give its columns, like ${of}(${cols.names.join(", ")})`);
-        const args = this.commaList(")", () => this.expectIdent("a column name").value);
+        const args = this.commaList(")", () => this.aliasArg());
         return { k: "alias", name, of, cols: cols.names, args, loc: this.span(start) };
       }
       return { k: "rel", name, cols: cols.names, ...(cols.types ? { types: cols.types } : {}), ...(cols.keys ? { keys: cols.keys } : {}), ...(cols.lattice ? { lattice: cols.lattice } : {}), loc: this.span(start) };

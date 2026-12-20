@@ -16,6 +16,7 @@ import { SENDER } from "./clauses.ts";
 import { NONE, SOME } from "./builtins.ts";
 import { checkInputEffects } from "./effects.ts";
 import { reorder, resolveAliases } from "./aliases.ts";
+import { resolveInstances } from "./generics.ts";
 import { resolvePast } from "./temporal.ts";
 import { resolveFormulas } from "./formulas.ts";
 import type { Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
@@ -775,7 +776,9 @@ export class Runtime {
     if (!r) {
       const aliases = this.prog.interp.aliases;
       const interp = this.prog.interp;
-      r = resolvePast(aliases.size ? resolveAliases(x, aliases) : x, this.hidden, (w) => this.prog.frontend?.word(w) ?? w) as T;
+      const alias = (n: string) => { const a = aliases.get(n); return a && !a.perm ? a.rel : n; };
+      r = resolveInstances(x, this.prog.generics, alias);
+      r = resolvePast(aliases.size ? resolveAliases(r, aliases) : r, this.hidden, (w) => this.prog.frontend?.word(w) ?? w) as T;
       r = resolveFormulas(r, { isRel: (n) => interp.relations.has(n), isFn: (n) => interp.globals.has(n), isKind: (n) => interp.kinds.has(n) });
       this.resolved.set(x, r);
     }

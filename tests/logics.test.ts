@@ -19,6 +19,31 @@ const compileError = (src: string): string => {
 };
 
 describe("logics Floor expresses", () => {
+  it("HiLog: rules over relations, with first-order meaning", () => {
+    const rt = Floor.run(`
+      fact parent("ann", "bob"), parent("bob", "cy"), road(1, 2), road(2, 3)
+      relation closure_of(r, a, b) if r(a, b)
+      relation closure_of(r, a, c) if r(a, b), closure_of(r, b, c)
+      relation ancestor = closure_of(parent)
+      relation reachable = closure_of(road)`);
+    expect(rows(rt, "ancestor(a, b)")).toEqual(['"ann" "bob"', '"ann" "cy"', '"bob" "cy"']);
+    expect(rows(rt, "reachable(1, b)")).toEqual(["2", "3"]);
+    // each use is an ordinary relation, so nothing else in the language had to change
+    expect([...rt.prog.generics.instances.keys()]).toEqual(["closure_of[parent]", "closure_of[road]"]);
+  });
+
+  it("modal logic: frame properties from the library of relations", () => {
+    const rt = Floor.run(`
+      fact world("w1"), world("w2"), world("w3")
+      fact access("w1", "w2"), access("w1", "w3"), access("w2", "w2")
+      rule frame("T: reflexive") if reflexive(access, world)
+      rule frame("4: transitive") if transitive(access)
+      rule frame("D: serial") if world(_), forall world(w) { access(w, _) }
+      watch reflexivity_gap(access, world, w)`);
+    expect(rows(rt, "frame(k)")).toEqual(['"4: transitive"']);
+    expect(rows(rt, "reflexivity_gap(access, world, w)")).toEqual(['"w1"', '"w3"']);
+  });
+
   it("modal logic: necessity and possibility over a Kripke frame", () => {
     const rt = Floor.run(`
       fact world("w1"), world("w2"), world("w3")

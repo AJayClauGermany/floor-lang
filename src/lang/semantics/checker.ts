@@ -15,6 +15,7 @@ import { EFFECTS, checkEffects, type EffectResult } from "./effects.ts";
 import { desugarPast, type Hidden } from "./temporal.ts";
 import { desugarFormulas } from "./formulas.ts";
 import { SENDER, mergeClauses } from "./clauses.ts";
+import { expandGenerics, type Generic, type Generics, type Instance } from "./generics.ts";
 
 /** prev: a hidden input holding another relation as it was at the end of the previous tick */
 export type RelKind = "base" | "derived" | "state" | "kind" | "clock" | "prev";
@@ -39,6 +40,8 @@ export interface RelInfo {
   lattice?: Lattice;
   /** a hidden relation that holds a past-time operator's answers (`once q`, `q since r`; see temporal.ts) */
   past?: Hidden;
+  /** a definition given relations: `reach(trusts, …)` is reach[trusts] (see generics.ts) */
+  instance?: Instance;
 }
 
 /** Type names every program has. A declared type, class or interface can't reuse them. */
@@ -127,6 +130,11 @@ export interface WatchInfo {
 export interface CheckOptions {
   /** Only handlers may mutate, and only rows belonging to the receiving actor. */
   actorOnly?: boolean;
+  /**
+   * Definitions with relation parameters a program may use without writing them (Floor's
+   * library of relations, src/lang/library.ts). The program's own names come first.
+   */
+  library?: Program;
 }
 
 export interface CompiledProgram {
@@ -164,6 +172,10 @@ export interface CompiledProgram {
   warnings: FloorError[];
   /** What each declaration can do besides compute a value (semantics/effects.ts). */
   effects: EffectResult;
+  /** Definitions with relation parameters, and the instances the program uses (semantics/generics.ts). */
+  generics: Generics;
+  /** The library it was compiled with, to compile it again the same way. */
+  library?: Program;
 }
 
 /** A relation's name for people: a view is named after its check, reaction or watch. */
@@ -171,6 +183,7 @@ export function relLabel(prog: CompiledProgram, name: string): string {
   const info = prog.rels.get(name);
   if (info?.kind === "prev") return `${prog.frontend?.word("prev") ?? "prev"} ${relLabel(prog, info.of!)}`;
   if (info?.past) return pastLabel(prog, info.past);
+  if (info?.instance) return `${info.instance.of}(${info.instance.shown.join(", ")})`;
   const v = info?.view;
   if (!v) return name;
   const word = (c: Concept) => prog.frontend?.word(c) ?? c;
@@ -234,8 +247,12 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   interp.frontend = frontend;
   // aliases are only other names: rewrite them away before anything reads the program
   const aliasError = (e: FloorError) => { e.phase = "check"; errors.push(e); };
-  interp.aliases = collectAliases(ast, aliasError);
   const source = ast;
+  // relation parameters: each use of a definition becomes an ordinary relation with its own rules
+  const generic = expandGenerics(ast, aliasError, opts.library);
+  const expanded = generic.ast;
+  ast = expanded;
+  interp.aliases = collectAliases(ast, aliasError);
   ast = resolveAliases(ast, interp.aliases, aliasError);
   const resolved = ast;
   // past-time operators (once, historically, since) become hidden relations computed by rules
@@ -248,7 +265,11 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   const clauses = mergeClauses(ast, aliasError);
   ast = clauses.ast;
   if (errors.length) throw new CompileErrors(errors); // the rest would only repeat them
-  resolved.decls.forEach((d, i) => { if (d !== source.decls[i]) written.set(d, source.decls[i]); });
+  resolved.decls.forEach((d, i) => {
+    const e = expanded.decls[i];
+    const w = generic.written.get(e) ?? e;
+    if (d !== w) written.set(d, w);
+  });
   for (const [d, w] of temporal.written) written.set(d, written.get(w) ?? w);
   for (const [d, w] of formulas.written) written.set(d, written.get(w) ?? w);
   for (const [d, w] of clauses.written) written.set(d, written.get(w) ?? w);
@@ -475,6 +496,10 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     const info = rels.get(name);
     if (info) info.past = h;
   }
+  for (const inst of generic.instances.values()) {
+    const info = rels.get(inst.name);
+    if (info) info.instance = inst;
+  }
   function baseOnly(info: RelInfo, loc: Loc, what: string) {
     if (info.kind === "derived") {
       throw new FloorError(
@@ -569,12 +594,26 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
       const gen = temporal.generated.get(d);
       rules.push({ id: rules.length, decl: d, head: d.head, plan, deltaPlans, posAtoms, nonPos, exprReads, formulaReads, src: gen ? generatedSrc(gen) : header(d) });
   };
+  // a rule written for an instance says which one, and where it was asked for
+  const instanceOf = new Map([...generic.origin].map(([rule, inst]) => [generic.written.get(rule) ?? rule, inst]));
+  const inInstance = (d: Decl, f: () => void) => () => {
+    const inst = instanceOf.get(written.get(d) ?? d);
+    try { f(); } catch (e) {
+      if (inst && e instanceof FloorError) {
+        // a function given as a relation can test a value, not list them
+        const fn = inst.args.find((a) => fns.includes(a));
+        if (fn && /never bound|Unknown name/.test(e.message) && !e.message.includes(`'${fn}' is a function`)) e.message += ` '${fn}' is a function: it can test a value it is given, but not list the values it holds.`;
+        e.message += ` (in ${inst.of}(${inst.shown.join(", ")}), used on line ${inst.loc.line})`;
+      }
+      throw e;
+    }
+  };
   for (const d of ast.decls) {
     if (d.k !== "rule" || effectBad.has(d)) continue;
-    attempt(() => {
+    attempt(inInstance(d, () => {
       if (rels.get(d.head.rel)?.kind !== "derived") return;
       compileRule(d);
-    });
+    }));
   }
 
   // ---- pass 6: facts ----
@@ -740,11 +779,16 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
 
   if (errors.length) {
     errors.sort((a, b) => (a.loc?.offset ?? 0) - (b.loc?.offset ?? 0));
-    throw new CompileErrors(errors);
+    throw new CompileErrors(dedupe(errors));
   }
 
   // rules made for temporal operators are an implementation detail: list only what was written
   effects.rows = effects.rows.filter((r) => !r.label.startsWith("rule %"));
+  // an instance's rules are its definition's, written once: one row for each, as written
+  for (const r of effects.rows) {
+    const inst = r.label.startsWith("rule ") ? generic.instances.get(r.label.slice(5)) : undefined;
+    if (inst) r.label = `rule ${inst.of}`;
+  }
   // a rule split at its `or` is still one rule: one row, with what either part does
   const byLoc = new Map<Loc, (typeof effects.rows)[number]>();
   effects.rows = effects.rows.filter((r) => {
@@ -765,14 +809,42 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     typing: { rels: new Map(), fields: new Map(), fns: new Map(), ctorOwner: new Map(), emits: new Map(), ctors: new Map() },
     warnings: [],
     effects,
+    generics: { generics: generic.generics, instances: generic.instances },
+    ...(opts.library ? { library: opts.library } : {}),
   };
 
   // ---- pass 9: types (reports only errors that will certainly happen) ----
   const typed = inferTypes(prog);
-  if (typed.errors.length) throw new CompileErrors(typed.errors);
+  if (typed.errors.length) throw new CompileErrors(dedupe(typed.errors.map((e) => inDefinition(e, generic))));
   prog.typing = typed.info;
   prog.warnings = typed.warnings;
   return prog;
+}
+
+/**
+ * An error inside a definition with relation parameters names the uses it could come
+ * from: the definition is only checked as each use made it.
+ */
+function inDefinition(e: FloorError, g: { generics: Map<string, Generic>; instances: Map<string, Instance> }): FloorError {
+  const at = e.loc?.offset;
+  if (at === undefined || / \(in [^)]*\), used on line \d+\)$/.test(e.message)) return e;
+  const def = [...g.generics.values()].find((d) => d.rules.some((r) => r.loc.offset <= at && at < r.loc.end));
+  if (!def) return e;
+  const uses = [...g.instances.values()].filter((i) => i.of === def.name);
+  if (uses.length === 1) e.message += ` (in ${def.name}(${uses[0].shown.join(", ")}), used on line ${uses[0].loc.line})`;
+  else if (uses.length) e.message += ` (in ${def.name}, as one of ${uses.map((i) => `${def.name}(${i.shown.join(", ")}) on line ${i.loc.line}`).join(", ")})`;
+  return e;
+}
+
+/** One error per message and place: a definition used twice can fail the same way twice. */
+function dedupe(errors: FloorError[]): FloorError[] {
+  const seen = new Set<string>();
+  return errors.filter((e) => {
+    const k = `${e.loc?.offset ?? -1}\u0001${e.message.replace(/ \(in [^)]*\), used on line \d+\)$/, "")}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 }
 
 function bodyHas(body: BodyItem[], pred: (e: Expr) => boolean): boolean {

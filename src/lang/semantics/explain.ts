@@ -15,6 +15,7 @@
 
 import { FloorError, type Loc } from "../core/errors.ts";
 import type { BodyItem, Expr } from "../core/model.ts";
+import { withParams } from "./generics.ts";
 import { columnTypes, relLabel, type CompiledProgram, type RuleInfo, type Stratum } from "./checker.ts";
 import { derivationOrder, polarView, possibleOf } from "./engine.ts";
 import { hasWild, isPattern, patVars, refs, type Ctx, type DbView, type Step } from "./interp.ts";
@@ -115,7 +116,11 @@ export class Explainer {
     if (info?.kind === "prev") return `${relLabel(this.prog, rel)}(${t.map((v) => (v === null ? "_" : show(v))).join(", ")})`;
     if (info?.past?.op === "since") return `${relLabel(this.prog, rel)}${this.sinceVals(rel, t)}`;
     if (info?.past) return `${relLabel(this.prog, rel)}(${t.map((v) => (v === null ? "_" : show(v))).join(", ")})`;
-    return `${rel}(${t.map((v) => (v === null ? "_" : show(v))).join(", ")})`;
+    const vals = t.map((v) => (v === null ? "_" : show(v)));
+    const inst = info?.instance;
+    const g = inst && this.prog.generics.generics.get(inst.of);
+    if (inst && g) return `${inst.of}(${withParams(g, inst.shown, vals).join(", ")})`;
+    return `${rel}(${vals.join(", ")})`;
   }
 
   /** The values of a `q since r` answer's variables: ` (c = @ana, t = 3)`. */
@@ -139,8 +144,15 @@ export class Explainer {
       try { return fe.printQuery([item]); } catch { /* below */ }
     }
     const prevOf = s.k === "atom" || s.k === "not" ? this.prog.rels.get(s.rel)?.of : undefined;
+    const shown = (rel: string, args: Expr[]): { rel: string; args: Expr[] } => {
+      // an instance is shown as its definition given relations: reach(trusts, x, y)
+      const inst = this.prog.rels.get(rel)?.instance;
+      const g = inst && this.prog.generics.generics.get(inst.of);
+      if (!inst || !g) return { rel, args };
+      return { rel: inst.of, args: withParams(g, inst.shown.map((name) => ({ k: "var", name, loc: s.loc }) as Expr), args) };
+    };
     const item: BodyItem = s.k === "atom" || s.k === "not"
-      ? { k: s.k, atom: { rel: prevOf ?? s.rel, args: s.args, loc: s.loc }, ...(prevOf ? { prev: true as const } : {}), loc: s.loc }
+      ? { k: s.k, atom: { ...shown(prevOf ?? s.rel, s.args), loc: s.loc }, ...(prevOf ? { prev: true as const } : {}), loc: s.loc }
       : s;
     if (!fe) return s.k;
     try { return fe.printQuery([item]); } catch { return s.k; }
