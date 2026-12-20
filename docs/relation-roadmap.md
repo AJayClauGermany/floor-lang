@@ -160,7 +160,7 @@ rule by_road(x, y, d) if shortest(road, x, y, d)
 
 ## Progress
 
-Everything below runs in `npm test`.
+`npm test` covers the implemented examples and the stage 3a prototype.
 
 | Step | State | Where |
 |---|---|---|
@@ -173,7 +173,10 @@ Everything below runs in `npm test`.
 | 4. Hypothetical worlds | **Implemented**: `possibly`, `necessarily`, `satisfiable` as library definitions, matching the baselines (two-colouring of a path, a triangle with none, a unique solution, an unsupported positive loop, experiment C). Enumerating stable models is **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
 | 5. Evidence and aggregation | **Implemented**: `noisy_or` over causes keyed by source. Combining along recursive derivations (semirings) is **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
 | 5a. Bayesian refinement | **Implemented**: `normalize`, `normalize_by`, `weight_gap`, `no_support(_by)`, matching experiment E per observer and the weighted roots. Movement models and delayed reports are **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
-| 5b, 6, 7 | **Parked**, not started. Stage 6 can start from spans. | |
+| [5b. Joint distributions and inference](#5b-joint-distributions-and-inference) | **Parked**, not started. | |
+| [6. Constraint propagation](#6-constraint-propagation) | **Parked**. Stage 3a narrows a single choice by comparison; propagation across linked domains is still proposed. | [prototype tests](../tests/alternatives.test.ts) |
+| [6a. Iterative refinement and convergence](#6a-iterative-refinement-and-convergence) | **Parked**, proposed experiment. | |
+| [7. Optional solver integration](#7-optional-solver-integration) | **Parked**, not started. | |
 
 ### What stage 1 became
 
@@ -446,7 +449,7 @@ Keep one committed snapshot. Reading, checking a property, deriving a view or ex
 
 The order below is a sequence of experiments. Stages 1 to 3 form the first useful release. Stage 3a investigates alternative-valued expressions; neither hypothetical worlds nor Bayesian updates depend on adopting that syntax. References inform decisions, not proposed dependencies.
 
-**Revised route:** Run experiment E now as a reference, without waiting for a general solver. Preserve assignment and evidence identity in stages 2 to 4. Use stage 5 to define how weights combine, 5a to validate actor-local updates and 5b to compare exact inference strategies. Stage 6 can develop hard-constraint pruning independently, but measure it against weighted answers before using it for inference. Stage 7 remains optional. Sampling is a separate host decision, not a prerequisite for computing beliefs.
+**Next experiments:** Record candidate counts for the existing solver before trying stage 6 propagation. Independently, test stage 6a stopping conditions by stepping the host manually. Experiment E already checks actor-local updates in stage 5a. Use stage 5b's proposed joint enumeration to check weighted answers before using stage 6 pruning for inference. Stage 7 remains optional. Sampling is a separate host decision, not a prerequisite for computing beliefs.
 
 **Route after the review** (accepted): continue the domain and set work; investigate stage 3a without committing to syntax; let stages 4, 5 and 5a progress independently of 3a; keep source, hypothesis, assignment and observation identity until aggregation; develop constraint propagation from the domain work and stage 3a's binding semantics; prefer ordinary Floor definitions and compiler transformations to new runtime mechanisms where results and diagnostics agree; compare other languages before choosing a design; and review each stage on its own evidence, recording the reasoning. Throughout, keep determinism, immutable snapshots, reactive updates, history, rollback, ownership, explicit effects, and the difference between observing a world and changing it.
 
@@ -612,6 +615,22 @@ Use stage 3's integer domains and stage 3a's binding semantics together. With `x
 **Deferred research:** Separate membership, finding one witness, enumeration and proving completeness. Only after the finite tests pass, try an unbounded integer predicate and a string domain defined by regular-language intersection and difference. Compare finite automata with the [SMT-LIB strings theory](https://smt-lib.org/theories-UnicodeStrings.shtml). A pattern that tests a string does not guarantee finite enumeration. Unsupported operations and exhausted budgets must not return an empty answer as if impossibility were proved.
 
 **Pass when:** No valid answers are lost, no invalid ones added, all optimal ties survive and premise order does not change results. Demonstrate fewer explored candidates on representative workloads. Do not promise that propagation alone will solve an unbounded simultaneous system.
+
+### 6a. Iterative refinement and convergence
+
+**Status: parked**, not started. Experiment alongside stage 6, independently of solver implementation.
+
+**Question:** Can an ordinary relational query tell the host when to stop advancing the world? Stage 6 narrows domains within a solve. Here an actor or algorithm produces successive estimates across ticks. The stopping condition observes progress; it neither chooses the next estimate nor guarantees convergence.
+
+**Prototype:** Start with manual host stepping before adding syntax. Test the initial snapshot and each committed snapshot, never a handler's draft. Stop at the first definite match, record the tick and matching rows, and leave pending messages available for resumption. Compare `run until solved(x) limit 100` (proposed notation only) with the host version. Count the limit in additional ticks; a match on the last allowed tick counts as success.
+
+**Experiments:**
+
+- Start at `x = 1` and update `x` to `(x + 2 / x) / 2` once per tick. The first snapshot satisfying `abs(x * x - 2) < 0.000001` should be tick 4. A stalled estimate of `1` is stable but fails the constraint.
+- In the [iterated dilemma](../examples/12-dilemma.floor), compare just the players' moves across snapshots. They repeat every two ticks while scores change. Distinguish a repeated observation from a cycle of the entire world. Try requiring unchanged moves for several consecutive ticks.
+- Give a late starter the same global deadline as the other players. Check that stopping after tick 7 includes every player's committed update for that tick, regardless of personal round counts.
+
+**Pass when:** Manual stepping and the prototype agree on the stopping snapshot, history and effects, including after resumption. Distinguish a match, inactivity without a match and budget exhaustion. Report observed cycles separately; neither repetition nor a cutoff proves a constraint unsatisfiable.
 
 ### 7. Optional solver integration
 
