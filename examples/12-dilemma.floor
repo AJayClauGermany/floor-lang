@@ -1,0 +1,35 @@
+// Iterated Prisoner's Dilemma. Set rounds in the starting tick below.
+// C = cooperate, D = defect. Both players copy their opponent after opening.
+fn payoff(mine, theirs) =
+  if mine == "C" then (if theirs == "C" then 3 else 0)
+  else (if theirs == "C" then 5 else 1)
+
+actor Player(opening) {
+  state move = opening
+  state score = 0
+  state played = 0
+
+  on play(other, remaining) {
+    // Read the committed move, even if the other player ran first.
+    for Player.move(other, seen), remaining > 0 {
+      score := score + payoff(move, seen)
+      played := played + 1
+      emit print("Round {played}: {self} played {move} against {seen}, total {score}")
+      if remaining > 1 {
+        move := seen
+        self <- play(other, remaining - 1)
+      }
+    }
+  }
+}
+
+spawn @alice = Player("C")
+spawn @bob = Player("D")
+
+at 1 {
+  let rounds = 6
+  @alice <- play(@bob, rounds)
+  @bob <- play(@alice, rounds)
+}
+
+watch Player.score(who, points)
