@@ -3,6 +3,7 @@
 // --syntax names the notation the file is written in, if it has no front matter (default: recommended).
 // --types prints the type of every relation column (declared or inferred), and marks key and min/max columns.
 // --effects prints what each declaration can do besides compute a value, from pure to changes.
+// --actor-only restricts mutation to actors and their own rows.
 // --why explains, at the last tick, why a fact holds or why nothing matches it.
 // --convert prints the program in another notation instead of running it, starting with front
 // matter that names that notation (--pin names the default syntax by its version; --bare leaves
@@ -30,7 +31,7 @@ const presetSyntax = (id: string | undefined) => {
   return new Syntax(p.options);
 };
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--syntax <preset>] [--convert <preset> [--pin] [--bare]] [--test]");
+  console.error("usage: npm run floor -- <file.floor> [--actor-only] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--syntax <preset>] [--convert <preset> [--pin] [--bare]] [--test]");
   process.exit(2);
 }
 const src = readFileSync(file, "utf8");
@@ -47,7 +48,7 @@ if (opt("--convert")) {
 }
 let prog;
 try {
-  prog = compile(src, { syntax });
+  prog = compile(src, { syntax, actorOnly: args.includes("--actor-only") });
 } catch (e) {
   if (e instanceof CompileErrors) {
     for (const err of e.errors) console.error(`${file}:${err.describe()}`);

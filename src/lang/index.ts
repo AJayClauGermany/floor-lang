@@ -18,7 +18,7 @@
 //               and ways to decide when ticks happen (onInput, every, manual)
 //   wasm/       functions compiled to WebAssembly, whose imports are their effects
 
-import { CompileErrors, compileProgram, type CompiledProgram } from "./semantics/checker.ts";
+import { CompileErrors, compileProgram, type CheckOptions, type CompiledProgram } from "./semantics/checker.ts";
 import { Runtime, type RuntimeOptions } from "./semantics/runtime.ts";
 import { runTests, type TestOptions, type TestResult } from "./semantics/testing.ts";
 import { FloorError } from "./core/errors.ts";
@@ -57,7 +57,7 @@ export { Syntax, CLASSIC_SYNTAX, DEFAULT_SYNTAX, convert, PRESETS, FEATURES, VOC
 export { readSource, frontMatterFor, parseFrontMatter, printFrontMatter, isDefault, SYNTAX_VERSIONS, SYNTAX_VERSION } from "./syntax/index.ts";
 export type { SyntaxOptions, Preset, Feature, Word, Group, Source, ConvertOptions, FrontMatter, FrontMatterOptions } from "./syntax/index.ts";
 
-export interface CompileOptions {
+export interface CompileOptions extends CheckOptions {
   /**
    * The notation the source is written in, if it has no front matter that says
    * (default: the latest default syntax). Front matter always wins.
@@ -76,7 +76,7 @@ export function compile(src: string, opts: CompileOptions = {}): CompiledProgram
     if (e instanceof FloorError) throw new CompileErrors([e]);
     throw e;
   }
-  return compileProgram(ast, syntax);
+  return compileProgram(ast, syntax, opts);
 }
 
 /** Parse source text in the default syntax. */

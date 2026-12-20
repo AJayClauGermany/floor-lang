@@ -42,11 +42,11 @@ actor Character(name) {
     emit narrate("{name} is {describe(mood)}.")
   }
   on witness(secret: String) {
-    insert knows(self, secret)
+    insert report(self, secret, 1)
     emit narrate("{name} sees that {secret}.")
   }
-  on learn(secret: String, teller: String) {
-    insert knows(self, secret)
+  on learn(secret: String, teller: String, p: Number) {
+    insert report(self, secret, p)
     emit narrate("{teller} tells {name} that {secret}.")
   }
   on die() {
@@ -67,11 +67,17 @@ spawn @dov  = Character("Dov")
 
 // ── Logic: facts and rules about the world ───────────────────────
 relation role(who, duty)
-relation knows(who, secret)
+relation report(who: Character, secret: String, p: Number)
 relation went(who, place, tick)
 relation died(who, tick)
 fact role(@cara, "keeper")
 fact friends(@ana, @cara), friends(@ben, @ana), friends(@ben, @cara)
+
+// A report is a fact; belief is a conclusion. Keep the strongest account,
+// not a sum: Ana and Cara's accounts of the lamp have the same source.
+relation confidence(who, secret, p: max)
+rule confidence(c, s, p) if report(c, s, p)
+rule knows(c, s) if confidence(c, s, p), p >= 0.5
 
 rule friend(a, b) if friends(a, b) or friends(b, a)
 rule alive(c) if Character.alive(c, true)
@@ -89,14 +95,16 @@ rule status(name, place, feeling) if
 
 // ── Consistency: the story must not contradict itself ────────────
 // `never` rejects the whole scene; `warn` only flags it.
+never "Confidence {p} must be between zero and one" if report(_, _, p), (p < 0 or p > 1)
 never "{who} walks to the {p} after dying" if
   died(c, t1), went(c, p, t2), t2 > t1, Character.name(c, who)
 warn "The light is out: the lighthouse has no living keeper" if now(_), not light_is_on()
 
 // ── Reactive: consequences ripple forward ────────────────────────
-// Secrets spread whenever people meet.
-when together(a, b), knows(a, s), not knows(b, s), Character.name(a, teller) {
-  b <- learn(s, teller)
+// Each retelling retains three quarters of the teller's confidence.
+// Character.name[a] is the same snapshot as Character.name(a, teller).
+when together(a, b), knows(a, s), not knows(b, s), confidence(a, s, p), Some(teller) = Character.name[a] {
+  b <- learn(s, teller, p * 0.75)
 }
 // Dov threatens anyone who knows the secret and crosses his path.
 when together(@dov, x), knows(x, "the lamp was put out on purpose") {
@@ -136,6 +144,7 @@ at 8 "A continuity error, on purpose" {
 
 watch status(name, place, feeling)
 watch knows(who, secret)
+watch confidence(who, secret, p)
 watch together(a, b)
 
 // `prev` reads a relation as it was at the end of the last tick: who moved?
@@ -150,9 +159,17 @@ watch grudge(name, against)
 // A test runs the story and checks its timeline. `without at 3` runs it again
 // without scene 3: the "what if Ben never came?" experiment, written down.
 test "Dov learns the secret only because Ben came to help" {
-  expect knows(@dov, _) by 6
-  expect not knows(@dov, _) at 3
+  expect confidence(@cara, _, 1) at 2
+  expect confidence(@ana, _, 0.75) at 3
+  expect confidence(@ben, _, 0.75) at 4
+  expect not knows(@dov, _) at 4
+  expect confidence(@dov, _, 0.5625) at 5
+  expect knows(@dov, _) at 5
+  expect grudge("Ben", "Dov") at 5
+  expect light_is_on() at 7
+  expect Character.place(@cara, "lighthouse") at 8
   without at 3 {
     expect not knows(@dov, _)
+    expect not grudge("Ben", "Dov")
   }
 }

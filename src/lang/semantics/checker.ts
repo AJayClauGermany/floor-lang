@@ -124,7 +124,13 @@ export interface WatchInfo {
   loc: Loc;
 }
 
+export interface CheckOptions {
+  /** Only handlers may mutate, and only rows belonging to the receiving actor. */
+  actorOnly?: boolean;
+}
+
 export interface CompiledProgram {
+  readonly actorOnly: boolean;
   /** The program the semantics runs: aliases resolved, temporal operators compiled to rules, formulas to queries. */
   ast: Program;
   /** The program as written. */
@@ -211,7 +217,7 @@ export class CompileErrors extends Error {
  * Check a semantic model and prepare it to run. `frontend` is optional: it is only
  * used to spell keywords in messages and to print display text.
  */
-export function compileProgram(ast: Program, frontend: Frontend | null = null): CompiledProgram {
+export function compileProgram(ast: Program, frontend: Frontend | null = null, { actorOnly = false }: CheckOptions = {}): CompiledProgram {
   const q = (c: Concept, fallback?: string) => quoteWord(frontend, c, fallback);
   const written = new Map<Decl, Decl>(); // a declaration as written, before its aliases were resolved
   const header = (d: Decl) => (frontend ? frontend.printHeader(written.get(d) ?? d) : d.k);
@@ -258,6 +264,9 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
       }
       return prev;
     }
+    // Each public field is a partial function from actor identity to value.
+    if (info.kind === "state") info.keys = [0];
+    if (info.keys) interp.keyed.set(info.name, { keys: info.keys, cols: info.cols });
     rels.set(info.name, info);
     interp.relations.set(info.name, info.arity);
     return info;
@@ -324,7 +333,6 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
             if (group.length) keys = group;
           }
           addRel({ name: d.name, arity: d.cols.length, cols: d.cols, kind: "base", loc: d.loc, ...(d.types ? { types: d.types } : {}), ...(keys ? { keys } : {}), ...(d.lattice ? { lattice: d.lattice } : {}) });
-          if (keys) interp.keyed.set(d.name, { keys, cols: d.cols });
           break;
         }
       }
@@ -439,7 +447,18 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
       if (d.k === "fact") for (const a of d.atoms) baseOnly(implicit(a, "base"), a.loc, "fact");
       const stmtsOf = d.k === "actor" ? d.handlers.flatMap((h) => h.body) : d.k === "at" ? d.block : [];
       walkStmts(stmtsOf, (s) => {
-        if (s.k === "insert" || s.k === "retract") baseOnly(implicit(s.atom, "base"), s.atom.loc, s.k);
+        if (s.k !== "insert" && s.k !== "retract") return;
+        const info = implicit(s.atom, "base");
+        baseOnly(info, s.atom.loc, s.k);
+        if (!actorOnly || d.k !== "actor") return;
+        // Check canonical column order after alias expansion. An upsert must
+        // never evict a different actor's row, even if the payload matches.
+        if (s.atom.args[0]?.k !== "self") {
+          throw new FloorError(`Only the owner can change '${info.name}': put ${q("self")} in the first column or send the owner a message.`, s.atom.loc);
+        }
+        if (info.keys && !info.keys.includes(0)) {
+          throw new FloorError(`The key of '${info.name}' must include its owner '${info.cols[0]}' so actors cannot replace each other's rows.`, info.loc);
+        }
       });
     });
   }
@@ -500,7 +519,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
     e.phase = "check";
     errors.push(e);
     effectBad.add(d);
-  });
+  }, actorOnly);
   for (const [name, effs] of effects.fnEffects) {
     const f = interp.globals.get(name);
     if (effs.length && f instanceof Closure) f.open = true; // reads facts or the clock (of whoever calls it)
@@ -735,7 +754,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null): 
   });
 
   const prog: CompiledProgram = {
-    ast, source, shown: formulas.shown, frontend, interp, rels, strata, rules, facts, actors, interfaces,
+    ast, source, actorOnly, shown: formulas.shown, frontend, interp, rels, strata, rules, facts, actors, interfaces,
     spawns: ast.decls.filter((d): d is Extract<Decl, { k: "spawn" }> => d.k === "spawn"),
     ats: ast.decls.filter((d): d is Extract<Decl, { k: "at" }> => d.k === "at").sort((a, b) => a.tick - b.tick),
     whens, checks, watches,

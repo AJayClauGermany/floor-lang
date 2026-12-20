@@ -1200,6 +1200,13 @@ class Parser {
         return { k: "var", name: t.value, loc: t.loc };
       case "upper": {
         this.next();
+        if (this.isP(".") && this.peek().kind === "ident" && this.isP("[", this.peek(2)) && this.peek(2).loc.offset === this.peek().loc.end) {
+          this.next();
+          const field = this.next().value;
+          this.next();
+          const keys = this.commaList("]", () => this.expr());
+          return { k: "lookup", rel: `${t.value}.${field}`, keys, loc: this.span(start) };
+        }
         if (this.isP(".") && this.peek().kind === "ident" && this.isP("(", this.peek(2))) {
           this.next();
           const f = this.next().value;

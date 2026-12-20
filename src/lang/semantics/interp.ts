@@ -352,6 +352,7 @@ export class Interp {
         if (!ctx.db) throw new FloorError(PURE_MSG, e.loc);
         const k = this.keyed.get(e.rel);
         if (!k) throw new FloorError(`'${e.rel}' has no key columns`, e.loc);
+        if (e.keys.length !== k.keys.length) throw new FloorError(`'${e.rel}' needs ${k.keys.length} key value(s)`, e.loc);
         const vals = e.keys.map((x) => this.eval(x, env, ctx));
         const rows = ctx.db.get(e.rel)?.lookup(k.keys, vals) ?? [];
         if (!rows.length) return new Ctor("None", []);

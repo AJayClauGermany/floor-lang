@@ -44,24 +44,35 @@ actor Character(name) {
   state place = "village"
   on go(to) { place := to  insert went(self, to, now) }
   on experience(event) { mood := feel(mood, event) }
-  on learn(secret, teller) { insert knows(self, secret) }
+  on learn(secret, teller, p) { insert report(self, secret, p) }
 }
 
 // Logic: derived facts. Actor state is visible to rules, read-only.
+relation confidence(who, secret, p: max)
+rule confidence(c, s, p) if report(c, s, p)
+rule knows(c, s) if confidence(c, s, p), p >= 0.5
 rule together(a, b) if Character.place(a, p), Character.place(b, p), a != b
 
 // Logic: the story must not contradict itself (rolls the scene back).
 never "{who} walks after dying" if died(c, t1), went(c, _, t2), t2 > t1, Character.name(c, who)
 
 // Reactive: secrets spread whenever people meet, scene after scene.
-when together(a, b), knows(a, s), not knows(b, s), Character.name(a, teller) {
-  b <- learn(s, teller)
+when together(a, b), knows(a, s), not knows(b, s), confidence(a, s, p), Some(teller) = Character.name[a] {
+  b <- learn(s, teller, p * 0.75)
 }
 
 at 3 "Ben comes to help" { @ben <- go("lighthouse") }
 ```
 
-Delete scene 3 in the playground and six later ticks change: Ben never learns the secret, so he never passes it to Dov, so Dov never threatens him.
+Cara witnesses the event with confidence 1. Ben hears it from both Ana (0.5625) and Cara (0.75). The strongest report wins, so Dov hears it from Ben with confidence 0.5625 on tick 5. Delete scene 3 and Ben never comes to the lighthouse: Dov never learns the secret or threatens him.
+
+Run this story with **actor-only checking** to enforce the ownership boundary:
+
+```bash
+npm run floor -- examples/05-story.floor --actor-only --test
+```
+
+For embedding, use `Floor.start(source, { actorOnly: true })`. In this mode, scenes can send messages but cannot write facts or spawn actors. A handler can change its own fields and rows starting with `self`. Other actors see only the published snapshot. The default still accepts programs with shared table writes. See [actor-only checking](docs/language.md#actor-only-checking).
 
 To see the whole language at a glance, read **[Learn X in Y minutes, where X = Floor](docs/learn.md)**: every part of Floor in one commented program that runs, and the same program in every other syntax.
 

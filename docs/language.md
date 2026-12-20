@@ -238,7 +238,7 @@ spawn @bob = Checking("Bob")
 ```
 
 - `actor Name(params) [: Interface, ...] { members }`. Members are `state field = expr` (initial value, a pure expression of the parameters), `private state ...`, and `on message(params) { statements }`.
-- Constructor parameters are immutable. Public state and parameters are visible to queries as `Name.field(actor, value)`; private state is not. No other code can write an actor's state, and `@ana.mood` is an error: send a message or query its public state.
+- Constructor parameters are immutable. Public state and parameters are relations keyed by actor identity. `Character.mood(c, m)` enumerates matching rows; `Character.mood[@ana]` returns `Some(m)` or `None` if no matching actor exists. Both read the same snapshot, including inside a handler. Private fields have neither form. No other code can write an actor's state, and `@ana.mood` is an error.
 - `spawn @name = Class(args)` creates an actor at tick 0. Inside handlers, `let x = spawn Class(args)` creates one at the end of the tick.
 - **Clauses.** Several handlers for one message are clauses, tried in order as in Erlang: the first whose patterns match the arguments and whose guard holds runs.
 
@@ -283,15 +283,40 @@ watch together(a, b)
 - `watch query` names a live query, shown in the playground and available to hosts through `Runtime.watch`.
 - `now` is the current tick number in statements; rules read it through the `now(t)` relation.
 
+### Actor-only checking
+
+Use `--actor-only` on the CLI or `{ actorOnly: true }` with `Floor.compile`, `Floor.start`, `Floor.run` or `Floor.test`. This is a check on the program, not a new syntax or a different scheduler. Without it, `at` blocks and handlers can still write shared tables in delivery order.
+
+```floor
+relation note(who key, topic key, text)
+actor Reader() {
+  state edits = 0
+  on remember(topic, text) ! emits {
+    edits := edits + 1
+    insert note(self, topic, text)
+    emit saved(topic)
+  }
+  on forget() { delete note(self, _, _) }
+}
+spawn @ana = Reader()
+at 1 { @ana <- remember("light", "out") }
+```
+
+Top-level facts and spawns seed tick 0. After that, `at` has the same permissions as console input: read, use time, send and emit. Only handlers can create actors or change data. A write must use `self` literally in the first column of the underlying relation (after resolving aliases). Any key must include that column. Thus neither `delete note(_, _, _)` nor an upsert on `topic` alone can erase another reader's notes.
+
+Local `state` and owned `writes` are inferred even when a handler lists only its other effects, as in `! emits` above. Both still appear in `--effects`. Functions remain pure unless they explicitly declare reads or time.
+
+Inside `remember`, `edits` sees the draft, but `Reader.edits[self]` and `note[self, topic]` read the previous snapshot. At commit, rules and watches see the new rows together. In [The Lighthouse](../examples/05-story.floor), `report` stores what someone heard, `confidence` takes the strongest report per person and secret, and `knows` applies a threshold. This is a deterministic confidence model, not random sampling or an assumption that repeated accounts are independent.
+
 ### One tick
 
 1. `at` blocks for this tick run.
 2. Messages are delivered in order: those sent last tick, then those from `at` blocks. Each handler reads the database as it was at the start of the tick. An actor's own state is the exception: messages to the same actor are handled one at a time, and each sees the updates of the last. A handler that fails is skipped as a whole and logged.
 3. All buffered changes are applied together: inserts and deletes in order, actor state, spawns, the clock.
 4. The reactive core re-derives rules (see [design.md](design.md)).
-5. `never` and `warn` checks run. A `never` violation rolls the tick back.
-6. `when` reactions fire for new solutions.
-7. Effects go to the host.
+5. `never` and `warn` checks run. A `never` violation discards the proposed changes, including allocated actor IDs. Time still advances and temporal views are updated.
+6. On accepted ticks, `when` reactions fire for new solutions.
+7. Effects, including those from console input, go to the host only after commit.
 
 Tick 0 is the initial state: facts, top-level spawns, and their consequences. A program runs until no messages are pending and no `at` blocks remain (the playground stops at 200 ticks).
 

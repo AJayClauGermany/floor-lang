@@ -121,13 +121,26 @@ type Op =
   | { op: "retract"; rel: string; args: (Value | null)[]; by?: Origin }; // null = wildcard
 
 interface Buffer {
+  spawnCount: number;
   ops: Op[];
   sends: Message[];
   effects: Effect[];
   spawns: { id: string; cls: string; args: Value[] }[];
 }
 
-const newBuffer = (): Buffer => ({ ops: [], sends: [], effects: [], spawns: [] });
+const newBuffer = (spawnCount = 0): Buffer => ({ spawnCount, ops: [], sends: [], effects: [], spawns: [] });
+
+// JS callers can reuse mutable arrays and records. Copy data only where it
+// crosses the host boundary, retaining Floor's tags and callable identities.
+function copyData(v: Value): Value {
+  if (Array.isArray(v)) return v.map(copyData);
+  if (v instanceof Ref) return new Ref(v.id);
+  if (v instanceof Ctor) return new Ctor(v.name, v.args.map(copyData));
+  if (v instanceof Rec) return new Rec(Object.fromEntries(Object.entries(v.fields).map(([k, x]) => [k, copyData(x)])));
+  return v;
+}
+
+const copyRow = (row: Tuple): Value[] => row.map(copyData);
 
 export class Runtime {
   readonly prog: CompiledProgram;
@@ -280,19 +293,37 @@ export class Runtime {
 
   /** Queue a message from the host; it is delivered on the next tick. */
   send(to: string | Ref, name: string, args: Value[] = [], from = "host") {
-    this.pending.push({ to: typeof to === "string" ? new Ref(to.replace(/^@/, "")) : to, name, args, from });
+    this.pending.push({ to: new Ref(typeof to === "string" ? to.replace(/^@/, "") : to.id), name, args: copyRow(args), from });
   }
 
   /** Run one tick. */
   step(): TickRecord {
     if (this.tick < 0) return this.init();
+    return this.advance();
+  }
+
+  private advance(input?: Stmt[]): TickRecord {
     const t = this.tick + 1;
     const p = this.prog;
     const snapshot = this.view();
-    const buf = newBuffer();
+    let buf = newBuffer(this.spawnCount);
+    const collect = (local: Buffer, by: Origin) => {
+      for (const op of local.ops) op.by = by;
+      buf.ops.push(...local.ops);
+      buf.effects.push(...local.effects);
+      buf.spawns.push(...local.spawns);
+      buf.spawnCount = local.spawnCount;
+    };
     const errors: TickRecord["errors"] = [];
     const labels: string[] = [];
     const inbox = this.pending;
+    if (input) {
+      // Console sends are incoming, not replies. Its effects still belong to
+      // the transaction. Don't consume pending messages if input fails.
+      this.exec(input, new Env(new Map()), { db: snapshot, now: t }, buf, "console", null);
+      for (const { at: _, ...m } of buf.sends) inbox.push(m);
+      buf.sends = [];
+    }
     this.pending = [];
 
     // 1. scheduled input
@@ -300,13 +331,10 @@ export class Runtime {
     for (const a of p.ats) {
       if (a.tick !== t) continue;
       if (a.label) labels.push(a.label);
-      const local = newBuffer();
+      const local = newBuffer(buf.spawnCount);
       try {
         this.exec(a.block, new Env(new Map()), { db: snapshot, now: t }, local, `at ${t}`, null);
-        for (const op of local.ops) op.by = { from: `at ${t}` };
-        buf.ops.push(...local.ops);
-        buf.effects.push(...local.effects);
-        buf.spawns.push(...local.spawns);
+        collect(local, { from: `at ${t}` });
         atSends.push(...local.sends);
       } catch (e) {
         if (!(e instanceof FloorError)) throw e;
@@ -337,18 +365,15 @@ export class Runtime {
         continue;
       }
       const draft = new Map(working.get(actor.id) ?? actor.fields);
-      const local = newBuffer();
+      const local = newBuffer(buf.spawnCount);
       try {
         // `sender`: the actor that sent the message, if one did; fields and parameters of that name hide it
         const sender = m.from.startsWith("@") ? SOME(new Ref(m.from.slice(1))) : NONE;
         const env = new Env(draft, new Env(new Map([[SENDER, sender]]))).extend(new Map(h.params.map((pn, i) => [pn, m.args[i]])));
         this.exec(h.body, env, { db: snapshot, now: t, self: m.to }, local, `@${actor.id}`, { cls, draft });
         working.set(actor.id, draft);
-        for (const op of local.ops) op.by = { from: `@${actor.id}`, message: messages.length };
-        buf.ops.push(...local.ops);
+        collect(local, { from: `@${actor.id}`, message: messages.length });
         buf.sends.push(...local.sends);
-        buf.effects.push(...local.effects);
-        buf.spawns.push(...local.spawns);
         messages.push({ ...m, status: "handled" });
       } catch (e) {
         if (!(e instanceof FloorError)) throw e;
@@ -367,7 +392,7 @@ export class Runtime {
     }
     if (!attempt || rejected) {
       // roll back: the tick happens, but none of its changes do
-      buf.ops = []; buf.sends = []; buf.effects = []; buf.spawns = [];
+      buf = newBuffer(this.spawnCount);
       const failedViolations = violations;
       attempt = this.commit(t, buf, new Map(), errors);
       if (!attempt) throw new Error("rollback failed");
@@ -380,12 +405,13 @@ export class Runtime {
     this.viewErrors = attempt.viewErrors;
     this.undef = attempt.undef;
     this.actors = attempt.actors;
+    this.spawnCount = buf.spawnCount;
     this.tick = t;
     this.pending.push(...buf.sends);
 
     // 6. reactions
     const effects = [...buf.effects];
-    const reactions = this.runWhens(t, effects, errors, attempt.changes);
+    const reactions = this.runWhens(t, effects, errors, attempt.changes, rejected);
 
     const rec: TickRecord = {
       tick: t, labels, messages, effects, violations, rejected, errors, stats: attempt.stats, changes: attempt.changes, origins: attempt.origins,
@@ -566,10 +592,12 @@ export class Runtime {
    * the rows its view gained this tick; one that reads the clock as an expression is
    * re-run and compared with the answers it saw last tick.
    */
-  private runWhens(t: number, effects: Effect[], errors: TickRecord["errors"], changes: ReadonlyMap<string, Delta>): Reaction[] {
+  private runWhens(t: number, effects: Effect[], errors: TickRecord["errors"], changes: ReadonlyMap<string, Delta>, rejected = false): Reaction[] {
     const db = this.view();
     const reactions: Reaction[] = [];
     const fire = (w: (typeof this.prog.whens)[number], s: Env, bindings: [string, Value][]) => {
+      // Time still advances on rejection: track clock edges but publish nothing.
+      if (rejected) return;
       const local = newBuffer();
       this.exec(w.block, s, { db, now: t }, local, `when #${w.id + 1}`, null);
       this.pending.push(...local.sends);
@@ -614,8 +642,10 @@ export class Runtime {
     this.history.push(rec);
     for (const e of rec.effects) {
       const h = this.opts.effects?.[e.name];
-      if (h) h(e.args, e);
-      else this.opts.onEffect?.(e);
+      if (!h && !this.opts.onEffect) continue;
+      const out = { ...e, args: copyRow(e.args) };
+      if (h) h(out.args, out);
+      else this.opts.onEffect?.(out);
     }
     for (const w of this.watchers) this.notify(w, this.queryItems(w.body, rec.tick), rec.tick);
   }
@@ -656,7 +686,7 @@ export class Runtime {
         case "spawn": {
           const cls = this.prog.actors.get(s.cls)!;
           let id: string;
-          do { id = `${s.cls.toLowerCase()}${++this.spawnCount}`; } while (this.actors.has(id));
+          do { id = `${s.cls.toLowerCase()}${++buf.spawnCount}`; } while (this.actors.has(id));
           buf.spawns.push({ id, cls: cls.name, args: s.args.map((a) => I.eval(a, env, ctx)) });
           env = env.with(s.name, new Ref(id));
           break;
@@ -776,7 +806,7 @@ export class Runtime {
     const sols = this.interp.solutions(body, env, { db, now: r.tick });
     const plan = this.interp.cachedPlan(body, bound ? new Set([...bound.keys()].filter((n) => names.has(n))) : new Set());
     const cols = plan.locals.filter((c) => !c.startsWith("_"));
-    return { cols, rows: sols.map((s) => cols.map((c) => s.get(c)!)) };
+    return { cols, rows: sols.map((s) => cols.map((c) => copyData(s.get(c)!))) };
   }
 
   /** Evaluate an expression (may read relations) against a tick. */
@@ -788,7 +818,7 @@ export class Runtime {
   evalItem(e: Expr, tick?: number): Value {
     e = this.resolve(e);
     const r = this.record(tick);
-    return this.interp.eval(e, new Env(new Map()), { db: this.view(r.base, r.derived), now: r.tick });
+    return copyData(this.interp.eval(e, new Env(new Map()), { db: this.view(r.base, r.derived), now: r.tick }));
   }
 
   /** Run statements as if from the outside world (e.g. `@ana <- go("cave")`) and advance one tick. */
@@ -801,12 +831,8 @@ export class Runtime {
     stmts = this.resolve(stmts);
     // input from outside handles the same effects as a reaction: it can ask, not change
     checkInputEffects(stmts, this.interp, this.prog.frontend, this.prog.effects.fnEffects);
-    const local = newBuffer();
-    this.exec(stmts, new Env(new Map()), { db: this.view(), now: this.tick + 1 }, local, "console", null);
-    this.pending.push(...local.sends.map(({ at: _, ...m }) => m)); // its locations are in the console's text, not the program
-    const rec = this.step();
-    rec.effects.unshift(...local.effects.map((e) => ({ ...e, tick: rec.tick })));
-    return rec;
+    if (this.tick < 0) this.init();
+    return this.advance(stmts);
   }
 
   // ---------------- why and why not ----------------
@@ -878,8 +904,10 @@ export class Runtime {
     const last = w.last ?? new Map<string, Value[]>();
     const added = rows.rows.filter((r) => !last.has(r.map(key).join("|")));
     const removed = [...last].filter(([k]) => !now.has(k)).map(([, r]) => r);
-    w.last = now;
-    if (always || added.length || removed.length) w.cb(rows, tick, { added, removed });
+    if (!always && !added.length && !removed.length) return;
+    // Keep the previous answer independent of edits to the callback's rows.
+    w.last = new Map([...now].map(([k, row]) => [k, copyRow(row)]));
+    w.cb(rows, tick, { added, removed });
   }
 
   /** A declared watch's answer at a tick: read from its view, or by running its query. */
@@ -888,13 +916,14 @@ export class Runtime {
     const r = this.record(tick);
     const cols = w.plan.locals.filter((c) => !c.startsWith("_"));
     const idx = cols.map((c) => w.plan.locals.indexOf(c));
-    const undef = r.undef.get(w.view)?.sorted().map((t) => idx.map((i) => t[i]));
-    return { cols, rows: r.derived.get(w.view)!.sorted().map((t) => idx.map((i) => t[i])), ...(undef ? { undef } : {}) };
+    const project = (t: Tuple) => idx.map((i) => copyData(t[i]));
+    const undef = r.undef.get(w.view)?.sorted().map(project);
+    return { cols, rows: r.derived.get(w.view)!.sorted().map(project), ...(undef ? { undef } : {}) };
   }
 
   /** The facts of a relation that are neither true nor false at a tick (the well-founded semantics), sorted. */
   undefinedFacts(name: string, tick?: number): Tuple[] {
-    return this.record(tick).undef.get(name)?.sorted() ?? [];
+    return this.record(tick).undef.get(name)?.sorted().map(copyRow) ?? [];
   }
 
   /** Contents of one relation at a tick, sorted. */
@@ -902,7 +931,7 @@ export class Runtime {
     const r = this.record(tick);
     const set = r.derived.get(name) ?? r.base.get(name);
     if (!set) throw new FloorError(this.interp.unknownRel(name));
-    return set.sorted();
+    return set.sorted().map(copyRow);
   }
 
   relInfo(name: string): RelInfo | undefined { return this.prog.rels.get(name); }
