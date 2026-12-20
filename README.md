@@ -74,6 +74,8 @@ Named scenes run in order and enforce **actor-only checking**. The story tests r
 npm run floor -- examples/05-story.floor --test
 ```
 
+The [round-trip side story](examples/10-roundtrip.floor) uses `sender <- acknowledged(...)` to reply without passing a return address. Ana changes how she tells the story after Ben replies. Ben counts Dov's retelling as the same evidence, but Cara's independent account raises his confidence. Run `npm run floor -- examples/10-roundtrip.floor --ticks` to follow the messages.
+
 For host-driven programs without scenes, `Floor.start(source, { actorOnly: true })` enforces the same rule. A handler can change its own fields and rows starting with `self`. Other actors see only the published snapshot. See [actor-only checking](docs/language.md#actor-only-checking).
 
 To see the whole language at a glance, read **[Learn X in Y minutes, where X = Floor](docs/learn.md)**: every part of Floor in one commented program that runs, and the same program in every other syntax.
