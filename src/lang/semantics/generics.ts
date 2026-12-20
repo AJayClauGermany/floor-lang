@@ -248,11 +248,13 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
   const known = new Set<string>(["now"]);
   const arity = new Map<string, number>([["now", 1]]);
   const aliases = new Map<string, AliasDecl>();
+  /** A function given only its inputs is a test: `big(x)` holds when big returns true. */
+  const tests = new Map<string, number>();
   const fix = (n: string, k: number) => { if (!arity.has(n)) arity.set(n, k); };
   for (const d of ast.decls) {
     switch (d.k) {
       case "rel": known.add(d.name); arity.set(d.name, d.cols.length); break;
-      case "fn": known.add(d.name); fix(d.name, d.params.length + 1); break;
+      case "fn": known.add(d.name); fix(d.name, d.params.length + 1); tests.set(d.name, d.params.length); break;
       case "alias": aliases.set(d.name, d); known.add(d.name); if (d.cols) fix(d.name, d.cols.length); break;
       case "interface": known.add(d.name); fix(d.name, 1); break;
       case "actor":
@@ -290,6 +292,9 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
       return { name: canon(e.name), text: e.name };
     }
     if (e.k === "ctor" && !e.args.length && known.has(e.name)) return { name: e.name, text: e.name };
+    if (e.k === "ctor" && !e.args.length && ["Number", "String", "Bool", "Any"].includes(e.name)) {
+      throw new FloorError(`${want()}, but ${e.name} is a type: it says which values are allowed, not which ones there are. Pass a relation of the values you mean, or a function that tests them.`, e.loc);
+    }
     if (e.k === "field" && e.obj.k === "ctor" && !e.obj.args.length) {
       const n = `${e.obj.name}.${e.name}`;
       if (known.has(n)) return { name: n, text: n };
@@ -333,7 +338,7 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
         const n = arity.get(args[j].name);
         if (n === undefined) return;
         walk(r.body, (o) => {
-          if (!isAtom(o) || o.rel !== p.name || o.args.length === n) return;
+          if (!isAtom(o) || o.rel !== p.name || o.args.length === n || o.args.length === tests.get(args[j].name)) return;
           throw new FloorError(`${g.name}(…) uses '${p.name}' with ${o.args.length} column${o.args.length === 1 ? "" : "s"} (line ${o.loc.line}), but '${args[j].text}' has ${n}`, loc);
         });
       });

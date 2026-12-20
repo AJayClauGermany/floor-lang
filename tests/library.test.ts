@@ -237,3 +237,65 @@ describe("the library of relations", () => {
     }
   });
 });
+
+describe("domains", () => {
+  const src = `
+    actor Person(name) { on invite(n) { let c = spawn Person(n) } }
+    spawn @ana = Person("Ana")
+    spawn @ben = Person("Ben")
+    fact knows(@ana, @ana), knows(@ben, @ben), knows(@ana, @ben)
+    never "at most three people" if n = len([p for Person(p)]), n > 3
+    watch reflexivity_gap(knows, Person, x)
+    watch identity(Person, x, y)
+    rule refl() if reflexive(knows, Person)
+    at 1 { @ana <- invite("Cara") }
+    at 3 { @ben <- invite("Dov") }
+  `;
+  const rt = Floor.run(src);
+  const at = (q: string, t: number) => rt.query(q, t).rows.map((r) => r.map(show).join(" "));
+
+  it("change with the individuals, even when no pair changes", () => {
+    expect(at("refl()", 0)).toEqual([""]);
+    expect(at("identity(Person, x, y)", 0)).toEqual(["@ana @ana", "@ben @ben"]);
+    // Cara exists from tick 1
+    expect(at("refl()", 1)).toEqual([]);
+    expect(at("reflexivity_gap(knows, Person, x)", 1)).toEqual(["@person1"]);
+    expect(at("identity(Person, x, y)", 1).length).toBe(3);
+    expect(rt.history.every((t) => t.base.get("knows")!.size === 3)).toBe(true);
+  });
+
+  it("keep old snapshots, and a rolled-back spawn changes nothing", () => {
+    expect(rt.history[3].violations.map((v) => v.message)).toEqual(["at most three people"]);
+    expect(at("identity(Person, x, y)", 3)).toEqual(at("identity(Person, x, y)", 1));
+    expect(at("refl()", 0)).toEqual([""]);
+  });
+
+  it("can test values they can't list", () => {
+    const big = Floor.run(`
+      fact r(2, 4), r(3, 3), r(7, 7), r(2000000, 1), r(-1, 0)
+      relation allowed(x: Number): Bool => x >= 0 and x <= 1000000 and x != 3 and x != 5
+      watch restrict(r, allowed, x, y)
+      watch domain_gap(r, allowed, x, y)
+    `);
+    const q = (s: string) => big.query(s).rows.map((r) => r.map(show).join(" "));
+    expect(q("restrict(r, allowed, x, y)")).toEqual(["2 4", "7 7"]);
+    expect(q("domain_gap(r, allowed, x, y)")).toEqual(["-1 0", "3 3", "2000000 1"]);
+    expect(() => compile(`fact r(2, 2)\nrelation allowed(x: Number): Bool => x >= 0\nrule q() if reflexive(r, allowed)`))
+      .toThrow(/'allowed' is a function: it can test a value it is given, but not list the values it holds/);
+    expect(() => compile(`fact r(2, 2)\nrule q() if reflexive(r, Number)`)).toThrow(/Number is a type/);
+  });
+
+  it("leave unknown membership unknown", () => {
+    const u = Floor.run(`
+      fact r(1, 1), base(1), base(2)
+      rule d(x) if base(x), not out(x)
+      rule out(x) if base(x), not d(x)
+      watch complement(r, d, x, y)
+      rule refl() if reflexive(r, d)
+    `);
+    expect(u.relation("complement[r, d]")).toEqual([]);
+    expect(u.undefinedFacts("complement[r, d]")).toEqual([[1, 2], [2, 1], [2, 2]]);
+    expect(u.relation("refl")).toEqual([]);
+    expect(u.undefinedFacts("refl")).toEqual([[]]);
+  });
+});
