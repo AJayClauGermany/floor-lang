@@ -1,6 +1,6 @@
 # How far can Floor's relations go?
 
-Research report and implementation plan. Baseline: `c7b4362`. The findings and runnable examples below describe that revision. The seven stages are proposals, not a language specification or a commitment to add seven features.
+Research report and implementation plan. Original baseline: `c7b4362`. Experiment E and the weighted root calculations were verified on `04ea12e`. The roadmap stages are proposals, not a language specification.
 
 **Start by making one relational definition reusable across several named relations.** Floor already knows how to check a mathematical law, compute a closure, and compare small possible worlds. What it cannot do directly is accept an arbitrary table as an argument to a rule. Resolve that first, before adding a solver or a keyword for each law.
 
@@ -148,11 +148,63 @@ watch magnitude(y)
 
 The key is to **keep compatible bindings together**. Collapsing the two magnitudes is correct when only `y` is requested. Discarding either `(x, y)` pair earlier would lose a valid answer if a later condition asks for `x < 0`. Independent sets of possible numbers cannot, by themselves, represent this dependency.
 
+### Experiment E: two observers, one report
+
+This finite example uses ordinary Floor relations, not a new probability type. Ana and Ben are trying to locate Cara **at the same point in time**. They share a prior but disagree about how likely a witness is to report the lighthouse when Cara is there or elsewhere. These are likelihoods `P(report | location)`, not the conclusion `P(location | report)`.
+
+```floor
+actor Observer() {
+  on observe(event) { insert seen(self, event) }
+  on withdraw(event) { delete seen(self, event) }
+}
+spawn @ana = Observer()
+spawn @ben = Observer()
+
+fact prior("lighthouse", 0.5), prior("harbour", 0.3), prior("village", 0.2)
+fact report_rates(@ana, 0.8, 0.2), report_rates(@ben, 0.6, 0.4)
+rule likelihood(a, "report", place, p) if report_rates(a, hit, false_alarm), prior(place, _),
+  p = if place == "lighthouse" then hit else false_alarm
+rule likelihood(a, "search", place, p) if Observer(a), prior(place, _),
+  p = if place == "lighthouse" then 0 else 1
+rule likelihood(a, "sighting", place, p) if Observer(a), prior(place, _),
+  p = if place == "lighthouse" then 1 else 0
+
+fn product(xs) = xs.fold(1, (acc, v) => acc * v)
+rule weight(a, place, p * product([q for seen(a, e), likelihood(a, e, place, q)])) if
+  Observer(a), prior(place, p)
+rule total(a, sum([w for weight(a, place, w)])) if Observer(a)
+rule belief(a, place, w / z) if weight(a, place, w), total(a, z), z > 0, w > 0
+relation conflict(a) if total(a, 0)
+
+scene "Report" { for Observer(a) { a <- observe("report") } }
+scene "Same report again" { @ana <- observe("report") }
+scene "Lighthouse ruled out" { for Observer(a) { a <- observe("search") } }
+scene "Conflicting sighting" { @ben <- observe("sighting") }
+scene "Ben retracts the search" { @ben <- withdraw("search") }
+watch belief(a, place, p)
+watch conflict(a)
+```
+
+Read each triple in **lighthouse, harbour, village** order. A zero below means the hypothesis has no positive-weight row. A conflict means there is no distribution to normalize.
+
+| After | Ana | Ben |
+|---|---|---|
+| Initial state | 50%, 30%, 20% | 50%, 30%, 20% |
+| Report | 80%, 12%, 8% | 60%, 24%, 16% |
+| Same report again | 80%, 12%, 8% | 60%, 24%, 16% |
+| Lighthouse ruled out | 0%, 60%, 40% | 0%, 60%, 40% |
+| Conflicting sighting | 0%, 60%, 40% | `conflict(@ben)` |
+| Ben retracts the search | 0%, 60%, 40% | 100%, 0%, 0% |
+
+For Ana's first update the weights are `0.5*0.8`, `0.3*0.2`, `0.2*0.2`. Their sum is `0.5`; dividing each by it gives the first posterior. The same event ID is one fact even when delivered twice. This fixture supplies exactly one likelihood per observer, event and location and assumes conditional independence given location. The product alone does **not** check those assumptions: a missing likelihood would be silently skipped. See stage 5a for validation before generalizing it.
+
 ## Implementation roadmap
 
 Keep one committed snapshot. Reading, checking a property, deriving a view or exploring a hypothetical model must not confer write authority. A real change still requires an authorized transition. Keep effect declarations, private state, rollback, historical queries, explanations and the host boundary intact. In particular, **undefined**, **no solutions**, **unsupported query** and **search incomplete** are different outcomes.
 
-The order below is a sequence of experiments. Stages 1 to 3 form the first useful release. Stage 3a investigates alternative-valued expressions before committing to new syntax. Stage 4 needs finite domains, not a successful syntax experiment; stages 5 and 6 can then proceed independently. Stage 7 is conditional on measurements. References are attached to the decisions they inform; they are not proposed dependencies.
+The order below is a sequence of experiments. Stages 1 to 3 form the first useful release. Stage 3a investigates alternative-valued expressions; neither hypothetical worlds nor Bayesian updates depend on adopting that syntax. References inform decisions, not proposed dependencies.
+
+**Revised route:** Run experiment E now as a reference, without waiting for a general solver. Preserve assignment and evidence identity in stages 2 to 4. Use stage 5 to define how weights combine, 5a to validate actor-local updates and 5b to compare exact inference strategies. Stage 6 can develop hard-constraint pruning independently, but measure it against weighted answers before using it for inference. Stage 7 remains optional. Sampling is a separate host decision, not a prerequisite for computing beliefs.
 
 ### 1. Relation references
 
@@ -172,6 +224,8 @@ The order below is a sequence of experiments. Stages 1 to 3 form the first usefu
 
 **Prototype and tests:** Expand into ordinary rules wherever possible. Compare every generated graph from experiment B against independent graph traversal. Check `inverse(inverse(R)) = R`, composition associativity on compatible relations, `R` contained in its closure, and closure idempotence. Include self-loops, cycles, disconnected nodes and deletion of one of two supporting paths. Use experiment D to test projection: removing one root must remove its pair but not retract the magnitude while the other root still supports it.
 
+**Weighted projection:** Keep ordinary set semantics. In a weighted view, retain the assignment ID until aggregation: `(-4, 4, 0.5)` and `(4, 4, 0.5)` are disjoint alternatives. Projecting both to `(4, 0.5)` too early loses half the mass. Conversely, two proofs of the same assignment must not double it. Test both cases before optimizing projection or joins.
+
 **Pass when:** Generic and handwritten forms agree on rows, undefined facts and watch deltas. A `why` explanation identifies the original edges. A missing direct edge yields a witness without altering either actor. Introduce primitive operators only if ordinary rules cannot preserve semantics or measurements justify them.
 
 ### 3. Explicit domains
@@ -183,6 +237,8 @@ The order below is a sequence of experiments. Stages 1 to 3 form the first usefu
 **Prototype and tests:** Pass unary relations as domains before adding domain syntax. Repeat the census for sizes 0 to 3. Add an isolated character, then spawn another actor, checking that identity and reflexivity change even if no edges change. Verify old snapshots and rejected spawns. Test that an unbounded numeric type alone cannot drive enumeration.
 
 **Integer domains first:** Use explicit finite rows as the reference. Compare them with disjoint inclusive intervals and ranges with exclusions. Experiment D's `allowed` is `[0, 2] union {4} union [6, 7]`. Check intersection, difference, empty and singleton results, negative bounds and exclusions at both endpoints. Test a large range with two holes for membership without listing every integer. Keep the domain of admissible numbers separate from the identity of the variable drawing from it.
+
+Distinguish the **domain** (admissible values), **support** (currently positive mass) and **distribution** (normalized weights). Zero removes a value from support, not from the domain. A uniform prior is an explicit policy over a finite, nonempty set of distinct outcomes, not a consequence of finding multiple answers. There is no uniform distribution over all integers.
 
 **Pass when:** All census counts match and a missing self-edge identifies the affected individual. For two-valued finite inputs, complement twice returns the original relation within scope. Unknown membership must not silently become false.
 
@@ -202,7 +258,7 @@ The order below is a sequence of experiments. Stages 1 to 3 form the first usefu
    let z = x + 1
    ```
 
-2. Evaluate pure operations per consistent binding. Observing `y` alone gives `4`; observing `(x, y, z)` gives `(-4, 4, -3)` and `(4, 4, 5)`. Check that `let a = x` shares the choice even across a function call, while a fresh root binding is independent. Duplicating or inlining an expression must not change which choices are shared.
+2. Evaluate pure operations per consistent binding. Observing `y` alone gives `4`; observing `(x, y, z)` gives `(-4, 4, -3)` and `(4, 4, 5)`. Check that `let a = x` shares the choice even across a function call. Fresh bindings can vary separately, but statistical independence requires a model. Duplicating or inlining an expression must not change which choices are shared.
 3. Distinguish a comparison used as a value (`x > 0` yields both Booleans) from the same comparison as a guard (keep only `x = 4`). Test zero, one and two answers with `square(x, -1)`, `square(x, 0)` and `square(x, 16)`. Decide how to report an arithmetic error in one branch; do not silently equate errors, `None`, undefined truth and no solutions.
 4. Define where alternatives may leave the scope. Initially require a unique concrete result or explicit collection, reduction or iteration before state writes, sends and host effects. Do not pick the first solution or broadcast implicitly. Test zero and multiple recipients, and two derivations of the same recipient.
 
@@ -218,6 +274,8 @@ The order below is a sequence of experiments. Stages 1 to 3 form the first usefu
 
 Carry stage 3a's sharing test into worlds: the two valid path colorings give each node both colors individually, but adjacent nodes never share a color in a valid world. Join observations on the same world ID before projecting it away. A possible value is not a separate live timeline.
 
+For weighted worlds, specify which mutually exclusive assignments carry prior mass. Finding two stable models does not make them equiprobable. Distinguish a logically possible world with zero prior weight from an invalid world. Do not normalize an incomplete enumeration and present it as the exact posterior.
+
 **Pass when:** Candidates cannot leak facts across worlds or touch live actor IDs, queues, effects, history or watches. Only an explicitly selected action sent as a normal message can change the live world. Exhaustion, no models and a budget cutoff have distinct reports. Never claim necessity from a partial search.
 
 ### 5. Evidence and aggregation
@@ -230,14 +288,50 @@ Carry stage 3a's sharing test into worlds: the two valid path colorings give eac
 | Shortest distance | Add | Minimum |
 | Strongest weakest link | Minimum | Maximum |
 | Best path under independent edge probabilities | Multiply | Maximum |
+| Finite probability model | Multiply factors for one assignment | Sum mass over disjoint assignments |
 
 **Before coding:** Study [Scallop's reasoning modes](https://www.scallop-lang.org/), [Flix fixpoints](https://doc.flix.dev/fixpoints.html) and Green, Karvounarakis and Tannen, *Provenance Semirings* (2007). Decide whether the unit is a distinct row, derivation or source event. Separate aggregation on completed results from aggregation inside recursion. For recursion, specify monotonicity, duplicate handling, termination and retraction behavior before accepting user-defined operators.
 
 **Prototype and tests:** Start with [existing lattice and probability examples](../examples/08-logics.floor). For two independent causes of probability `0.5`, the union is `0.75`; two retellings of the same cause still give `0.5`. The maximum is a best path, not the probability of any path. Track source identity in the test data. Duplicate a report, retract the strongest one, reverse input order and add a cycle.
 
-Do not assign equal probabilities to the roots in experiment D just because there are two. Distinct answers, supporting derivations and independent sources are different counts. Use the [round-trip story](../examples/10-roundtrip.floor) to test that a second teller can support the same observation without becoming a second eyewitness.
+Use the [round-trip story](../examples/10-roundtrip.floor) to distinguish a teller, an original observation and a derivation. A second teller can support the same observation without becoming a second eyewitness. Combining overlapping events is not ordinary addition; neither `max` nor a sum of path probabilities generally gives the probability of reachability.
+
+**Weighted version of experiment D:** Give the roots explicit weights `1:1`, then `1:9` in `(-4, 4)` order. A deterministic function transports each assignment's weight unchanged. Sum weights for identical outputs only when the input assignments are disjoint. Compare these results against explicit enumeration:
+
+| Query | Uniform prior | Prior `1:9` |
+|---|---|---|
+| `abs(x)` | `4` with probability 1 | Same |
+| `x - x` | `0` with probability 1 | Same |
+| `x - y`, independent draws from the same prior | `-8: 0.25, 0: 0.5, 8: 0.25` | `-8: 0.09, 0: 0.82, 8: 0.09` |
+| `x > 0` as a Boolean | True with probability 0.5 | True with probability 0.9 |
+| Condition on `x > 0` | `4` with probability 1 | Same |
 
 **Pass when:** Each interpretation agrees with a hand calculation or small enumerated worlds, incremental updates match full recomputation, and unsupported recursive sums are rejected. Keep the story's current confidence heuristic labeled as such. Do not infer independence from distinct tellers.
+
+### 5a. Bayesian refinement per actor
+
+**Goal:** Derive beliefs from actor-owned observations, not by overwriting the world or repeatedly multiplying yesterday's posterior by the entire history. Start with finite, mutually exclusive and exhaustive hypotheses. Group by observer, subject and question, including the time the question refers to. Experiment E fixes all but the observer.
+
+**Model:** For a hypothesis `h`, compute `w(h) = prior(h) * P(observations | h)`, `Z = sum_h w(h)` and, only for `Z > 0`, `posterior(h) = w(h) / Z`. Hard constraints contribute 0 or 1. Soft factors can favor some assignments; call the result a Bayesian posterior only when the factors represent a justified likelihood model. Multiplying individual likelihoods requires conditional independence given the hypothesis, or an explicit conditional factorization.
+
+**Prototype in order:**
+
+1. Reproduce experiment E using ordinary relations. Vary the prior independently of the observer's hit and false-alarm rates. Require complete, unique likelihood entries for the observed events, valid probabilities and a normalized prior. Reject missing, duplicate-conflicting, negative or non-finite inputs rather than treating them as neutral evidence.
+2. Key reports by observation ID, not message delivery. A forwarded report changes nothing. A second conditionally independent report with Ana's rates raises her lighthouse belief from `4/5` to `16/17`. If reports share a source of error, model that source jointly instead of assuming independence from different IDs.
+3. Retract evidence and correct a witness model. Recompute from the original factors and compare with incremental updates, including when a zero disappears. A zero prior stays zero under ordinary conditioning; revising the prior is a different operation. `Z = 0` means the evidence has no support under this model. Report it locally, not as a uniform fallback, a random choice or a global tick rejection.
+4. Separate belief about a fixed event from tracking movement. For changing locations, first predict the next distribution using `P(next | previous)`, then condition on **new** evidence. Test one movement step, a tick with no observation and a delayed report about the earlier tick. Compare replay from that tick with a full recomputation. Do not reinterpret an old sighting as a fresh one or assume confidence decay is a movement model.
+
+**Pass when:** Within a documented tolerance, valid distributions sum to one per group and are invariant under reordering evidence or multiplying all weights by a common positive constant. Removing evidence restores the earlier belief for a fixed question. A conflict for Ben never changes Ana's rows. Historical reads, rollback and watch deltas agree with recomputation. An explanation traces a posterior to its prior, event IDs, likelihoods and normalizer.
+
+### 5b. Joint distributions and inference
+
+**Goal:** Represent a factor as a relation from a tuple of variables to a finite nonnegative weight. Join factors on shared variables, multiply compatible factors once, sum over hidden variables and normalize the requested results. Start with explicit joint rows as the correctness reference. Keep a distinction between a Bayesian network's conditional distributions and a general factor graph's weights.
+
+**First test:** Ben and Cara each have an independent uniform prior over harbour and lighthouse. The four assignments start at `0.25` each. A hard `together` factor leaves two, each with posterior `0.5`. Observing Ben at the harbour must then put Cara there with probability 1. Removing `together` leaves Cara at `0.5`. Separate single-person distributions cannot distinguish these cases.
+
+**Before optimizing:** Compare [ProbLog](https://dtai.cs.kuleuven.be/problog/) on shared probabilistic facts, [WebPPL](https://webppl.org/) and [Anglican](https://probprog.github.io/anglican/) on conditioning versus sampling, and Kschischang, Frey and Loeliger, *Factor Graphs and the Sum-Product Algorithm* (2001) on local computation. Investigate weighted constraint satisfaction separately: minimizing cost or finding the most likely joint assignment is not summing over alternatives.
+
+**Pass when:** Exact variable elimination matches enumeration for every small test graph, including shared causes, deterministic constraints, disconnected components and cycles. Compare elimination orders by peak intermediate rows and runtime. Test long chains of small likelihoods against a high-precision reference; compare rescaling and log-space summation so numerical underflow is not mistaken for impossible evidence. Defer approximate inference until an exact baseline and accuracy budget exist.
 
 ### 6. Constraint propagation
 
@@ -248,6 +342,8 @@ Do not assign equal probabilities to the roots in experiment D just because ther
 **Prototype and tests:** Extend the [equation solver](../src/lang/semantics/solve.ts) only after recording the current candidate counts. Narrow supported finite domains until stable, branch on remaining choices, then check answers forwards. Compare with exhaustive search on small random systems, the `(6, 4)` example, five queens (10 solutions), tied optima, inconsistent bounds and unconstrained variables.
 
 Use stage 3's integer domains and stage 3a's binding semantics together. With `x` and `y` in `1..10` inclusive, `x + y = 10` admits nine pairs. Adding `x > y` leaves four; `x - y = 2` leaves only `(6, 4)`. Check the complete pairs at every step, not just each variable's bounds. Retain the equation even when neither domain can shrink further. Removing a constraint in a later snapshot must restore the corresponding possibilities.
+
+**Weighted check:** Prune proven impossibilities, not merely unlikely assignments. Compare the surviving support, total mass `Z` and normalized answers with stage 5b's enumeration. Preserving the best solution alone is insufficient. Keep exact pruning separate from any explicitly approximate cutoff.
 
 **Deferred research:** Separate membership, finding one witness, enumeration and proving completeness. Only after the finite tests pass, try an unbounded integer predicate and a string domain defined by regular-language intersection and difference. Compare finite automata with the [SMT-LIB strings theory](https://smt-lib.org/theories-UnicodeStrings.shtml). A pattern that tests a string does not guarantee finite enumeration. Unsupported operations and exhausted budgets must not return an empty answer as if impossibility were proved.
 
@@ -263,9 +359,11 @@ Use stage 3's integer domains and stage 3a's binding semantics together. With `x
 
 **Pass when:** Small complete results match the independent reference, incomplete results are labeled, replay needs no solver, and a host without the integration still runs ordinary Floor programs. Never let solver latency block a normal tick or a solver write actor state directly.
 
+**Optional decision boundary:** Computing a distribution requires no randomness. Compare deterministic policies (threshold, highest probability with explicit tie handling, expected utility) with an explicit host draw. A distribution never sends messages by itself. If sampling is needed, record the request, snapshot and sampled outcome for replay. Verify that conflict or incomplete inference cannot silently trigger a draw, and rejected ticks cause no external action. Label approximate estimates with method, budget and uncertainty; do not infer zero probability from zero observed samples.
+
 ## Verification and handoff
 
-1. **Capture the baseline first.** Turn experiments A to D into regression fixtures before changing the language. Keep negative tests for unsupported cases. Compare actual rows, not just counts. For the census, independently iterate integer masks and check the mathematical definitions directly, without Floor's planner. For alternatives, compare projected rows and full bindings separately against explicit enumeration.
+1. **Capture the baseline first.** Turn experiments A to E into regression fixtures before changing the language. Keep negative tests for unsupported cases. Compare actual rows, not just counts. For the census, independently iterate integer masks and check the mathematical definitions directly, without Floor's planner. For alternatives, compare projected rows and full bindings separately against explicit enumeration. For weighted answers, check per-actor mass, support and conflicts at every tick against hand calculations or an independent joint table.
 2. **Build one vertical slice.** Specialize one read-only closure definition for two graphs. Compare against handwritten rules and the tagged encoding. Measure compile time, generated rule count, changed rows and work per tick. Decide whether references need runtime identity only after this comparison.
 3. **Exercise time and ownership.** Insert and remove edges, reject a transition, query old snapshots and replay the story. Compare incremental and fresh evaluation after each tick, including undefined facts, watch deltas, messages, effects and explanations. Use [snapshot](../tests/snapshot.test.ts), [incremental](../tests/incremental.test.ts) and [law](../tests/laws.test.ts) tests as templates.
 4. **Measure before extending.** Benchmark sparse chains, dense cyclic graphs, disconnected graphs, repeated small edits and bounded search separately. Record revision, Node version, hardware, input size, seed, warmup, median and tail latency, peak memory and search work. Compare against the same workload on the baseline. Set budgets for the intended host before deciding whether to add a new execution strategy.
