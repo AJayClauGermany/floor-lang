@@ -6,7 +6,8 @@
 // The library is in the Recommended syntax, pinned by its front matter, so it reads the
 // same whatever syntax a program is written in.
 //
-// Binary relations throughout: `r(x, y)`. Domains are unary relations: `d(x)`.
+// Binary relations: `r(x, y)`. Domains and sets are unary relations, `d(x)`, or tests.
+// Integer spans are binary relations of inclusive ends, `s(lo, hi)`.
 // Properties come in pairs: a *gap* relation lists the counterexamples, and the property
 // holds when there are none. A query can show the gaps, a watch track them, and `never`
 // forbid them; the property alone only says yes or no.
@@ -18,48 +19,84 @@ export const RELATIONS_LIBRARY = `---
 syntax: 2
 ---
 // Transformations: each is a new relation; the relations it is given are untouched.
-relation inverse(r, x, y) if r(y, x)
-relation compose(r, s, x, z) if r(x, y), s(y, z)
-relation union(r, s, x, y) if r(x, y)
+relation inverse(r: Relation, x, y) if r(y, x)
+relation compose(r: Relation, s: Relation, x, z) if r(x, y), s(y, z)
+relation union(r: Relation, s: Relation, x, y) if r(x, y)
 relation union(r, s, x, y) if s(x, y)
-relation intersection(r, s, x, y) if r(x, y), s(x, y)
-relation difference(r, s, x, y) if r(x, y), not s(x, y)
-relation symmetric_closure(r, x, y) if r(x, y)
+relation intersection(r: Relation, s: Relation, x, y) if r(x, y), s(x, y)
+relation difference(r: Relation, s: Relation, x, y) if r(x, y), not s(x, y)
+relation symmetric_closure(r: Relation, x, y) if r(x, y)
 relation symmetric_closure(r, x, y) if r(y, x)
-relation closure(r, x, y) if r(x, y)
+relation closure(r: Relation, x, y) if r(x, y)
 relation closure(r, x, z) if closure(r, x, y), r(y, z)
 
 // Properties, each with its counterexamples.
-relation transitivity_gap(r, x, y, z) if r(x, y), r(y, z), not r(x, z)
-relation transitive(r) if not transitivity_gap(r, _, _, _)
-relation symmetry_gap(r, x, y) if r(x, y), not r(y, x)
-relation symmetric(r) if not symmetry_gap(r, _, _)
-relation antisymmetry_gap(r, x, y) if r(x, y), r(y, x), x != y
-relation antisymmetric(r) if not antisymmetry_gap(r, _, _)
-relation functional_gap(r, x, y, z) if r(x, y), r(x, z), y != z
-relation functional(r) if not functional_gap(r, _, _, _)
-relation subset_gap(r, s, x, y) if r(x, y), not s(x, y)
-relation subset(r, s) if not subset_gap(r, s, _, _)
-relation equal(r, s) if subset(r, s), subset(s, r)
+relation transitivity_gap(r: Relation, x, y, z) if r(x, y), r(y, z), not r(x, z)
+relation transitive(r: Relation) if not transitivity_gap(r, _, _, _)
+relation symmetry_gap(r: Relation, x, y) if r(x, y), not r(y, x)
+relation symmetric(r: Relation) if not symmetry_gap(r, _, _)
+relation antisymmetry_gap(r: Relation, x, y) if r(x, y), r(y, x), x != y
+relation antisymmetric(r: Relation) if not antisymmetry_gap(r, _, _)
+relation functional_gap(r: Relation, x, y, z) if r(x, y), r(x, z), y != z
+relation functional(r: Relation) if not functional_gap(r, _, _, _)
+relation subset_gap(r: Relation, s: Relation, x, y) if r(x, y), not s(x, y)
+relation subset(r: Relation, s: Relation) if not subset_gap(r, s, _, _)
+relation equal(r: Relation, s: Relation) if subset(r, s), subset(s, r)
 
 // Relative to a domain d: what is reflexive, total or a complement depends on which
 // individuals there are, not only on the pairs.
 rule identity(d, x, x) if d(x)
-relation restrict(r, d, x, y) if r(x, y), d(x), d(y)
-relation domain_gap(r, d, x, y) if r(x, y), not d(x)
+relation restrict(r: Relation, d: Relation, x, y) if r(x, y), d(x), d(y)
+relation domain_gap(r: Relation, d: Relation, x, y) if r(x, y), not d(x)
 relation domain_gap(r, d, x, y) if r(x, y), not d(y)
-relation reflexivity_gap(r, d, x) if d(x), not r(x, x)
-relation reflexive(r, d) if not reflexivity_gap(r, d, _)
-relation irreflexivity_gap(r, d, x) if d(x), r(x, x)
-relation irreflexive(r, d) if not irreflexivity_gap(r, d, _)
-relation totality_gap(r, d, x, y) if d(x), d(y), not r(x, y), not r(y, x)
-relation total(r, d) if not totality_gap(r, d, _, _)
-relation complement(r, d, x, y) if d(x), d(y), not r(x, y)
-relation reflexive_closure(r, d, x, y) if r(x, y)
+relation reflexivity_gap(r: Relation, d: Relation, x) if d(x), not r(x, x)
+relation reflexive(r: Relation, d: Relation) if not reflexivity_gap(r, d, _)
+relation irreflexivity_gap(r: Relation, d: Relation, x) if d(x), r(x, x)
+relation irreflexive(r: Relation, d: Relation) if not irreflexivity_gap(r, d, _)
+relation totality_gap(r: Relation, d: Relation, x, y) if d(x), d(y), not r(x, y), not r(y, x)
+relation total(r: Relation, d: Relation) if not totality_gap(r, d, _, _)
+relation complement(r: Relation, d: Relation, x, y) if d(x), d(y), not r(x, y)
+relation reflexive_closure(r: Relation, d: Relation, x, y) if r(x, y)
 rule reflexive_closure(r, d, x, x) if d(x)
-relation preorder(r, d) if reflexive(r, d), transitive(r)
-relation partial_order(r, d) if preorder(r, d), antisymmetric(r)
-relation equivalence(r, d) if preorder(r, d), symmetric(r)
+relation preorder(r: Relation, d: Relation) if reflexive(r, d), transitive(r)
+relation partial_order(r: Relation, d: Relation) if preorder(r, d), antisymmetric(r)
+relation equivalence(r: Relation, d: Relation) if preorder(r, d), symmetric(r)
+
+// Sets: one-column relations, such as domains. A set given as a test (a function that
+// returns true or false) can be intersected with or taken away from a set that lists
+// its members, but not listed itself: set_union of two tests has no rows to list.
+relation set_union(a: Relation, b: Relation, x) if a(x)
+relation set_union(a, b, x) if b(x)
+relation set_intersection(a: Relation, b: Relation, x) if a(x), b(x)
+relation set_difference(a: Relation, b: Relation, x) if a(x), not b(x)
+relation set_complement(a: Relation, d: Relation, x) if d(x), not a(x)
+relation set_product(a: Relation, b: Relation, x, y) if a(x), b(y)
+relation set_image(r: Relation, a: Relation, y) if a(x), r(x, y)
+relation set_subset_gap(a: Relation, b: Relation, x) if a(x), not b(x)
+relation set_subset(a: Relation, b: Relation) if not set_subset_gap(a, b, _)
+relation set_equal(a: Relation, b: Relation) if set_subset(a, b), set_subset(b, a)
+relation set_disjoint(a: Relation, b: Relation) if not set_intersection(a, b, _)
+
+// Integer spans: s(lo, hi) holds every integer from lo to hi, both ends included. Rows may
+// overlap or touch. Spans are tested and combined from their ends alone, so a span of a
+// million integers costs what a span of one does. Only span_values lists the integers.
+relation span_values(s: Relation, x) if s(lo, hi), x in range(lo, hi + 1)
+relation span_restrict(s: Relation, c: Relation, x) if c(x), s(lo, hi), x >= lo, x <= hi
+relation span_gap(s: Relation, c: Relation, x) if c(x), not span_restrict(s, c, x)
+// A combination of two sets of spans can only start or stop next to one of their ends.
+relation span_near(a: Relation, b: Relation, p) if a(lo, hi), q in [lo, hi], d in [-1, 0, 1], p = q + d
+relation span_near(a, b, p) if b(lo, hi), q in [lo, hi], d in [-1, 0, 1], p = q + d
+// The longest runs of those points that a set of them, inside, holds.
+relation span_runs(inside: Relation, near: Relation, lo, hi) if inside(lo), near(lo - 1), not inside(lo - 1),
+  hi = min([e for inside(e), near(e + 1), not inside(e + 1), e >= lo])
+relation span_union(a: Relation, b: Relation, lo, hi) if
+  span_runs(set_union(span_restrict(a, span_near(a, b)), span_restrict(b, span_near(a, b))), span_near(a, b), lo, hi)
+relation span_intersection(a: Relation, b: Relation, lo, hi) if
+  span_runs(span_restrict(b, span_restrict(a, span_near(a, b))), span_near(a, b), lo, hi)
+relation span_difference(a: Relation, b: Relation, lo, hi) if
+  span_runs(span_gap(b, span_restrict(a, span_near(a, b))), span_near(a, b), lo, hi)
+relation span_normal(s: Relation, lo, hi) if span_union(s, s, lo, hi)
+relation span_size(s: Relation, n) if n = sum([hi - lo + 1 for span_normal(s, lo, hi)])
 `;
 
 let parsed: Program | undefined;

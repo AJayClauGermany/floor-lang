@@ -254,7 +254,10 @@ describe("the library of relations", () => {
 
   it("is made only of definitions, and reads back the same in every preset", () => {
     const lib = relationsLibrary();
-    const prog = compile(program(new Set([pair(1, 2)]), new Set(), [1]));
+    const sets = ["set_union(d, d, x)", "set_intersection(d, d, x)", "set_difference(d, d, x)", "set_complement(d, d, x)", "set_product(d, d, x, y)", "set_image(r, d, y)",
+      "set_subset_gap(d, d, x)", "set_subset(d, d)", "set_equal(d, d)", "set_disjoint(d, d)", "span_values(r, x)", "span_gap(r, d, x)", "span_restrict(r, d, x)",
+      "span_union(r, s, lo, hi)", "span_intersection(r, s, lo, hi)", "span_difference(r, s, lo, hi)", "span_normal(r, lo, hi)", "span_size(r, n)"];
+    const prog = compile(program(new Set([pair(1, 2)]), new Set(), [1]) + sets.map((q) => `watch ${q}`).join("\n"));
     const names = new Set(lib.decls.flatMap((d) => (d.k === "rule" ? [d.head.rel] : [])));
     for (const n of names) expect(prog.generics.generics.has(n), n).toBe(true);
     expect(lib.decls.every((d) => d.k === "rule")).toBe(true);
@@ -325,5 +328,126 @@ describe("domains", () => {
     expect(u.undefinedFacts("complement[r, d]")).toEqual([[1, 2], [2, 1], [2, 2]]);
     expect(u.relation("refl")).toEqual([]);
     expect(u.undefinedFacts("refl")).toEqual([[]]);
+  });
+});
+
+describe("sets", () => {
+  const ints = (xs: Iterable<number>) => [...new Set(xs)].sort((a, b) => a - b).join(" ");
+  const col = (rt: Runtime, q: string) => rt.query(q).rows.map((r) => r.map(show).join(",")).sort((a, b) => Number(a.split(",")[0]) - Number(b.split(",")[0]) || a.localeCompare(b)).join(" ");
+
+  it("agree with a direct calculation on random sets", () => {
+    for (let seed = 1; seed <= 40; seed++) {
+      const rnd = rng(seed * 13);
+      const pick = (n: number) => Math.floor(rnd() * n);
+      const set = () => new Set(Array.from({ length: pick(6) }, () => pick(6)));
+      const a = set(), b = set(), d = new Set([0, 1, 2, 3, 4, 5].filter(() => rnd() < 0.8));
+      const r = randRel(pick, 6, pick(6));
+      const facts = [...[...a].map((x) => `a(${x})`), ...[...b].map((x) => `b(${x})`), ...[...d].map((x) => `d(${x})`), ...pairs(r).map(([x, y]) => `r(${x}, ${y})`)];
+      const rt = Floor.run(`relation a(x)\nrelation b(x)\nrelation d(x)\nrelation r(x, y)\n${facts.length ? `fact ${facts.join(", ")}` : ""}
+        watch set_union(a, b, x)
+        watch set_intersection(a, b, x)
+        watch set_difference(a, b, x)
+        watch set_complement(a, d, x)
+        watch set_product(a, b, x, y)
+        watch set_image(r, a, y)
+        watch set_subset_gap(a, b, x)
+        rule props(s, e, j) if s = set_subset(a, b), e = set_equal(a, b), j = set_disjoint(a, b)`);
+      const at = `seed ${seed}`;
+      expect(rt.history[0].errors, at).toEqual([]);
+      const A = [...a], B = [...b];
+      expect(col(rt, "set_union(a, b, x)"), at).toBe(ints([...A, ...B]));
+      expect(col(rt, "set_intersection(a, b, x)"), at).toBe(ints(A.filter((x) => b.has(x))));
+      expect(col(rt, "set_difference(a, b, x)"), at).toBe(ints(A.filter((x) => !b.has(x))));
+      expect(col(rt, "set_subset_gap(a, b, x)"), at).toBe(ints(A.filter((x) => !b.has(x))));
+      expect(col(rt, "set_complement(a, d, x)"), at).toBe(ints([...d].filter((x) => !a.has(x))));
+      expect(rt.query("set_product(a, b, x, y)").rows.length, at).toBe(a.size * b.size);
+      expect(col(rt, "set_image(r, a, y)"), at).toBe(ints(pairs(r).filter(([x]) => a.has(x)).map(([, y]) => y)));
+      const sub = A.every((x) => b.has(x)), sup = B.every((x) => a.has(x));
+      expect(got(rt, "props(s, e, j)"), at).toBe([sub, sub && sup, !A.some((x) => b.has(x))].join(","));
+    }
+  });
+
+  it("can take a test where a member is given, and refuse to list one", () => {
+    const rt = Floor.run(`
+      fact seen(1), seen(2), seen(3), seen(4)
+      relation even(x) => x % 2 == 0
+      watch set_intersection(seen, even, x)
+      watch set_difference(seen, even, x)
+    `);
+    expect(col(rt, "set_intersection(seen, even, x)")).toBe("2 4");
+    expect(col(rt, "set_difference(seen, even, x)")).toBe("1 3");
+    expect(() => compile(`relation even(x) => x % 2 == 0\nrelation small(x) => x < 3\nrule q(x) if set_union(even, small, x)`)).toThrow(/'even' is a function: it can test a value it is given, but not list the values it holds/);
+  });
+});
+
+describe("integer spans", () => {
+  const ints = (xs: Iterable<number>) => [...new Set(xs)].sort((a, b) => a - b);
+  /** Spans as the maximal runs of a finite set of integers: the reference the library must match. */
+  const runs = (xs: Iterable<number>) => {
+    const out: string[] = [];
+    let lo: number | null = null, prev = 0;
+    for (const x of ints(xs)) {
+      if (lo !== null && x === prev + 1) { prev = x; continue; }
+      if (lo !== null) out.push(`${lo},${prev}`);
+      lo = prev = x;
+    }
+    if (lo !== null) out.push(`${lo},${prev}`);
+    return out.join(" ");
+  };
+  const members = (spans: [number, number][]) => new Set(spans.flatMap(([lo, hi]) => Array.from({ length: hi - lo + 1 }, (_, i) => lo + i)));
+  const spansOf = (rt: Runtime, q: string) => rt.query(q).rows.map((r) => r.map(show).join(",")).sort((x, y) => Number(x.split(",")[0]) - Number(y.split(",")[0])).join(" ");
+
+  it("combine as the finite sets of integers they hold", () => {
+    for (let seed = 1; seed <= 60; seed++) {
+      const rnd = rng(seed * 31);
+      const pick = (n: number) => Math.floor(rnd() * n);
+      const spans = (): [number, number][] => Array.from({ length: pick(4) }, () => { const lo = pick(12) - 3; return [lo, lo + pick(4)]; });
+      const a = spans(), b = spans();
+      const facts = [...a.map(([l, h]) => `a(${l}, ${h})`), ...b.map(([l, h]) => `b(${l}, ${h})`)];
+      const rt = Floor.run(`relation a(lo, hi)\nrelation b(lo, hi)\n${facts.length ? `fact ${facts.join(", ")}` : ""}
+        watch span_union(a, b, lo, hi)
+        watch span_intersection(a, b, lo, hi)
+        watch span_difference(a, b, lo, hi)
+        watch span_normal(a, lo, hi)
+        watch span_values(a, x)
+        rule size(n) if span_size(a, n)
+        relation listed(x) if set_union(span_values(a), span_values(b), x)`);
+      const at = `seed ${seed}: a ${JSON.stringify(a)} b ${JSON.stringify(b)}`;
+      expect(rt.history[0].errors, at).toEqual([]);
+      const A = members(a), B = members(b);
+      expect(spansOf(rt, "span_union(a, b, lo, hi)"), at).toBe(runs([...A, ...B]));
+      expect(spansOf(rt, "span_intersection(a, b, lo, hi)"), at).toBe(runs([...A].filter((x) => B.has(x))));
+      expect(spansOf(rt, "span_difference(a, b, lo, hi)"), at).toBe(runs([...A].filter((x) => !B.has(x))));
+      expect(spansOf(rt, "span_normal(a, lo, hi)"), at).toBe(runs(A));
+      expect(rt.query("span_values(a, x)").rows.map((r) => r[0])).toEqual(ints(A));
+      expect(rt.query("size(n)").rows, at).toEqual([[A.size]]);
+      // the same union, listed member by member, is the explicit reference inside Floor
+      expect(spansOf(rt, "span_union(a, b, lo, hi)"), at).toBe(runs(rt.query("listed(x)").rows.map((r) => r[0] as number)));
+    }
+  });
+
+  it("test and take away from a large span without listing it", () => {
+    const rt = Floor.run(`
+      fact allowed(0, 1000000), hole(3, 3), hole(5, 5), seen(-1), seen(2), seen(3), seen(500000), seen(2000000)
+      relation kept(lo, hi) if span_difference(allowed, hole, lo, hi)
+      watch kept(lo, hi)
+      watch span_restrict(kept, seen, x)
+      watch span_gap(kept, seen, x)
+      rule size(n) if span_size(kept, n)
+      at 1 { delete hole(3, 3) }
+    `);
+    const at0 = (q: string) => rt.query(q, 0).rows.map((r) => r[0]).sort((a, b) => Number(a) - Number(b));
+    expect(at0("kept(lo, hi)")).toEqual([0, 4, 6]);
+    expect(rt.query("kept(6, hi)", 0).rows).toEqual([[1000000]]);
+    expect(at0("span_restrict(kept, seen, x)")).toEqual([2, 500000]);
+    expect(at0("span_gap(kept, seen, x)")).toEqual([-1, 3, 2000000]);
+    expect(rt.query("size(n)", 0).rows).toEqual([[999999]]);
+    // the largest relation any rule made has a few dozen rows, not a million
+    const largest = Math.max(...[...rt.history[0].derived.values()].map((s) => s.size));
+    expect(largest).toBeLessThan(50);
+    // a later tick takes the hole back; the earlier one keeps its answer
+    expect(spansOf(rt, "kept(lo, hi)")).toBe("0,4 6,1000000");
+    expect(rt.query("size(n)").rows).toEqual([[1000000]]);
+    expect(at0("kept(lo, hi)")).toEqual([0, 4, 6]);
   });
 });
