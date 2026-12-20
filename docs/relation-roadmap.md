@@ -1,30 +1,183 @@
 # How far can Floor's relations go?
 
-Research report and implementation plan. Original baseline: `c7b4362`. Experiment E and the weighted root calculations were verified on `04ea12e`. Stages 1 to 3 are implemented on top of `ad960b8`; see [Progress](#progress), and [the hands-on guide](relations-guide.md) to try them. The remaining stages are parked until the [open questions](#open-questions-for-later-review) are reviewed; they are proposals, not a language specification.
+Research report and implementation plan. Original baseline: `c7b4362`. Experiment E and the weighted root calculations were verified on `04ea12e`. Stages 1 to 3 were implemented on top of `ad960b8` and released with [a hands-on guide](relations-guide.md). The seven questions that release left open have since been reviewed; the [decisions](#decisions) record what was decided, why, and what was done about each. Stages not marked implemented are proposals, not a language specification.
 
-**Start by making one relational definition reusable across several named relations.** Floor already knows how to check a mathematical law, compute a closure, and compare small possible worlds. What it cannot do directly is accept an arbitrary table as an argument to a rule. Resolve that first, before adding a solver or a keyword for each law.
+**Start by making one relational definition reusable across several named relations.** Floor already knows how to check a mathematical law, compute a closure, and compare small possible worlds. What it could not do was accept an arbitrary table as an argument to a rule. That came first, before any solver or keyword for each law. The first deliverable was a single definition of transitive closure used on two different graphs, producing the same answers, explanations and reactive updates as two handwritten definitions. Compile-time substitution sufficed, so there is no runtime predicate dispatch.
 
-The first deliverable should be a single definition of transitive closure used on two different graphs. It must produce the same answers, explanations and reactive updates as two handwritten definitions. If compile-time substitution suffices, stop there rather than adding runtime predicate dispatch.
+## How to read this
+
+Each item says which of these it is. A label is a claim about the state of the repository, and the tests named next to it check it.
+
+| Label | Meaning |
+|---|---|
+| **Implemented** | In the language, documented and tested. |
+| **Accepted** | Decided. Implement as described; some parts may already be implemented. |
+| **Current behaviour** | Kept on purpose for now, with the reason. May be revisited; says what would reopen it. |
+| **Proposed** | A design that needs a decision before it is built. |
+| **Prototype** | Experimental code outside the language, in [experiments/](../experiments/README.md), with tests. Nothing in `src/` uses it. |
+| **Research** | An open investigation. Nothing is committed. |
+| **Parked** | Not started in this round. |
+
+## The unifying goal
+
+> Can Floor represent ordinary values, possible values, constrained values, weighted values, probabilistic values, expressions and relationships through a common relational foundation, without requiring the programmer to learn a separate programming model for each?
+
+This is the guiding research question for the rest of this roadmap. Each stage, abstraction and implementation decision is evaluated against it, and against one rule of thumb: **minimize the number of distinct concepts a user has to learn, while maximizing expressiveness, convenience, consistency and composability.** Extend an existing concept before adding a mechanism for one capability. But don't remove a useful distinction just to look uniform: a unified model must make behaviour simpler to predict, not more ambiguous.
+
+### One progression, one representation
+
+What has been built and tested so far points to the same structure under each row: **a relation, whose rows are assignments.** The rows differ in how many there are, which columns identify them, and what extra columns they carry.
+
+| Concept | Meaning | As a relation in Floor | State |
+|---|---|---|---|
+| Ordinary value | One known result. | A relation with one row and no choice columns. | Implemented (every value) |
+| Alternative value | Several possible results. | Rows over a choice's identity: `root(x)` has rows `-4`, `4`. | Implemented in queries (experiment D); prototype for expressions ([parallel values](parallel-values.md)) |
+| Domain | Which values are admissible. | A one-column relation, a test, or integer spans `s(lo, hi)`. | Implemented (stage 3, `set_*`, `span_*`) |
+| Constrained value | Values satisfying relationships or conditions. | The rows of a join, filtered by the constraints. | Implemented in queries; propagation is stage 6 |
+| Weighted value | Results with explicit weights. | Rows with a weight column, keyed by assignment. | Implemented as library definitions (`normalize`, `weight_gap`) |
+| Probabilistic value | Results with a justified distribution. | Weights normalized over disjoint, exhaustive assignments, under a stated model. | Stage 5a baselines and `normalize_by`; joint distributions are stage 5b |
+| Expression value | A computation stored, composed or evaluated later. | A relation from its free variables to its result. | Research ([first-class](first-class.md)) |
+| Function value | A callable computation. | A functional relation, called with its inputs. | Implemented as closures; not storable in rows |
+| Relation value | A relationship queried, composed or passed. | A reference to a live relation. | Implemented at compile time (stage 1); at run time, research |
+| Constraint value | A condition restricting assignments. | A relation of the assignments it admits. | Research |
+| Hypothetical world | A consistent set of assignments or assumptions. | A world id joined to everything that holds in it. | Implemented as data and library definitions (`possibly`, `necessarily`) |
+
+The conceptual progression, with what Floor can say about each step today:
+
+| Step | Notation (conceptual) | Floor today |
+|---|---|---|
+| A known value | `x = 4` | `x = 4` |
+| Possible values | `x ∈ {-4, 4}` | `x in [-4, 4]` in a query |
+| A relationship | `x² = 16` | `square(x, 16)`, run backwards ([equations](equations.md)) |
+| Narrowed | `x² = 16, x > 0` | `square(x, 16), x > 0` |
+| A distribution | `P(x = -4) = 0.1` | `fact root(-4, 1), root(4, 9)` and `normalize(root, x, p)` |
+| A derived value | `y = x + 1` | `y = x + 1` in the same query: the pair `(x, y)` is kept |
+| A shared choice | `z = x - x` | `0`, because `x` is one binding |
+
+The same row structure carries the distinctions the language must not lose:
+
+| What | How Floor keeps it apart |
+|---|---|
+| What has occurred | A fact in a committed snapshot. Only an authorized transition makes one. |
+| What is known | A row derived from committed facts. |
+| What is possible | A row of a relation of alternatives, or a valid world. |
+| What is admissible | Membership in a domain: a relation, a test or a span. |
+| What is necessary | `necessarily(valid, holds, a)`: true in every valid world, when there is one. |
+| What is supported by evidence | Rows of evidence, keyed by source or observation. |
+| What is probable | A normalized weight under a stated model. Finding several answers assigns no probability. |
+| Undefined | The well-founded semantics: neither true nor false (`undefinedFacts`). |
+| Not yet computed | A query not yet asked; in the prototype, rows not yet observed. |
+| Cannot be computed | "Can't be listed", "never bound": refused, with the reason. Never an empty answer. |
+| Search incomplete | A budget ran out. Some answers, not all; never "none". (Prototype; no Floor query has a budget yet.) |
+| Hypothetical | A world id. Evaluating a world never makes it the actual one. |
+
+The aim is that a user can start with ordinary calculation, introduce an unknown when needed, relate unknowns, constrain them step by step, attach evidence or weights, and keep deriving conclusions with the same expressions, without switching paradigms. It is not to make Floor an unrestricted solver, make every computation reversible, or make every operation uncertain. Unsupported operations, incomplete searches and resource limits stay explicit.
+
+## Decisions
+
+The seven questions of the first release, as reviewed. Each records the decision, its label, the reasoning, the alternatives and what became of them, what was done, and what is left.
+
+### 1. Relation parameter annotations
+
+**Accepted, implemented.** Inference stays. A parameter may also be marked.
+
+```floor
+fact road("village", "harbour", 4), road("harbour", "lighthouse", 3), road("village", "lighthouse", 9)
+
+relation reach(edge: Relation, x, y) if edge(x, y)
+relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
+
+relation shortest(edge: Relation(Any, Any, Number), x, y, d: min)
+relation shortest(edge, x, y, d) if edge(x, y, d)
+relation shortest(edge, x, z, n) if shortest(edge, x, y, d), edge(y, z, e), n = d + e
+
+rule by_road(x, y, d) if shortest(road, x, y, d)
+```
+
+- **What it means.** `edge: Relation` makes a column a relation parameter whatever the body does with it; a rule that then uses it as a value is an error. A mark on any rule of a definition marks it for all of them. `Relation(T, …)` also gives the columns of the relations it accepts: their number is checked when a use is made, their types once the argument's columns are inferred. In a signature, the other columns' types, keys and `min`/`max` become each use's own, so `shortest(road)` keeps the shortest distance per pair. A generic definition could not have a signature before, so this is new expressiveness, not only documentation.
+- **Reasoning.** Floor's types are gradual: an annotation documents and checks, and never changes what a program that already ran means. `Relation` reuses the type annotation syntax and the existing relation signature, so there is nothing new to learn beyond one type name. The library now marks its parameters, so reading it shows which columns are relations.
+- **Alternatives.** A mandatory sigil (`&edge`): rejected for now, as the decision asked, because it would complicate every definition and the sigil profiles leave relation names unmarked. A sigil as an option: deferred to research. A separate keyword for definitions: rejected, as it would add a concept where a type suffices.
+- **Remaining (research).** Capabilities as part of the type (listable, callable, which directions it can run in); `Relation` as the type of a value, if relations become values ([first-class](first-class.md)); whether relation identity belongs in the sigil system, across profiles.
+- **Tests.** [generics tests](../tests/generics.test.ts), "declared relation parameters".
+
+### 2. Relation naming and host access
+
+**Accepted, implemented.**
+
+- **What it means.** `rt.select("reach(trusts)", pattern)`, `rt.relation(…)` and `rt.undefinedFacts(…)` accept the name people read, as well as the internal `reach[trusts]` and a plain alias. Neither form makes a use the program doesn't have: that is an error that says how to add one (`Use it in a rule, or name it: relation … = reach(friends)`).
+- **Reasoning.** One representation for people everywhere: Floor source, the playground, explanations, `--types`, tests and host calls. A read must not add rules to a running program, so specialization stays at compile time, with its guarantees for ownership, private state, history, effects and execution.
+- **Alternatives.** Creating a use on demand: rejected as a side effect of reading. As an explicit capability: deferred to research, separately.
+- **Tests.** [generics tests](../tests/generics.test.ts), "relation arguments from a host".
+
+### 3. The implicit library, and shadowing
+
+**Current behaviour: the library stays implicit, and the program's own definition wins. Implemented: a hint, and explanations that name the library.**
+
+- **What it means.** A program that gives a library name a meaning of its own gets a non-blocking hint, in the CLI (`… (hint)`) and the playground: `'total' is also the name of a library definition, total(r, d). Here 'total' means this program's own; rename it to use the library's.` It compiles and runs as before. An explanation through a library rule names that rule at the line that used it (`by the library's rule closure(r, x, z) if closure(r, x, y), r(y, z), used at line 2`), and an error inside one says `(in the library's closure(sq), used on line 2)`.
+- **Reasoning.** Learners shouldn't need an import before the first `closure`. Shadowing must never stop a program, but it shouldn't be silent either.
+- **Alternatives.** An explicit `use relations` now: deferred until there is a module system, rather than building one for this question. A prefix on every name: rejected. A warning: rejected, because shadowing is legitimate.
+- **Longer term (research).** An explicitly importable standard library once Floor has modules, as Python's: relational algebra, sets, integer domains, mathematics, probability and statistics, constraints and solving, written in Floor or natively, with the difference invisible where the observable semantics are the same. The library is already grouped that way (relations, domains, sets, spans, worlds, evidence), so each group can become a module.
+- **Known effect.** Two learner examples define `total` ([00-learn](../examples/00-learn.floor), [03-reactive](../examples/03-reactive.floor)) and now show the hint. See [open question 8](#open-questions).
+- **Tests.** [library tests](../tests/library.test.ts).
+
+### 4. Arity, set operations and domains
+
+**Accepted, implemented: fixed arity; separately named set operations; integer spans with explicit finite sets as the reference. Research: the rest of the domain work.**
+
+- **Sets.** One-column relations get their own names: `set_union`, `set_intersection`, `set_difference`, `set_complement(a, d)`, `set_product`, `set_image(r, a)`, `set_subset` / `set_subset_gap`, `set_equal`, `set_disjoint`. The binary operations keep their names. A test (a Boolean function) can be intersected with or taken from a set that lists its members, but not listed: `set_union(even, small, x)` is refused with the reason.
+- **Integer spans.** `s(lo, hi)` holds the integers from `lo` to `hi` inclusive; rows may overlap. `span_restrict` and `span_gap` test given values for membership, `span_union`, `span_intersection`, `span_difference` and `span_normal` give maximal disjoint spans, and `span_size` counts. All of them work from the ends alone: `[0, 1000000]` minus `{3, 5}` is `[0, 2] ∪ {4} ∪ [6, 1000000]` (experiment D's `allowed`, scaled up), and no relation in that program has more than a few dozen rows. Only `span_values` lists integers.
+- **Naming.** A `set_` prefix rather than overloading `union`: the binary operation keeps its name and meaning, and in a future `sets` module `set_union` becomes `sets.union`. `span` rather than `range`, which is already the builtin list `range(a, b)`, and rather than `interval`, which suggests real numbers.
+- **Reasoning.** Ordinary Floor definitions sufficed, so there is no new mechanism. Every span operation is checked on random spans against explicit finite sets, both in JavaScript and in Floor itself (`set_union(span_values(a), span_values(b))`), as the decision asked.
+- **Alternatives.** Arity-polymorphic definitions: deferred until there is a compelling case or a natural place in the type system. A native interval type: deferred; spans as rows suffice so far.
+- **Remaining (research).** Unbounded ranges (an open end needs a representation that every span operation understands, such as `None` in that column, or a separate relation of half-open spans); exclusive bounds (for integers `lo < x < hi` is the span `[lo + 1, hi - 1]`; for real numbers it needs real intervals); interval arithmetic (`x + y` of two spans is a span; products and division are not); symbolic narrowing of a choice's spans by a constraint (prototyped in stage 3a); and the three questions a domain can answer: is this value a member, find one member, list them all.
+- **Keep apart.** The *domain* (admissible values), the *choice* drawing from it (its identity), the *support* (values currently possible, with positive weight), and the *distribution* (normalized weights). A zero weight removes a value from the support, not from the domain: `normalize` keeps it with probability 0.
+- **Tests.** [library tests](../tests/library.test.ts), "sets" and "integer spans".
+
+### 5. Comprehensions, aggregation and evidence identity
+
+**Current behaviour, kept and documented: a comprehension has one element per distinct binding of its named variables. Implemented: a hint where this is likely to surprise, and evidence definitions that name their identity columns.**
+
+- **What it means.** `[p for cause(_, p)]` merges equal `p`; `[p for cause(id, p)]` keeps one element per source. The hint appears where `_` is in what a comprehension queries and the list goes straight to `sum`, `avg`, `fold` or one of the program's functions: `In [1 - q for cause(_, q)], rows of 'cause' that differ only at '_' give one element, so product combines equal values once. If each row should count, name that column: cause(source, q)`. `min`, `max` and counts of distinct names get none.
+- **Identity until aggregation.** Two independent causes of `0.5` give `noisy_or(cause, p)` = `0.75`; two retellings of one cause give `0.5`, because the cause relation is keyed by source, not by teller. Two hypotheses of equal weight keep both contributions in `normalize`, which sums over the named hypothesis. Several derivations of one assignment are one row, so they add no mass. All four are tested.
+- **Alternatives.** Bag semantics everywhere: rejected, because it changes existing aggregates (`len([y for edge(x, y)])` counts distinct `y`). An explicit form for row-counting collections: deferred until it is needed ([open question 7](#open-questions)).
+- **Tests.** [library tests](../tests/library.test.ts), "comprehensions over evidence"; [roadmap tests](../tests/roadmap.test.ts), stage 5.
+
+### 6. Parallel values and alternative-valued expressions
+
+**Research, with a prototype.** See [Parallel values](parallel-values.md).
+
+- **What was compared.** Today's queries; a scoped `let x where …` lowered into one ordinary rule; and expressions that carry their alternatives as rows over the choices they depend on. Every behaviour the review listed is tested in each approach that can express it, and the second and third agree on 25 random scopes.
+- **Finding.** An alternative-valued expression *is* a relation over its choices: combining is a join on shared choices, a constraint selects assignments, observing projects. Approach 3 adds expressiveness only where alternatives leave a scope (returned from a function, passed to `map`, stored), and those are relation-valued values: question 7.
+- **Recommendation.** Adopt the semantics as the reference for stages 4 to 6 now; consider the scoped notation for expression positions (the console, `show`, function bodies), where a query can't go today; defer alternative-valued expressions until first-class relations are designed. Two findings affect Floor today: an arithmetic error in one binding fails the whole rule for the tick ([open question 2](#open-questions)), and spans make symbolic narrowing cheap (stage 6).
+
+### 7. First-class relations, functions and expressions
+
+**Current behaviour: known relations are resolved at compile time and are live definitions read at the snapshot asked for. Research: relations, functions, expressions, constraints and queries as values.** See [Relations, functions, expressions and constraints as values](first-class.md).
+
+- **Reasoning.** No example needs a relation chosen at run time. Importing a relation from a module needs a name resolved at compile time, not a runtime value.
+- **Finding.** Every construct in question is a relation with some columns as inputs, distinguished by capabilities the planner already tracks (listable, callable, directions, what it reads). Facts can't hold functions today, deliberately: a row needs equality, order and a printed form.
+- **Next experiments, if wanted.** Compiled dispatch over a finite set of known relations; then pure closures in rows, with equality by code. Relations built at run time and expression values wait until parallel values or constraints need them.
 
 ## Progress
 
-Stages 1 to 3, the first useful release, are implemented, with a [hands-on guide](relations-guide.md) whose programs run in `npm test`. Everything else is **parked**: closed for this round, to be reopened after the release has been tried and the [open questions](#open-questions-for-later-review) answered. Stages 4 to 5a keep their regression baselines in today's Floor, so the eventual mechanism has answers to match. Everything below runs in `npm test`.
+Everything below runs in `npm test`.
 
 | Step | State | Where |
 |---|---|---|
-| Verification 1: experiments A to E as fixtures | **Done.** The tests read the `floor` blocks of this document, and compare every result with an independent calculation in JavaScript (bit-mask census, brute-force reduct, root enumeration, Bayes' rule per tick). | [roadmap tests](../tests/roadmap.test.ts) |
-| 1. Relation references | **Done**, as compile-time specialization. | [generics.ts](../src/lang/semantics/generics.ts), [generic tests](../tests/generics.test.ts) |
-| Verification 2: one vertical slice, measured | **Done** (below). | |
-| 2. Relational algebra | **Done**, as a library of definitions written in Floor; no new primitive operators. | [library.ts](../src/lang/library.ts), [library tests](../tests/library.test.ts) |
-| 3. Explicit domains | **Done** for domains given as relations or as Boolean tests. Interval arithmetic on integer domains is **parked** (question 4). | [library tests](../tests/library.test.ts) |
-| 3a. Parallel values | **Parked**: it needs a notation decision (question 6). | |
-| 4. Hypothetical worlds | **Parked**, with baselines: two-colouring of a path, a triangle with none, a unique solution, an unsupported positive loop, and one `possibly`/`necessarily` definition shared with experiment C. | [roadmap tests](../tests/roadmap.test.ts) |
-| 5, 5a. Evidence, Bayesian refinement | **Parked**, with baselines: independent causes by source, assignment identity until summing, the weighted roots at `1:1` and `1:9`, a second report giving `16/17`, retraction, and a check for missing likelihoods. | [roadmap tests](../tests/roadmap.test.ts) |
-| 5b, 6, 7 | **Parked**, not started. | |
+| Verification 1: experiments A to E as fixtures | **Implemented.** The tests read the `floor` blocks of this document, and compare every result with an independent calculation in JavaScript (bit-mask census, brute-force reduct, root enumeration, Bayes' rule per tick). | [roadmap tests](../tests/roadmap.test.ts) |
+| 1. Relation references | **Implemented**, as compile-time specialization, with optional `Relation` annotations and signatures. | [generics.ts](../src/lang/semantics/generics.ts), [generic tests](../tests/generics.test.ts) |
+| Verification 2: one vertical slice, measured | **Implemented** (below). | |
+| 2. Relational algebra | **Implemented**, as a library written in Floor; no new primitive operators. | [library.ts](../src/lang/library.ts), [library tests](../tests/library.test.ts) |
+| 3. Explicit domains | **Implemented** for domains given as relations, tests and integer spans, with set operations. Unbounded and real intervals are **research**. | [library tests](../tests/library.test.ts) |
+| 3a. Parallel values | **Research and prototype**; recommendation recorded. No syntax. | [parallel values](parallel-values.md), [experiments](../experiments/README.md), [alternatives tests](../tests/alternatives.test.ts) |
+| 4. Hypothetical worlds | **Implemented**: `possibly`, `necessarily`, `satisfiable` as library definitions, matching the baselines (two-colouring of a path, a triangle with none, a unique solution, an unsupported positive loop, experiment C). Enumerating stable models is **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
+| 5. Evidence and aggregation | **Implemented**: `noisy_or` over causes keyed by source. Combining along recursive derivations (semirings) is **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
+| 5a. Bayesian refinement | **Implemented**: `normalize`, `normalize_by`, `weight_gap`, `no_support(_by)`, matching experiment E per observer and the weighted roots. Movement models and delayed reports are **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
+| 5b, 6, 7 | **Parked**, not started. Stage 6 can start from spans. | |
 
 ### What stage 1 became
 
-The definition needs no new syntax. A head column is a **relation parameter** when its rule's body uses it as a relation and no rule for that relation uses it as a value:
+The definition needs no new syntax. A head column is a **relation parameter** when its rule's body uses it as a relation and no rule for that relation uses it as a value, or when it is marked `: Relation`:
 
 ```floor
 relation reach(edge, x, y) if edge(x, y)
@@ -33,14 +186,14 @@ rule trusted(a, b) if reach(trusts, a, b)
 relation route = reach(road)
 ```
 
-That program failed before ("'edge' is never bound"), so no program that ran changes meaning. Each use becomes an ordinary relation, `reach[trusts]`, with its own rules, before aliases, temporal operators and formulas are compiled. The engine, the checker's later passes, types, effects, explanations and the host contract never see a parameter. The only new syntax is the alias form that names an instance, `relation route = reach(road)`, and the sigil profiles, which leave relation names unmarked.
+That program failed before ("'edge' is never bound"), so no program that ran changes meaning. Each use becomes an ordinary relation, `reach[trusts]`, with its own rules, before aliases, temporal operators and formulas are compiled. The engine, the checker's later passes, types, effects, explanations and the host contract never see a parameter. The new syntax is the alias form that names an instance, `relation route = reach(road)`, and the optional `Relation` annotation; the sigil profiles leave relation names unmarked.
 
 Answers to the questions stage 1 asked before coding:
 
 - **Specialization or dispatch?** Specialization. Soufflé's components take types and component names and connect through enclosing scope, then flatten by prefixing names; Flix's first-class constraint sets fix predicate names and abstract over the rest with row types. Neither takes a relation as a rule's argument. HiLog's reading does, with first-order meaning, and no case in this report needs a relation chosen at run time.
 - **Live definition or frozen rows?** Live: an instance is a relation like any other, so it is read at whatever tick the query asks for. An actor field passed as `Person.likes` reads that tick's field. Frozen rows would need an explicit operation, and nothing here needed one.
 - **What can be passed?** A table, a derived relation, an alias, an actor class, a public field, a computed relation (listed only when given its inputs), a Boolean function (tested, never listed), another definition given its relations (`reach(inverse(trusts), …)`), or the caller's own parameter. Not a query variable, a string, a type such as `Number`, or a private field.
-- **What fails, and how?** Each is a compile error with a location, tested: unknown relation, a value chosen by a query, a relation of another arity, a function that can't be listed (`… (in reach(sq), used on line 4)`), a fact or write into a definition, a lookup by key, a parameter used as a value in another rule, a private field, an alias without its relations, incompatible column types, and expansion that never ends (depth 8).
+- **What fails, and how?** Each is a compile error with a location, tested: unknown relation, a value chosen by a query, a relation of another arity, a function that can't be listed (`… (in reach(sq), used on line 4)`), a fact or write into a definition, a lookup by key, a parameter used as a value in another rule, a private field, an alias without its relations, incompatible column types, and expansion that never ends (depth 8). With annotations: a marked parameter used as a value, a relation of another arity or column types than declared, `Relation` as the type of a value, and a signature that leaves a relation column unmarked or makes it a key.
 
 **Measured** (a 150-edge chain for each of two graphs, closure of both, six delete-and-insert ticks; Node 22, median of three runs):
 
@@ -54,7 +207,7 @@ The generic form does exactly the handwritten work; run times differ by noise. T
 
 ### What stages 2 and 3 became
 
-The library is ordinary Floor: [library.ts](../src/lang/library.ts) holds 32 definitions in 37 rules, which a program uses without declaring them. Only the definitions a program names, and what they use, are expanded, and a program's own definition of a name wins. Each property is paired with its counterexamples (`transitive(r)` and `transitivity_gap(r, x, y, z)`), as this report recommended. Experiment A rewritten with it:
+The library is ordinary Floor: [library.ts](../src/lang/library.ts) holds 61 definitions in 69 rules, which a program uses without declaring them. Only the definitions a program names, and what they use, are expanded, and a program's own definition of a name wins, with a hint. Each property is paired with its counterexamples (`transitive(r)` and `transitivity_gap(r, x, y, z)`), as this report recommended. Experiment A rewritten with it:
 
 ```text
 relation same = identity(person)
@@ -63,45 +216,37 @@ rule s() if reflexive(same, person)       // yes
 rule e() if subset(empty, trusts)         // yes, with relation empty(x, y) declared and empty
 ```
 
-Tests: every definition against a direct calculation on 60 random pairs of relations with random domains; twelve laws on 30 more (inverse twice, associativity of composition, `inverse(compose(r, s)) = compose(inverse(s), inverse(r))`, closure idempotent and transitive, complement twice within the domain, and more); every relation over 0 to 2 elements, giving the census counts, and 40 sampled over 3; deletion of one of two supporting paths with watch deltas; undefined input passed through exactly as handwritten rules pass it; a missing edge between actors found without changing them.
+Tests: every definition against a direct calculation on 60 random pairs of relations with random domains; twelve laws on 30 more (inverse twice, associativity of composition, `inverse(compose(r, s)) = compose(inverse(s), inverse(r))`, closure idempotent and transitive, complement twice within the domain, and more); every relation over 0 to 2 elements, giving the census counts, and 40 sampled over 3; deletion of one of two supporting paths with watch deltas; undefined input passed through exactly as handwritten rules pass it; a missing edge between actors found without changing them. Set operations on 40 random sets, and span operations on 60 random pairs of spans, against explicit finite sets.
 
-Domains are unary relations or Boolean tests. Spawning an actor with no edges makes `reflexive(knows, Person)` false and grows `identity(Person)`; a spawn rolled back by `never` changes neither; old ticks keep their answers. `restrict(r, allowed, x, y)` with `allowed(x) => x >= 0 and x <= 1000000 and x != 3 and x != 5` tests membership without listing a million values, and `reflexive(r, allowed)` is refused because it would have to list them. `Number` is refused as a domain: a type is not an enumeration. If membership is undefined (well-founded), `complement` and `reflexive` are undefined, not false.
+Domains are unary relations, Boolean tests or integer spans. Spawning an actor with no edges makes `reflexive(knows, Person)` false and grows `identity(Person)`; a spawn rolled back by `never` changes neither; old ticks keep their answers. `restrict(r, allowed, x, y)` with `allowed(x) => x >= 0 and x <= 1000000 and x != 3 and x != 5` tests membership without listing a million values, and so does `span_restrict(kept, seen, x)` with `kept` the spans `[0, 2]`, `{4}` and `[6, 1000000]`. `reflexive(r, allowed)` is refused because it would have to list them. `Number` is refused as a domain: a type is not an enumeration. If membership is undefined (well-founded), `complement` and `reflexive` are undefined, not false.
 
 ### Findings from the baselines
 
-- **A comprehension keeps distinct bindings of its named variables, not distinct rows.** `[1 - p for cause(_, p)]` over two independent causes of `0.5` has one element, so noisy-or gives `0.5`, not `0.75`. The same applies to `sum([w for weight(_, w)])`: two hypotheses of equal weight count once. This is exactly the early projection the weighted-projection paragraph of stage 2 warns about, but the language makes it look harmless. Writing the source or hypothesis as a named variable fixes it, and the fixtures pin both forms.
-- **A weight relation must have one row per hypothesis.** `same(d, w)` with rows `(0, 1)` and `(0, 9)` normalizes into two posteriors for `d = 0`. A user-written definition can check this with the library: `relation ungrouped(weight, h) if functional_gap(weight, h, _, _)`.
-- **One definition of possible and necessary serves every world set.** `necessarily(valid, holds, a)`, guarded by `possibly`, gives the same answer for experiment C's stable models as its hand-written `certain`, and nothing for a triangle with no colouring.
+- **A comprehension keeps distinct bindings of its named variables, not distinct rows.** `[1 - p for cause(_, p)]` over two independent causes of `0.5` has one element, so noisy-or gives `0.5`, not `0.75`. The same applies to `sum([w for weight(_, w)])`: two hypotheses of equal weight count once. This is exactly the early projection the weighted-projection paragraph of stage 2 warns about. Writing the source or hypothesis as a named variable fixes it; the fixtures pin both forms, and a [hint](#5-comprehensions-aggregation-and-evidence-identity) now points it out.
+- **A weight relation must have one row per hypothesis.** `same(d, w)` with rows `(0, 1)` and `(0, 9)` normalizes into two posteriors for `d = 0`. The library's `weight_gap(weight, h, w)` lists such rows, and negative weights.
+- **One definition of possible and necessary serves every world set.** `necessarily(valid, holds, a)`, guarded by `possibly`, gives the same answer for experiment C's stable models as its hand-written `certain`, and nothing for a triangle with no colouring. It is now in the library.
+- **An error in one binding fails its rule for the whole tick** (found while prototyping stage 3a): `q = 1 / (x - 4)` over `x` in `{-4, 4}` derives no row at all. See [open question 2](#open-questions).
 
-## Open questions for later review
+## Open questions
 
-These are the points where I chose a default to keep going, or stopped. Each changes what programs mean or how they read, so each is yours to decide. The release works with the defaults below; [the guide](relations-guide.md#what-to-look-for-while-trying-it) says what to look for while trying it. Nothing parked starts until these are answered.
+These are the decisions that would unblock the next round. Each has a default that holds until it is answered, and says what the answer changes. Nothing below blocks what is already implemented.
 
-1. **Should relation parameters be marked?**
-   - *Default now:* they are inferred. A column becomes a parameter because of how the body uses it, so a definition stays an ordinary rule.
-   - *Cost:* a reader can't tell `reach(edge, x, y)`'s first column from a value column without reading the body.
-   - *Alternatives:* a type annotation (`edge: Relation`), or a sigil (`&edge`, as the explicit profile marks functions).
-2. **How should a use be named, and what may the host do with it?**
-   - *Default now:* the internal name is `reach[trusts]`. It is shown as `reach(trusts, …)` everywhere a person reads it: Why, State, Dataflow, `--types` and test reports. The host selects it as `rt.select("reach[trusts]", …)`.
-   - *Limit:* the host can't create a use the program doesn't have.
-   - *Open:* should `select` accept the written form, and should the host ever make new uses?
-3. **Should the library be implicit?**
-   - *Default now:* it is always available with no import, and the program's own names shadow it silently.
-   - *Cost:* names such as `closure`, `union`, `subset` and `total` may clash with what learners expect to define themselves.
-   - *Alternatives:* an explicit `use relations`, a prefix, or a warning when a program shadows a library name.
-   - *Also open:* library rules report the line that used them, since they have no line in the user's file. Is that the right place for their explanations and errors?
-4. **Should a definition have one arity?**
-   - *Default now:* yes. `union` is for binary relations only.
-   - *Open:* unary set operations (union, intersection and difference of domains, and stage 3's interval work on integer domains) need separate names, or definitions generic over the number of columns.
-5. **Should comprehensions count rows or bindings?**
-   - *Default now:* one element per distinct binding of the named variables. So `[p for cause(_, p)]` merges equal `p`, and noisy-or over two causes of `0.5` gives `0.5`, not `0.75`.
-   - *Alternative:* bag semantics, as SQL's `SELECT p`, which would remove the pitfall.
-   - *Cost:* it would change existing aggregates. `len([y for edge(x, y)])` counts distinct `y` today.
-6. **What notation should stage 3a use?**
-   - `let x where square(x, 16)` needs a decision first: are alternatives a new expression form, or a shorter way to write a query?
-7. **Should relations ever be values?**
-   - *Default now:* everything is resolved at compile time.
-   - *Open:* storing a relation in a fact, returning one from a function, or choosing one by a query needs first-class relations (Datafun, Flix), with incremental maintenance of each. No experiment here needs it yet.
+1. **Should the scoped notation for alternatives be added, and where?**
+   - *Default now:* no syntax; alternatives live in queries. The [prototype](parallel-values.md) lowers `let x where q` into one rule.
+   - *Open:* inside a rule it equals the premise `q`, so the notation only helps where a query can't go: the console, `show`, function bodies, tests. Which of these, and how should it read in each syntax preset?
+   - *Unblocks:* stage 3a's next step, without committing to alternative-valued expressions.
+2. **Should an error in one binding drop only that binding?**
+   - *Default now:* an arithmetic error in a rule fails that rule's evaluation for the tick, and the tick records the error.
+   - *Alternative:* report the error with its bindings and keep the rule's other rows, as the prototype does for alternatives.
+   - *Cost:* a tick that fails today would commit with fewer rows and a reported error. That changes what programs mean when they hit an error, so it needs a decision, and a check against rollback and `never`.
+3. **Pure closures in rows** ([first-class](first-class.md), experiment 2). Allow `fact operation("square", x => x * x)`, with equality, order and printing by code? *Default now:* facts can't store functions.
+4. **Choosing among known relations by data** ([first-class](first-class.md), experiment 1). A tag read from a row picks one of a fixed set of relations, compiled to one instance per candidate. Wanted, and with what notation? *Default now:* encode it with a tag column (experiment A).
+5. **Open-ended and real-valued spans.** How should an unbounded end be written (`None`, a separate relation, a sentinel)? Are real-valued intervals needed, or only integers? *Default now:* integer spans with both ends given.
+6. **Recursion with weights (stage 5).** Should a rule combine weights along recursive derivations (most probable path, shortest distance with more than `min`)? That needs user-defined combination operators with stated monotonicity, duplicate handling and termination. *Default now:* weights combine only over completed results, plus the existing `min`/`max` columns.
+7. **An explicit row-counting collection.** If bag-like aggregation is wanted, should it be an explicit form? *Default now:* name the identifying column; the hint suggests it.
+8. **Library names.** Are `set_*`, `span_*`, `possibly`/`necessarily`/`satisfiable`, `noisy_or` and `normalize`/`normalize_by` the names to carry into a future standard library? Should the learner examples rename their `total`, or should the library's `total(r, d)` be renamed (for example `connex`), so that learners don't see a hint in their first lessons? *Default now:* keep both; the hint shows.
+9. **Relation marks in the sigil profiles.** Should the explicit profile mark relation parameters (`&edge`), as it marks function values? *Default now:* unmarked, with `: Relation` as the optional mark.
+10. **Joint distributions (stage 5b).** Accept factors as relations from a tuple of variables to a weight, as the stage proposes, before an implementation starts? *Default now:* parked.
 
 ## Findings
 
@@ -303,9 +448,11 @@ The order below is a sequence of experiments. Stages 1 to 3 form the first usefu
 
 **Revised route:** Run experiment E now as a reference, without waiting for a general solver. Preserve assignment and evidence identity in stages 2 to 4. Use stage 5 to define how weights combine, 5a to validate actor-local updates and 5b to compare exact inference strategies. Stage 6 can develop hard-constraint pruning independently, but measure it against weighted answers before using it for inference. Stage 7 remains optional. Sampling is a separate host decision, not a prerequisite for computing beliefs.
 
+**Route after the review** (accepted): continue the domain and set work; investigate stage 3a without committing to syntax; let stages 4, 5 and 5a progress independently of 3a; keep source, hypothesis, assignment and observation identity until aggregation; develop constraint propagation from the domain work and stage 3a's binding semantics; prefer ordinary Floor definitions and compiler transformations to new runtime mechanisms where results and diagnostics agree; compare other languages before choosing a design; and review each stage on its own evidence, recording the reasoning. Throughout, keep determinism, immutable snapshots, reactive updates, history, rollback, ownership, explicit effects, and the difference between observing a world and changing it.
+
 ### 1. Relation references
 
-**Status: done** ([progress](#what-stage-1-became)).
+**Status: implemented** ([progress](#what-stage-1-became)), with optional `Relation` annotations and signatures ([decision 1](#1-relation-parameter-annotations)) and host access by the written name ([decision 2](#2-relation-naming-and-host-access)). Choosing a relation at run time is research ([decision 7](#7-first-class-relations-functions-and-expressions)).
 
 **Goal:** Write one rule against a relation parameter and reuse it without tags or copied rows. Start with named, read-only parameters resolved at compile time. This is a step toward first-class relations, not yet arbitrary values that can be stored, returned or chosen at runtime.
 
@@ -317,7 +464,7 @@ The order below is a sequence of experiments. Stages 1 to 3 form the first usefu
 
 ### 2. Relational algebra
 
-**Status: done** ([progress](#what-stages-2-and-3-became)).
+**Status: implemented** ([progress](#what-stages-2-and-3-became)), as an implicit library whose names a program may shadow, with a hint ([decision 3](#3-the-implicit-library-and-shadowing)).
 
 **Goal:** Make reusable properties and transformations a library. Start with inverse, composition, union, intersection, difference, inclusion, transitivity witnesses and transitive closure. Keep reflexive closure and complement for stage 3.
 
@@ -331,7 +478,7 @@ The order below is a sequence of experiments. Stages 1 to 3 form the first usefu
 
 ### 3. Explicit domains
 
-**Status: done** for relations and Boolean tests; interval arithmetic parked (question 4).
+**Status: implemented** for domains given as relations, Boolean tests and integer spans, with set operations on each ([decision 4](#4-arity-set-operations-and-domains)). Unbounded ends, real-valued intervals, interval arithmetic and symbolic narrowing are **research** ([open question 5](#open-questions)).
 
 **Goal:** Give reflexivity, identity, totality and complement a precise universe. A type describes admissible values; it need not provide a way to enumerate them.
 
@@ -341,13 +488,15 @@ The order below is a sequence of experiments. Stages 1 to 3 form the first usefu
 
 **Integer domains first:** Use explicit finite rows as the reference. Compare them with disjoint inclusive intervals and ranges with exclusions. Experiment D's `allowed` is `[0, 2] union {4} union [6, 7]`. Check intersection, difference, empty and singleton results, negative bounds and exclusions at both endpoints. Test a large range with two holes for membership without listing every integer. Keep the domain of admissible numbers separate from the identity of the variable drawing from it.
 
+**Done:** `span_*` in the library covers these cases from the ends alone, and the tests compare every operation on random spans, negative bounds included, with explicit finite sets. `[0, 1000000]` with two holes is three spans, and membership is a test on them.
+
 Distinguish the **domain** (admissible values), **support** (currently positive mass) and **distribution** (normalized weights). Zero removes a value from support, not from the domain. A uniform prior is an explicit policy over a finite, nonempty set of distinct outcomes, not a consequence of finding multiple answers. There is no uniform distribution over all integers.
 
 **Pass when:** All census counts match and a missing self-edge identifies the affected individual. For two-valued finite inputs, complement twice returns the original relation within scope. Unknown membership must not silently become false.
 
 ### 3a. Parallel values in pure expressions
 
-**Status: parked** until question 6 is answered.
+**Status: research, with prototypes.** Steps 1 to 4 below were carried out outside the language: see [Parallel values](parallel-values.md) and [decision 6](#6-parallel-values-and-alternative-valued-expressions). The semantics are recommended as the reference for stages 4 to 6; whether to add the scoped notation, and where, is [open question 1](#open-questions). No syntax is committed.
 
 **Goal:** Investigate carrying zero, one or many numeric alternatives through ordinary arithmetic without explicit collection operations. Revisit the [equation design's single-answer boundary](equations.md#next-steps) without changing the default behavior of functions, lists or handlers.
 
@@ -371,7 +520,7 @@ Distinguish the **domain** (admissible values), **support** (currently positive 
 
 ### 4. Hypothetical worlds
 
-**Status: parked.** Baselines in the [roadmap tests](../tests/roadmap.test.ts).
+**Status: implemented in part.** `possibly(valid, holds, a)`, `necessarily(valid, holds, a)` and `satisfiable(valid)` are library definitions over explicit world ids, and agree with the hand-written baselines in the [roadmap tests](../tests/roadmap.test.ts): a two-coloured path, the same path with one node's colour fixed, a triangle with no colouring, and experiment C. Enumerating stable models of a program, budgets, and the Lighthouse comparison are **proposed**.
 
 **Goal:** Explore several explanations or plans without running several live timelines. Begin with explicit world IDs, proposed facts, violations, valid worlds and queries for possible and necessary conclusions.
 
@@ -387,7 +536,7 @@ For weighted worlds, specify which mutually exclusive assignments carry prior ma
 
 ### 5. Evidence and aggregation
 
-**Status: parked.** Baselines in the [roadmap tests](../tests/roadmap.test.ts); question 5 decides how weights are collected.
+**Status: implemented in part.** Comprehensions keep their semantics, and identity is kept by naming the source ([decision 5](#5-comprehensions-aggregation-and-evidence-identity)). `noisy_or(cause, p)` gives `0.75` for two independent causes of `0.5` and `0.5` for a retelling, and follows deletions tick by tick. Weights combined along recursive derivations (semirings, user-defined operators) are **proposed** ([open question 6](#open-questions)).
 
 **Goal:** Separate how evidence combines along a derivation from how competing derivations combine. Keep confidence decay as a normal function. Start with existing operations, not a probability keyword.
 
@@ -419,7 +568,7 @@ Use the [round-trip story](../examples/10-roundtrip.floor) to distinguish a tell
 
 ### 5a. Bayesian refinement per actor
 
-**Status: parked.** Baselines in the [roadmap tests](../tests/roadmap.test.ts).
+**Status: implemented in part.** `normalize(weight, h, p)` and `normalize_by(weight, group, h, p)` reproduce the weighted roots and experiment E's beliefs per observer at every tick, and `no_support_by` reproduces Ben's conflict; `weight_gap` lists duplicate and negative weights (step 1). Movement, delayed reports and full validation of likelihood tables (steps 1 to 4 in full) are **proposed**.
 
 **Goal:** Derive beliefs from actor-owned observations, not by overwriting the world or repeatedly multiplying yesterday's posterior by the entire history. Start with finite, mutually exclusive and exhaustive hypotheses. Group by observer, subject and question, including the time the question refers to. Experiment E fixes all but the observer.
 
@@ -448,7 +597,7 @@ Use the [round-trip story](../examples/10-roundtrip.floor) to distinguish a tell
 
 ### 6. Constraint propagation
 
-**Status: parked**, not started.
+**Status: parked**, and the natural next stage: integer spans (stage 3) give it domains to narrow, and the stage 3a prototype already narrows a choice's spans by a comparison without listing them.
 
 **Goal:** Reduce candidate generation without changing the solution set. Start with finite integer domains, equalities and bounds. Treat general simultaneous equations and continuous models as separate research problems.
 
@@ -486,9 +635,10 @@ Use stage 3's integer domains and stage 3a's binding semantics together. With `x
 4. **Measure before extending.** Benchmark sparse chains, dense cyclic graphs, disconnected graphs, repeated small edits and bounded search separately. Record revision, Node version, hardware, input size, seed, warmup, median and tail latency, peak memory and search work. Compare against the same workload on the baseline. Set budgets for the intended host before deciding whether to add a new execution strategy.
 5. **Review each stage independently.** Record the example it simplifies, unsupported cases, measured cost and a go/no-go decision. Prefer library definitions or compiler expansion over new runtime mechanisms when results and diagnostics agree.
 
-With the repository dependencies installed and a Node version supporting the TypeScript CLI, use these existing entry points. The test commands cover the current suite; the experiments above do not become automated tests until step 1.
+With the repository dependencies installed and a Node version supporting the TypeScript CLI, use these existing entry points. Step 1 is done: the experiments above are fixtures in the roadmap tests.
 
 ```bash
+npm test -- tests/roadmap.test.ts tests/generics.test.ts tests/library.test.ts tests/alternatives.test.ts
 npm test -- tests/relations.test.ts tests/logics.test.ts tests/equations.test.ts
 npm test -- tests/snapshot.test.ts tests/incremental.test.ts tests/laws.test.ts
 npm run floor -- examples/05-story.floor --test

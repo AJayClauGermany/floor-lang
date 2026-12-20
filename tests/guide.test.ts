@@ -19,7 +19,7 @@ const compileError = (src: string): string => {
 const REACH = "relation reach(edge, x, y) if edge(x, y)\nrelation reach(edge, x, z) if reach(edge, x, y), edge(y, z)\n";
 
 describe("the relations guide", () => {
-  it("has its programs", () => expect(programs.length).toBe(6));
+  it("has its programs", () => expect(programs.length).toBe(7));
 
   it.each(programs.map((p, i) => [i + 1, p]))("program %i passes its tests", (_, src) => {
     const results = Floor.test(src as string);
@@ -44,6 +44,8 @@ describe("the relations guide", () => {
     const rt = Floor.run(step("1."));
     expect(rt.query('reach(trusts, "Ana", y)').rows.map((r) => show(r[0]))).toEqual(['"Ben"', '"Cara"']);
     expect(rt.select("reach[trusts]", ["Ana", null])).toEqual([["Ana", "Ben"], ["Ana", "Cara"]]);
+    expect(rt.select("reach(trusts)", ["Ana", null])).toEqual([["Ana", "Ben"], ["Ana", "Cara"]]);
+    expect(md).toContain('rt.select("reach(trusts)", ["Ana", null]);');
     expect(() => rt.query("reach(friends, x, y)")).toThrow(/never uses reach\(friends\)/);
     expect(() => rt.query("reach(inverse(road), x, y)")).toThrow(/never uses reach\(inverse\(road\)\)/);
   });
@@ -56,6 +58,8 @@ describe("the relations guide", () => {
     ['fact score("Ana", 3)\n' + REACH + "fn square(x) = x * x\nrule bad(a, b) if reach(square, a, b)", "(in reach(square), used on line 5)"],
     [REACH + "relation route = reach", "'reach' takes a relation, so an alias must give it: relation route = reach(edge)"],
     ['relation reach(edge, x, y) if edge(x, y)\nfact reach("road", 1, 2)', "'reach' is computed by its rules for each relation it is given, so it can't have facts"],
+    ["fact triple(1, 2, 3)\nrelation hop(edge: Relation(Any, Any), x, y) if edge(x, y)\nrule t(x, y) if hop(triple, x, y)", "hop(…) declares 'edge' as a relation with 2 columns, but 'triple' has 3"],
+    ["fn f(x: Relation) = x", "Relation isn't the type of a value: it marks a relation's column that takes a relation, like relation reach(edge: Relation, x, y)"],
     ["fact n(1)\nrelation n2(x, y) if n(x), n(y)\nrule t() if reflexive(n2, Number)", "Number is a type: it says which values are allowed, not which ones there are. Pass a relation of the values you mean, or a function that tests them."],
   ])("explains a mistake: %#", (src, says) => {
     const msg = compileError(src);
@@ -66,5 +70,27 @@ describe("the relations guide", () => {
   it("says a function's rows can't be listed once", () => {
     const msg = compileError('fact score("Ana", 3)\n' + REACH + "fn square(x) = x * x\nrule bad(a, b) if reach(square, a, b)");
     expect(msg.match(/'square' is a function/g)).toHaveLength(1);
+  });
+
+  it("quotes the hints and library explanations Floor gives", () => {
+    const lib = step("3.");
+    expect(compile(lib + "relation closure(r, x, y) if r(x, y)\n").hints.map((h) => h.message)).toEqual([
+      "'closure' is also the name of a library definition, closure(r, x, y). Here 'closure' means this program's own; rename it to use the library's.",
+    ]);
+    expect(md).toContain("`'closure' is also the name of a library definition, closure(r, x, y). Here 'closure' means this program's own; rename it to use the library's.`");
+    const why = formatWhy(Floor.run(lib).why('everyone("Ana", "Cara")')[0]);
+    expect(why).toContain("by the library's rule `closure(r, x, z) if closure(r, x, y), r(y, z)`, used at line 6");
+    expect(md).toContain("`by the library's rule closure(r, x, z) if closure(r, x, y), r(y, z), used at line 6`");
+    const pitfall = compile(step("8.")).hints.map((h) => h.message);
+    expect(pitfall).toHaveLength(1);
+    expect(md).toContain("```text\n" + pitfall[0] + "\n```");
+    expect(compile(step("1.").replace("edge, x, y) if edge(x, y)", "edge: Relation, x, y) if edge(x, y)")).hints).toEqual([]);
+  });
+
+  it("keeps the sets and spans step free of listing", () => {
+    const rt = Floor.run(step("5."));
+    expect(rt.relation("bookable").map((r) => r.join(" ")).sort()).toEqual(["0 2", "4 4", "6 1000000"]);
+    expect(rt.relation("days")).toEqual([[999999]]);
+    for (const [name] of rt.prog.rels) expect(rt.relation(name).length, name).toBeLessThan(50);
   });
 });

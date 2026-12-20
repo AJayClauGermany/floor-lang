@@ -1,14 +1,14 @@
 # Trying relations that take relations
 
-A hands-on walkthrough of what [PR 13](https://github.com/AJayClauGermany/floor-lang/pull/13) adds to Floor. Each step is a program you can paste into the playground or save as a `.floor` file and run. Every program here is run by `npm test` ([guide tests](../tests/guide.test.ts)), so they work as written.
+A hands-on walkthrough of what [PR 13](https://github.com/AJayClauGermany/floor-lang/pull/13) added to Floor, and what the review of its open questions added since ([decisions](relation-roadmap.md#decisions)). Each step is a program you can paste into the playground or save as a `.floor` file and run. Every program here is run by `npm test` ([guide tests](../tests/guide.test.ts)), so they work as written.
 
 The reference is [Relations that take relations](language.md#relations-that-take-relations) in the language guide. The reasoning and measurements are in the [relation roadmap](relation-roadmap.md#progress). This page shows how it feels to use.
 
 ## What changed, in one paragraph
 
-A rule can now take a **relation** as one of its columns, not only values. You write a definition like "reachable through some `edge`" once and use it for `trusts`, `road`, an actor's field, or anything else with two columns. Floor makes a separate, ordinary relation for each use before the program runs, so they behave exactly like rules you'd write out by hand: same answers, same explanations, same incremental updates. On top of that, Floor now ships a **library** of 32 such definitions (inverse, closure, transitive, reflexive, …), written in Floor. You can use them without importing anything.
+A rule can now take a **relation** as one of its columns, not only values. You write a definition like "reachable through some `edge`" once and use it for `trusts`, `road`, an actor's field, or anything else with two columns. Floor makes a separate, ordinary relation for each use before the program runs, so they behave exactly like rules you'd write out by hand: same answers, same explanations, same incremental updates. On top of that, Floor ships a **library** of 61 such definitions, written in Floor: relational algebra (inverse, closure, transitive, reflexive, …), sets, spans of integers, possible worlds and evidence. You can use them without importing anything.
 
-Nothing else changed. Programs that ran before mean the same thing.
+Nothing else changed. Programs that ran before mean the same thing; some now get a hint (step 3 and step 8).
 
 ## How to try it
 
@@ -65,7 +65,7 @@ test "one definition, two relations" {
 
 What to notice:
 
-- **Nothing marks `edge` as a relation.** Floor sees that the body uses `edge(x, y)` as a relation, and that no rule uses it as a value. (Whether it should be marked is [question 1](relation-roadmap.md#open-questions-for-later-review).)
+- **Nothing has to mark `edge` as a relation.** Floor sees that the body uses `edge(x, y)` as a relation, and that no rule uses it as a value. You may mark it, `relation reach(edge: Relation, x, y) if edge(x, y)`, and the program means the same; using a marked `edge` as a value is then an error. `edge: Relation(String, String)` also checks the columns of what it's given ([decision 1](relation-roadmap.md#1-relation-parameter-annotations)).
 - **The two uses don't share rows.** `reach(trusts, …)` never sees a road. Each use is its own relation, `reach(trusts)` and `reach(road)`.
 - **Explanations read the way you wrote them.** `--why 'trusted("Ana", "Cara")'` prints:
 
@@ -124,7 +124,8 @@ test "properties and their gaps" {
 
 - Each property comes with a `_gap` relation listing what breaks it. `transitive(trusts)` says no. `transitivity_gap(trusts, a, b, c)` says who: Ana trusts Ben, Ben trusts Cara, Ana doesn't trust Cara. A gap works anywhere a relation does: in a `warn`, a `watch` or a `never`.
 - A property never repairs anything. Adding the missing pairs is what `closure` does.
-- You declared none of these. The program borrows only the definitions it names, plus what those use. Your own definition of the same name (say, your own `closure`) wins.
+- You declared none of these. The program borrows only the definitions it names, plus what those use. Your own definition of the same name (say, your own `closure`) wins, and Floor shows a hint, not an error: `'closure' is also the name of a library definition, closure(r, x, y). Here 'closure' means this program's own; rename it to use the library's.`
+- `--why` through a library rule names it: `by the library's rule closure(r, x, z) if closure(r, x, y), r(y, z), used at line 6`.
 
 The whole library:
 
@@ -133,6 +134,10 @@ The whole library:
 | Transformations | `inverse(r)`, `compose(r, s)`, `union(r, s)`, `intersection(r, s)`, `difference(r, s)`, `closure(r)`, `symmetric_closure(r)` |
 | Properties, with gaps | `transitive` / `transitivity_gap`, `symmetric` / `symmetry_gap`, `antisymmetric` / `antisymmetry_gap`, `functional` / `functional_gap`, `subset(r, s)` / `subset_gap`, `equal(r, s)` |
 | Relative to a domain `d` | `identity(d)`, `restrict(r, d)`, `domain_gap(r, d)`, `reflexive(r, d)` / `reflexivity_gap`, `irreflexive` / `irreflexivity_gap`, `total(r, d)` / `totality_gap`, `complement(r, d)`, `reflexive_closure(r, d)`, `preorder(r, d)`, `partial_order(r, d)`, `equivalence(r, d)` |
+| Sets (one column) | `set_union(a, b)`, `set_intersection`, `set_difference`, `set_complement(a, d)`, `set_product(a, b)`, `set_image(r, a)`, `set_subset` / `set_subset_gap`, `set_equal`, `set_disjoint` |
+| Spans of integers `s(lo, hi)` | `span_values(s)`, `span_restrict(s, c)`, `span_gap(s, c)`, `span_union(a, b)`, `span_intersection`, `span_difference`, `span_normal(s)`, `span_size(s)` |
+| Worlds | `possibly(valid, holds)`, `necessarily(valid, holds)`, `satisfiable(valid)` |
+| Evidence and weights | `noisy_or(cause)`, `normalize(weight)`, `normalize_by(weight)`, `weight_gap(weight)`, `no_support(weight)`, `no_support_by(weight)` |
 
 They're ordinary Floor, in [src/lang/library.ts](../src/lang/library.ts). Read them to see how each is defined.
 
@@ -185,18 +190,52 @@ test "a test instead of a list" {
 
 `allowed` is a function, not a table of a million rows: `restrict` only *tests* it against values it already has. A definition that would have to *list* a domain, such as `reflexive(r, allowed)`, refuses a function with an error saying so. A type such as `Number` is refused too: a type says which values are allowed, not which ones exist.
 
-## 5. From the host
+## 5. Sets, and spans of integers
+
+One-column relations have set operations of their own, with a `set_` prefix, so `union` keeps meaning the union of two binary relations. A range of integers can be a **span**, a row `(lo, hi)` holding every integer from `lo` to `hi`:
+
+```floor
+fact villager("Ana"), villager("Ben"), villager("Cara"), sailor("Ben"), sailor("Dov")
+fact open(0, 1000000), closed(3, 3), closed(5, 5)
+fact asked(2), asked(3), asked(4)
+
+rule ashore(x) if set_difference(villager, sailor, x)
+rule both(x) if set_intersection(villager, sailor, x)
+rule bookable(lo, hi) if span_difference(open, closed, lo, hi)
+rule free(x) if span_restrict(bookable, asked, x)
+rule days(n) if span_size(bookable, n)
+
+test "sets and spans" {
+  expect ashore("Ana")
+  expect ashore("Cara")
+  expect not ashore("Dov")
+  expect both("Ben")
+  expect bookable(0, 2)
+  expect bookable(4, 4)
+  expect bookable(6, 1000000)
+  expect free(2)
+  expect not free(3)
+  expect days(999999)
+}
+```
+
+- `span_difference` works from the ends of the spans: a million days minus two closed ones is three spans, and nothing lists the days in between. `span_restrict` tests values you already have against them, and `span_size` counts them.
+- Only `span_values(s, x)` lists a span's integers, so use it on small spans.
+- A Boolean function can be tested against a set, as in step 4, but it can't be listed: `set_union(even, small, x)` with two functions is refused.
+
+## 6. From the host
 
 ```ts
 const rt = Floor.run(src);
 rt.query('reach(trusts, "Ana", y)');      // rows "Ben", "Cara"
+rt.select("reach(trusts)", ["Ana", null]); // the same rows, by the name you'd write
 rt.select("reach[trusts]", ["Ana", null]); // the same, by the instance's internal name
 rt.query("reach(friends, x, y)");          // error: the program never uses reach(friends)
 ```
 
-The host and the playground console can read any use the program has. They can't make a new one, because that would add rules to a running program. `reach[trusts]` is the internal name. People never need to type it except in `select` ([question 2](relation-roadmap.md#open-questions-for-later-review)).
+The host and the playground console can read any use the program has, by the name you'd write. They can't make a new one, because that would add rules to a running program: a read never changes the program ([decision 2](relation-roadmap.md#2-relation-naming-and-host-access)). `reach[trusts]` is the internal name; you never need to type it.
 
-## 6. Mistakes and what they say
+## 7. Mistakes and what they say
 
 Each of these is a compile error with a line and column.
 
@@ -208,11 +247,13 @@ Each of these is a compile error with a line and column.
 | `reach(square, a, b)` with `fn square(x) = x * x` | `Can't run this query: 'y', 'x' are never bound. 'square' is a function: … its rows can't be listed. … (in reach(square), used on line 5)` |
 | `relation route = reach` | `'reach' takes a relation, so an alias must give it: relation route = reach(edge)` |
 | `fact reach("road", 1, 2)` | `'reach' is computed by its rules for each relation it is given, so it can't have facts` |
+| `edge: Relation(Any, Any)`, given the 3-column `triple` | `hop(…) declares 'edge' as a relation with 2 columns, but 'triple' has 3` |
+| `fn f(x: Relation) = x` | `Relation isn't the type of a value: it marks a relation's column that takes a relation, like relation reach(edge: Relation, x, y)` |
 | `reflexive(r, Number)` | `… Number is a type: it says which values are allowed, not which ones there are. Pass a relation of the values you mean, or a function that tests them.` |
 
-An error inside a definition names the use that triggered it, `(in reach(square), used on line 5)`. A library definition's rules report the line that used them, since that's the only line in your file.
+An error inside a definition names the use that triggered it, `(in reach(square), used on line 5)`. Inside a library definition it says so, `(in the library's closure(sq), used on line 2)`, at the line that used it, since that's the only line in your file.
 
-## 7. A pitfall worth knowing: `_` in a comprehension
+## 8. A pitfall worth knowing: `_` in a comprehension
 
 This isn't new behaviour, but relations over evidence and weights make it easy to hit:
 
@@ -222,14 +263,20 @@ fn product(xs) = xs.fold(1, (acc, v) => acc * v)
 
 rule merged(p) if p = 1 - product([1 - q for cause(_, q)])
 rule by_source(p) if p = 1 - product([1 - q for cause(s, q)])
+rule library(p) if noisy_or(cause, p)
 
 test "name what makes rows different" {
   expect merged(0.5)
   expect by_source(0.75)
+  expect library(0.75)
 }
 ```
 
-A comprehension keeps one element per distinct binding of its *named* variables. With `_`, the two causes of `0.5` collapse into one, and the answer is `0.5` instead of `0.75`. Naming the source fixes it. Whether Floor should count rows instead is [question 5](relation-roadmap.md#open-questions-for-later-review).
+A comprehension keeps one element per distinct binding of its *named* variables. With `_`, the two causes of `0.5` collapse into one, and the answer is `0.5` instead of `0.75`. Naming the source fixes it, and the library's `noisy_or(cause, p)` names it for you. This stays the rule ([decision 5](relation-roadmap.md#5-comprehensions-aggregation-and-evidence-identity)), and Floor now gives a hint at `merged`:
+
+```text
+In [1 - q for cause(_, q)], rows of 'cause' that differ only at '_' give one element, so product combines equal values once. If each row should count, name that column: cause(source, q)
+```
 
 ## The worked example
 
@@ -245,16 +292,15 @@ npm run floor -- examples/11-relations.floor --ticks
 
 ## What isn't there yet
 
-Hypothetical worlds, evidence and Bayesian updates (roadmap stages 4 to 5b) have baseline tests, but no new syntax yet. Constraint propagation and a solver (stages 6 and 7) are not started. Parallel values (stage 3a) is waiting on a notation decision. All of these are parked until the [open questions](relation-roadmap.md#open-questions-for-later-review) are settled.
+Parallel values (stage 3a) and relations as values (question 7) are research, with notes and prototypes: [Parallel values](parallel-values.md) and [Relations, functions, expressions and constraints as values](first-class.md). Constraint propagation, joint distributions and a solver (stages 5b to 7) are not started. The [roadmap](relation-roadmap.md#progress) says what each stage became, and its [open questions](relation-roadmap.md#open-questions) are what would unblock the next round.
 
 ## What to look for while trying it
 
-These map to the open questions in the roadmap. Notes on any of them help decide them:
+Notes on any of these help decide the roadmap's open questions:
 
-1. Reading `relation reach(edge, x, y) if edge(x, y)`, could you tell `edge` is a relation? Would a marker help or get in the way?
-2. Does `reach(trusts)` read well in the State and Why tabs? Did you need the internal `reach[trusts]` name anywhere?
-3. Did a library name ever clash with something you wanted to call your own? Was it surprising that the library was just there?
-4. Did you reach for a set operation on one-column relations (`union` of two domains) and find it missing?
-5. Did the `_` behaviour above catch you out?
-6. For parallel values (stage 3a): what would you want to write?
-7. Did you want to store a relation in a fact, return one, or choose one at run time?
+1. Did you mark relation parameters with `: Relation`? Did it help a reader, or was it noise?
+2. Did the shadowing hint appear where you meant your own name? Would you rather the library's name were different ([open question 8](relation-roadmap.md#open-questions))?
+3. Did the `_` hint catch a real mistake, or warn about a merge you wanted?
+4. Did you want an open-ended span, or one over real numbers ([open question 5](relation-roadmap.md#open-questions))?
+5. Did you want to write `let x where …` in the console or a function body ([open question 1](relation-roadmap.md#open-questions))?
+6. Did you want to store a function in a fact, or pick a relation by a value in a row ([open questions 3 and 4](relation-roadmap.md#open-questions))?

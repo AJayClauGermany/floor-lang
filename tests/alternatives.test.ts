@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Floor, show, type Runtime } from "../src/lang/index.ts";
 import { UNDEFINED, World, single, whyNotSingle, type Alt, type Val } from "../experiments/alternatives.ts";
@@ -265,5 +267,14 @@ describe("the scoped notation", () => {
       const s = scoped(lines.join("\n"));
       expect(s.observed(0), lines.join("; ")).toEqual(tuples(w.assignments(alts)));
     }
+  });
+});
+
+describe("the experiments", () => {
+  it("are never imported by the language", () => {
+    const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? files(join(dir, e.name)) : /\.ts$/.test(e.name) ? [join(dir, e.name)] : []);
+    const src = files(new URL("../src", import.meta.url).pathname);
+    expect(src.length).toBeGreaterThan(20);
+    expect(src.filter((f) => /from\s+["'][^"']*experiments\//.test(readFileSync(f, "utf8")))).toEqual([]);
   });
 });

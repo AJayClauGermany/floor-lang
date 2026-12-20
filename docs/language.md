@@ -226,23 +226,39 @@ relation route = reach(road)                     // an instance with a name of i
 relation back(to, from) = reach(road, from, to)  // and its columns in another order
 ```
 
-- A head column is a **relation parameter** when the rule's body uses it as a relation (`edge(x, y)`, `not edge(…)`, `edge[k]`, or passing it on, `reach(edge, …)`) and no rule for that relation uses it as a value. Nothing marks it. A column used as a relation in one rule and as a value in another is an error.
+- A head column is a **relation parameter** when the rule's body uses it as a relation (`edge(x, y)`, `not edge(…)`, `edge[k]`, or passing it on, `reach(edge, …)`) and no rule for that relation uses it as a value. Nothing has to mark it. A column used as a relation in one rule and as a value in another is an error.
+- A parameter may be marked, `relation reach(edge: Relation, x, y) if edge(x, y)`: the column then takes relations whatever the body does, and using it as a value is an error. A mark on one rule marks the column for the whole definition. `edge: Relation(String, String)` also says what columns the relations it takes have, checked at each use. A definition can have a signature like any relation, and each use gets its value types, key and `min`/`max` column:
+
+  ```floor
+  relation shortest(edge: Relation(Any, Any, Number), x, y, d: min)
+  relation shortest(edge, x, y, d) if edge(x, y, d)
+  relation shortest(edge, x, z, n) if shortest(edge, x, y, d), edge(y, z, e), n = d + e
+  rule by_road(x, y, d) if shortest(road, x, y, d)   // the shortest distance per pair
+  ```
+
+  `Relation` is not the type of a value: `fn f(x: Relation)` is an error.
 - A relation argument is anything a query can name: a table, a derived relation, an alias, an actor class (`Villager`), a public field (`Villager.trusts`), a computed relation (`square`), or a definition given its relations (`reach(inverse(trusts), a, b)`). A Boolean function can be given where a relation is only tested, not listed: `restrict(r, allowed, x, y)` with `relation allowed(x) => x >= 0 and x != 3`.
 - Each use is made into an ordinary relation before the program runs. `reach(trusts, a, b)` is the relation `reach[trusts](a, b)`, with its own copy of reach's rules. So two uses never share rows, stratification, types, effects, incremental updates and explanations treat it like rules written out by hand, and the same use twice is one relation. This is HiLog's reading (higher-order syntax, first-order meaning), Soufflé's component expansion without the copying of inputs.
-- A relation is chosen when the program is written. A variable bound by a query, or a string, can't be passed: `pick(r), reach(r, a, b)` is an error. The host and the console can query the instances the program uses (`reach(trusts, x, y)`, or `rt.select("reach[trusts]", …)`), but can't make new ones, because that would add rules to a running program.
+- A relation is chosen when the program is written. A variable bound by a query, or a string, can't be passed: `pick(r), reach(r, a, b)` is an error. The host and the console can query the instances the program uses, by the name you'd write (`reach(trusts, x, y)`, or `rt.select("reach(trusts)", …)`; the internal name `reach[trusts]` works too), but can't make new ones, because that would add rules to a running program.
 - A definition only derives: it can't have facts, and `insert` and `delete` can't name it. Private fields can't be passed.
-- A definition is checked as each use makes it, and an error in it says which: `… (in reach(sq), used on line 4)`. Expansion that would never end (a definition passing itself ever larger relations) is an error.
+- A definition is checked as each use makes it, and an error in it says which: `… (in reach(sq), used on line 4)`, or `(in the library's closure(sq), used on line 2)`. Expansion that would never end (a definition passing itself ever larger relations) is an error.
 - Explanations, the State tab and test reports show instances as written, `reach(trusts, "Ana", "Cara")`.
 
-**The library.** Floor defines the usual relations this way, in Floor ([src/lang/library.ts](../src/lang/library.ts)). A program uses them without declaring anything, pays only for the ones it uses, and its own definitions of the same names come first.
+**The library.** Floor defines the usual relations this way, in Floor ([src/lang/library.ts](../src/lang/library.ts)). A program uses them without declaring anything, pays only for the ones it uses, and its own definitions of the same names come first, with a hint saying so (`'total' is also the name of a library definition, total(r, d). …`). Explanations through a library rule show the rule and the line that used it.
 
 | Kind | Definitions |
 |---|---|
 | Transformations | `inverse(r)`, `compose(r, s)`, `union(r, s)`, `intersection(r, s)`, `difference(r, s)`, `closure(r)`, `symmetric_closure(r)` |
 | Properties, and their counterexamples | `transitive(r)` / `transitivity_gap(r, x, y, z)`, `symmetric` / `symmetry_gap`, `antisymmetric` / `antisymmetry_gap`, `functional` / `functional_gap`, `subset(r, s)` / `subset_gap`, `equal(r, s)` |
 | Relative to a domain `d` | `identity(d)`, `restrict(r, d)`, `domain_gap(r, d)`, `reflexive(r, d)` / `reflexivity_gap`, `irreflexive` / `irreflexivity_gap`, `total(r, d)` / `totality_gap`, `complement(r, d)`, `reflexive_closure(r, d)`, `preorder(r, d)`, `partial_order(r, d)`, `equivalence(r, d)` |
+| Sets (one column) | `set_union(a, b, x)`, `set_intersection`, `set_difference`, `set_complement(a, d, x)`, `set_product(a, b, x, y)`, `set_image(r, a, y)`, `set_subset(a, b)` / `set_subset_gap(a, b, x)`, `set_equal`, `set_disjoint` |
+| Spans of integers: `s(lo, hi)` holds `lo` to `hi` inclusive | `span_values(s, x)`, `span_restrict(s, c, x)` / `span_gap(s, c, x)`, `span_union(a, b, lo, hi)`, `span_intersection`, `span_difference`, `span_normal(s, lo, hi)`, `span_size(s, n)` |
+| Worlds, given `valid(w)` and `holds(w, a)` | `possibly(valid, holds, a)`, `necessarily(valid, holds, a)` (false when no world is valid), `satisfiable(valid)` |
+| Evidence and weights | `noisy_or(cause, p)` over `cause(source, q)`; `normalize(weight, h, p)` over `weight(h, w)`; `normalize_by(weight, g, h, p)` over `weight(g, h, w)`; `weight_gap(weight, h, w)` (negative or repeated weights); `no_support(weight)`, `no_support_by(weight, g)` (total weight zero) |
 
 A property says yes or no; its gap says why not. `transitivity_gap(trusts, a, b, c)` lists each `a` trusting `b` trusting `c` without `a` trusting `c`, so a query can show them, a `watch` follow them and `never` forbid them. Nothing adds the missing pair: that is `closure`. Reflexivity, totality and complement need a domain, because they depend on which individuals exist: spawning an actor with no edges makes `reflexive(knows, Person)` false.
+
+Set operations take one-column relations, so `union` keeps meaning the union of binary relations. Span operations work from the ends: `span_difference` of `[0, 1000000]` and the single days 3 and 5 is three spans, with nothing listed; only `span_values` lists a span's integers. Weights are summed per hypothesis, so two hypotheses of equal weight both count, and a hypothesis derived twice is still one row. `normalize` keeps a zero weight, with probability 0, and gives nothing when every weight is zero, which `no_support` reports.
 
 ### Subject first
 
@@ -446,6 +462,13 @@ Warnings don't stop the program:
 - a `match` that doesn't handle every case: `This match doesn't handle Calm`;
 - a message the receiver has no handler for: `Character has no handler for 'lern'. Did you mean 'learn'?`
 
+Hints are milder: they point out something legitimate that may not be what you meant.
+
+- a program's own definition of a library name: `'total' is also the name of a library definition, total(r, d). Here 'total' means this program's own; rename it to use the library's.`;
+- a comprehension whose `_` merges rows before they are added or multiplied: `In [1 - q for cause(_, q)], rows of 'cause' that differ only at '_' give one element, so product combines equal values once. If each row should count, name that column: cause(source, q)`.
+
+The CLI prints hints with `(hint)`, and the playground shows them below the warnings.
+
 The playground shows types under the column names in the State tab (declared ones in bold, key columns marked); `npm run floor -- file.floor --types` prints them.
 
 ### Annotations
@@ -474,6 +497,7 @@ actor Savings(owner: String) : Account {
 | `{x: T, y: U}` | records with these fields |
 | `A \| B` | either |
 | a `type`, actor class or interface name | its constructors, its actors |
+| `Relation`, `Relation(T, …)` | only on a relation's column: it takes relations (with these column types) — see [Relations that take relations](#relations-that-take-relations) |
 
 An annotated place is checked strictly: what flows into it must be known to fit, not just possibly fit. So a value that could be anything, like an unannotated message argument, is an error there, and the message names where it came from:
 

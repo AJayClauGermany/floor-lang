@@ -340,7 +340,7 @@ describe("stage 5a: Bayesian refinement per observer", () => {
 
 describe("the library's worlds and evidence agree with the baselines", () => {
   it("possibly, necessarily and satisfiable, as written by hand", () => {
-    const world = (edges: [number, number][], fixed = "") => `
+    const world = (edges: readonly (readonly [number, number])[], fixed = "") => `
       fact node(0), node(1), node(2)
       fact ${edges.map(([a, b]) => `adj(${a}, ${b})`).join(", ")}
       rule bits(0, []) if node(_)
@@ -355,8 +355,8 @@ describe("the library's worlds and evidence agree with the baselines", () => {
       watch satisfiable(valid)
     `;
     for (const [edges, fixed] of [[[[0, 1], [1, 2]], ""], [[[0, 1], [1, 2]], "rule clash(w) if world(w), nth(w, 0) = Some(1)"], [[[0, 1], [1, 2], [0, 2]], ""]] as const) {
-      const lib = Floor.run(world(edges as [number, number][], fixed));
-      const hand = Floor.run(MODAL + world(edges as [number, number][], fixed));
+      const lib = Floor.run(world(edges, fixed));
+      const hand = Floor.run(MODAL + world(edges, fixed));
       for (const q of ["possibly(valid, color, a)", "necessarily(valid, color, a)", "satisfiable(valid)"]) expect(rows(lib, q), q).toEqual(rows(hand, q));
       expect(lib.prog.hints).toEqual([]);
       expect(hand.prog.hints.map((h) => h.message.split(" ")[0])).toEqual(["'possibly'", "'necessarily'", "'satisfiable'"]);
@@ -393,6 +393,18 @@ describe("the library's worlds and evidence agree with the baselines", () => {
     const bad = Floor.run(`fact w("a", 1), w("a", 2), w("b", -1), w("c", 0)\nwatch weight_gap(w, h, x)\nrule none() if no_support(z)\nfact z("a", 0)`);
     expect(rows(bad, "weight_gap(w, h, x)")).toEqual(['"a" 1', '"a" 2', '"b" -1']);
     expect(rows(bad, "none()")).toEqual([""]);
+  });
+
+  it("normalize counts an assignment derived twice once, and keeps equal weights apart", () => {
+    const rt = Floor.run(`
+      fact root(-4, 1), root(4, 3), even(-2, 1), even(2, 1)
+      relation w(x, v) if root(x, v)
+      relation w(x, v) if root(x, v), x > 0
+      watch normalize(w, x, p)
+      watch normalize(even, x, p)
+    `);
+    expect(rows(rt, "normalize(w, x, p)")).toEqual(["-4 0.25", "4 0.75"]);
+    expect(rows(rt, "normalize(even, x, p)")).toEqual(["-2 0.5", "2 0.5"]);
   });
 
   it("normalize_by gives experiment E's beliefs per observer, and its conflicts", () => {
