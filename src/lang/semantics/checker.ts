@@ -130,6 +130,11 @@ export interface WatchInfo {
 export interface CheckOptions {
   /** Only handlers may mutate, and only rows belonging to the receiving actor. */
   actorOnly?: boolean;
+  /**
+   * Definitions with relation parameters a program may use without writing them (Floor's
+   * library of relations, src/lang/library.ts). The program's own names come first.
+   */
+  library?: Program;
 }
 
 export interface CompiledProgram {
@@ -169,6 +174,8 @@ export interface CompiledProgram {
   effects: EffectResult;
   /** Definitions with relation parameters, and the instances the program uses (semantics/generics.ts). */
   generics: Generics;
+  /** The library it was compiled with, to compile it again the same way. */
+  library?: Program;
 }
 
 /** A relation's name for people: a view is named after its check, reaction or watch. */
@@ -242,7 +249,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   const aliasError = (e: FloorError) => { e.phase = "check"; errors.push(e); };
   const source = ast;
   // relation parameters: each use of a definition becomes an ordinary relation with its own rules
-  const generic = expandGenerics(ast, aliasError);
+  const generic = expandGenerics(ast, aliasError, opts.library);
   const expanded = generic.ast;
   ast = expanded;
   interp.aliases = collectAliases(ast, aliasError);
@@ -798,6 +805,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     warnings: [],
     effects,
     generics: { generics: generic.generics, instances: generic.instances },
+    ...(opts.library ? { library: opts.library } : {}),
   };
 
   // ---- pass 9: types (reports only errors that will certainly happen) ----

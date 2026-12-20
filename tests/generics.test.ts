@@ -280,6 +280,7 @@ describe("what a relation parameter can't be", () => {
     const rt = Floor.run(`fact edge(1), edge(2), pick(2)\nrule p(edge, x) if pick(edge), edge(x)`);
     expect(sorted(rt.relation("p"))).toBe("2,1 2,2");
     expect(rt.prog.generics.generics.size).toBe(0);
+    expect(rt.prog.ast).toBe(rt.prog.source);
   });
 });
 

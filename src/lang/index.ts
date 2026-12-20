@@ -23,6 +23,8 @@ import { Runtime, type RuntimeOptions } from "./semantics/runtime.ts";
 import { runTests, type TestOptions, type TestResult } from "./semantics/testing.ts";
 import { FloorError } from "./core/errors.ts";
 import { DEFAULT_SYNTAX, Syntax, readSource } from "./syntax/index.ts";
+import { relationsLibrary } from "./library.ts";
+export { RELATIONS_LIBRARY, relationsLibrary } from "./library.ts";
 
 export { compileProgram, CompileErrors, columnTypes, relLabel } from "./semantics/checker.ts";
 export { printType } from "./semantics/types.ts";
@@ -77,7 +79,7 @@ export function compile(src: string, opts: CompileOptions = {}): CompiledProgram
     if (e instanceof FloorError) throw new CompileErrors([e]);
     throw e;
   }
-  return compileProgram(ast, syntax, opts);
+  return compileProgram(ast, syntax, { library: relationsLibrary(), ...opts });
 }
 
 /** Parse source text in the default syntax. */

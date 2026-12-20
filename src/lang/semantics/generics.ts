@@ -128,9 +128,32 @@ function uses(x: unknown, name: string, params: ReadonlyMap<string, readonly num
  * Find the program's generic definitions and replace every use with an instance: an
  * ordinary relation with its own rules. Problems are reported and the use left as it is.
  */
-export function expandGenerics(ast: Program, report: (e: FloorError) => void): Expanded {
+export function expandGenerics(ast: Program, report: (e: FloorError) => void, library?: Program): Expanded {
   const empty: Expanded = { ast, generics: new Map(), instances: new Map(), written: new Map(), origin: new Map() };
-  const rules = ast.decls.filter((d): d is RuleDecl => d.k === "rule");
+  const own = ast.decls.filter((d): d is RuleDecl => d.k === "rule");
+  // the library's definitions, for the names the program doesn't give anything itself
+  const taken = definedNames(ast);
+  for (const r of own) taken.add(r.head.rel);
+  const offered = (library?.decls ?? []).filter((d): d is RuleDecl => d.k === "rule" && !taken.has(d.head.rel));
+  // only what the program names, and what that uses in turn
+  const wanted = new Set<string>();
+  const want = (x: unknown) => walk(x, (o) => {
+    if (isAtom(o)) wanted.add(o.rel);
+    else if (o.k === "var") wanted.add(o.name as string);
+    else if (o.k === "alias") wanted.add(o.of as string);
+  });
+  if (offered.length) want(ast.decls);
+  const borrowed = new Set<RuleDecl>();
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const r of offered) {
+      if (borrowed.has(r) || !wanted.has(r.head.rel)) continue;
+      borrowed.add(r);
+      want(r.body);
+      changed = true;
+    }
+  }
+  const rules = [...own, ...borrowed];
 
   // 1. which head columns are relations. A column is one if no rule uses it as a value,
   // treating what it is passed to as relations too (the largest such set), and some rule
@@ -180,6 +203,8 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void): E
     params = found;
     if (same) break;
   }
+  for (const r of borrowed) if (!params.has(r.head.rel)) borrowed.delete(r);
+  rules.splice(0, rules.length, ...own, ...borrowed);
   // a column used as a relation in one rule and as a value in another is a mistake, not a value
   const fail = (msg: string, loc: Loc) => report(new FloorError(msg, loc));
   const defined = definedNames(ast);
@@ -421,8 +446,10 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void): E
   for (let i = 0; i < queue.length; i++) {
     const inst = queue[i];
     const g = generics.get(inst.of)!;
-    for (const r of g.rules) {
+    for (const rule0 of g.rules) {
       const env = new Map<string, Arg>();
+      // the library's text isn't the program's: its rules are placed where they are used
+      const r = borrowed.has(rule0) ? relocate(rule0, inst.loc) : rule0;
       g.params.forEach((pos, j) => {
         const p = r.head.args[pos];
         if (p.k === "var") env.set(p.name, { name: inst.args[j], text: inst.shown[j] });
@@ -441,7 +468,8 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void): E
       decls.push(rule);
     }
   }
-  return { ast: { ...ast, decls }, generics, instances, written, origin };
+  const same = decls.length === ast.decls.length && decls.every((d, i) => d === ast.decls[i]);
+  return { ast: same ? ast : { ...ast, decls }, generics, instances, written, origin };
 }
 
 /**
@@ -494,6 +522,19 @@ export function resolveInstances<T>(x: T, g: Generics, alias: (name: string) => 
     const rest = args.filter((_, i) => !gen.params.includes(i)).map((a) => go(a) as Expr);
     if (isAtom(o)) { const a: Record<string, unknown> = { ...cur, rel: inst.name, args: rest }; delete a.dot; delete a.written; return a; }
     return { ...cur, fn: { ...(cur.fn as object), name: inst.name }, args: rest };
+  };
+  return go(x) as T;
+}
+
+/** `x` with every location in it moved to `loc`. */
+function relocate<T>(x: T, loc: Loc): T {
+  const go = (v: unknown): unknown => {
+    if (!v || typeof v !== "object") return v;
+    if (Array.isArray(v)) return v.map(go);
+    const out: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(v)) out[k] = k === "loc" ? loc : k === "c" ? undefined : go(val);
+    delete out.c;
+    return out;
   };
   return go(x) as T;
 }

@@ -72,7 +72,7 @@ export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestRes
           if (d.k !== "at" || !ticks.includes(d.tick)) return [d];
           return d.scene ? [{ ...d, block: [] }] : [];
         });
-        p = compileProgram({ ...prog.source, decls }, prog.frontend, { actorOnly: prog.actorOnly });
+        p = compileProgram({ ...prog.source, decls }, prog.frontend, { actorOnly: prog.actorOnly, library: prog.library });
       }
       rt = new Runtime(p, { maxTicks: opts.maxTicks });
       rt.run(opts.maxTicks);
