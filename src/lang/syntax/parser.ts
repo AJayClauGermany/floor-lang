@@ -533,8 +533,9 @@ class Parser {
       if (new Set(fields.names).size !== fields.names.length) this.err(`Duplicate field in record '${name}'`, t);
       return { k: "type", name, ctors: [{ name, fields: fields.names, types: fields.types }], asRecord: true, loc: this.span(start) };
     }
-    if (this.isWord("type")) {
-      this.next();
+    const bareType = o.subjectFirst && t.kind === "upper" && this.isDefinition(this.peek());
+    if (bareType || this.isWord("type")) {
+      if (!bareType) this.next();
       const name = this.expectUpper("a type name").value;
       this.expectDefinition();
       const ctors: { name: string; fields: string[]; types?: Annotations }[] = [];
@@ -550,8 +551,10 @@ class Parser {
       this.next();
       return this.fnRest(start);
     }
-    if (this.isWord("rel")) {
-      this.next();
+    // Only aliases without a column list are unambiguous without 'relation'.
+    const bareAlias = o.subjectFirst && t.kind === "ident" && this.isDefinition(this.peek());
+    if (bareAlias || this.isWord("rel")) {
+      if (!bareAlias) this.next();
       const name = this.expectIdent("a relation name").value;
       if (this.isDefinition()) {
         this.next();
@@ -627,10 +630,10 @@ class Parser {
       this.expectDefinition();
       return { k: "spawn", ...this.spawnRest(), name, loc: this.span(start) };
     }
-    if (o.spawn === "assign" && t.kind === "ref" && this.isDefinition(this.peek())) {
+    if ((o.subjectFirst || o.spawn === "assign") && t.kind === "ref" && this.isDefinition(this.peek())) {
       const name = this.next().value;
       this.next();
-      this.expectWord("spawn");
+      if (!o.subjectFirst || this.isWord("spawn")) this.expectWord("spawn");
       return { k: "spawn", ...this.spawnRest(), name, loc: this.span(start) };
     }
     if ((this.isFixed("scene") || this.isFixed("at")) && this.peek().kind === "string") {
@@ -657,8 +660,9 @@ class Parser {
       const name = this.next().parts!.filter((p) => typeof p === "string").join("");
       return { k: "test", name, items: this.block(() => this.testItem()), loc: this.span(start) };
     }
-    if (bare && (t.kind === "ident" || this.isWord("now")) && this.isP("(", this.peek())) {
+    if ((bare || o.subjectFirst) && (t.kind === "ident" || this.isWord("now")) && this.isP("(", this.peek())) {
       const after = this.afterParens();
+      if (o.subjectFirst && (this.isP(o.comparisons === "minimal" ? ">" : "=>", after) || this.isP(":", after) || this.isP("!", after))) return this.fnRest(start, true);
       if (o.words.fn === "" && (this.isDefinition(after) || this.isP(":", after) || this.isP("!", after))) return this.fnRest(start);
       if (!o.clauseKeywords) return this.isNeck(after) ? this.ruleRest(start) : this.factRest(start);
     }
@@ -724,14 +728,16 @@ class Parser {
     this.err(`Expected '${w.expect}' or '${w.without}' in a test, but found ${this.describe(this.t)}`);
   }
 
-  fnRest(start: Loc): Decl {
+  fnRest(start: Loc, allowArrow = false): Decl {
     const name = this.expectIdent("a function name").value;
     const ps = this.typedParams();
     let ret: TypeExpr | undefined;
     if (this.isP(":")) { this.next(); ret = this.typeExpr(); }
     const effects = this.effects();
-    this.expectDefinition("before the function body");
-    return { k: "fn", name, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(ret ? { ret } : {}), ...(effects ? { effects } : {}), body: this.expr(), loc: this.span(start) };
+    const asRelation = allowArrow && this.isP(this.o.comparisons === "minimal" ? ">" : "=>");
+    if (asRelation) this.next();
+    else this.expectDefinition("before the function body");
+    return { k: "fn", name, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(ret ? { ret } : {}), ...(effects ? { effects } : {}), ...(asRelation ? { asRelation: true } : {}), body: this.expr(), loc: this.span(start) };
   }
   /** `! reads, time`: the effects a function or handler declares (checked in semantics/effects.ts). */
   effects(): EffectKind[] | undefined {

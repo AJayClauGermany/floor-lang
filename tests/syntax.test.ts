@@ -99,6 +99,34 @@ describe("presets", () => {
   }
 });
 
+describe("Subject-first", () => {
+  const header = "---\nsyntax: subject-first\n---\n";
+
+  it("opts in via front matter without changing Recommended", () => {
+    const src = "square(x) is x * x\npoint(3)\nresult(y) if point(x), y = square(x)";
+    expect(DEFAULT_SYNTAX.name).toBe("recommended");
+    expect(() => DEFAULT_SYNTAX.parse(src)).toThrow();
+    expect(Floor.run(header + src).query("result(y)").rows).toEqual([[9]]);
+  });
+
+  it("distinguishes facts from schemas and functions from writable aliases", () => {
+    const rt = Floor.run(header + `
+      ready()
+      relation pending()
+      relation parent(p, c)
+      relation child(c, p) is parent(p, c)
+      child("Ben", "Ada")
+      swapped(x, y) is subtract(y, x)
+      subtract(x, y) is x - y
+      show swapped(1, 3)
+    `);
+    expect(rt.query("ready()").rows).toEqual([[]]);
+    expect(rt.query("pending()").rows).toEqual([]);
+    expect(rt.query("parent(p, c)").rows).toEqual([["Ada", "Ben"]]);
+    expect(rt.shows[0].text).toBe("2");
+  });
+});
+
 describe("binding sigils", () => {
   const src = `
     relation square(x) => x * x

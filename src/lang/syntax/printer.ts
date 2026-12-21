@@ -132,16 +132,15 @@ export class Printer {
     switch (d.k) {
       case "type":
         if (d.asRecord) return [`${p}${recordWord(o)} ${d.name}${this.params(d.ctors[0].fields, d.ctors[0].types)}`];
-        return [`${p}${w.type} ${d.name} ${this.definition} ${d.ctors.map((c) => c.name + (c.fields.length ? this.params(c.fields, c.types) : "")).join(" | ")}`];
+        return [`${p}${o.subjectFirst ? "" : w.type + " "}${d.name} ${this.definition} ${d.ctors.map((c) => c.name + (c.fields.length ? this.params(c.fields, c.types) : "")).join(" | ")}`];
       case "fn":
-        if (d.asRelation) return [`${p}${w.rel} ${d.name}${this.params(d.params, d.types)}${d.ret ? `: ${this.type(d.ret)}` : ""}${effectList(d.effects)} ${o.comparisons === "minimal" ? ">" : "=>"} ${this.ex(d.body, { lvl, min: 0, tail: true, oneLine: false })}`];
+        if (d.asRelation) return [`${p}${o.subjectFirst ? "" : w.rel + " "}${d.name}${this.params(d.params, d.types)}${d.ret ? `: ${this.type(d.ret)}` : ""}${effectList(d.effects)} ${o.comparisons === "minimal" ? ">" : "=>"} ${this.ex(d.body, { lvl, min: 0, tail: true, oneLine: false })}`];
         return [`${p}${this.kw(w.fn, `${d.name}${this.params(d.params, d.types)}`)}${d.ret ? `: ${this.type(d.ret)}` : ""}${effectList(d.effects)} ${this.definition} ${this.ex(d.body, { lvl, min: 0, tail: true, oneLine: false })}`];
       case "rel":
         return [`${p}${w.rel} ${d.name}${this.params(d.cols, d.types, d.keys, d.lattice)}`];
       case "alias":
         if (d.cols && d.args) return [`${p}${w.rel} ${d.name}(${d.cols.join(", ")}) ${this.definition} ${d.of}(${d.args.join(", ")})`];
-        if (d.args) return [`${p}${w.rel} ${d.name} ${this.definition} ${d.of}(${d.args.join(", ")})`];
-        return [`${p}${w.rel} ${d.name} ${this.definition} ${d.of}`];
+        return [`${p}${o.subjectFirst ? "" : w.rel + " "}${d.name} ${this.definition} ${d.of}${d.args ? `(${d.args.join(", ")})` : ""}`];
       case "fact": {
         const atoms = d.atoms.map((a) => this.atom(a, lvl, false, o.clauseKeywords)).join(", ");
         return [`${p}${o.clauseKeywords ? `${w.fact} ` : ""}${atoms}`];
@@ -159,6 +158,7 @@ export class Printer {
       case "actor": return this.actor(d, lvl);
       case "spawn": {
         const call = `${d.cls}(${d.args.map((a) => this.ex(a, this.c0(lvl))).join(", ")})`;
+        if (o.subjectFirst) return [`${p}@${d.name} ${this.definition} ${call}`];
         return [o.spawn === "decl" ? `${p}${w.spawn} @${d.name} ${this.definition} ${call}` : `${p}@${d.name} ${this.definition} ${w.spawn} ${call}`];
       }
       case "at":

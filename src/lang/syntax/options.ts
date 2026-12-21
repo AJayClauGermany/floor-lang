@@ -38,6 +38,7 @@ export interface SyntaxOptions {
   // logic
   rules: "neck" | "if";
   clauseKeywords: boolean;
+  subjectFirst: boolean;
   comprehension: "bar" | "for";
   // objects
   send: "arrow" | "dot" | "bang";
@@ -68,7 +69,7 @@ export const CLASSIC: SyntaxOptions = {
   blocks: "braces", comments: "slash", interpolation: "brace", sigils: "current",
   lambda: "arrow", conditional: "then", match: "rust", chains: "pipe",
   logicOps: "words", definition: "equals", equality: "double", comparisons: "full", concat: "plusplus", spread: "dots",
-  rules: "neck", clauseKeywords: true, comprehension: "bar",
+  rules: "neck", clauseKeywords: true, subjectFirst: false, comprehension: "bar",
   send: "arrow", assign: "walrus", implements: "colon", spawn: "decl", updates: "words",
   words: CLASSIC_WORDS,
 };
@@ -94,6 +95,15 @@ export const PRESETS: Preset[] = [
     label: "Recommended",
     blurb: "The default. Define with 'is', compare with '=' or '==', update state with ':='. Rules read 'if', comprehensions read 'for'.",
     options: RECOMMENDED,
+  },
+  {
+    id: "subject-first",
+    label: "Subject-first",
+    blurb: "Start with the name: square(x) is x * x, point(3), result(y) if point(y). Keep relation for schemas and reordered aliases.",
+    options: {
+      ...RECOMMENDED, clauseKeywords: false, subjectFirst: true,
+      words: { ...RECOMMENDED.words, fn: "" },
+    },
   },
   {
     id: "classic",
@@ -148,7 +158,7 @@ export const PRESETS: Preset[] = [
       blocks: "braces", comments: "hash", interpolation: "brace", sigils: "current",
       lambda: "bars", conditional: "ternary", match: "python", chains: "method",
       logicOps: "single", definition: "equals", equality: "single", comparisons: "minimal", concat: "caret", spread: "star",
-      rules: "if", clauseKeywords: false, comprehension: "bar",
+      rules: "if", clauseKeywords: false, subjectFirst: false, comprehension: "bar",
       send: "bang", assign: "equals", implements: "colon", spawn: "decl", updates: "signs",
       words: {
         type: "ty", fn: "fn", let: "my", then: "th", else: "el", match: "mt", case: "", true: "tt", false: "ff",
@@ -300,6 +310,13 @@ export const FEATURES: Feature[] = [
     choices: [
       { value: "neck", label: "a(x) :- b(x)", like: "Prolog, Datalog, Soufflé, clingo" },
       { value: "if", label: "a(x) if b(x)", like: "Rego, Verse, Mercury, plain English" },
+    ],
+  },
+  {
+    key: "subjectFirst", group: "logic", title: "Subject-first definitions", help: "Omit prefixes on types, simple relation aliases, computed relations and named actor instances.",
+    choices: [
+      { value: false, label: "relation friends is knows", like: "Recommended" },
+      { value: true, label: "friends is knows", like: "Subject-first" },
     ],
   },
   {

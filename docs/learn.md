@@ -316,6 +316,7 @@ Floor keeps what a program means apart from how it is written, so the program ab
 | Ruby/Elixir-like | [learn/ruby.floor](learn/ruby.floor) | `do … end` blocks, `#{}` interpolation, `\|x\|` blocks, `case … of` with `->` |
 | Haskell/ML-like | [learn/haskell.floor](learn/haskell.floor) | Indentation, `--` comments, `\x -> …` lambdas, `case … of`, `data` types, functions without a keyword |
 | Two-letter | [learn/minimal.floor](learn/minimal.floor) | Every keyword is two letters and every operator one symbol |
+| Subject-first | [learn/subject-first.floor](learn/subject-first.floor) | Start with names instead of declaration keywords where the shape is enough |
 
 The comments in those files are the ones written for the default syntax, so where they name a keyword or an operator, read it in the file's own spelling.
 
@@ -340,8 +341,8 @@ words:                # and any keyword's spelling
 fun double(x) = x * 2
 ```
 
-- **`syntax`** is a preset: `recommended`, `classic`, `python`, `javascript`, `ruby`, `haskell` or `minimal`. Or it is a number, a *version of the default syntax*.
-- **Options**, one per line, change single features on top of it. Their names and values are the ones in the playground's Syntax tab and in `SyntaxOptions`: `blocks` (`braces`, `indent`, `end`), `comments` (`slash`, `hash`, `dash`), `interpolation`, `lambda`, `conditional`, `match`, `chains`, `logicOps`, `definition` (`is`, `equals`), `equality` (`single`, `double`), `comparisons`, `concat`, `spread`, `rules`, `clauseKeywords` (`true`, `false`), `comprehension`, `send`, `assign`, `implements`, `spawn`, `updates`. [syntax-survey.md](syntax-survey.md) lists every choice.
+- **`syntax`** is a preset: `recommended`, `subject-first`, `classic`, `python`, `javascript`, `ruby`, `haskell` or `minimal`. Or it is a number, a *version of the default syntax*.
+- **Options**, one per line, change single features on top of it. Their names and values are the ones in the playground's Syntax tab and in `SyntaxOptions`: `blocks` (`braces`, `indent`, `end`), `comments` (`slash`, `hash`, `dash`), `interpolation`, `lambda`, `conditional`, `match`, `chains`, `logicOps`, `definition` (`is`, `equals`), `equality` (`single`, `double`), `comparisons`, `concat`, `spread`, `rules`, `subjectFirst` (`true`, `false`), `clauseKeywords` (`true`, `false`), `comprehension`, `send`, `assign`, `implements`, `spawn`, `updates`. [syntax-survey.md](syntax-survey.md) lists every choice.
 - **`words:`** respells keywords, one indented `concept: spelling` per line.
 - Front matter looks the same whatever syntax the file is in: `#` comments, `key: value`, values bare or quoted. It must be the very first thing in the file. Errors in it point at its own lines, and the program's line numbers are the file's.
 

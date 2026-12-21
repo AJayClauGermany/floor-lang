@@ -246,6 +246,7 @@ Recommended is Floor's default syntax: the examples, the reference, the guide, t
 | Preset | For people who know | It reads like |
 |---|---|---|
 | Recommended (the default) | most languages | `rule ancestor(a, d) if parent(a, d)`, `[x for x in xs if x > 2]` |
+| Subject-first | mathematical definitions and Datalog | `square(x) is x * x`, `parent("Ada", "Ben")`, `ancestor(a, d) if parent(a, d)` |
 | Classic Floor (the original) | Prolog, ML | `rule ancestor(a, d) :- parent(a, d)`, `@ana <- go("cave")` |
 | Python-like | Python | indentation, `#`, `def`, `class Savings(owner) implements Account:`, `self.balance = ...`, `@bank.audit(self)`, `lambda x: ...`, `match/case` |
 | JavaScript-like | JavaScript, TypeScript, Java | `function`, `class`, `x => ...`, `c ? a : b`, `&&`, `${}`, `this.x = v`, `@a = new C()` |
@@ -256,6 +257,12 @@ Recommended is Floor's default syntax: the examples, the reference, the guide, t
 All presets produce the same semantic model for every example, keep comments in order, print stably, and run with identical histories. `tests/syntax.test.ts` checks this, plus 40 random combinations of options.
 
 A file names its syntax in front matter: a preset, then any of these options and spellings (`syntax: python`, `lambda: arrow`, …). Without front matter a file uses the latest default. A number pins a version: `syntax: 1` is classic Floor, `syntax: 2` is the earlier Recommended preset with `=` definitions and `==` comparisons, and `syntax: 3` is today's Recommended preset. See [learn.md](learn.md#front-matter), which also shows one program in every preset.
+
+### Subject-first
+
+Choose **Subject-first** in the playground or put `syntax: subject-first` in front matter. The [full example](learn/subject-first.floor) combines `clauseKeywords: false` and an empty `fn` keyword with `subjectFirst: true`. This last option shortens types (`Color is Red | Blue`), computed relations (`square(x) => x * x`), aliases (`friends is knows`), specializations (`route is reach(road)`) and named spawns (`@ana is Player()`).
+
+The parser uses the declaration's shape, not the names in scope. `ready()` asserts a fact; `relation ready()` declares a schema. `child(c, p) is parent(p, c)` defines a function; use `relation child(c, p) is parent(p, c)` for a writable alias. `child(c, p) if parent(p, c)` derives rows instead. A rule written with `relation` retains that spelling on conversion, including any relation parameter annotations.
 
 ## The two-letter challenge
 

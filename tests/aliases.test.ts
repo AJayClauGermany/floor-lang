@@ -64,7 +64,8 @@ describe("relation aliases", () => {
       const syn = new Syntax(p.options);
       const core = DEFAULT_SYNTAX.parse(src);
       const text = syn.print(core);
-      expect(text, p.id).toContain(` friends_with ${p.options.definition === "is" ? "is" : "="} friends`);
+      const prefix = p.options.subjectFirst ? "" : `${p.options.words.rel} `;
+      expect(text.split("\n"), p.id).toContain(`${prefix}friends_with ${p.options.definition === "is" ? "is" : "="} friends`);
       expect(samePrograms(core, syn.parse(text)), p.id).toBe(true);
     }
   });
