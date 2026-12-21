@@ -114,7 +114,7 @@ ${code("reactive")}
 <pre>---
 syntax: python
 ---</pre>
-<p>Without front matter a file is in the latest default syntax. <code>syntax: 2</code> pins this version of the default, so the file reads the same if the default changes; <code>syntax: 1</code> is classic Floor, the first default. Single options and keyword spellings can follow the preset.</p>
+<p>Without front matter a file is in the latest default syntax. <code>syntax: 3</code> pins this version. Use <code>syntax: 2</code> for the previous default or <code>syntax: 1</code> for classic Floor. Single options and keyword spellings can follow the preset.</p>
 
 <h3>Console</h3>
 <p>Type a query (<code>knows(who, s)</code>), an expression (<code>${esc(syntax.printExpr(DEFAULT_SYNTAX.parseExpr(conv.expr)))}</code>) or a message (<code>${esc(conv.send)}</code>). Queries and expressions run against the selected tick; a message runs one more tick, and is replayed whenever you edit the code.</p>

@@ -132,16 +132,16 @@ export class Printer {
     switch (d.k) {
       case "type":
         if (d.asRecord) return [`${p}${recordWord(o)} ${d.name}${this.params(d.ctors[0].fields, d.ctors[0].types)}`];
-        return [`${p}${w.type} ${d.name} = ${d.ctors.map((c) => c.name + (c.fields.length ? this.params(c.fields, c.types) : "")).join(" | ")}`];
+        return [`${p}${w.type} ${d.name} ${this.definition} ${d.ctors.map((c) => c.name + (c.fields.length ? this.params(c.fields, c.types) : "")).join(" | ")}`];
       case "fn":
         if (d.asRelation) return [`${p}${w.rel} ${d.name}${this.params(d.params, d.types)}${d.ret ? `: ${this.type(d.ret)}` : ""}${effectList(d.effects)} ${o.comparisons === "minimal" ? ">" : "=>"} ${this.ex(d.body, { lvl, min: 0, tail: true, oneLine: false })}`];
-        return [`${p}${this.kw(w.fn, `${d.name}${this.params(d.params, d.types)}`)}${d.ret ? `: ${this.type(d.ret)}` : ""}${effectList(d.effects)} = ${this.ex(d.body, { lvl, min: 0, tail: true, oneLine: false })}`];
+        return [`${p}${this.kw(w.fn, `${d.name}${this.params(d.params, d.types)}`)}${d.ret ? `: ${this.type(d.ret)}` : ""}${effectList(d.effects)} ${this.definition} ${this.ex(d.body, { lvl, min: 0, tail: true, oneLine: false })}`];
       case "rel":
         return [`${p}${w.rel} ${d.name}${this.params(d.cols, d.types, d.keys, d.lattice)}`];
       case "alias":
-        if (d.cols && d.args) return [`${p}${w.rel} ${d.name}(${d.cols.join(", ")}) = ${d.of}(${d.args.join(", ")})`];
-        if (d.args) return [`${p}${w.rel} ${d.name} = ${d.of}(${d.args.join(", ")})`];
-        return [`${p}${w.rel} ${d.name} = ${d.of}`];
+        if (d.cols && d.args) return [`${p}${w.rel} ${d.name}(${d.cols.join(", ")}) ${this.definition} ${d.of}(${d.args.join(", ")})`];
+        if (d.args) return [`${p}${w.rel} ${d.name} ${this.definition} ${d.of}(${d.args.join(", ")})`];
+        return [`${p}${w.rel} ${d.name} ${this.definition} ${d.of}`];
       case "fact": {
         const atoms = d.atoms.map((a) => this.atom(a, lvl, false, o.clauseKeywords)).join(", ");
         return [`${p}${o.clauseKeywords ? `${w.fact} ` : ""}${atoms}`];
@@ -159,7 +159,7 @@ export class Printer {
       case "actor": return this.actor(d, lvl);
       case "spawn": {
         const call = `${d.cls}(${d.args.map((a) => this.ex(a, this.c0(lvl))).join(", ")})`;
-        return [o.spawn === "decl" ? `${p}${w.spawn} @${d.name} = ${call}` : `${p}@${d.name} = ${w.spawn} ${call}`];
+        return [o.spawn === "decl" ? `${p}${w.spawn} @${d.name} ${this.definition} ${call}` : `${p}@${d.name} ${this.definition} ${w.spawn} ${call}`];
       }
       case "at":
         if (d.scene) return this.block(`${o.comparisons === "minimal" ? "at" : "scene"} ${this.strLit(d.label!)}`, this.stmts(d.block, lvl + 1), lvl, this.simpleStmts(d.block));
@@ -189,6 +189,8 @@ export class Printer {
   }
 
   /** A one-line summary of a declaration, for display. */
+  private get definition() { return this.o.definition === "is" ? "is" : "="; }
+
   header(d: Decl): string {
     const w = this.w;
     switch (d.k) {
@@ -222,7 +224,7 @@ export class Printer {
       if (m.s) {
         const s = m.s;
         const kw = [s.priv ? w.private : "", w.state].filter(Boolean).join(" ");
-        return [`${p}${kw ? kw + " " : ""}${this.stateName(s.name)}${s.ty ? `: ${this.type(s.ty)}` : ""} = ${this.ex(s.init, { lvl: lvl + 1, min: 0, tail: true, oneLine: false })}`];
+        return [`${p}${kw ? kw + " " : ""}${this.stateName(s.name)}${s.ty ? `: ${this.type(s.ty)}` : ""} ${this.definition} ${this.ex(s.init, { lvl: lvl + 1, min: 0, tail: true, oneLine: false })}`];
       }
       const h = m.h!;
       const names = handlerNames(h);
@@ -273,10 +275,10 @@ export class Printer {
         return [`${p}${w.self}.${s.name} = ${this.ex(s.e, c)}`];
       case "let": {
         const lhs = this.ex(s.pat, { ...c, min: CMP + 1, tail: false });
-        return [`${p}${o.assign === "self" ? "" : w.let + " "}${lhs} = ${this.ex(s.e, c)}`];
+        return [`${p}${o.assign === "self" ? "" : w.let + " "}${lhs} ${this.definition} ${this.ex(s.e, c)}`];
       }
       case "spawn":
-        return [`${p}${o.assign === "self" ? "" : w.let + " "}${s.name} = ${w.spawn} ${s.cls}(${args(s.args)})`];
+        return [`${p}${o.assign === "self" ? "" : w.let + " "}${s.name} ${this.definition} ${w.spawn} ${s.cls}(${args(s.args)})`];
       case "insert": case "retract": {
         const a = this.atom(s.atom, lvl);
         if (o.updates === "signs") return [`${p}${s.k === "insert" ? "+" : "-"}${a}`];
@@ -511,7 +513,7 @@ export class Printer {
         return [`${sub(e.t, 1)} if ${sub(e.cond, 1)} ${w.else} ${sub(e.e, 0, true)}`, 0];
       }
       case "let":
-        return [`${w.let} ${this.ex(e.pat, { ...c, min: CMP + 1, tail: false })} = ${inner(e.value)} in ${sub(e.body, 0, true)}`, 0];
+        return [`${w.let} ${this.ex(e.pat, { ...c, min: CMP + 1, tail: false })} ${this.definition} ${inner(e.value)} in ${sub(e.body, 0, true)}`, 0];
       case "lambda": {
         const body = sub(e.body, 0, true);
         const ps = e.params;

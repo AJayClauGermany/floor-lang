@@ -95,7 +95,7 @@ describe("what can't run backwards is an error before the program runs", () => {
 
   it("a branch that a known result could pick without saying what the argument is", () => {
     expect(compileError(`fn pick(n) = if n == 0 then "zero" else "many"\nrule r(n) if pick(n) = "zero"`))
-      .toMatch(/when 'n == 0' is false, that doesn't say what n is/);
+      .toMatch(/when 'n = 0' is false, that doesn't say what n is/);
   });
 
   it("answers that might never stop", () => {

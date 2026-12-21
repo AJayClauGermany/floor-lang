@@ -32,6 +32,7 @@ function floorLang(syntax: Syntax) {
   // Words every syntax reserves, plus the ones this syntax's choices add.
   const words = new Map<string, Group>([["in", "funTag"], ["if", "funTag"], ["at", "reactTag"]]);
   words.set("scene", "reactTag");
+  if (o.definition === "is") words.set("is", "funTag");
   words.set(recordWord(o), "objTag");
   if (o.match === "haskell") words.set("of", "funTag");
   if (o.lambda === "python") words.set("lambda", "funTag");

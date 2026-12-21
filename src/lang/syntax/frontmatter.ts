@@ -24,7 +24,11 @@ import { CLASSIC, FEATURES, PRESETS, RECOMMENDED, validate, type OptionKey, type
  */
 export const SYNTAX_VERSIONS: { version: number; options: SyntaxOptions; note: string }[] = [
   { version: 1, options: CLASSIC, note: "Floor's first default: Prolog-style ':-' rules, '[x | query]' comprehensions, '|>' pipes, 'rel' and 'retract' (the Classic preset)." },
-  { version: 2, options: RECOMMENDED, note: "The default since the language survey: rules read 'if', comprehensions read 'for', method-style calls, 'relation' and 'delete' (the Recommended preset)." },
+  { version: 2, options: {
+    ...CLASSIC, chains: "method", rules: "if", comprehension: "for",
+    words: { ...CLASSIC.words, rel: "relation", retract: "delete" },
+  }, note: "Rules read 'if', comprehensions read 'for', method-style calls, 'relation' and 'delete'." },
+  { version: 3, options: RECOMMENDED, note: "Define with 'is', compare with '=' or '==', update state with ':=' (Recommended)." },
 ];
 
 /** The version of the current default syntax. */
@@ -161,7 +165,7 @@ function differences(base: SyntaxOptions, o: SyntaxOptions): { options: OptionKe
 }
 
 export interface FrontMatterOptions {
-  /** For the default syntax, name its version (`syntax: 2`) so the file keeps it when the default changes. */
+  /** For the default syntax, name its version so the file keeps it when the default changes. */
   pin?: boolean;
 }
 

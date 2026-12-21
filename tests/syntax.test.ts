@@ -7,6 +7,24 @@ import {
 import { lex } from "../src/lang/syntax/lexer.ts";
 
 const root = new URL("..", import.meta.url).pathname;
+describe("mathematical notation", () => {
+  it("normalizes legacy definitions and equality without reserving is", () => {
+    const s = DEFAULT_SYNTAX;
+    const printed = s.print(s.parse("fn zero(is) = let n = is in n == 0"));
+    expect(printed.trim()).toBe("fn zero(is) is let n is is in n = 0");
+    expect(s.print(s.parse(printed))).toBe(printed);
+    expect(() => s.parseExpr("x is 1")).toThrow();
+  });
+
+  it.each(["=", "=="])("uses %s for both comparisons and reversible equations", (eq) => {
+    const rt = Floor.run(`fn square(x) is x * x\nshow square(3) ${eq} 9`);
+    expect(rt.shows[0].text).toBe("true");
+    expect(rt.query(`square(x) ${eq} 9`).rows).toEqual([[-3], [3]]);
+    const s = DEFAULT_SYNTAX;
+    expect(s.printQuery(s.parseQuery(`p ${eq} (x >= 0)`))).toBe("p = (x >= 0)");
+  });
+});
+
 const examples = readdirSync(root + "examples").filter((f) => f.endsWith(".floor")).sort()
   .map((f) => ({ name: f, src: readFileSync(root + "examples/" + f, "utf8") }));
 
@@ -117,7 +135,7 @@ describe("binding sigils", () => {
       expect(printed).toContain(".map(&square)");
       expect(printed).toContain("relation current(?v) if Counter.n(@a, ?v)");
       const field = mode === "minimal" ? "n" : "$n";
-      expect(printed).toContain(`state ${field} = 0`);
+      expect(printed).toContain(`state ${field} is 0`);
       expect(printed).toContain(`${field} := ${field} + ?x + offset`);
       expect(printed).toContain(mode === "minimal" ? "on reset(n) => {n}" : "on reset(n) => {$n: n}");
       expect(printed).toContain(`"{label}: {${field}}, {?x}"`);

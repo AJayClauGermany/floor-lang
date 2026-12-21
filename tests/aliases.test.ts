@@ -64,7 +64,7 @@ describe("relation aliases", () => {
       const syn = new Syntax(p.options);
       const core = DEFAULT_SYNTAX.parse(src);
       const text = syn.print(core);
-      expect(text, p.id).toMatch(/ friends_with = friends\b/);
+      expect(text, p.id).toContain(` friends_with ${p.options.definition === "is" ? "is" : "="} friends`);
       expect(samePrograms(core, syn.parse(text)), p.id).toBe(true);
     }
   });
@@ -119,7 +119,7 @@ watch c.child_of(p)
         const syn = new Syntax(p.options);
         const core = DEFAULT_SYNTAX.parse(family);
         const text = syn.print(core);
-        expect(text, p.id).toContain(" child_of(c, p) = parent(p, c)");
+        expect(text, p.id).toContain(` child_of(c, p) ${p.options.definition === "is" ? "is" : "="} parent(p, c)`);
         expect(samePrograms(core, syn.parse(text)), p.id).toBe(true);
       }
     });

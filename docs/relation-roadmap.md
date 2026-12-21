@@ -46,13 +46,15 @@ The conceptual progression, with what Floor can say about each step today:
 
 | Step | Notation (conceptual) | Floor today |
 |---|---|---|
-| A known value | `x = 4` | `x = 4` |
+| A known value | `x ≔ 4` | `let x is 4` in a block |
 | Possible values | `x ∈ {-4, 4}` | `x in [-4, 4]` in a query |
-| A relationship | `x² = 16` | `square(x, 16)`, run backwards ([equations](equations.md)) |
-| Narrowed | `x² = 16, x > 0` | `square(x, 16), x > 0` |
+| A relationship | `x² = 16` | `square(x) = 16` or `square(x, 16)`, run backwards ([equations](equations.md)) |
+| Narrowed | `x² = 16, x > 0` | `square(x) = 16, x > 0` |
 | A distribution | `P(x = -4) = 0.1` | `fact root(-4, 1), root(4, 9)` and `normalize(root, x, p)` |
 | A derived value | `y = x + 1` | `y = x + 1` in the same query: the pair `(x, y)` is kept |
 | A shared choice | `z = x - x` | `0`, because `x` is one binding |
+
+In Recommended, `fn square(x) is x * x` defines a function. The equation `square(x) = 16` and the membership test `x in [-4, 4]` give the same two solutions. Neither chooses a root, assigns probabilities or updates state. An actor's `x := x + 1` instead relates two values across a change: x′ = x + 1.
 
 The same row structure carries the distinctions the language must not lose:
 

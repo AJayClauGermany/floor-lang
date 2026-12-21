@@ -30,6 +30,7 @@ export interface SyntaxOptions {
   match: "rust" | "haskell" | "python";
   chains: "nested" | "pipe" | "method";
   logicOps: "words" | "c" | "single";
+  definition: "is" | "equals";
   equality: "double" | "single";
   comparisons: "full" | "minimal";
   concat: "plusplus" | "caret";
@@ -66,7 +67,7 @@ export const CLASSIC_WORDS: Record<Word, string> = {
 export const CLASSIC: SyntaxOptions = {
   blocks: "braces", comments: "slash", interpolation: "brace", sigils: "current",
   lambda: "arrow", conditional: "then", match: "rust", chains: "pipe",
-  logicOps: "words", equality: "double", comparisons: "full", concat: "plusplus", spread: "dots",
+  logicOps: "words", definition: "equals", equality: "double", comparisons: "full", concat: "plusplus", spread: "dots",
   rules: "neck", clauseKeywords: true, comprehension: "bar",
   send: "arrow", assign: "walrus", implements: "colon", spawn: "decl", updates: "words",
   words: CLASSIC_WORDS,
@@ -76,7 +77,7 @@ const w = (over: Partial<Record<Word, string>>) => ({ ...CLASSIC_WORDS, ...over 
 
 /** Floor's default notation: classic Floor with the changes the language survey found most familiar. */
 export const RECOMMENDED: SyntaxOptions = {
-  ...CLASSIC, chains: "method", rules: "if", comprehension: "for",
+  ...CLASSIC, chains: "method", rules: "if", comprehension: "for", definition: "is", equality: "single",
   words: w({ rel: "relation", retract: "delete" }),
 };
 
@@ -91,7 +92,7 @@ export const PRESETS: Preset[] = [
   {
     id: "recommended",
     label: "Recommended",
-    blurb: "The default. Classic Floor with the changes the language survey found most familiar: rules read 'if', comprehensions read 'for', method-style calls, 'relation' and 'delete'.",
+    blurb: "The default. Define with 'is', compare with '=' or '==', update state with ':='. Rules read 'if', comprehensions read 'for'.",
     options: RECOMMENDED,
   },
   {
@@ -146,7 +147,7 @@ export const PRESETS: Preset[] = [
     options: {
       blocks: "braces", comments: "hash", interpolation: "brace", sigils: "current",
       lambda: "bars", conditional: "ternary", match: "python", chains: "method",
-      logicOps: "single", equality: "single", comparisons: "minimal", concat: "caret", spread: "star",
+      logicOps: "single", definition: "equals", equality: "single", comparisons: "minimal", concat: "caret", spread: "star",
       rules: "if", clauseKeywords: false, comprehension: "bar",
       send: "bang", assign: "equals", implements: "colon", spawn: "decl", updates: "signs",
       words: {
@@ -260,7 +261,14 @@ export const FEATURES: Feature[] = [
     ],
   },
   {
-    key: "equality", group: "functional", title: "Equality", help: "Testing two values for equality.",
+    key: "definition", group: "functional", title: "Definitions", help: "Naming a value, function, type, relation or actor. Legacy '=' definitions remain valid.",
+    choices: [
+      { value: "is", label: "fn square(x) is x * x", like: "Floor" },
+      { value: "equals", label: "fn square(x) = x * x", like: "ML, Haskell" },
+    ],
+  },
+  {
+    key: "equality", group: "functional", title: "Equality", help: "Testing two values for equality. Single '=' also accepts '=='.",
     choices: [
       { value: "double", label: "a == b", like: "C family, Python, Haskell" },
       { value: "single", label: "a = b", like: "SQL, Pascal, Excel, ML" },

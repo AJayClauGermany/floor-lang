@@ -133,9 +133,9 @@ Koka's insight is the important one. `x.f(a)` can simply mean `f(x, a)`: there's
 | concatenation | `++` (Haskell, Elm, Elixir lists), `+` (Python, JavaScript, Java), `^` (OCaml strings), `<>` (Elixir strings, Gleam), `&` (Excel), `\|\|` (SQL) |
 | spread / rest | `...xs` (JavaScript), `*xs` / `**d` (Python), `..xs` (Rust), `\| rest` (Prolog, Erlang) |
 
-Floor keeps only `<` and `>` in its model. `a != b`, `a <= b` and `a >= b` are written as `not (a == b)`, `not (a > b)` and `not (a < b)`. To make these always agree, comparison is total, NaN included.
+Floor keeps only `<` and `>` for ordering in its model. `a != b`, `a <= b` and `a >= b` are written as `not (a = b)`, `not (a > b)` and `not (a < b)`. To make these always agree, comparison is total, NaN included.
 
-**Options** `logicOps`: words, c, single (`& | !`). `equality`: double, single. `comparisons`: full, minimal (no `!=`, `<=`, `>=`). `concat`: plusplus, caret. `spread`: dots, star.
+**Options** `logicOps`: words, c, single (`& | !`). `definition`: equals (`=`), is (`is`). `equality`: double (`==`), single (`=`). `comparisons`: full, minimal (no `!=`, `<=`, `>=`). `concat`: plusplus, caret. `spread`: dots, star.
 
 ### Facts and rules
 
@@ -216,23 +216,27 @@ Dedalus and Bloom confirm Floor's model: updates take effect at the next tick, a
 
 ## What changed: the Recommended preset (the default)
 
-The **Recommended** preset, now Floor's default syntax, is classic Floor with only the changes that the survey found make the language more familiar to most learners without hiding a concept:
+The **Recommended** preset builds on classic Floor. The survey suggested familiar ways to write rules and calls. The [equation solver](equations.md) also gave us a reason to distinguish definitions from equality:
 
 | Change | Classic | Recommended | Evidence |
 |---|---|---|---|
+| Definition | `fn square(x) = x * x` | `fn square(x) is x * x` | Like the mathematical ≔, `is` tells the reader which side is being defined. |
+| Equality in expressions | `square(4) == 16` | `square(4) = 16` | The same `=` as in a query, `square(x) = 16`. Knowing both sides turns the equation into a test. |
 | Rule neck | `rule p(x) :- q(x)` | `rule p(x) if q(x)` | Rego v1, Verse, plain English. `:-` is the least familiar token in the language. |
 | Comprehensions | `[x \| x in xs, x > 2]` | `[x for x in xs if x > 2]` | Python, the most widely taught language. Elixir, Scala and Verse use `for` too. |
 | Chains | `xs \|> map(f) \|> sum` | `sum(xs.map(f))` | Method chains are known from JavaScript, Java, Python, Ruby, Swift and Kotlin. Koka shows they can mean plain calls. |
 | Relations | `rel` | `relation` | DDlog. A full word helps first-time readers. |
 | Removing facts | `retract` | `delete` | SQL. `retract` is Prolog and Drools jargon. |
 
+Recommended still accepts `=` in definitions and `==` in expressions and queries. To change just the definition spelling, set `definition: equals` instead of `definition: is` in front matter. The other presets keep their existing defaults.
+
 What we kept, and why:
 
 - **Braces**: the most widely known block style. Indentation is one click away.
 - **`match` with `=>`**: Rust, Scala and C# use it. It also keeps one arrow for one idea, since lambdas use `=>` too.
-- **`:=` for state updates**: it marks that an actor's state changes here, unlike `let`. Smalltalk, Eiffel, Pascal, Go and Rego all use `:=`.
+- **`:=` for state updates**: `n := n + 1` relates two states, not two equal values in one state. Smalltalk, Eiffel and Pascal also use `:=` for assignment.
 - **`<-` for sends**: like Go's channel send, it shows the message going somewhere, and it looks different from a call, because it is not one (it arrives next tick).
-- **`and`/`or`/`not` and `==`**: Python's words, with the equality almost everyone uses. Single `=` for equality (SQL, Prolog) was not adopted, because Python, JavaScript and Java users read `=` as assignment.
+- **`and`/`or`/`not`**: Python's words for Boolean operations.
 - **`fact`, `rule`, `never`, `warn`, `when`, `watch`, `actor`**: these name Floor's concepts. Respelling them as `class` or `def` helps people with recognition, but hides that an actor is not a class and a handler is not a method. The Python-like and JavaScript-like presets do that respelling for people who want it.
 
 Recommended is Floor's default syntax: the examples, the reference, the guide, the command line and the playground all use it. Classic Floor remains available as a preset, and `npm run floor -- file.floor --syntax classic` runs older programs.
@@ -251,7 +255,7 @@ Recommended is Floor's default syntax: the examples, the reference, the guide, t
 
 All presets produce the same semantic model for every example, keep comments in order, print stably, and run with identical histories. `tests/syntax.test.ts` checks this, plus 40 random combinations of options.
 
-A file names its syntax in front matter: a preset, then any of these options and spellings (`syntax: python`, `lambda: arrow`, …). The option names and values are the ones above. Without front matter a file is in the latest default syntax; a number names a version of the default (`syntax: 1` is classic Floor, `syntax: 2` the Recommended syntax), so a file can keep its notation when the default changes. See [learn.md](learn.md#front-matter), which also shows one program in every preset.
+A file names its syntax in front matter: a preset, then any of these options and spellings (`syntax: python`, `lambda: arrow`, …). Without front matter a file uses the latest default. A number pins a version: `syntax: 1` is classic Floor, `syntax: 2` is the earlier Recommended preset with `=` definitions and `==` comparisons, and `syntax: 3` is today's Recommended preset. See [learn.md](learn.md#front-matter), which also shows one program in every preset.
 
 ## The two-letter challenge
 

@@ -17,16 +17,16 @@ relation loan(title: String key, who: String, due: Number)
 fact book("Dune", "Herbert"), book("Emma", "Austen"), book("Ubik", "Dick")
 
 // pure: the same inputs always give the same output.
-fn fee(days_late: Number): Number = max(0, days_late) * 2
+fn fee(days_late: Number): Number is max(0, days_late) * 2
 
 // reads: a function that reads facts says so. Rules, reactions and handlers
 // can call it; a pure function can't.
-fn loans_of(who) ! reads = len([t for loan(t, who, _)])
-fn available(title) ! reads = book[title] != None and loan[title] == None
+fn loans_of(who) ! reads is len([t for loan(t, who, _)])
+fn available(title) ! reads is book[title] != None and loan[title] = None
 
 // time: so does a function that reads the clock. Rules can't call it (they
 // read the clock as a relation, now(t)); handlers and reactions can.
-fn due_date() ! time = now + 3
+fn due_date() ! time is now + 3
 
 rule overdue(who, title, days) if loan(title, who, due), now(t), t > due, days = t - due
 rule busy_reader(who) if loan(_, who, _), loans_of(who) >= 2
@@ -49,7 +49,7 @@ actor Desk() {
     }
   }
 }
-spawn @desk = Desk()
+spawn @desk is Desk()
 
 // requests: a reaction may read, send and emit, but not insert, delete or
 // spawn. It asks; the actor that owns the change makes it.

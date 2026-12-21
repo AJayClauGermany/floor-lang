@@ -595,7 +595,7 @@ function syntaxView(): string {
   let hasFm = false;
   try { hasFm = !!parseFrontMatter(src); } catch { hasFm = true; }
   h += `<h3>Front matter</h3><p class="muted">A file can start with a few lines between <code>---</code> that say which syntax it is in, so any tool reads it right.
-    Without them it is in the latest default syntax; <code>syntax: 2</code> pins this version of the default. See <code>docs/learn.md</code>.</p>
+    Without them it is in the latest default syntax; <code>syntax: 3</code> pins this version of the default. See <code>docs/learn.md</code>.</p>
     <pre>${esc(frontMatterFor(syntax).trimEnd())}</pre>
     <button data-frontmatter class="fm-toggle">${hasFm ? "Remove the front matter from this program" : "Add this front matter to the program"}</button>`;
   for (const g of Object.keys(GROUP_TITLES) as Group[]) {

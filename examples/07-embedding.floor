@@ -16,13 +16,13 @@ fact reading("hall", 18), reading("study", 21)
 fact target("hall", 20), target("study", 21)
 
 // Declared types cross to the host as its own types (a WIT enum and variant).
-type Band = Cold | Cool | Comfortable | Warm
-type Power = Off | On(pct: Number)
+type Band is Cold | Cool | Comfortable | Warm
+type Power is Off | On(pct: Number)
 
 // pure: compiles to WebAssembly that imports nothing at all.
-fn fahrenheit(c: Number): Number = round(c * 9 / 5 + 32)
-fn demand(have: Number, want: Number): Number = clamp(round((want - have) * 25), 0, 100)
-fn band(c: Number): Band = match floor(c / 5) {
+fn fahrenheit(c: Number): Number is round(c * 9 / 5 + 32)
+fn demand(have: Number, want: Number): Number is clamp(round((want - have) * 25), 0, 100)
+fn band(c: Number): Band is match floor(c / 5) {
   3 => Cool,
   4 => Comfortable,
   n if n > 4 => Warm,
@@ -30,13 +30,13 @@ fn band(c: Number): Band = match floor(c / 5) {
 }
 
 // A record crosses as a WIT record, named after what it is: here the result of advice.
-fn advice(have: Number, want: Number) = {
+fn advice(have: Number, want: Number) is {
   band: band(have),
   power: if demand(have, want) > 0 then On(demand(have, want)) else Off,
 }
 
 // reads: compiles to WebAssembly that imports one thing, a way to count rows.
-fn heating() ! reads = len([room for heat(room, _)])
+fn heating() ! reads is len([room for heat(room, _)])
 
 rule heat(room, pct) if reading(room, have), target(room, want), pct = demand(have, want), pct > 0
 rule feels(room, band(c)) if reading(room, c)
@@ -57,8 +57,8 @@ actor Room(name) {
     emit notify("{name}: {c}°C ({fahrenheit(c)}°F)")
   }
 }
-spawn @hall = Room("hall")
-spawn @study = Room("study")
+spawn @hall is Room("hall")
+spawn @study is Room("study")
 
 watch heat(room, pct)
 watch feels(room, how)

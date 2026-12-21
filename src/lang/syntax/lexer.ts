@@ -61,7 +61,7 @@ export function punctuation(o: SyntaxOptions): string[] {
   if (o.lambda === "backslash" || o.match === "haskell") multi.push("->");
   if (o.chains === "pipe") multi.push("|>");
   if (o.concat === "plusplus") multi.push("++");
-  if (o.equality === "double") multi.push("==");
+  multi.push("=="); // Also accepted as an alias when the printer uses '='.
   if (o.comparisons === "full") multi.push("!=", "<=", ">=");
   if (o.logicOps === "c") multi.push("&&", "||");
   const single = ["(", ")", "[", "]", "{", "}", ",", ".", ":", ";", "=", "<", ">", "+", "-", "*", "/", "%", "|", "_", "!", "&", "^", "?"];

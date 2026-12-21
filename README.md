@@ -26,15 +26,17 @@ Each paradigm gets the one job it does best, and they all share one model of sta
 
 Floor has two kinds of objects: **records** are immutable values, and **actors** own state that can change between ticks. In the [story example](examples/05-story.floor), characters are actors and their eyewitness reports are records.
 
+In **Recommended**, the default syntax, `is` introduces a definition, `=` tests equality or asks a query to find matching values, and `:=` updates an actor's state. Older code still works: `=` is accepted in definitions and `==` is an alias for `=` in expressions and queries.
+
 ```floor
-type Mood = Calm | Afraid | Angry(at) | Grieving(whom)
-type Event = Storm | Threat(by) | Kindness(by) | Loss(of)
+type Mood is Calm | Afraid | Angry(at) | Grieving(whom)
+type Event is Storm | Threat(by) | Kindness(by) | Loss(of)
 record Report(weight: Number, heard: Number)
 relation fade(p: Number, age: Number): Number => p / (1 + age / 64)
 
 // Functional: a plot event is a pure function from one mood to the next.
-fn feel(mood, event) = match event {
-  Storm => if mood == Calm then Afraid else mood,
+fn feel(mood, event) is match event {
+  Storm => if mood = Calm then Afraid else mood,
   Threat(by) => Angry(by),
   Kindness(_) => Calm,
   Loss(of) => Grieving(of),
@@ -42,8 +44,8 @@ fn feel(mood, event) = match event {
 
 // Actors own transitions. Reports are immutable values.
 actor Character(name) {
-  state mood = Calm
-  state place = "village"
+  state mood is Calm
+  state place is "village"
   on go(to) { place := to  insert went(self, to, now) }
   on experience(event) => { mood: feel(mood, event) }
   on learn(secret, teller, p: Number) { insert evidence(self, secret, Report(p, now)) }
@@ -119,7 +121,7 @@ A file can say which syntax it is written in with front matter at the top, and F
 
 ```floor
 ---
-syntax: python      # a preset, or a version of the default syntax: syntax: 2
+syntax: python      # a preset, or a version of the default syntax: syntax: 3
 blocks: braces      # then any single option
 ---
 ```
@@ -254,7 +256,7 @@ npm test
 | `docs/effects.md` | Effects: how other languages track and handle them, and Floor's prototype |
 | `docs/syntax-survey.md` | How 40 other languages write Floor's concepts, what Floor took from them, and the two-letter challenge |
 | `docs/embedding.md` | Embedding: what the host brings and what the language keeps, host-driven ticks, and WebAssembly as a target, with the prototype and next steps |
-| `docs/equations.md` | Functions are relations: why a function is a keyed table and a rule an equation, Floor's equals signs as one equality with four quantifiers, and the prototype that lets queries run functions backwards. `tests/equations.test.ts` pins it down |
+| `docs/equations.md` | Functions are relations: how definitions, equality and updates differ, and how queries run functions backwards. `tests/equations.test.ts` pins it down |
 | `docs/logics.md` | Other logics (modal, deontic, fuzzy, probabilistic, epistemic, three-valued, argumentation, future-time temporal logic in tests, ASP and more) written in Floor: which run, and where Floor breaks down. `tests/logics.test.ts` pins each verdict |
 | [Trying relations that take relations](docs/relations-guide.md) | A hands-on walkthrough of rules over relations and the relation library, step by step, with what to look for while trying it |
 | [Relation research and roadmap](docs/relation-roadmap.md) | The unifying goal (ordinary, possible, constrained, weighted and probabilistic values as relations), the decisions taken and their reasons, runnable experiments on relations as data, finite models and alternative worlds, a staged implementation and testing plan, and the open questions |

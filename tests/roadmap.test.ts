@@ -282,7 +282,7 @@ describe("stage 5: evidence and aggregation", () => {
       watch ungrouped(split, d)
       rule pair([x, y], w) if root(x, wx), root(y, wy), w = wx * wy
       rule diff(d, sum([w for pair([x, y], w), x - y == d])) if pair([a, b], _), d = a - b
-      relation positive(b, w) if root(x, w), b = x > 0
+      relation positive(b, w) if root(x, w), b = (x > 0)
       relation given_positive(x, w) if root(x, w), x > 0
       relation by_diff(d, w) if diff(d, w)
       watch posterior(same, d, p)

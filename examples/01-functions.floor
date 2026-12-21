@@ -4,30 +4,30 @@
 // and nothing changes. `show` prints a value when the program loads.
 
 // Functions are expressions.
-fn square(x) = x * x
-fn hypot(a, b) = sqrt(square(a) + square(b))
+fn square(x) is x * x
+fn hypot(a, b) is sqrt(square(a) + square(b))
 show hypot(3, 4)
 
 // Recursion and pattern matching on lists.
-fn length(xs) = match xs {
+fn length(xs) is match xs {
   [] => 0,
   [_, ...rest] => 1 + length(rest),
 }
 show length(["a", "b", "c"])
 
 // Method-style calls: xs.map(f) is just map(xs, f), so calls chain left to right.
-show [1, 2, 3, 4, 5].filter(x => x % 2 == 1).map(square).sum()
+show [1, 2, 3, 4, 5].filter(x => x % 2 = 1).map(square).sum()
 
 // List comprehensions: the same query syntax as logic rules, over lists.
 show [x * y for x in range(1, 4), y in range(1, 4) if x < y]
 
 // Algebraic data types: a shape is one of these.
-type Shape = Circle(r) | Rect(w, h) | Triangle(a, b, c)
+type Shape is Circle(r) | Rect(w, h) | Triangle(a, b, c)
 
-fn area(s) = match s {
+fn area(s) is match s {
   Circle(r) => 3.14159 * r * r,
   Rect(w, h) => w * h,
-  Triangle(a, b, c) => let p = (a + b + c) / 2 in sqrt(p * (p - a) * (p - b) * (p - c)),
+  Triangle(a, b, c) => let p is (a + b + c) / 2 in sqrt(p * (p - a) * (p - b) * (p - c)),
 }
 show [Circle(1), Rect(2, 3), Triangle(3, 4, 5)].map(area)
 
@@ -35,19 +35,19 @@ show [Circle(1), Rect(2, 3), Triangle(3, 4, 5)].map(area)
 show Rect(2, 3).h
 
 // Records are immutable; `...` copies one with some fields changed.
-fn birthday(p) = {...p, age: p.age + 1}
+fn birthday(p) is {...p, age: p.age + 1}
 show birthday({name: "Ana", age: 31})
 
 // Options instead of null.
-fn safe_div(a, b) = if b == 0 then None else Some(a / b)
+fn safe_div(a, b) is if b = 0 then None else Some(a / b)
 show [safe_div(10, 2), safe_div(1, 0)]
 show getOr(safe_div(1, 0), "undefined")
 
 // Higher-order functions and closures.
-fn adder(n) = x => x + n
+fn adder(n) is x => x + n
 show map([1, 2, 3], adder(10))
 show fold(["a", "b", "c"], "", (acc, s) => acc ++ s ++ s)
 
 // Strings interpolate any expression in {braces}.
-fn greet(name, n) = "Hello {name}, you have {n} new message{if n == 1 then "" else "s"}"
+fn greet(name, n) is "Hello {name}, you have {n} new message{if n = 1 then "" else "s"}"
 show greet("Ana", 3)

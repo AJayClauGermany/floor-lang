@@ -13,19 +13,19 @@ interface Account {
 
 // Two classes, one interface: polymorphism without inheritance.
 actor Savings(owner) : Account {
-  state balance = 0
+  state balance is 0
   on deposit(amount) { balance := balance + amount }
   on withdraw(amount) { balance := balance - amount }
   on add_interest(rate) {
-    let gained = round(balance * rate)
+    let gained is round(balance * rate)
     balance := balance + gained
     emit print("{owner} earns {gained} interest")
   }
 }
 
 actor Checking(owner) : Account {
-  state balance = 0
-  private state fee = 1          // private: not visible to rules
+  state balance is 0
+  private state fee is 1         // private: not visible to rules
   // Clauses, as in Erlang: the first whose pattern and guard fit runs.
   // `sender` is the actor that sent the message (None from outside one).
   on deposit(amount) if amount > 0 {
@@ -42,14 +42,14 @@ actor Checking(owner) : Account {
   on receipt(amount) { emit print("{owner}'s {amount} arrived") }
 }
 
-spawn @alice = Savings("Alice")
-spawn @bob   = Checking("Bob")
-spawn @carol = Checking("Carol")
+spawn @alice is Savings("Alice")
+spawn @bob   is Checking("Bob")
+spawn @carol is Checking("Carol")
 
 // Rules see every account through its public state.
 rule balance(who, b) if Savings.owner(a, who), Savings.balance(a, b)
 rule balance(who, b) if Checking.owner(a, who), Checking.balance(a, b)
-rule richest(who) if balance(who, b), b == max([x for balance(_, x)])
+rule richest(who) if balance(who, b), b = max([x for balance(_, x)])
 
 // An invariant. If any tick would break it, the whole tick is rolled back,
 // so the world never contains a contradiction.
