@@ -2,7 +2,7 @@
 
 `fn square(x) is x * x` defines a function. `square(4) = 16` tests an equality. In a query, `square(x) = 16` asks which values make that same equality true. **A query can use a function as a relation, in whichever direction its body can be solved in.**
 
-[examples/09-equations.floor](../examples/09-equations.floor) runs everything below. [tests/equations.test.ts](../tests/equations.test.ts) pins it down.
+[examples/09-equations.floor](../examples/09-equations.floor) demonstrates the prototype. [tests/equations.test.ts](../tests/equations.test.ts) pins it down. [Solvers and the runtime](solvers.md) proposes how to change algorithms without changing what a query means.
 
 ## Contents
 
@@ -108,7 +108,7 @@ The same works anywhere a query does: rules, comprehensions (`[s for square(s) =
 
 ### Every answer is checked forwards
 
-Solving only proposes answers. Each one is then checked by running the expression forwards, and dropped if it doesn't give the value. The function's definition stays the only truth, so solving can be simple and still never be wrong:
+Solving only proposes answers. Each one is then checked by running the expression forwards, and dropped if it doesn't give the value. This rules out wrong candidates but [cannot detect missing answers](solvers.md#correct-answers-can-still-be-incomplete):
 
 - a guard or an earlier `match` arm that would have caught the argument rules it out, because forwards it goes down another path;
 - an `if` branch is kept only when its condition agrees;

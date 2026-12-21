@@ -1,22 +1,24 @@
 # Floor
 
-Floor is a small prototype language that combines **functional**, **logic**, **object-oriented** and **reactive** programming. It's meant as a teaching tool, and as a core you can embed in another program.
+Floor is a small prototype language for describing a world by its rules, checking what follows and exploring what changes when you vary an assumption. It's meant as a teaching tool, and as a core you can embed in another program. See [what Floor is for](docs/purpose.md) for the motivating examples and design priorities.
 
-Each paradigm gets the one job it does best, and they all share one model of state: **immutable facts that change only in discrete steps (ticks)**.
+Floor combines **functional**, **logic**, **object-oriented** and **reactive** programming. Each paradigm gets the one job it does best, and they all share one model of state: **immutable facts that change only in discrete steps (ticks)**.
 
 | Paradigm | Its job in Floor | What Floor takes | What Floor leaves out |
 |---|---|---|---|
 | Functional | The maths, and the glue | Immutable values, pure functions, algebraic data types, pattern matching, method-style call chains, closures | Laziness; functions that read state or time |
 | Logic | State and knowledge | Facts in relations, Datalog-style rules, aggregation (stratified), negation (well-founded through cycles), queries in any direction, functions as relations that run backwards ([equations](docs/equations.md)), rules that take relations, and a library of them ([relations](docs/language.md#relations-that-take-relations)) | Prolog's cut, clause order, assert/retract during search |
 | Object-oriented | Boundaries and side effects | Actors with encapsulated state, message passing, interfaces, polymorphism | Shared mutable fields, inheritance, object graphs as the data model |
-| Reactive | Time | Ticks, incremental re-derivation, edge-triggered `when` reactions, watches as signals | Callbacks and observers that run mid-update |
+| Reactive | Time | Ticks, automatic re-derivation, edge-triggered `when` reactions, watches as signals | Callbacks and observers that run mid-update |
+
+[Floor defines observable behaviour, not a runtime architecture](docs/purpose.md#language-and-runtime). A runtime chooses how to store tables, schedule actors and track dependencies. The prototype uses an incremental reactive core.
 
 ```
   Outside world ──events──▶      Actors       ──effects──▶ Outside world
                                │        ▲
                           new facts   actions (when)
                                ▼        │
-        ┌───── Reactive core: recomputes only what changed, once per tick ─────┐
+        ┌───── Reactive core: derives the consequences of each tick ──────────┐
         │   Facts ──▶ Rules ──▶ Derived facts          (all pure)              │
         │               └──▶ Pure functions                                    │
         └──────────────────────────────────────────────────────────────────────┘
@@ -257,6 +259,7 @@ npm test
 | `docs/syntax-survey.md` | How 40 other languages write Floor's concepts, what Floor took from them, and the two-letter challenge |
 | `docs/embedding.md` | Embedding: what the host brings and what the language keeps, host-driven ticks, and WebAssembly as a target, with the prototype and next steps |
 | `docs/equations.md` | Functions are relations: how definitions, equality and updates differ, and how queries run functions backwards. `tests/equations.test.ts` pins it down |
+| [Solvers and the runtime](docs/solvers.md) | Proposed solver contract, specialist fallback, completeness and a finite reference experiment |
 | `docs/logics.md` | Other logics (modal, deontic, fuzzy, probabilistic, epistemic, three-valued, argumentation, future-time temporal logic in tests, ASP and more) written in Floor: which run, and where Floor breaks down. `tests/logics.test.ts` pins each verdict |
 | [Trying relations that take relations](docs/relations-guide.md) | A hands-on walkthrough of rules over relations and the relation library, step by step, with what to look for while trying it |
 | [Relation research and roadmap](docs/relation-roadmap.md) | The unifying goal (ordinary, possible, constrained, weighted and probabilistic values as relations), the decisions taken and their reasons, runnable experiments on relations as data, finite models and alternative worlds, a staged implementation and testing plan, and the open questions |

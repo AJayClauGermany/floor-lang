@@ -20,6 +20,8 @@ Each item says which of these it is. A label is a claim about the state of the r
 
 ## The unifying goal
 
+For the language-level goals behind this research and which experiments would help most, see [what Floor is for](purpose.md) and its [recommended priorities](purpose.md#recommended-priorities).
+
 > Can Floor represent ordinary values, possible values, constrained values, weighted values, probabilistic values, expressions and relationships through a common relational foundation, without requiring the programmer to learn a separate programming model for each?
 
 This is the guiding research question for the rest of this roadmap. Each stage, abstraction and implementation decision is evaluated against it, and against one rule of thumb: **minimize the number of distinct concepts a user has to learn, while maximizing expressiveness, convenience, consistency and composability.** Extend an existing concept before adding a mechanism for one capability. But don't remove a useful distinction just to look uniform: a unified model must make behaviour simpler to predict, not more ambiguous.
@@ -178,6 +180,7 @@ rule by_road(x, y, d) if shortest(road, x, y, d)
 | [5b. Joint distributions and inference](#5b-joint-distributions-and-inference) | **Parked**, not started. | |
 | [6. Constraint propagation](#6-constraint-propagation) | **Parked**. Stage 3a narrows a single choice by comparison; propagation across linked domains is still proposed. | [prototype tests](../tests/alternatives.test.ts) |
 | [6a. Iterative refinement and convergence](#6a-iterative-refinement-and-convergence) | **Parked**, proposed experiment. | |
+| [6b. Interchangeable solvers](#6b-interchangeable-solvers) | **Proposed**. Compare a specialist with finite enumeration in one runtime. | [Solver design](solvers.md) |
 | [7. Optional solver integration](#7-optional-solver-integration) | **Parked**, not started. | |
 
 ### What stage 1 became
@@ -651,6 +654,14 @@ Use stage 3's integer domains and stage 3a's binding semantics together. With `x
 - Give a late starter the same global deadline as the other players. Check that stopping after tick 7 includes every player's committed update for that tick, regardless of personal round counts.
 
 **Pass when:** Manual stepping and the prototype agree on the stopping snapshot, history and effects, including after resumption. Distinguish a match, inactivity without a match and budget exhaustion. Report observed cycles separately; neither repetition nor a cutoff proves a constraint unsatisfiable.
+
+### 6b. Interchangeable solvers
+
+**Status: proposed.** Test the [solver contract](solvers.md#proposed-contract) before choosing any external solver. This can start alongside stage 6 without a second runtime or new Floor syntax.
+
+**First experiment:** Run [one bounded problem](solvers.md#first-experiment) with exhaustive forward evaluation and a specialist. Give the planner access to both methods. Test fallback when the specialist declines or stops early, and compare candidate counts with stage 6's baseline.
+
+**Pass when:** Completed runs agree on all rows and observable history, including when negation depends on a missing row. An unfinished search must not appear as an empty or complete relation. Resolve the [numeric completeness question](solvers.md#correct-answers-can-still-be-incomplete) before generalizing beyond the tested domain.
 
 ### 7. Optional solver integration
 
