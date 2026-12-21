@@ -171,7 +171,7 @@ rule by_road(x, y, d) if shortest(road, x, y, d)
 | Verification 2: one vertical slice, measured | **Implemented** (below). | |
 | 2. Relational algebra | **Implemented**, as a library written in Floor; no new primitive operators. | [library.ts](../src/lang/library.ts), [library tests](../tests/library.test.ts) |
 | 3. Explicit domains | **Implemented** for domains given as relations, tests and integer spans, with set operations. Unbounded and real intervals are **research**. | [library tests](../tests/library.test.ts) |
-| 3a. Parallel values | **Research and prototype**; recommendation recorded. No syntax. | [parallel values](parallel-values.md), [experiments](../experiments/README.md), [alternatives tests](../tests/alternatives.test.ts) |
+| 3a. Parallel values | **Research and prototype**; recommendation recorded. [Array programming comparison](#array-programming-comparison) still open. No syntax. | [parallel values](parallel-values.md), [experiments](../experiments/README.md), [alternatives tests](../tests/alternatives.test.ts) |
 | 4. Hypothetical worlds | **Implemented**: `possibly`, `necessarily`, `satisfiable` as library definitions, matching the baselines (two-colouring of a path, a triangle with none, a unique solution, an unsupported positive loop, experiment C). Enumerating stable models is **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
 | 5. Evidence and aggregation | **Implemented**: `noisy_or` over causes keyed by source. Combining along recursive derivations (semirings) is **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
 | 5a. Bayesian refinement | **Implemented**: `normalize`, `normalize_by`, `weight_gap`, `no_support(_by)`, matching experiment E per observer and the weighted roots. Movement models and delayed reports are **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
@@ -522,6 +522,24 @@ Distinguish the **domain** (admissible values), **support** (currently positive 
 4. Define where alternatives may leave the scope. Initially require a unique concrete result or explicit collection, reduction or iteration before state writes, sends and host effects. Do not pick the first solution or broadcast implicitly. Test zero and multiple recipients, and two derivations of the same recipient.
 
 **Pass when:** The scoped form agrees with the reference rows, preserves sharing and ordinary list behavior, and cannot multiply effects implicitly. Measure independent choices against repeated references to one choice, including a budget cutoff and a deterministic single-value workload. If the notation does not simplify real examples enough to justify its cost, retain query-only alternatives and continue the domain work.
+
+#### Array programming comparison
+
+**Open research, not a language change.** Can array programming explain how ordinary operations apply to alternatives? Start with [experiment D](#experiment-d-one-unknown-several-possible-values) and the [alternatives tests](../tests/alternatives.test.ts). Keep relational joins as the reference: a list holds its elements together, while alternatives describe what one unknown could be.
+
+Define `fn square(x) is x * x` in Recommended or `square(x) is x * x` in [Subject-first](syntax-survey.md#subject-first). Either way, ask `square(x) = 16` in a query. Compare these cases before considering new notation:
+
+| Array idea | What to check in Floor |
+|---|---|
+| Scalar extension (broadcasting) | `x + 1` gives `-3, 5`. Can a pure function apply to each compatible binding just as naturally? |
+| Named axes | Treat each fresh choice as a dimension. `x + x` gives only `-8, 8` because both uses share one choice. Can the same rule explain why `abs(x) - x` gives only `0, 8`? |
+| Outer product | Add `square(y) = 16`. Pairing by position misses valid answers: `x + y` has four input pairs but only three distinct sums, `-8, 0, 8`. Keep both ways to get zero until projection. |
+| Boolean masks | `p = (x > 0)` retains both bindings with their Boolean values. A guard `x > 0` keeps only `4`. How should filtering affect other expressions sharing `x`? |
+| Rank polymorphism (what a function treats as one input) | Compare a list of alternatives with alternatives between whole lists. When should a function see a list intact rather than operate on its elements? Preserve ordinary list behavior. |
+
+**Where to start:** Compare [NumPy's positional broadcasting](https://numpy.org/doc/stable/user/basics.broadcasting.html) with [Xarray's named dimensions](https://docs.xarray.dev/en/stable/generated/xarray.broadcast.html). Then look at APL, J, [BQN](https://mlochbaum.github.io/BQN/) and Remora for how functions apply at different ranks. Record which rules predict the existing rows and where the analogy breaks, especially when constraints rule out some combinations. No new prototype is needed for this comparison.
+
+**Revisit later:** In stage 4, ask whether a scenario can act as an axis. In stages 5 to 5b, compare reducing over one axis while keeping others with grouping evidence, normalizing weights and summing out a variable. Distinct sums alone cannot tell us their probability. In stages 6 and 6a, compare masks with domain narrowing and scans with successive refinement steps. Defer sparse storage and fusion of successive operations (see [Futhark](https://futhark-lang.org/)) until measurements justify them. The analogy requires neither a dense grid nor implicit iteration of effects.
 
 ### 4. Hypothetical worlds
 
