@@ -239,7 +239,7 @@ function layout(toks: Token[], eof: Token, src: string, off0: number, o: SyntaxO
   };
   // A line ending in one of these opens an indented block: ':' generally, 'of' after
   // `case e`, and a match arm's arrow when the arm's body is several statements.
-  const arrow = o.match === "rust" ? "=>" : o.match === "haskell" ? "->" : ":";
+  const arrow = o.match === "python" ? ":" : o.match === "haskell" ? "->" : "=>";
   const isOpener = (t: Token | null) => !!t && (
     (t.kind === "punct" && (t.value === ":" || t.value === arrow)) ||
     (o.match === "haskell" && t.value === "of" && (t.kind === "ident" || t.kind === "kw")));

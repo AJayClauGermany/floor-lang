@@ -25,10 +25,13 @@ export function reservedWords(o: SyntaxOptions): Set<string> {
   return out;
 }
 
-type Ctx = { o: SyntaxOptions; reserved: Set<string>; marks: Marks };
+type Ctx = { o: SyntaxOptions; reserved: Set<string>; marks: Marks; subject: string };
 
-function context(o: SyntaxOptions): Ctx {
-  return { o, reserved: reservedWords(o), marks: new Map() };
+function context(o: SyntaxOptions, src: string): Ctx {
+  // A printable, capture-free guard binding, including inside interpolations.
+  let subject = "matchedValue";
+  while (src.includes(subject)) subject += "_";
+  return { o, reserved: reservedWords(o), marks: new Map(), subject };
 }
 
 function lexWith(src: string, c: Ctx, base?: Loc, layout = true): Lexed {
@@ -36,7 +39,7 @@ function lexWith(src: string, c: Ctx, base?: Loc, layout = true): Lexed {
 }
 
 export function parseProgram(src: string, o: SyntaxOptions): Program {
-  const c = context(o);
+  const c = context(o, src);
   const program = new Parser(lexWith(src, c), c).program();
   if (c.marks.size) {
     const sigils = new Sigils(o.sigils === "explicit", program.decls, c.marks);
@@ -47,7 +50,7 @@ export function parseProgram(src: string, o: SyntaxOptions): Program {
 }
 
 export function parseQuery(src: string, o: SyntaxOptions): BodyItem[] {
-  const c = context(o);
+  const c = context(o, src);
   const p = new Parser(lexWith(src, c), c);
   p.skipSeps();
   const body = p.body();
@@ -62,7 +65,7 @@ export function parseQuery(src: string, o: SyntaxOptions): BodyItem[] {
 }
 
 export function parseExpr(src: string, o: SyntaxOptions): Expr {
-  const c = context(o);
+  const c = context(o, src);
   const p = new Parser(lexWith(src, c), c);
   p.skipSeps();
   const e = p.expr();
@@ -77,7 +80,7 @@ export function parseExpr(src: string, o: SyntaxOptions): Expr {
 }
 
 export function parseStmts(src: string, o: SyntaxOptions): Stmt[] {
-  const c = context(o);
+  const c = context(o, src);
   const p = new Parser(lexWith(src, c), c);
   const out: Stmt[] = [];
   while (true) {
@@ -1018,7 +1021,8 @@ class Parser {
     }
     if (this.isFixed("if")) {
       this.next();
-      const c = this.expr();
+      const { e, arms, pat } = this.ifHead(() => this.armStmts());
+      if (arms) return { k: "match", e, arms, loc: this.span(start) };
       const then = this.stmtBlock();
       let els: Stmt[] | undefined;
       if (this.isWord("else") || (o.blocks === "indent" && this.t.kind === "newline" && this.isWord("else", this.peek()))) {
@@ -1026,7 +1030,8 @@ class Parser {
         this.next();
         els = this.isFixed("if") ? [this.stmt()] : this.stmtBlock();
       }
-      return { k: "if", cond: c, then, else: els, loc: this.span(start) };
+      if (pat) return { k: "match", e, arms: this.twoArms(pat, then, els ?? []), loc: this.span(start) };
+      return { k: "if", cond: e, then, else: els, loc: this.span(start) };
     }
     if (this.isWord("for")) {
       this.next();
@@ -1098,14 +1103,61 @@ class Parser {
     return this.atBlock() ? this.stmtBlock() : [this.stmt()];
   }
 
+  /** A record can itself start a condition. Its first field never starts an arm. */
+  conditionBlock() {
+    if (!this.isP("{")) return false;
+    const first = this.peek(), next = this.peek(2);
+    return !this.isSpread(first) && !this.isP("}", first) && !(first.kind === "ident" &&
+      (this.isP(":", next) || this.isP(",", next) || this.isP("}", next)));
+  }
+
+  ifHead<B>(body: () => B): { e: Expr; arms?: Arm<B>[]; pat?: Expr } {
+    const conditions = this.conditionBlock();
+    const e: Expr = conditions ? { k: "bool", v: true, loc: this.t.loc } : this.expr();
+    if (!conditions) {
+      if (!this.isFixed("is")) return { e };
+      this.next();
+      if (!this.isP(":")) return { e, pat: this.pattern() };
+      if (this.o.blocks !== "indent") this.next();
+    }
+    let fallback = false;
+    const arms = this.block<Arm<B>>(() => {
+      if (fallback) this.err("The else arm must be last");
+      fallback = this.isWord("else");
+      return this.arm(body, conditions ? "condition" : "pattern");
+    });
+    if (!arms.length) this.err("Expected at least one branch");
+    if (conditions && !fallback) this.err("Expected a final else arm");
+    return { e, arms };
+  }
+
+  twoArms<B>(pat: Expr, yes: B, no: B): Arm<B>[] {
+    return [{ pat, body: yes }, { pat: { k: "wild", loc: pat.loc }, body: no }];
+  }
+
   /** One match arm. `body` parses what follows the arrow (or ':'). */
-  arm<B>(body: () => B): Arm<B> {
+  arm<B>(body: () => B, mode: "match" | "condition" | "pattern" = "match"): Arm<B> {
     const o = this.o;
-    if (o.match === "python" && o.words.case) this.expectWord("case");
-    const pat = this.pattern();
+    if (mode === "match" && o.match === "python" && o.words.case) this.expectWord("case");
+    const loc = this.t.loc;
+    let pat: Expr;
     let guard: Expr | undefined;
-    if (this.isFixed("if")) { this.next(); guard = this.binary(0); }
-    if (o.match === "rust") this.expectP("=>");
+    if (mode !== "match" && this.isWord("else")) {
+      this.next();
+      pat = { k: "wild", loc };
+    } else if (mode === "condition") {
+      pat = { k: "wild", loc };
+      guard = this.binary(0);
+    } else if (this.isP("<") || this.isP(">") || this.isP("<=") || this.isP(">=")) {
+      const op = this.binOp()!.op;
+      this.next();
+      pat = { k: "var", name: this.c.subject, loc };
+      guard = this.mkBinary(op, { ...pat }, this.binary(CMP));
+    } else {
+      pat = this.pattern();
+      if (this.isFixed("if")) { this.next(); guard = this.binary(0); }
+    }
+    if (mode !== "match" || o.match === "rust" || o.match === "if") this.expectP("=>");
     else if (o.match === "haskell") this.expectP("->");
     else if (!(o.blocks === "indent" && this.isP(":") && this.peek().kind === "indent")) this.expectP(":");
     return { pat, guard, body: body() };
@@ -1161,13 +1213,16 @@ class Parser {
       }
       return { k: "lambda", params, body: this.expr(), loc: this.span(start) };
     }
-    if (o.conditional === "then" && this.isFixed("if")) {
+    if (this.isFixed("if")) {
       this.next();
-      const c = this.expr();
+      const { e, arms, pat } = this.ifHead(() => this.expr());
+      if (arms) return { k: "match", e, arms, loc: this.span(start) };
       this.expectWord("then");
       const th = this.expr();
       this.expectWord("else");
-      return { k: "if", cond: c, t: th, e: this.expr(), loc: this.span(start) };
+      const other = this.expr();
+      if (pat) return { k: "match", e, arms: this.twoArms(pat, th, other), loc: this.span(start) };
+      return { k: "if", cond: e, t: th, e: other, loc: this.span(start) };
     }
     if (this.isWord("let")) {
       this.next();
@@ -1257,7 +1312,7 @@ class Parser {
       this.next();
       // Equations can bind a whole conditional, match or let, not just a binary operand.
       const fullRhs = info.op === "==" && this.o.equality === "single" && (
-        (this.o.conditional === "then" && this.isFixed("if")) || this.isWord("let") ||
+        this.isFixed("if") || this.isWord("let") ||
         this.isWord(this.o.match === "haskell" ? "case" : "match"));
       const right = fullRhs ? this.expr() : this.binary(info.prec);
       if (info.prec === CMP) {

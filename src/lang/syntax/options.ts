@@ -29,7 +29,7 @@ export interface SyntaxOptions {
   // functional
   lambda: "arrow" | "backslash" | "python" | "bars";
   conditional: "then" | "ternary" | "python";
-  match: "rust" | "haskell" | "python";
+  match: "rust" | "haskell" | "python" | "if";
   chains: "nested" | "pipe" | "method";
   logicOps: "words" | "c" | "single";
   definition: "is" | "equals";
@@ -258,6 +258,7 @@ export const FEATURES: Feature[] = [
     key: "match", group: "functional", title: "Pattern matching", help: "Choosing a branch by the shape of a value.",
     choices: [
       { value: "rust", label: "match e { P => a }", like: "Rust, Scala, Swift, Gleam" },
+      { value: "if", label: "if e is: { P => a }", like: "Floor" },
       { value: "haskell", label: "case e of P -> a", like: "Haskell, Elm, OCaml, Elixir" },
       { value: "python", label: "match e { case P: a }", like: "Python, Scala 3, Java switch" },
     ],
@@ -456,7 +457,7 @@ export function activeWords(o: SyntaxOptions): Map<string, Concept[]> {
     "actor", "interface", "state", "private", "on", "spawn", "self", "emit", "when", "now",
   ];
   if (o.conditional === "then") used.push("then");
-  if (o.match !== "rust") used.push("case");
+  if (o.match === "python" || o.match === "haskell") used.push("case");
   if (o.clauseKeywords) used.push("fact", "rule");
   if (o.implements === "keyword") used.push("implements");
   if (o.updates === "words") used.push("insert", "retract");

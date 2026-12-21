@@ -25,6 +25,62 @@ describe("mathematical notation", () => {
   });
 });
 
+describe("if branches", () => {
+  it("uses the first matching comparison without capturing outer names", () => {
+    const rt = Floor.run(`
+      fn band(x, matchedValue) is if x is: {
+        1 => 1, < matchedValue => matchedValue, <= 10 => 2,
+        >= 20 => 3, > 15 => 4, n => n,
+      }
+      show [band(x, 10) for x in [1, 5, 10, 12, 16, 20]]
+    `);
+    expect(rt.shows[0].text).toBe("[1, 10, 2, 12, 4, 3]");
+  });
+
+  it("distinguishes a record subject, a single record pattern and a condition list", () => {
+    const rt = Floor.run(`
+      show if {x: 2} is {x: 2} then 2 else 0
+      show if Some(7) is Some(n) then n else 0
+      show if None is Some(n) then n else 5
+      show if { 1 > 2 => 0, true => 3, else => 4 }
+    `);
+    expect(rt.shows.map(s => s.text)).toEqual(["2", "7", "5", "3"]);
+    expect(() => DEFAULT_SYNTAX.parseExpr("if x is { 1 => 2 }")).toThrow();
+    expect(() => DEFAULT_SYNTAX.parseExpr("if { true => 1 }")).toThrow(/else/);
+    expect(() => DEFAULT_SYNTAX.parseExpr("if x is: { else => 0, 1 => 2 }")).toThrow(/last/);
+  });
+
+  it("keeps rule if separate from branching in equations", () => {
+    const rt = Floor.run(`
+      fact input(1), input(11)
+      rule output(x, y) if input(x), y = if x is: { > 10 => 1, else => 0 }
+    `);
+    expect(rt.query("output(x, y)").rows).toEqual([[1, 0], [11, 1]]);
+  });
+
+  it("runs only the selected effects and skips a failed single pattern", () => {
+    const rt = Floor.run(`
+      at 1 {
+        if None is Some(n) { emit print(n) }
+        if Some(4) is Some(n) {
+          if n is: { < 5 => emit print(n), else => emit print(0) }
+        }
+        if { false => emit print(0), else => emit print(9) }
+      }
+    `);
+    expect(rt.history.flatMap(t => t.effects.map(e => e.args))).toEqual([[4], [9]]);
+  });
+
+  it("round trips the selectable spelling with ternaries", () => {
+    const syn = new Syntax({ ...DEFAULT_SYNTAX.options, match: "if", conditional: "ternary" });
+    const { core, text, back } = roundTrip("fn f(x) is if x is: { < 5 => 1, else => if x = 5 then 2 else 3 }", syn);
+    expect(text).toContain("if x is:");
+    expect(text).toContain("< 5 =>");
+    expect(text).toContain("?");
+    expect(samePrograms(core, back)).toBe(true);
+  });
+});
+
 const examples = readdirSync(root + "examples").filter((f) => f.endsWith(".floor")).sort()
   .map((f) => ({ name: f, src: readFileSync(root + "examples/" + f, "utf8") }));
 

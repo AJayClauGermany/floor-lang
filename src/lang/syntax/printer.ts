@@ -308,15 +308,31 @@ export class Printer {
       case "for":
         return this.block(`${w.for} ${this.query(s.body, lvl)}`, this.stmts(s.block, lvl + 1), lvl, this.simpleStmts(s.block));
       case "match": {
-        const head = `${o.match === "haskell" ? w.case : w.match} ${this.ex(s.e, { ...c, min: 1, tail: false })}`;
+        const head = this.matchHead(this.ex(s.e, { ...c, min: 1, tail: false }));
         const arms = this.nodes(s.arms, lvl + 1, (a) => this.stmtArm(a, lvl + 1));
         return this.block(head, arms, lvl, false, o.match === "haskell" ? "of" : undefined);
       }
     }
   }
 
-  private armHead(a: Arm<unknown>, lvl: number): string {
+  private matchHead(subject: string): string {
+    if (this.o.match === "if") return `if ${subject} is${this.o.blocks === "indent" ? "" : ":"}`;
+    return `${this.o.match === "haskell" ? this.w.case : this.w.match} ${subject}`;
+  }
+
+  private armHead(a: Arm<unknown>, lvl: number, commaSeparated = false): string {
     const o = this.o;
+    // Only the implicit comparison operand shares the pattern's source location.
+    // Without commas a leading '<' could continue the preceding expression.
+    if (commaSeparated && o.match === "if" && a.pat.k === "var" && a.guard) {
+      const guard = a.guard;
+      const negated = guard.k === "unary" && guard.op === "not";
+      const test = negated ? guard.e : guard;
+      if (test.k === "binary" && test.l.loc === a.pat.loc && (test.op === "<" || test.op === ">")) {
+        const op = negated ? (test.op === "<" ? ">=" : "<=") : test.op;
+        return `${op} ${this.ex(test.r, { lvl, min: CMP + 1, tail: false, oneLine: false })}`;
+      }
+    }
     const pat = this.ex(a.pat, { lvl, min: 6, tail: false, oneLine: false });
     const guard = a.guard ? ` if ${this.ex(a.guard, { lvl, min: 1, tail: false, oneLine: false })}` : "";
     if (o.match === "python") return `${this.kw(this.w.case, pat)}${guard}`;
@@ -327,7 +343,7 @@ export class Printer {
     const o = this.o;
     const p = this.pad(lvl);
     const head = this.armHead(a, lvl);
-    const arrow = o.match === "rust" ? " =>" : o.match === "haskell" ? " ->" : ":";
+    const arrow = o.match === "python" ? ":" : o.match === "haskell" ? " ->" : " =>";
     if (a.body.length === 1 && !this.hasTrivia(a.body[0]) && this.simpleStmts(a.body)) {
       return [`${p}${head}${arrow} ${this.stmt(a.body[0], lvl).join("\n").trim()}`];
     }
@@ -548,19 +564,18 @@ export class Printer {
 
   private matchExpr(e: Extract<Expr, { k: "match" }>, c: Ctx): string {
     const o = this.o;
-    const w = this.w;
-    const head = `${o.match === "haskell" ? w.case : w.match} ${this.ex(e.e, { ...c, min: 1, tail: false })}`;
-    const arrow = o.match === "rust" ? " =>" : o.match === "haskell" ? " ->" : ":";
+    const head = this.matchHead(this.ex(e.e, { ...c, min: 1, tail: false }));
+    const arrow = o.match === "python" ? ":" : o.match === "haskell" ? " ->" : " =>";
     const multi = !c.oneLine && (o.blocks !== "indent" || c.tail);
     if (multi) {
       const lvl = c.lvl + 1;
       const arms = this.nodes(e.arms, lvl, (a) => [
-        `${this.pad(lvl)}${this.armHead(a, lvl)}${arrow} ${this.ex(a.body, { lvl, min: 0, tail: true, oneLine: false })}${o.blocks === "braces" ? "," : ""}`,
+        `${this.pad(lvl)}${this.armHead(a, lvl, o.blocks === "braces")}${arrow} ${this.ex(a.body, { lvl, min: 0, tail: true, oneLine: false })}${o.blocks === "braces" ? "," : ""}`,
       ]);
       const lines = this.block(head, arms, c.lvl, false, o.match === "haskell" ? "of" : undefined);
       return lines.map((l, i) => (i === 0 ? l.trimStart() : l)).join("\n");
     }
-    const arms = e.arms.map((a) => `${this.armHead(a, c.lvl)}${arrow} ${this.ex(a.body, { ...c, min: 0, tail: false })}`).join(", ");
+    const arms = e.arms.map((a) => `${this.armHead(a, c.lvl, true)}${arrow} ${this.ex(a.body, { ...c, min: 0, tail: false })}`).join(", ");
     const of = o.match === "haskell";
     if (o.blocks === "braces") return `${head}${of ? " of" : ""} { ${arms} }`;
     if (o.blocks === "end") return `${head}${of ? " of" : " do"} ${arms} end`;

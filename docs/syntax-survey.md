@@ -103,11 +103,21 @@ For named functions, the keyword varies: `def` (Python, Ruby, Scala, Elixir, Fli
 | Notation | Languages |
 |---|---|
 | `match x { P => e, ... }` | Rust, Scala (`case P =>`), C# (`switch`), Gleam (`case x { P -> e }`) |
+| `if x is: { P => e, ... }` | Floor |
 | `case x of P -> e` | Haskell, Elm, Curry, Erlang (`case X of P -> E end`), Elixir (`case x do p -> e end`) |
 | `match x: case P: ...` | Python 3.10+ |
 | `match x with \| P -> e` | OCaml, F# |
 
-**Option** `match`: rust, haskell, python.
+**Option** `match`: rust, haskell, python, if.
+
+Floor accepts `if x is: { 1 => "one", < 10 => "small", n => "other: {n}" }` alongside `match`.
+The colon introduces an arm list. The subject is evaluated once and the first matching arm wins.
+`<`, `<=`, `>` and `>=` abbreviate guards. For other tests, give the subject a short local name:
+`n if n % 2 = 0 => "even"`. A final `else =>` discards the value like `_ =>`.
+
+For one pattern, use `if result is Some(x) then x else 0` or `if result is Some(x) { emit print(x) }`.
+For independent conditions, use `if { cold => "coat", wet => "umbrella", else => "hat" }` with a final `else`.
+These forms also work in rule equations, e.g. `rule band(x, y) if input(x), y = if x is: { > 10 => 1, else => 0 }`.
 
 ### Chaining calls
 
