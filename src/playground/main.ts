@@ -1,6 +1,6 @@
 import "./style.css";
 import { createEditor } from "./editor.ts";
-import { renderFlow } from "./dataflow.ts";
+import { renderFlow, watchLabel } from "./dataflow.ts";
 import { renderWhy, type WhyTarget } from "./why.ts";
 import { guideHtml } from "./guide.ts";
 import { setupLayout } from "./layout.ts";
@@ -291,7 +291,7 @@ function renderPanel() {
   if (tab === "watches") body = watchView(rec, prev);
   if (tab === "flow") body = flowView(rec);
   if (tab === "tests") body = testsView();
-  if (tab === "why") body = renderWhy(rt, prog, rec.tick, whyTarget, whyBack.length > 0, { esc, val, sendHtml, link: whyLink });
+  if (tab === "why") body = renderWhy(rt, prog, rec.tick, whyTarget, whyBack.length > 0, { esc, val, sendHtml, link: whyLink, lisp: syntax.options.lisp });
   p.innerHTML = head + body;
   if (tab === "state") {
     const f = document.getElementById("relfilter") as HTMLInputElement | null;
@@ -417,11 +417,14 @@ function stateView(rec: TickRecord, prev: TickRecord | null): string {
 let testCache: { prog: CompiledProgram; results: TestResult[] } | null = null;
 function testsView(): string {
   const p = prog!;
-  const word = (c: "test" | "expect" | "without") => esc(syntax.options.words[c]);
   if (!p.tests.length) {
+    const example = inSyntax(syntax, `test "the alarm goes off" {
+  expect alarm() by 5
+  without at 2 { expect not alarm() }
+}`, "program");
     return `<p class="muted">No tests. A test runs the program and checks its timeline, e.g.</p>` +
-      `<pre class="mono">${word("test")} "the alarm goes off" {\n  ${word("expect")} alarm() by 5\n  ${word("without")} at 2 { ${word("expect")} not alarm() }\n}</pre>` +
-      `<p class="muted"><code>${word("expect")} q</code> checks the last tick, <code>at N</code> tick N, <code>by N</code> any tick up to N. <code>${word("without")} at N</code> runs the program again without its <code>at N</code> blocks.</p>`;
+      `<pre class="mono">${esc(example)}</pre>` +
+      `<p class="muted"><code>${esc(syntax.word("expect"))}</code> checks the last tick, <code>at N</code> tick N, <code>by N</code> any tick up to N. <code>${esc(syntax.word("without"))}</code> runs the program again without the specified inputs.</p>`;
   }
   if (testCache?.prog !== p) {
     try { testCache = { prog: p, results: runTests(p) }; } catch (e) { return `<div class="errbox">${esc((e as Error).message)}</div>`; }
@@ -443,7 +446,7 @@ function testsView(): string {
 
 function watchView(rec: TickRecord, prev: TickRecord | null): string {
   const p = prog!;
-  if (!p.watches.length) return `<p class="muted">No watches. Add one to your program, e.g. <code>${esc(syntax.word("watch"))} together(a, b)</code>: it's a query whose answer you follow over time, a signal.</p>`;
+  if (!p.watches.length) return `<p class="muted">No watches. Add one to your program, e.g. <code>${esc(inSyntax(syntax, "watch together(a, b)", "program"))}</code>: it's a query whose answer you follow over time, a signal.</p>`;
   let h = `<p class="muted">A watch is a query you keep looking at: a signal. Green rows became true at this tick; struck rows stopped being true.</p>`;
   for (const w of p.watches) {
     let cols: string[] = [], rows: Value[][] = [], before: Value[][] = [], undef: Value[][] = [], err = "";
@@ -462,7 +465,7 @@ function watchView(rec: TickRecord, prev: TickRecord | null): string {
     body += undef.map((r) => `<tr class="undef" data-why="${whyLink(target(r))}" title="Undefined: neither true nor false. Why?">${r.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("");
     if (!rows.length && !gone.length && !undef.length) body = `<tr><td colspan="${Math.max(1, cols.length)}" class="muted">${cols.length ? "no results" : "false"}</td></tr>`;
     if (!cols.length && rows.length) body = `<tr><td class="v-num">true</td></tr>`;
-    h += `<div class="rel"><div class="rel-h"><span class="name">${esc(syntax.word("watch"))} ${esc(w.src)}</span><span class="kind">${rows.length} row${rows.length === 1 ? "" : "s"}</span></div>` +
+    h += `<div class="rel"><div class="rel-h"><span class="name">${esc(watchLabel(p, w.src))}</span><span class="kind">${rows.length} row${rows.length === 1 ? "" : "s"}</span></div>` +
       (err ? `<div class="errbox">${esc(err)}</div>` : `<div class="scroll"><table><thead><tr>${(cols.length ? cols : ["holds"]).map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`) + `</div>`;
   }
   return h;
@@ -484,15 +487,29 @@ function flowView(rec: TickRecord): string {
 // ---------- syntax tab ----------
 function sendHtml(to: string, name: string, args: Value[]): string {
   const ref = `<span class="v-ref">@${esc(to)}</span>`;
+  if (syntax.options.lisp) return `(send ${ref} (${[esc(name), ...args.map(val)].join(" ")}))`;
   const call = `${esc(name)}(${args.map(val).join(", ")})`;
   const o = syntax.options;
   return o.send === "dot" ? `${ref}.${call}` : `${ref} ${o.send === "bang" ? "!" : "&lt;-"} ${call}`;
 }
 
 function updatePlaceholder() {
-  let send = `@ana <- go("cave")`;
-  try { send = syntax.printStmts(DEFAULT_SYNTAX.parseStmts(send)); } catch { /* keep the default form */ }
-  ($("cin") as HTMLInputElement).placeholder = `Query  knows(who, s)   ·   send  ${send}   ·   why knows(@ana, s)   ·   evaluate  1 + 2`;
+  const query = inSyntax(syntax, "knows(who, s)", "query");
+  const send = inSyntax(syntax, `@ana <- go("cave")`, "stmts");
+  const why = inSyntax(syntax, "why knows(@ana, s)", "why");
+  const expr = inSyntax(syntax, "1 + 2", "expr");
+  ($("cin") as HTMLInputElement).placeholder = `Query  ${query}   ·   send  ${send}   ·   ${why}   ·   evaluate  ${expr}`;
+}
+
+/** Keep replayed sends and the Why tab's queries readable after a syntax change. */
+function convertInputs(from: Syntax, to: Syntax) {
+  consoleInputs = consoleInputs.flatMap((line) => {
+    try { return [to.printStmts(from.parseStmts(line))]; } catch { return []; }
+  });
+  for (const target of [whyTarget, ...whyBack]) {
+    if (!target || !("src" in target)) continue;
+    try { target.src = to.printQuery(from.parseQuery(target.src)); } catch { /* keep an incomplete query */ }
+  }
 }
 
 /** Switch notation: rewrite the editor's code, and check the program is unchanged. */
@@ -523,13 +540,11 @@ function setSyntax(next: SyntaxOptions) {
     renderPanel();
     return;
   }
-  consoleInputs = consoleInputs.flatMap((line) => {
-    try { return [to.printStmts(from.parseStmts(line))]; } catch { return []; }
-  });
+  convertInputs(from, to);
   syntax = to;
   store.set("floor:syntax", JSON.stringify(next));
   syntaxNote = same
-    ? { ok: true, text: `Rewritten as ${to.name === "custom" ? "a custom syntax" : PRESETS.find((p) => p.id === to.name)!.label}. Floor checked it is the same program.` }
+    ? { ok: true, text: `Rewritten as ${syntaxLabel(to)}. Floor checked it is the same program.` }
     : { ok: false, text: "The rewritten code reads back as a different program. This is a bug in the printer; please report it." };
   editor.setSyntax(syntax);
   updatePlaceholder();
@@ -550,9 +565,7 @@ function followFrontMatter(text: string) {
   const from = syntax;
   syntax = read.syntax;
   store.set("floor:syntax", JSON.stringify(syntax.options));
-  consoleInputs = consoleInputs.flatMap((line) => {
-    try { return [syntax.printStmts(from.parseStmts(line))]; } catch { return []; }
-  });
+  convertInputs(from, syntax);
   syntaxNote = { ok: true, text: `This program's front matter says it is written in ${syntaxLabel(syntax)}, so the playground reads it that way.` };
   editor.setSyntax(syntax);
   updatePlaceholder();
@@ -585,19 +598,24 @@ const GROUP_TITLES: Record<Group, string> = {
 
 function syntaxView(): string {
   const o = syntax.options;
-  const key = JSON.stringify(o);
-  let h = `<h2>How Floor looks</h2><p>A Floor program's meaning is kept apart from how it is written. Pick a notation, or change one feature at a time:
-    the code in the editor is rewritten, and Floor checks it is still the same program. Each choice says which languages it comes from,
-    so you can pick what you already know and spend your time on the ideas.</p>`;
+  let h = `<h2>How Floor looks</h2><p>Pick a notation${o.lisp ? "" : " or change one feature at a time"}. Floor rewrites the code in the editor and checks it is still the same program.</p>`;
   if (syntaxNote) h += `<div class="${syntaxNote.ok ? "okbox" : "errbox"}">${esc(syntaxNote.text)}</div>`;
   h += `<h3>Starting points</h3><div class="presets">` + PRESETS.map((p) =>
-    `<button data-preset="${p.id}" class="${JSON.stringify(p.options) === key ? "on" : ""}" aria-pressed="${JSON.stringify(p.options) === key}"><strong>${esc(p.label)}</strong><small>${esc(p.blurb)}</small></button>`).join("") + `</div>`;
+    `<button data-preset="${p.id}" class="${p.id === syntax.name ? "on" : ""}" aria-pressed="${p.id === syntax.name}"><strong>${esc(p.label)}</strong><small>${esc(p.blurb)}</small></button>`).join("") + `</div>`;
+  if (o.lisp) {
+    const preview = inSyntax(syntax, `fn square(x) is x * x
+fact goal(square(5))
+watch goal(a)`, "program");
+    h += `<h3>Lisp preview</h3><pre class="mono">${esc(preview)}</pre>
+      <p>Lisp uses fixed notation. Put the operation first, enclose parameters in <code>[]</code> and start comments with <code>;</code>. Choose another preset to customize individual features and keywords.</p>`;
+  }
   let hasFm = false;
   try { hasFm = !!parseFrontMatter(src); } catch { hasFm = true; }
   h += `<h3>Front matter</h3><p class="muted">A file can start with a few lines between <code>---</code> that say which syntax it is in, so any tool reads it right.
-    Without them it is in the latest default syntax; <code>syntax: 2</code> pins this version of the default. See <code>docs/learn.md</code>.</p>
+    Without them it is in the latest default syntax; <code>syntax: 3</code> pins this version of the default. See <code>docs/learn.md</code>.</p>
     <pre>${esc(frontMatterFor(syntax).trimEnd())}</pre>
     <button data-frontmatter class="fm-toggle">${hasFm ? "Remove the front matter from this program" : "Add this front matter to the program"}</button>`;
+  if (o.lisp) return h;
   for (const g of Object.keys(GROUP_TITLES) as Group[]) {
     const feats = FEATURES.filter((f) => f.group === g);
     const vocab = VOCABULARY.filter((v) => v.group === g);
@@ -650,7 +668,12 @@ function runConsole(input: string) {
       consoleLog.push(`${srcHtml}<div class="muted">sent; ran tick ${rec.tick} (it replays after edits)</div></div>`);
     } else {
       const items = syntax.parseQuery(line);
-      const isQuery = items.some((it) => it.k !== "guard") || items.length > 1;
+      // A call like (square 3) is an expression, but (square 3 y) asks for a binding.
+      const first = items[0];
+      const kind = first?.k === "atom" && prog.interp.globals.has(first.atom.rel) && !first.past && !first.since && !first.prev
+        ? prog.interp.normalize(first).k : first?.k;
+      const isQuery = items.length > 1 || kind !== "guard" ||
+        (first?.k === "guard" && first.e.k === "ctor" && prog.interp.kinds.has(first.e.name));
       if (isQuery) {
         const r = rt.queryItems(items, sel);
         const table = r.cols.length

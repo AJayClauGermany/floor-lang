@@ -257,8 +257,8 @@ describe("future-time temporal logic in tests", () => {
       const syn = new Syntax(p.options);
       const text = syn.print(core);
       const w = p.options.words;
-      expect(text, p.id).toContain(`${w.leads_to} answered(c, q) ${w.within} 2`);
-      expect(text, p.id).toContain(`${w.expect} ${w.always} ${p.options.logicOps === "words" ? "not " : "!"}answered(_, "lost")`);
+      expect(text, p.id).toContain(p.options.lisp ? "leads-to (answered c q) within 2" : `${w.leads_to} answered(c, q) ${w.within} 2`);
+      expect(text, p.id).toContain(p.options.lisp ? '(expect always not (answered _ "lost"))' : `${w.expect} ${w.always} ${p.options.logicOps === "words" ? "not " : "!"}answered(_, "lost")`);
       expect(samePrograms(core, syn.parse(text)), p.id).toBe(true);
     }
   });
@@ -321,7 +321,7 @@ describe("min and max columns", () => {
     for (const p of PRESETS) {
       const syn = new Syntax(p.options);
       const text = syn.print(core);
-      expect(text, p.id).toMatch(/dist\(to, d: min\)/);
+      expect(text, p.id).toMatch(p.options.lisp ? /\(rel dist \[to d\] \(min d\)\)/ : /dist\(to, d: min\)/);
       expect(samePrograms(core, syn.parse(text)), p.id).toBe(true);
     }
   });

@@ -1,4 +1,4 @@
-// Handler clauses, as in Erlang: several handlers for one message, with patterns and guards.
+// Function and handler clauses: ordered patterns and guards on the arguments.
 //
 //   on go(Home) { ... }
 //   on go(Place(p)) if p != "cave" { ... }
@@ -17,12 +17,16 @@ import { FloorError, type Loc } from "../core/errors.ts";
 import type { Annotations, Arm, Decl, EffectKind, Expr, Handler, Program, Stmt } from "../core/model.ts";
 import { EFFECTS } from "../core/model.ts";
 import { canonical } from "../core/compare.ts";
+import { patVars, refs } from "./interp.ts";
 
 /** The name a handler reads the actor that sent its message by: Some(@actor), or None from outside any actor. */
 export const SENDER = "sender";
 
-/** A clause that matches every message of its name: plain names (all different) or `_`, and no guard. */
-function catchAll(h: Handler): boolean {
+type Fn = Extract<Decl, { k: "fn" }>;
+type Clause = Fn | Handler;
+
+/** Plain names (all different) or `_`, and no guard. */
+function catchAll(h: Clause): boolean {
   if (h.guard) return false;
   const names = new Set<string>();
   for (const p of h.pats ?? h.params.map((name): Expr => ({ k: "var", name, loc: h.loc }))) {
@@ -33,13 +37,36 @@ function catchAll(h: Handler): boolean {
   return true;
 }
 
-const arity = (h: Handler) => (h.pats ?? h.params).length;
-const isClause = (h: Handler) => !!(h.pats || h.guard);
+const arity = (h: Clause) => (h.pats ?? h.params).length;
+const isClause = (h: Clause) => !!(h.pats || h.guard || new Set(h.params).size !== h.params.length);
 
-/** Merge each actor's clauses into one handler per message. */
+/** Keep the first declaration's position. Ordinary relation rules never enter these groups. */
 export function mergeClauses(ast: Program, report: (e: FloorError) => void): { ast: Program; written: Map<Decl, Decl> } {
   const written = new Map<Decl, Decl>();
-  const decls = ast.decls.map((d) => {
+  const functions = new Map<string, Fn[]>();
+  for (const d of ast.decls) if (d.k === "fn") {
+    const group = functions.get(d.name);
+    if (group) group.push(d);
+    else functions.set(d.name, [d]);
+  }
+  const decls = ast.decls.flatMap((d): Decl | Decl[] => {
+    if (d.k === "fn") {
+      const group = functions.get(d.name)!;
+      if (group[0] !== d) return [];
+      if (group.length === 1 && !isClause(d)) return d;
+      const { subject, arms, fail, ...signature } = merge<Expr>(null, group, report);
+      let ret = d.ret;
+      for (const c of group) {
+        if (ret && c.ret && canonical(ret) !== canonical(c.ret)) {
+          report(new FloorError(`The clauses of ${d.name} give different return types`, c.loc, "check"));
+        }
+        ret ??= c.ret;
+      }
+      arms.push({ pat: { k: "wild", loc: d.loc }, body: fail });
+      const out: Fn = { k: "fn", ...signature, ret, asRelation: d.asRelation, body: { k: "match", e: subject, arms, loc: d.loc } };
+      written.set(out, d);
+      return out;
+    }
     if (d.k !== "actor") return d;
     const groups = new Map<string, Handler[]>();
     for (const h of d.handlers) groups.set(h.name, [...(groups.get(h.name) ?? []), h]);
@@ -50,7 +77,11 @@ export function mergeClauses(ast: Program, report: (e: FloorError) => void): { a
       if (done.has(h.name)) continue;
       done.add(h.name);
       const g = groups.get(h.name)!;
-      handlers.push(g.length === 1 && !isClause(g[0]) ? g[0] : merge(d.name, g, report));
+      if (g.length === 1 && !isClause(h)) { handlers.push(h); continue; }
+      const { subject, arms, fail, ...signature } = merge<Stmt[]>(d.name, g, report);
+      const loc = h.loc;
+      arms.push({ pat: { k: "wild", loc }, body: [{ k: "let", pat: { k: "wild", loc }, e: fail, loc }] });
+      handlers.push({ ...signature, body: [{ k: "match", e: subject, arms, loc }] });
     }
     const out: Decl = { ...d, handlers, order: d.order && dropRepeats(d.order, d.handlers) };
     written.set(out, d);
@@ -72,17 +103,17 @@ function dropRepeats(order: ("s" | "h")[], handlers: Handler[]): ("s" | "h")[] {
   });
 }
 
-function merge(actor: string, clauses: Handler[], report: (e: FloorError) => void): Handler {
+function merge<B extends Expr | Stmt[]>(actor: string | null, clauses: (Clause & { body: B })[], report: (e: FloorError) => void) {
   const first = clauses[0];
   const k = arity(first);
   const loc = first.loc;
-  const what = `${actor}.${first.name}`;
+  const what = actor ? `${actor}.${first.name}` : first.name;
   let all: Loc | null = null; // the clause that matches everything, once there is one
   for (const c of clauses) {
     if (arity(c) !== k) {
       report(new FloorError(`Every clause of ${what} must take the same number of arguments: this one takes ${arity(c)}, the first takes ${k}`, c.loc, "check"));
     } else if (all) {
-      report(new FloorError(`This clause of ${what} never runs: the clause at line ${all.line} handles every ${first.name} message`, c.loc, "check"));
+      report(new FloorError(`This clause of ${what} never runs: the clause at line ${all.line} handles every ${first.name} ${actor ? "message" : "call"}`, c.loc, "check"));
     } else if (catchAll(c)) all = c.loc;
   }
   const declared = clauses.filter((c) => c.effects);
@@ -92,10 +123,25 @@ function merge(actor: string, clauses: Handler[], report: (e: FloorError) => voi
   const effects: EffectKind[] | undefined = declared.length ? EFFECTS.filter((e) => declared.some((c) => c.effects!.includes(e))) : undefined;
 
   // parameters: the name the clauses give each position (the first one that names it)
-  const pats = (c: Handler): Expr[] => c.pats ?? c.params.map((name) => ({ k: "var", name, loc: c.loc }));
+  const pats = (c: Clause): Expr[] => c.pats ?? c.params.map((name) => ({ k: "var", name, loc: c.loc }));
+  // These names are also public graph columns. Avoid duplicates and don't let a
+  // name from one function clause capture a free reference in a different one.
+  const taken = new Set<string>();
+  for (const c of clauses) if ("k" in c) {
+    const bound = new Set<string>();
+    for (const p of pats(c)) patVars(p, bound);
+    refs(c.body, taken, bound);
+    if (c.guard) refs(c.guard, taken, bound);
+  }
   const params = Array.from({ length: k }, (_, i) => {
-    for (const c of clauses) { const p = pats(c)[i]; if (p?.k === "var") return p.name; }
-    return `arg${i + 1}`;
+    let name = `arg${i + 1}`;
+    for (const c of clauses) {
+      const p = pats(c)[i];
+      if (p?.k === "var" && !taken.has(p.name)) { name = p.name; break; }
+    }
+    while (taken.has(name)) name = "_" + name;
+    taken.add(name);
+    return name;
   });
   const types: Annotations = Array.from({ length: k }, () => null);
   for (const c of clauses) {
@@ -110,7 +156,7 @@ function merge(actor: string, clauses: Handler[], report: (e: FloorError) => voi
   const v = (n: string): Expr => ({ k: "var", name: n, loc });
   const list = (items: Expr[]): Expr => ({ k: "list", items, loc });
   const subject = k === 1 ? v(params[0]) : list(params.map(v));
-  const arms: Arm<Stmt[]>[] = clauses.filter((c) => arity(c) === k).map((c) => ({
+  const arms: Arm<B>[] = clauses.filter((c) => arity(c) === k).map((c) => ({
     pat: k === 1 ? pats(c)[0] : list(pats(c)),
     ...(c.guard ? { guard: c.guard } : {}),
     body: c.body,
@@ -118,13 +164,12 @@ function merge(actor: string, clauses: Handler[], report: (e: FloorError) => voi
   // The last arm fails. After a clause that matches everything it never runs, but it
   // marks the match as merged clauses, whose subject is a list of exactly k arguments.
   const fail: Expr = { k: "call", fn: v("%noclause"), args: [{ k: "str", parts: [first.name], loc }, list(params.map(v))], loc };
-  arms.push({ pat: { k: "wild", loc }, body: [{ k: "let", pat: { k: "wild", loc }, e: fail, loc }] });
   return {
     name: first.name,
     params,
     ...(types.some((t) => t) ? { types } : {}),
     ...(effects ? { effects } : {}),
-    body: [{ k: "match", e: subject, arms, loc }],
+    subject, arms, fail,
     loc,
     ...(first.c ? { c: first.c } : {}),
   };

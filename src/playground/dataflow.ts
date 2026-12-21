@@ -18,6 +18,11 @@ interface Node {
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+export function watchLabel(prog: CompiledProgram, query: string): string {
+  const label = `${prog.frontend?.word("watch") ?? "watch"} ${query}`;
+  return prog.frontend?.name === "lisp" ? `(${label})` : label;
+}
+
 function bodyRels(prog: CompiledProgram, body: BodyItem[]): { pos: Set<string>; neg: Set<string> } {
   const pos = new Set<string>(), neg = new Set<string>();
   for (const raw of body) {
@@ -47,7 +52,7 @@ export function renderFlow(prog: CompiledProgram, rec: TickRecord): string {
   prog.checks.forEach((c, i) => addSink(`check#${i}`, `${prog.frontend?.word(c.level) ?? c.level} ${c.text}`, c.level, c.body,
     rec.violations.some((v) => v.loc === c.loc)));
   prog.whens.forEach((w, i) => addSink(`when#${i}`, `${prog.frontend?.word("when") ?? "when"} #${i + 1}`, "when", w.body, rec.reactions.some((r) => r.when === w.id)));
-  prog.watches.forEach((w, i) => addSink(`watch#${i}`, `${prog.frontend?.word("watch") ?? "watch"} ${w.src}`, "watch", w.body, false));
+  prog.watches.forEach((w, i) => addSink(`watch#${i}`, watchLabel(prog, w.src), "watch", w.body, false));
 
   // dedupe edges
   const seen = new Set<string>();

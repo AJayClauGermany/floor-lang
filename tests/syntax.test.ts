@@ -7,6 +7,80 @@ import {
 import { lex } from "../src/lang/syntax/lexer.ts";
 
 const root = new URL("..", import.meta.url).pathname;
+describe("mathematical notation", () => {
+  it("normalizes legacy definitions and equality without reserving is", () => {
+    const s = DEFAULT_SYNTAX;
+    const printed = s.print(s.parse("fn zero(is) = let n = is in n == 0"));
+    expect(printed.trim()).toBe("fn zero(is) is let n is is in n = 0");
+    expect(s.print(s.parse(printed))).toBe(printed);
+    expect(() => s.parseExpr("x is 1")).toThrow();
+  });
+
+  it.each(["=", "=="])("uses %s for both comparisons and reversible equations", (eq) => {
+    const rt = Floor.run(`fn square(x) is x * x\nshow square(3) ${eq} 9`);
+    expect(rt.shows[0].text).toBe("true");
+    expect(rt.query(`square(x) ${eq} 9`).rows).toEqual([[-3], [3]]);
+    const s = DEFAULT_SYNTAX;
+    expect(s.printQuery(s.parseQuery(`p ${eq} (x >= 0)`))).toBe("p = (x >= 0)");
+  });
+});
+
+describe("if branches", () => {
+  it("uses the first matching comparison without capturing outer names", () => {
+    const rt = Floor.run(`
+      fn band(x, matchedValue) is if x is: {
+        1 => 1, < matchedValue => matchedValue, <= 10 => 2,
+        >= 20 => 3, > 15 => 4, n => n,
+      }
+      show [band(x, 10) for x in [1, 5, 10, 12, 16, 20]]
+    `);
+    expect(rt.shows[0].text).toBe("[1, 10, 2, 12, 4, 3]");
+  });
+
+  it("distinguishes a record subject, a single record pattern and a condition list", () => {
+    const rt = Floor.run(`
+      show if {x: 2} is {x: 2} then 2 else 0
+      show if Some(7) is Some(n) then n else 0
+      show if None is Some(n) then n else 5
+      show if { 1 > 2 => 0, true => 3, else => 4 }
+    `);
+    expect(rt.shows.map(s => s.text)).toEqual(["2", "7", "5", "3"]);
+    expect(() => DEFAULT_SYNTAX.parseExpr("if x is { 1 => 2 }")).toThrow();
+    expect(() => DEFAULT_SYNTAX.parseExpr("if { true => 1 }")).toThrow(/else/);
+    expect(() => DEFAULT_SYNTAX.parseExpr("if x is: { else => 0, 1 => 2 }")).toThrow(/last/);
+  });
+
+  it("keeps rule if separate from branching in equations", () => {
+    const rt = Floor.run(`
+      fact input(1), input(11)
+      rule output(x, y) if input(x), y = if x is: { > 10 => 1, else => 0 }
+    `);
+    expect(rt.query("output(x, y)").rows).toEqual([[1, 0], [11, 1]]);
+  });
+
+  it("runs only the selected effects and skips a failed single pattern", () => {
+    const rt = Floor.run(`
+      at 1 {
+        if None is Some(n) { emit print(n) }
+        if Some(4) is Some(n) {
+          if n is: { < 5 => emit print(n), else => emit print(0) }
+        }
+        if { false => emit print(0), else => emit print(9) }
+      }
+    `);
+    expect(rt.history.flatMap(t => t.effects.map(e => e.args))).toEqual([[4], [9]]);
+  });
+
+  it("round trips the selectable spelling with ternaries", () => {
+    const syn = new Syntax({ ...DEFAULT_SYNTAX.options, match: "if", conditional: "ternary" });
+    const { core, text, back } = roundTrip("fn f(x) is if x is: { < 5 => 1, else => if x = 5 then 2 else 3 }", syn);
+    expect(text).toContain("if x is:");
+    expect(text).toContain("< 5 =>");
+    expect(text).toContain("?");
+    expect(samePrograms(core, back)).toBe(true);
+  });
+});
+
 const examples = readdirSync(root + "examples").filter((f) => f.endsWith(".floor")).sort()
   .map((f) => ({ name: f, src: readFileSync(root + "examples/" + f, "utf8") }));
 
@@ -37,6 +111,62 @@ function roundTrip(src: string, syn: Syntax) {
   const back = syn.parse(text);
   return { core, text, back };
 }
+
+describe("ordered function clauses", () => {
+  const src = `
+    fn pick(Some([n, ...xs]), limit: Number): Number ! reads if n = limit or n > 0 is n
+    fn pick(None, _) is 0
+    fn pick(_, limit) is limit
+    fn same(x, x) is true
+    fn same(_, _) is false
+    fn sign(x) if x < 0 is -1
+    relation score(0) => 0
+    relation score(x) if x > 0 => x
+    relation score(Some(n)) if n = 0 => 1
+    relation score(_) => -1
+    relation positive(x) if x > 0
+    relation mapped(y) if y = [1].map(x => x + 1)
+    rule equal(x) if x = 1
+  `;
+
+  for (const p of PRESETS) {
+    it(`${p.id}: preserves ordered patterns, guards and the distinction from rules`, () => {
+      const syn = new Syntax(p.options);
+      const { core, text, back } = roundTrip(src, syn);
+      expect(samePrograms(core, back)).toBe(true);
+      expect(syn.print(back)).toBe(text);
+      expect(back.decls[0]).toMatchObject({
+        k: "fn", params: ["_", "limit"], pats: [{ k: "ctor", args: [{ k: "list", rest: { name: "xs" } }] }, { k: "var" }],
+        types: [null, { name: "Number" }], ret: { name: "Number" }, effects: ["reads"], guard: { op: "or" },
+      });
+      expect(back.decls[3]).toMatchObject({ params: ["x", "x"] });
+      expect(back.decls[3]).not.toHaveProperty("pats");
+      expect(back.decls[5]).toMatchObject({ k: "fn", guard: { op: "<" } });
+      for (const d of back.decls.slice(6, 10)) expect(d).toMatchObject({ k: "fn", asRelation: true });
+      expect(back.decls.slice(10).map(d => d.k)).toEqual(["rule", "rule", "rule"]);
+    });
+  }
+
+  it("keeps pattern bindings local to guards and bodies with explicit sigils", () => {
+    const syn = new Syntax({ ...DEFAULT_SYNTAX.options, sigils: "explicit" });
+    const { core, text, back } = roundTrip("fn f(Some(abs)) if [abs].any(testIt) is abs\nfn testIt(x) is true", syn);
+    expect(text).toContain("fn f(Some(abs)) if [abs].any(&testIt) is abs");
+    expect(samePrograms(core, back)).toBe(true);
+  });
+
+  it("allows legacy '=' definitions without eating the body as a comparison", () => {
+    const s = DEFAULT_SYNTAX;
+    expect(s.print(s.parse("fn f(x) if x > 0 = x"))).toBe("fn f(x) if x > 0 is x\n");
+  });
+
+  it("keeps rule boundaries and schema modifiers separate from computed clauses", () => {
+    const syn = new Syntax(PRESETS.find(p => p.id === "subject-first")!.options);
+    const { core, back } = roundTrip("rule p(x) if q(x)\nfn is(x) is x", syn);
+    expect(samePrograms(core, back)).toBe(true);
+    expect(() => DEFAULT_SYNTAX.parse("relation f(x key) => x")).toThrow(/keyed by all/);
+    expect(() => DEFAULT_SYNTAX.parse("relation f(x: min) => x")).toThrow(/keyed by all/);
+  });
+});
 
 describe("architecture", () => {
   const files = (dir: string) => readdirSync(root + dir).map((f) => [dir + "/" + f, readFileSync(root + dir + "/" + f, "utf8")] as const);
@@ -81,6 +211,34 @@ describe("presets", () => {
   }
 });
 
+describe("Subject-first", () => {
+  const header = "---\nsyntax: subject-first\n---\n";
+
+  it("opts in via front matter without changing Recommended", () => {
+    const src = "square(x) is x * x\npoint(3)\nresult(y) if point(x), y = square(x)";
+    expect(DEFAULT_SYNTAX.name).toBe("recommended");
+    expect(() => DEFAULT_SYNTAX.parse(src)).toThrow();
+    expect(Floor.run(header + src).query("result(y)").rows).toEqual([[9]]);
+  });
+
+  it("distinguishes facts from schemas and functions from writable aliases", () => {
+    const rt = Floor.run(header + `
+      ready()
+      relation pending()
+      relation parent(p, c)
+      relation child(c, p) is parent(p, c)
+      child("Ben", "Ada")
+      swapped(x, y) is subtract(y, x)
+      subtract(x, y) is x - y
+      show swapped(1, 3)
+    `);
+    expect(rt.query("ready()").rows).toEqual([[]]);
+    expect(rt.query("pending()").rows).toEqual([]);
+    expect(rt.query("parent(p, c)").rows).toEqual([["Ada", "Ben"]]);
+    expect(rt.shows[0].text).toBe("2");
+  });
+});
+
 describe("binding sigils", () => {
   const src = `
     relation square(x) => x * x
@@ -117,7 +275,7 @@ describe("binding sigils", () => {
       expect(printed).toContain(".map(&square)");
       expect(printed).toContain("relation current(?v) if Counter.n(@a, ?v)");
       const field = mode === "minimal" ? "n" : "$n";
-      expect(printed).toContain(`state ${field} = 0`);
+      expect(printed).toContain(`state ${field} is 0`);
       expect(printed).toContain(`${field} := ${field} + ?x + offset`);
       expect(printed).toContain(mode === "minimal" ? "on reset(n) => {n}" : "on reset(n) => {$n: n}");
       expect(printed).toContain(`"{label}: {${field}}, {?x}"`);

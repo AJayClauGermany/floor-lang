@@ -266,7 +266,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   // forall, and or / not over relations, become queries the engine already runs (Lloyd–Topor)
   const formulas = desugarFormulas(ast, new Set(interp.globals.keys()));
   ast = formulas.ast;
-  // handler clauses (patterns and guards) become one handler per message, a match on its arguments
+  // Function and handler clauses become one match on the arguments.
   const clauses = mergeClauses(ast, aliasError);
   ast = clauses.ast;
   if (errors.length) throw new CompileErrors(errors); // the rest would only repeat them

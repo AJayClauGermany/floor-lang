@@ -33,7 +33,10 @@ describe("front matter", () => {
     // version 1 is classic Floor: Prolog-style rules
     expect(Floor.run("---\nsyntax: 1\n---\nfact p(1)\nrule q(x) :- p(x)").query("q(x)").rows.length).toBe(1);
     expect(errors("---\nsyntax: 1\n---\nfact p(1)\nrule q(x) if p(x)")).not.toEqual([]);
-    expect(errors("---\nsyntax: 99\n---\n")[0]).toMatch(/^2:9: '99' is not a syntax Floor knows.*versions? of the default syntax \(1, 2\)/);
+    const v2 = readSource("---\nsyntax: 2\n---\n").syntax;
+    expect(v2.print(v2.parse("fn zero(x) = x == 0")).trim()).toBe("fn zero(x) = x == 0");
+    expect(() => v2.parse("fn zero(x) is x = 0")).toThrow();
+    expect(errors("---\nsyntax: 99\n---\n")[0]).toMatch(/^2:9: '99' is not a syntax Floor knows.*versions? of the default syntax \(1, 2, 3\)/);
   });
 
   it("changes single options and spellings on top of a preset", () => {

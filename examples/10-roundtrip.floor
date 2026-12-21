@@ -3,7 +3,7 @@
 // not the reaction, so the listener can reply directly to `sender`.
 
 actor Person() {
-  state visiting = None
+  state visiting is None
 
   on witness(secret) { insert heard(self, secret, self, self, 1) }
   on visit(other) => { visiting: Some(other) }
@@ -12,7 +12,7 @@ actor Person() {
   on share(other) {
     for strongest(self, secret, origin, p) {
       // Once the listener has acknowledged this story, repeat it more cautiously.
-      let weight = if confirmed(self, other, secret, origin) then p / 4 else p / 2
+      let weight is if confirmed(self, other, secret, origin) then p / 4 else p / 2
       other <- learn(secret, origin, weight)
     }
   }
@@ -35,10 +35,10 @@ actor Person() {
   }
 }
 
-spawn @ana = Person()
-spawn @ben = Person()
-spawn @cara = Person()
-spawn @dov = Person()
+spawn @ana is Person()
+spawn @ben is Person()
+spawn @cara is Person()
+spawn @dov is Person()
 
 // Keep the latest weight from each teller, then count each eyewitness only once.
 relation heard(listener key, secret key, origin key, teller key, weight)
@@ -47,7 +47,7 @@ relation strongest(listener, secret, origin, weight: max)
 relation strongest(b, s, source, p) if heard(b, s, source, _, p)
 
 // This example assumes distinct eyewitnesses are independent.
-fn combine(weights) = 1 - weights.fold(1, (remaining, p) => remaining * (1 - p))
+fn combine(weights) is 1 - weights.fold(1, (remaining, p) => remaining * (1 - p))
 rule confidence(b, s, combine([p for strongest(b, s, source, p)])) if strongest(b, s, _, _)
 
 when Person.visiting(a, Some(b)) { a <- share(b) }

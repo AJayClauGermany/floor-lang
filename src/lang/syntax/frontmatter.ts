@@ -24,7 +24,11 @@ import { CLASSIC, FEATURES, PRESETS, RECOMMENDED, validate, type OptionKey, type
  */
 export const SYNTAX_VERSIONS: { version: number; options: SyntaxOptions; note: string }[] = [
   { version: 1, options: CLASSIC, note: "Floor's first default: Prolog-style ':-' rules, '[x | query]' comprehensions, '|>' pipes, 'rel' and 'retract' (the Classic preset)." },
-  { version: 2, options: RECOMMENDED, note: "The default since the language survey: rules read 'if', comprehensions read 'for', method-style calls, 'relation' and 'delete' (the Recommended preset)." },
+  { version: 2, options: {
+    ...CLASSIC, chains: "method", rules: "if", comprehension: "for",
+    words: { ...CLASSIC.words, rel: "relation", retract: "delete" },
+  }, note: "Rules read 'if', comprehensions read 'for', method-style calls, 'relation' and 'delete'." },
+  { version: 3, options: RECOMMENDED, note: "Define with 'is', compare with '=' or '==', update state with ':=' (Recommended)." },
 ];
 
 /** The version of the current default syntax. */
@@ -133,6 +137,7 @@ export function frontMatterOptions(fm: FrontMatter, src = ""): SyntaxOptions {
     }
   }
   const o: SyntaxOptions = { ...base, ...fm.options, words: { ...base.words, ...fm.words } } as SyntaxOptions;
+  if (base.lisp && !same(base, o)) throw new FloorError("Lisp uses fixed notation; remove syntax overrides", lineLoc(src, 1), "syntax");
   const problems = validate(o);
   if (problems.length) throw new FloorError(`The front matter asks for a syntax that can't be used: ${problems.join("; ")}`, lineLoc(src, 1), "syntax");
   return o;
@@ -161,14 +166,16 @@ function differences(base: SyntaxOptions, o: SyntaxOptions): { options: OptionKe
 }
 
 export interface FrontMatterOptions {
-  /** For the default syntax, name its version (`syntax: 2`) so the file keeps it when the default changes. */
+  /** For the default syntax, name its version so the file keeps it when the default changes. */
   pin?: boolean;
 }
 
 /** Front matter for a syntax: the nearest preset, then the options and spellings that differ from it. */
 export function printFrontMatter(o: SyntaxOptions, opts: FrontMatterOptions = {}): string {
+  if (o.lisp) return "---\nsyntax: lisp\n---\n";
   let best = PRESETS[0], diff = differences(best.options, o);
   for (const p of PRESETS.slice(1)) {
+    if (p.options.lisp) continue;
     const d = differences(p.options, o);
     if (d.options.length + d.words.length < diff.options.length + diff.words.length) { best = p; diff = d; }
   }

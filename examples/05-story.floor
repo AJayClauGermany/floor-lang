@@ -8,22 +8,22 @@
 // ends up knowing the secret, and who Dov ends up threatening.
 
 // ── Functional: what an event does to a character ────────────────
-type Mood = Calm | Afraid | Angry(at: Character) | Grieving(whom: Character)
-type Event = Storm | Threat(by: Character) | Kindness(by: Character) | Loss(of: Character)
+type Mood is Calm | Afraid | Angry(at: Character) | Grieving(whom: Character)
+type Event is Storm | Threat(by: Character) | Kindness(by: Character) | Loss(of: Character)
 
 // A report is a value, not an actor. Its original weight never changes.
 record Report(weight: Number, heard: Number)
 relation fade(p: Number, age: Number): Number => p / (1 + age / 64)
 
 // A plot event is a pure function from one mood to the next.
-fn feel(mood: Mood, event: Event): Mood = match event {
-  Storm => if mood == Calm then Afraid else mood,
+fn feel(mood: Mood, event: Event): Mood is match event {
+  Storm => if mood = Calm then Afraid else mood,
   Threat(by) => Angry(by),
   Kindness(_) => Calm,
   Loss(of) => Grieving(of),
 }
 
-fn describe(mood: Mood): String = match mood {
+fn describe(mood: Mood): String is match mood {
   Calm => "calm",
   Afraid => "afraid",
   Angry(at) => "angry at {at}",
@@ -32,9 +32,9 @@ fn describe(mood: Mood): String = match mood {
 
 // ── Objects: characters own their state and react to events ──────
 actor Character(name) {
-  state mood = Calm
-  state place = "village"
-  state alive = true
+  state mood is Calm
+  state place is "village"
+  state alive is true
 
   on go(to: String) {
     place := to
@@ -61,10 +61,10 @@ actor Character(name) {
   }
 }
 
-spawn @ana  = Character("Ana")
-spawn @ben  = Character("Ben")
-spawn @cara = Character("Cara")
-spawn @dov  = Character("Dov")
+spawn @ana  is Character("Ana")
+spawn @ben  is Character("Ben")
+spawn @cara is Character("Cara")
+spawn @dov  is Character("Dov")
 
 // ── Logic: facts and rules about the world ───────────────────────
 relation role(who, duty)

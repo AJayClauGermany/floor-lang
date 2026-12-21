@@ -6,15 +6,15 @@
 // transitivity_gap, reflexive, ...), and a program pays only for the ones it uses.
 
 actor Villager(name) {
-  state trusts = None
+  state trusts is None
   on trust(other) => { trusts: Some(other) }
   on doubt() => { trusts: None }
 }
 
-spawn @ana = Villager("Ana")
-spawn @ben = Villager("Ben")
-spawn @cara = Villager("Cara")
-spawn @dov = Villager("Dov")
+spawn @ana is Villager("Ana")
+spawn @ben is Villager("Ben")
+spawn @cara is Villager("Cara")
+spawn @dov is Villager("Dov")
 
 relation leans_on(a, b) if Villager.trusts(a, Some(b))
 fact road("village", "harbour"), road("harbour", "lighthouse")
@@ -23,7 +23,7 @@ fact road("village", "harbour"), road("harbour", "lighthouse")
 relation reach(edge, x, y) if edge(x, y)
 relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
 rule relies_on(a, b) if reach(leans_on, a, b)
-relation route = reach(road)
+relation route is reach(road)
 
 // The library: a property, its counterexamples, and the same relation turned around.
 rule chains_close() if transitive(leans_on)

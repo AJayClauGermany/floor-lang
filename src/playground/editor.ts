@@ -27,11 +27,27 @@ const GROUPS: Record<Group, Concept[]> = {
 
 interface S { str: boolean; block: boolean }
 
+// Lisp uses list heads for calls and special forms, including symbols like set!.
+function lispToken(stream: StringStream, words: Map<string, Group>) {
+  const symbol = stream.match(/^[^\s()[\]{}";:]+/) as RegExpMatchArray | null;
+  if (!symbol) { stream.next(); return null; }
+  const w = symbol[0];
+  if (/^-?\d+(\.\d+)?$/.test(w)) return "number";
+  if (w.startsWith("@") || w.startsWith("$")) return "objTag";
+  if (w.startsWith("?")) return "logicTag";
+  if (w.startsWith("&")) return "funTag";
+  const group = words.get(w);
+  if (group) return group;
+  if (/^[A-Z]/.test(w)) return "typeName";
+  return /\(\s*$/.test(stream.string.slice(0, stream.start)) ? "variableName.function" : "variableName";
+}
+
 function floorLang(syntax: Syntax) {
   const o = syntax.options;
   // Words every syntax reserves, plus the ones this syntax's choices add.
   const words = new Map<string, Group>([["in", "funTag"], ["if", "funTag"], ["at", "reactTag"]]);
   words.set("scene", "reactTag");
+  if (o.definition === "is") words.set("is", "funTag");
   words.set(recordWord(o), "objTag");
   if (o.match === "haskell") words.set("of", "funTag");
   if (o.lambda === "python") words.set("lambda", "funTag");
@@ -43,6 +59,12 @@ function floorLang(syntax: Syntax) {
       if (/^[a-z]+$/.test(w) && !words.has(w)) words.set(w, g);
     }
   }
+  if (o.lisp) {
+    for (const w of ["interpolate", "var", "call", "+", "-", "*", "/", "%", "=", "==", "!=", "<", "<=", ">", ">=", "++", "|>"]) words.set(w, "funTag");
+    for (const w of ["send", "set!", "patch"]) words.set(w, "objTag");
+    for (const w of ["alias", "atom", "query", "guard", "key", "lookup", "comp", "prev", "once", "historically", "since", "forall", "rel-fn", "rel-rule"]) words.set(w, "logicTag");
+    for (const w of ["test", "expect", "without", "always", "eventually", "leads-to", "within", "only-after"]) words.set(w, "reactTag");
+  }
   const ops: [string, Group][] = [];
   const op = (c: Concept, g: Group) => { const w = syntax.word(c); if (w && !/^[a-z]/.test(w)) ops.push([w, g]); };
   op("send", "objTag");
@@ -50,11 +72,12 @@ function floorLang(syntax: Syntax) {
   if (o.rules === "neck") ops.push([":-", "logicTag"]);
   ops.push(["|>", "funTag"], ["=>", "funTag"], ["->", "funTag"]);
   ops.sort((a, b) => b[0].length - a[0].length);
-  const line = o.comments === "slash" ? "//" : o.comments === "hash" ? "#" : "--";
+  const line = o.lisp ? ";" : o.comments === "slash" ? "//" : o.comments === "hash" ? "#" : "--";
   return StreamLanguage.define<S>({
     name: "floor",
     startState: () => ({ str: false, block: false }),
     token(stream: StringStream, st: S) {
+      if (o.lisp && stream.sol()) st.str = false;
       if (st.block) {
         while (!stream.eol()) { if (stream.match("*/")) { st.block = false; break; } stream.next(); }
         return "comment";
@@ -69,8 +92,9 @@ function floorLang(syntax: Syntax) {
       }
       if (stream.eatSpace()) return null;
       if (stream.match(line)) { stream.skipToEnd(); return "comment"; }
-      if (o.comments === "slash" && stream.match("/*")) { st.block = true; return "comment"; }
+      if (line === "//" && stream.match("/*")) { st.block = true; return "comment"; }
       if (stream.peek() === '"') { stream.next(); st.str = true; return "string"; }
+      if (o.lisp) return lispToken(stream, words);
       if (stream.match(/^[0-9]+(\.[0-9]+)?/)) return "number";
       if (stream.match(/^@[A-Za-z0-9_]+/)) return "objTag";
       for (const [w, g] of ops) if (w.length > 1 && stream.match(w)) return g;

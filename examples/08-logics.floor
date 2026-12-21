@@ -35,7 +35,7 @@ watch trust("ana", who, degree)
 // Probability: an alarm rings if any cause sets it off (noisy-or).
 fact cause("burglary", "alarm", 0.9), cause("quake", "alarm", 0.3)
 fact chance_of("burglary", 0.1), chance_of("quake", 0.2)
-fn noisy_or(ps) = 1 - ps.fold(1, (left, p) => left * (1 - p))
+fn noisy_or(ps) is 1 - ps.fold(1, (left, p) => left * (1 - p))
 rule chance(e, noisy_or([pc * pe for chance_of(c, pc), cause(c, e, pe)])) if cause(_, e, _)
 watch chance(event, p)
 

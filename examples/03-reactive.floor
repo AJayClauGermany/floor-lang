@@ -14,12 +14,12 @@
 
 relation price(item: String key, cost: Number)
 fact price("apple", 0.5), price("bread", 2.5), price("cheese", 6), price("coffee", 9)
-fn budget(): Number = 15
+fn budget(): Number is 15
 
 relation in_cart(item: String key, qty: Number)
 
 actor Shopper(name: String) {
-  private state actions: Number = 0
+  private state actions: Number is 0
 
   on add(item: String, qty: Number) {
     insert in_cart(item, in_cart[item].getOr(0) + qty)
@@ -30,7 +30,7 @@ actor Shopper(name: String) {
     actions := actions + 1
   }
 }
-spawn @me = Shopper("me")
+spawn @me is Shopper("me")
 
 // Live views over the cart.
 rule line(item, cost) if in_cart(item, q), price(item, p), cost = q * p

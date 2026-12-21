@@ -19,6 +19,8 @@ export type Word =
   | "always" | "eventually" | "leads_to" | "within" | "only_after";
 
 export interface SyntaxOptions {
+  /** Alternative grammar, not a spelling override. */
+  lisp?: boolean;
   // general
   blocks: "braces" | "indent" | "end";
   comments: "slash" | "hash" | "dash";
@@ -27,9 +29,10 @@ export interface SyntaxOptions {
   // functional
   lambda: "arrow" | "backslash" | "python" | "bars";
   conditional: "then" | "ternary" | "python";
-  match: "rust" | "haskell" | "python";
+  match: "rust" | "haskell" | "python" | "if";
   chains: "nested" | "pipe" | "method";
   logicOps: "words" | "c" | "single";
+  definition: "is" | "equals";
   equality: "double" | "single";
   comparisons: "full" | "minimal";
   concat: "plusplus" | "caret";
@@ -37,6 +40,7 @@ export interface SyntaxOptions {
   // logic
   rules: "neck" | "if";
   clauseKeywords: boolean;
+  subjectFirst: boolean;
   comprehension: "bar" | "for";
   // objects
   send: "arrow" | "dot" | "bang";
@@ -48,9 +52,12 @@ export interface SyntaxOptions {
   words: Record<Word, string>;
 }
 
-export type OptionKey = Exclude<keyof SyntaxOptions, "words">;
+export type OptionKey = Exclude<keyof SyntaxOptions, "words" | "lisp">;
 
 export const recordWord = (o: SyntaxOptions) => o.comparisons === "minimal" || o.words.actor === "record" ? "rc" : "record";
+
+// Minimal's `>` after `if` would be a rule comparison. Use its match-arm separator instead.
+export const computedArrow = (o: SyntaxOptions, guarded: boolean) => o.comparisons === "minimal" ? (guarded ? ":" : ">") : "=>";
 
 export const CLASSIC_WORDS: Record<Word, string> = {
   type: "type", fn: "fn", let: "let", then: "then", else: "else", match: "match", case: "case",
@@ -66,8 +73,8 @@ export const CLASSIC_WORDS: Record<Word, string> = {
 export const CLASSIC: SyntaxOptions = {
   blocks: "braces", comments: "slash", interpolation: "brace", sigils: "current",
   lambda: "arrow", conditional: "then", match: "rust", chains: "pipe",
-  logicOps: "words", equality: "double", comparisons: "full", concat: "plusplus", spread: "dots",
-  rules: "neck", clauseKeywords: true, comprehension: "bar",
+  logicOps: "words", definition: "equals", equality: "double", comparisons: "full", concat: "plusplus", spread: "dots",
+  rules: "neck", clauseKeywords: true, subjectFirst: false, comprehension: "bar",
   send: "arrow", assign: "walrus", implements: "colon", spawn: "decl", updates: "words",
   words: CLASSIC_WORDS,
 };
@@ -76,7 +83,7 @@ const w = (over: Partial<Record<Word, string>>) => ({ ...CLASSIC_WORDS, ...over 
 
 /** Floor's default notation: classic Floor with the changes the language survey found most familiar. */
 export const RECOMMENDED: SyntaxOptions = {
-  ...CLASSIC, chains: "method", rules: "if", comprehension: "for",
+  ...CLASSIC, chains: "method", rules: "if", comprehension: "for", definition: "is", equality: "single",
   words: w({ rel: "relation", retract: "delete" }),
 };
 
@@ -91,8 +98,17 @@ export const PRESETS: Preset[] = [
   {
     id: "recommended",
     label: "Recommended",
-    blurb: "The default. Classic Floor with the changes the language survey found most familiar: rules read 'if', comprehensions read 'for', method-style calls, 'relation' and 'delete'.",
+    blurb: "The default. Define with 'is', compare with '=' or '==', update state with ':='. Rules read 'if', comprehensions read 'for'.",
     options: RECOMMENDED,
+  },
+  {
+    id: "subject-first",
+    label: "Subject-first",
+    blurb: "Start with the name: square(x) is x * x, point(3), result(y) if point(y). Keep relation for schemas and reordered aliases.",
+    options: {
+      ...RECOMMENDED, clauseKeywords: false, subjectFirst: true,
+      words: { ...RECOMMENDED.words, fn: "" },
+    },
   },
   {
     id: "classic",
@@ -146,8 +162,8 @@ export const PRESETS: Preset[] = [
     options: {
       blocks: "braces", comments: "hash", interpolation: "brace", sigils: "current",
       lambda: "bars", conditional: "ternary", match: "python", chains: "method",
-      logicOps: "single", equality: "single", comparisons: "minimal", concat: "caret", spread: "star",
-      rules: "if", clauseKeywords: false, comprehension: "bar",
+      logicOps: "single", definition: "equals", equality: "single", comparisons: "minimal", concat: "caret", spread: "star",
+      rules: "if", clauseKeywords: false, subjectFirst: false, comprehension: "bar",
       send: "bang", assign: "equals", implements: "colon", spawn: "decl", updates: "signs",
       words: {
         type: "ty", fn: "fn", let: "my", then: "th", else: "el", match: "mt", case: "", true: "tt", false: "ff",
@@ -158,6 +174,12 @@ export const PRESETS: Preset[] = [
         always: "al", eventually: "ev", leads_to: "to", within: "wi", only_after: "af",
       },
     },
+  },
+  {
+    id: "lisp",
+    label: "Lisp",
+    blurb: "Prefix forms, [parameters] and ; comments. Try (fn square [x] (* x x)).",
+    options: { ...CLASSIC, lisp: true, equality: "single" },
   },
 ];
 
@@ -239,6 +261,7 @@ export const FEATURES: Feature[] = [
     key: "match", group: "functional", title: "Pattern matching", help: "Choosing a branch by the shape of a value.",
     choices: [
       { value: "rust", label: "match e { P => a }", like: "Rust, Scala, Swift, Gleam" },
+      { value: "if", label: "if e is: { P => a }", like: "Floor" },
       { value: "haskell", label: "case e of P -> a", like: "Haskell, Elm, OCaml, Elixir" },
       { value: "python", label: "match e { case P: a }", like: "Python, Scala 3, Java switch" },
     ],
@@ -260,7 +283,14 @@ export const FEATURES: Feature[] = [
     ],
   },
   {
-    key: "equality", group: "functional", title: "Equality", help: "Testing two values for equality.",
+    key: "definition", group: "functional", title: "Definitions", help: "Naming a value, function, type, relation or actor. Legacy '=' definitions remain valid.",
+    choices: [
+      { value: "is", label: "fn square(x) is x * x", like: "Floor" },
+      { value: "equals", label: "fn square(x) = x * x", like: "ML, Haskell" },
+    ],
+  },
+  {
+    key: "equality", group: "functional", title: "Equality", help: "Testing two values for equality. Single '=' also accepts '=='.",
     choices: [
       { value: "double", label: "a == b", like: "C family, Python, Haskell" },
       { value: "single", label: "a = b", like: "SQL, Pascal, Excel, ML" },
@@ -292,6 +322,13 @@ export const FEATURES: Feature[] = [
     choices: [
       { value: "neck", label: "a(x) :- b(x)", like: "Prolog, Datalog, Soufflé, clingo" },
       { value: "if", label: "a(x) if b(x)", like: "Rego, Verse, Mercury, plain English" },
+    ],
+  },
+  {
+    key: "subjectFirst", group: "logic", title: "Subject-first definitions", help: "Omit prefixes on types, simple relation aliases, computed relations and named actor instances.",
+    choices: [
+      { value: false, label: "relation friends is knows", like: "Recommended" },
+      { value: true, label: "friends is knows", like: "Subject-first" },
     ],
   },
   {
@@ -423,7 +460,7 @@ export function activeWords(o: SyntaxOptions): Map<string, Concept[]> {
     "actor", "interface", "state", "private", "on", "spawn", "self", "emit", "when", "now",
   ];
   if (o.conditional === "then") used.push("then");
-  if (o.match !== "rust") used.push("case");
+  if (o.match === "python" || o.match === "haskell") used.push("case");
   if (o.clauseKeywords) used.push("fact", "rule");
   if (o.implements === "keyword") used.push("implements");
   if (o.updates === "words") used.push("insert", "retract");

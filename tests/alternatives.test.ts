@@ -235,7 +235,7 @@ describe("alternatives without listing them", () => {
 describe("the scoped notation", () => {
   it("lowers into one ordinary rule, and refuses to rebind a name", () => {
     const low = lowerScope("let x where square(x, 16)\nlet y = abs(x)\nobserve y");
-    expect(low.source).toBe("relation scope(x, y) if square(x, 16), y = abs(x)\nrelation scope_observe_1(y) if scope(_, y)");
+    expect(low.source).toBe("relation scope(x, y) if square(x, 16), y = (abs(x))\nrelation scope_observe_1(y) if scope(_, y)");
     expect(() => lowerScope("let x where square(x, 16)\nlet x where square(x, 9)")).toThrow(/already bound/);
   });
 

@@ -5,10 +5,10 @@
 // `square(x, y)` is the same item as `square(x) = y`, and it runs in
 // whichever direction what is known allows. docs/equations.md explains.
 
-fn square(x) = x * x
-fn celsius(f) = (f - 32) * 5 / 9
-fn email(user, host) = user ++ "@" ++ host
-fn reversed(xs) = match xs {
+fn square(x) is x * x
+fn celsius(f) is (f - 32) * 5 / 9
+fn email(user, host) is user ++ "@" ++ host
+fn reversed(xs) is match xs {
   [] => [],
   [h, ...t] => reversed(t) ++ [h],
 }
@@ -33,8 +33,8 @@ rule halves(xs, ys) if xs ++ ys = [1, 2, 3]
 // Functions written by pattern matching run backwards arm by arm.
 rule backwards(xs) if reversed(xs) = ["c", "b", "a"]
 
-// In a query there is one equality: `==` is the same equation as `=`.
-rule seven(x) if x == 7
+// In a query, equality can bind a variable: here `x` must be 7.
+rule seven(x) if x = 7
 
 watch squared(n, s)
 watch side(a, s)

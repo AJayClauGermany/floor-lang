@@ -34,7 +34,7 @@ export function lowerScope(notation: string, name = "scope"): Lowered {
     if (!line) continue;
     let m: RegExpMatchArray | null;
     if ((m = line.match(/^let\s+([a-z_][\w]*)\s+where\s+(.+)$/))) { fresh(m[1]); items.push(m[2]); }
-    else if ((m = line.match(/^let\s+([a-z_][\w]*)\s*=\s*(.+)$/))) { fresh(m[1]); items.push(`${m[1]} = ${m[2]}`); }
+    else if ((m = line.match(/^let\s+([a-z_][\w]*)\s*=\s*(.+)$/))) { fresh(m[1]); items.push(`${m[1]} = (${m[2]})`); }
     else if ((m = line.match(/^where\s+(.+)$/))) items.push(m[1]);
     else if ((m = line.match(/^observe\s+(.+)$/))) {
       const names = m[1].split(",").map((s) => s.trim());

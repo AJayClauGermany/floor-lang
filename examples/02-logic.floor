@@ -25,7 +25,7 @@ rule cousin(a, b) if parent(pa, a), parent(pb, b), sibling(pa, pb)
 watch cousin(a, b)
 
 // Pure functions can be called from rules.
-fn age(year, now_year) = now_year - year
+fn age(year, now_year) is now_year - year
 rule adult(p) if born(p, y), age(y, 2026) >= 18
 
 // Negation: someone with no children. Negation is stratified: `leaf`
@@ -41,7 +41,7 @@ watch grown_family(p)
 
 // Aggregation with comprehensions: [value for query] collects a list.
 rule descendants(a, n) if born(a, _), n = len([d for ancestor(a, d)])
-rule oldest(p) if born(p, y), y == min([x for born(_, x)])
+rule oldest(p) if born(p, y), y = min([x for born(_, x)])
 watch descendants(who, n), n > 0
 watch oldest(p)
 

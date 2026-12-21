@@ -2,9 +2,24 @@
 
 This reference uses Floor's default syntax (the **Recommended** preset). Floor's meaning is separate from its notation, so the same programs can also be written in other syntaxes: classic Floor (the original, with Prolog-style `:-` rules, `[x | query]` comprehensions and `|>` pipes), Python-like, JavaScript-like, Ruby/Elixir-like, Haskell/ML-like, a two-letter-keyword syntax, or any mix of options. Try them in the playground's Syntax tab, run a file written in another syntax with `npm run floor -- file.floor --syntax <preset>`, convert one with `--convert <preset>`, or see [syntax-survey.md](syntax-survey.md) for the options and where they come from.
 
-A file can start with front matter that names its syntax, such as `---`, `syntax: python`, `---` on three lines; without it a file is in the latest default syntax, and `syntax: 2` pins this version of the default. See [learn.md](learn.md#front-matter), which also has the whole language at a glance as one program.
+A file can start with front matter that names its syntax, such as `---`, `syntax: python`, `---` on three lines. Without it a file is in the latest default syntax. `syntax: 3` pins the current default; `syntax: 2` keeps the previous one. See [learn.md](learn.md#front-matter), which also has the whole language at a glance as one program.
 
 A Floor program is a list of top-level declarations, in any order. Comments are `// line` and `/* block */`. Statements and declarations need no separators; `;` is allowed.
+
+## Definitions, equality and updates
+
+| Recommended | Example | Meaning |
+|---|---|---|
+| `is` | `fn square(x) is x * x` | Define a name in terms of the right-hand side. |
+| `=` | `square(4) = 16` | Compare two values in an expression. The result is `true` or `false`. |
+| `=` | `square(x) = 16` | Find bindings that satisfy an equation in a query. Here `x` can be `-4` or `4`. |
+| `:=` | `n := n + 1` | Update the actor's own field in a handler. The right-hand side reads the old value. |
+
+`is` is contextual: it marks definitions in `fn`, `let`, `type`, relation aliases, initial `state` and named `spawn` declarations. Computed relations still use `=>` and rules use `if`.
+
+Recommended still accepts `=` in definitions and `==` as an alias for `=` in expressions and queries. The front matter option `definition: is` or `definition: equals` selects the definition spelling independently of `equality: single` or `equality: double`. Other presets keep their existing defaults.
+
+When migrating queries from version 2, parenthesize a comparison or Boolean expression being bound as a value: `p = (x > 0)` or `p = (a and b)`. In version 3, `=` has comparison precedence just like `==`, so `p = x > 0` is a chained comparison and `p = a and b` means `(p = a) and b`.
 
 ## Values
 
@@ -19,27 +34,52 @@ A Floor program is a list of top-level declarations, in any order. Comments are 
 | Actor reference | `@ana`, `self` | Identity of an actor |
 | Function | `fn` declarations, `x => x + 1`, `(a, b) => a * b` | Can't be stored in relations |
 
-All values are immutable. Equality (`==`) is structural.
+All values are immutable. Equality (`=`) is structural.
 
 ## Functional
 
 ```floor
-type Shape = Circle(r) | Rect(w, h)
-fn area(s) = match s {
+type Shape is Circle(r) | Rect(w, h)
+fn area(s) is match s {
   Circle(r) => 3.14159 * r * r,
-  Rect(w, h) if w == h => w * w,
+  Rect(w, h) if w = h => w * w,
   Rect(w, h) => w * h,
 }
 show area(Rect(2, 3))
 ```
 
-- `fn name(params) = expr` declares a pure function. Functions may be recursive and mutually recursive.
-- Expressions: `if c then a else b`, `let pat = e in body`, `match e { pat [if guard] => e, ... }`, lambdas, calls, field access (`r.name`, or a constructor's field `Rect(2, 3).h`).
+- `fn name(params) is expr` declares a pure function. Functions may be recursive and mutually recursive.
+- Expressions: `if c then a else b`, `let pat is e in body`, `match e { pat [if guard] => e, ... }`, lambdas, calls, field access (`r.name`, or a constructor's field `Rect(2, 3).h`).
 - Method-style calls: `x.f(a)` is the call `f(x, a)`, so calls chain left to right: `xs.filter(odd).map(square).sum()`. Nothing is looked up on `x`; any function works this way, and so does any relation (see [Subject first](#subject-first)).
-- Operators, loosest first: `or`, `and`, `not`, comparisons `== != < <= > >=` (not chained), `++` (join strings or lists), `+ -` (`+` joins a string with anything), `* / %`, unary `-`.
+- Operators, loosest first: `or`, `and`, `not`, comparisons `= != < <= > >=` (not chained), `++` (join strings or lists), `+ -` (`+` joins a string with anything), `* / %`, unary `-`.
 - Comprehensions: `[expr for query]` builds a list from every distinct solution of a query (see below). Over lists: `[x * 2 for x in xs if x > 1]`. The query's items can be separated by `for`, `,` or `if`, so the Python form reads as you'd expect.
 - `show expr` prints a value when the program loads.
 - Functions are **pure**: the checker rejects a function that reads a relation, uses `now` or uses `self`, unless it declares `! reads` or `! time` (see [Effects](#effects)).
+
+### Function clauses
+
+Put patterns directly in the parameter list. As with actor handlers, Floor tries clauses in source order. The first clause whose arguments match and whose optional `if` guard holds supplies the result. A false guard tries the next clause; an error in the selected body does not.
+
+```floor
+fn length([]) is 0
+fn length([_, ...rest]) is 1 + length(rest)
+
+fn describe(Some(n)) if n < 0 is "negative"
+fn describe(Some(_)) is "nonnegative"
+fn describe(None) is "missing"
+
+fn same(x, x) is true
+fn same(_, _) is false
+```
+
+Repeated names in a pattern require equal values. The clauses form one function, so `map(xs, describe)` works as usual. All clauses take the same number of arguments. Type annotations must agree; declare `!` effects on every clause or none. Put a catch-all last. The checker warns about missing cases it can identify. An unmatched call raises an error, not `None`.
+
+Computed relations (`relation ... => ...`) use the same ordered clauses. Ordinary relation rules (`relation ... if ...` without `=>`) still contribute **all** their answers, regardless of order.
+
+```floor
+relation safe_div(_, 0) => None
+relation safe_div(a, b) => Some(a / b)
+```
 
 ### Patterns
 
@@ -121,7 +161,7 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`,
 |---|---|
 | `rel(a, b)`, `a.rel(b)` | Match tuples of `rel`. Unbound names are variables; `_` matches anything; any argument may be a pattern or an expression |
 | `not rel(a, _)` | No matching tuple exists. Its variables must be bound elsewhere |
-| `x = expr` | Bind `x` (or any pattern) to a value, or compare if already bound |
+| `x = expr`, `square(x) = 16` | Bind a pattern, compare known values or [solve an equation](equations.md) for unknowns. `==` works the same way |
 | `x in list` | One solution per element |
 | any boolean expression | A condition, e.g. `a != b`, `age(y) >= 18` |
 | `Class(x)`, `Interface(x)` | `x` is an actor of that class, or implementing that interface |
@@ -192,17 +232,17 @@ A relation name can also be used as a boolean expression in handlers and blocks:
 
 ```floor
 relation friends(a, b)
-relation friends_with = friends
+relation friends_with is friends
 fact @ana.friends_with(@cara)        // the same as friends(@ana, @cara)
 rule a.knows_of(c) if a.friends_with(b), b.friends(c), a != c
 ```
 
-- `relation name = other` gives a relation a second name. Both names have the same rows: facts, rules, `insert`, `delete`, lookups (`name[k]`) and queries can use either, and mix them.
+- `relation name is other` gives a relation a second name. Both names have the same rows: facts, rules, `insert`, `delete`, lookups (`name[k]`) and queries can use either, and mix them.
 - With columns, an alias can list the relation's columns in another order, so a relation reads well from either end:
 
   ```floor
   relation parent(p, child)
-  relation child_of(c, p) = parent(p, c)
+  relation child_of(c, p) is parent(p, c)
   fact "Cy".child_of("Ben")             // the same as parent("Ben", "Cy")
   rule c.grandchild_of(g) if c.child_of(p), p.child_of(g)
   ```
@@ -222,8 +262,8 @@ relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
 rule trusted(a, b) if reach(trusts, a, b)        // stored rows
 rule relies_on(a, b) if reach(leans_on, a, b)    // a derived relation
 rule way(a, b) if reach(Villager.trusts, a, b)   // an actor's field
-relation route = reach(road)                     // an instance with a name of its own
-relation back(to, from) = reach(road, from, to)  // and its columns in another order
+relation route is reach(road)                     // an instance with a name of its own
+relation back(to, from) is reach(road, from, to)  // and its columns in another order
 ```
 
 - A head column is a **relation parameter** when the rule's body uses it as a relation (`edge(x, y)`, `not edge(…)`, `edge[k]`, or passing it on, `reach(edge, …)`) and no rule for that relation uses it as a value. Nothing has to mark it. A column used as a relation in one rule and as a value in another is an error.
@@ -295,17 +335,17 @@ Records and actors are both objects. A **record** is an immutable value with nam
 interface Account { deposit(amount)  withdraw(amount) }
 
 actor Checking(owner) : Account {
-  state balance = 0
-  private state fee = 1
+  state balance is 0
+  private state fee is 1
   on deposit(amount) { balance := balance + amount }
   on withdraw(amount) { balance := balance - amount - fee }
 }
-spawn @bob = Checking("Bob")
+spawn @bob is Checking("Bob")
 ```
 
-- `actor Name(params) [: Interface, ...] { members }`. Members are `state field = expr` (initial value, a pure expression of the parameters), `private state ...`, and `on message(params) { statements }`.
+- `actor Name(params) [: Interface, ...] { members }`. Members are `state field is expr` (initial value, a pure expression of the parameters), `private state ...`, and `on message(params) { statements }`.
 - Constructor parameters are immutable. Public state and parameters are relations keyed by actor identity. `Character.mood(c, m)` enumerates matching rows; `Character.mood[@ana]` returns `Some(m)` or `None` if no matching actor exists. Both read the same snapshot, including inside a handler. Private fields have neither form. No other code can write an actor's state, and `@ana.mood` is an error.
-- `spawn @name = Class(args)` creates an actor at tick 0. Inside handlers, `let x = spawn Class(args)` creates one at the end of the tick.
+- `spawn @name is Class(args)` creates an actor at tick 0. Inside handlers, `let x is spawn Class(args)` creates one at the end of the tick.
 - **Clauses.** Several handlers for one message are clauses, tried in order as in Erlang: the first whose patterns match the arguments and whose guard holds runs.
 
   ```floor
@@ -325,12 +365,12 @@ Used in handlers, `at` blocks and `when` blocks.
 | Statement | Meaning | Where |
 |---|---|---|
 | `field := expr` | Update the actor's own state | handlers |
-| `let pat = expr` | Local name | all |
+| `let pat is expr` | Local name | all |
 | `insert rel(args)` | Add a fact at the end of the tick; in a keyed relation it replaces the row with its key | handlers, `at` |
 | `delete rel(args)` | Remove matching facts (`_` allowed) at the end of the tick | handlers, `at` |
 | `target <- msg(args)` | Send a message (to an actor, a list of actors, or an `Option` such as `sender`), delivered next tick | all |
 | `emit name(args)` | Send an effect to the host after the tick commits | all |
-| `let x = spawn Class(args)` | Create an actor | handlers, `at` |
+| `let x is spawn Class(args)` | Create an actor | handlers, `at` |
 | `if c { } else { }`, `match e { pat => { } }` | Branching | all |
 | `for query { }` | Run the block once per solution | all |
 
@@ -354,11 +394,11 @@ watch together(a, b)
 ```floor
 record Pair(left: Number, right: Number)
 actor Switch() {
-  state a = 1
-  state b = 2
+  state a is 1
+  state b is 2
   on swap() => { a: b, b: a }
 }
-spawn @s = Switch()
+spawn @s is Switch()
 scene "Swap" { @s <- swap() }
 scene "Observe" {}
 test "state follows inputs" {
@@ -367,7 +407,7 @@ test "state follows inputs" {
 }
 ```
 
-`record Pair(left: Number, right: Number)` is shorthand for `type Pair = Pair(left: Number, right: Number)`. `Pair(1, 2)` is a named record, distinct from the anonymous record `{left: 1, right: 2}`. Both support field access and structural equality. Records can be stored in relation rows but cannot be spawned or messaged.
+`record Pair(left: Number, right: Number)` is shorthand for `type Pair is Pair(left: Number, right: Number)`. `Pair(1, 2)` is a named record, distinct from the anonymous record `{left: 1, right: 2}`. Both support field access and structural equality. Records can be stored in relation rows but cannot be spawned or messaged.
 
 An actor's `=>` handler computes the whole next-state record against the current local draft before replacing any fields. Omitted fields stay unchanged. Use a block handler to also send messages, record facts or emit effects.
 
@@ -380,7 +420,7 @@ Named scenes enforce ownership throughout the program. Without scenes, use `--ac
 ```floor
 relation note(who key, topic key, text)
 actor Reader() {
-  state edits = 0
+  state edits is 0
   on remember(topic, text) ! emits {
     edits := edits + 1
     insert note(self, topic, text)
@@ -388,7 +428,7 @@ actor Reader() {
   }
   on forget() { delete note(self, _, _) }
 }
-spawn @ana = Reader()
+spawn @ana is Reader()
 at 1 { @ana <- remember("light", "out") }
 ```
 
@@ -474,13 +514,13 @@ The playground shows types under the column names in the State tab (declared one
 ### Annotations
 
 ```floor
-type Shape = Circle(r: Number) | Rect(w: Number, h: Number)
-fn area(s: Shape): Number = match s { ... }
+type Shape is Circle(r: Number) | Rect(w: Number, h: Number)
+fn area(s: Shape): Number is match s { ... }
 relation born(who: String, year: Number)
 
 interface Account { deposit(amount: Number) }
 actor Savings(owner: String) : Account {
-  state balance: Number = 0
+  state balance: Number is 0
   on deposit(amount) { balance := balance + amount }   // amount: Number, from the interface
 }
 ```
@@ -541,8 +581,8 @@ Using an effect where it isn't allowed is an error that names the place, the eff
 **Declaring effects.** A function or handler may list its effects after its signature with `!`:
 
 ```floor
-fn loans_of(who) ! reads = len([t for loan(t, who, _)])
-fn due_date() ! time = now + 3
+fn loans_of(who) ! reads is len([t for loan(t, who, _)])
+fn due_date() ! time is now + 3
 
 actor Desk() {
   on lend(title: String, who: String) ! reads, time, writes, emits { … }

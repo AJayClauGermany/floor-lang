@@ -14,7 +14,7 @@ npm run floor -- examples/00-learn.floor --test
 
 In the playground, pick **Learn Floor in Y minutes** from the examples, then scrub through the ticks, click any fact to see why it holds, or change the syntax and watch the same program rewritten. For a slower start, the playground's **Tutorial** has fifteen short lessons with tasks that check themselves; [language.md](language.md) is the full reference.
 
-The program is in Floor's default syntax. [The same program in every other syntax](#the-same-program-in-every-syntax) is below, and so is the [front matter](#front-matter) that tells Floor which syntax a file is in.
+The program uses Floor's default syntax, Recommended. Use `is` for definitions, `=` for equality in expressions and queries, and `:=` to update actor state. [The same program in every other syntax](#the-same-program-in-every-syntax) is below, and so is the [front matter](#front-matter) that tells Floor which syntax a file is in.
 
 ## The program
 
@@ -45,33 +45,33 @@ show [1, 2, 3] ++ [4]            // lists, joined with ++
 show {name: "Ana", age: 31}      // records
 show Some(3)                     // Some(x) or None: there is no null
 show @ana                        // a reference to an actor (made below)
-show 7 % 3 == 1 and 2 * 3 >= 5   // arithmetic and comparisons
+show 7 % 3 = 1 and 2 * 3 >= 5    // arithmetic and comparisons
 show "Floor " + 1                // + joins a string with anything
 
 // Every value is immutable. Equality is structural.
-show [1, {a: 2}] == [1, {a: 2}]
+show [1, {a: 2}] = [1, {a: 2}]
 
 // ── 2. Functions ─────────────────────────────────────────────────
 // A function is one expression. Functions are pure: same input, same output.
-fn square(x) = x * x
-fn fact_of(n) = if n <= 1 then 1 else n * fact_of(n - 1)   // recursion
-fn hypot(a, b) = let s = square(a) + square(b) in sqrt(s)  // local names
+fn square(x) is x * x
+fn fact_of(n) is if n <= 1 then 1 else n * fact_of(n - 1)    // recursion
+fn hypot(a, b) is let s is square(a) + square(b) in sqrt(s)  // local names
 show [square(4), fact_of(5), hypot(3, 4)]
 
 // Anonymous functions, and closures that keep what they saw.
-fn adder(n) = x => x + n
+fn adder(n) is x => x + n
 show adder(10)(5)
 show [1, 2, 3].map((x) => x * 2)
 
 // x.f(a) is just f(x, a), so calls chain from left to right.
-show [1, 2, 3, 4, 5].filter(x => x % 2 == 1).map(square).sum()
+show [1, 2, 3, 4, 5].filter(x => x % 2 = 1).map(square).sum()
 show "a,b,c".split(",").reverse().join("-")
 
 // Comprehensions build a list from every solution.
 show [x * y for x in range(1, 4), y in range(1, 4) if x < y]
 
 // Records copy with changes; they are never changed in place.
-fn birthday(p) = {...p, age: p.age + 1}
+fn birthday(p) is {...p, age: p.age + 1}
 show birthday({name: "Ana", age: 31})
 
 // Some built-ins: len sum min max avg sort unique range fold first nth
@@ -82,18 +82,18 @@ show typeOf("hi")
 
 // ── 3. Types and pattern matching ────────────────────────────────
 // An algebraic data type: a shape is one of these.
-type Shape = Circle(r) | Rect(w, h)
+type Shape is Circle(r) | Rect(w, h)
 
-fn area(s) = match s {
+fn area(s) is match s {
   Circle(r) => 3.14159 * r * r,
-  Rect(w, h) if w == h => w * w,      // a guard
+  Rect(w, h) if w = h => w * w,       // a guard
   Rect(w, h) => w * h,
 }
 show [Circle(1), Rect(2, 2), Rect(2, 3)].map(area)
 show Rect(2, 3).h                     // fields can be read by name
 
 // Patterns work on lists too: [] matches empty, [h, ...t] head and tail.
-fn total(xs) = match xs {
+fn total(xs) is match xs {
   [] => 0,
   [h, ...t] => h + total(t),
 }
@@ -101,12 +101,12 @@ show total([1, 2, 3])
 
 // Types are inferred. Annotations are optional; annotated code is checked
 // strictly. Number, String, Bool, Any, Fn, Option(T), [T], {x: T}, A | B.
-type Size = Small | Large(extra: Number)
-fn cost(base: Number, s: Size): Number = match s {
+type Size is Small | Large(extra: Number)
+fn cost(base: Number, s: Size): Number is match s {
   Small => base,
   Large(extra) => base + extra,
 }
-fn half(n: Number): Option(Number) = if n % 2 == 0 then Some(n / 2) else None
+fn half(n: Number): Option(Number) is if n % 2 = 0 then Some(n / 2) else None
 show [cost(300, Small), cost(300, Large(50))]
 show half(7).getOr(0)
 
@@ -135,7 +135,7 @@ rule proud(p) if parent(p, _), forall parent(p, c) { adult(c) }
 rule g.grandparent_of(c) if g.parent(m), m.parent(c)
 
 // An alias is a second name for a relation, here with its columns swapped.
-relation child_of(c, p) = parent(p, c)
+relation child_of(c, p) is parent(p, c)
 rule sibling(a, b) if a.child_of(p), b.child_of(p), a != b
 
 // A watch is a live query: its answers are followed tick by tick.
@@ -171,9 +171,9 @@ warn "Nothing sold yet at tick {t}" if now(t), t > 0, not sold(_, _, _)
 interface Shop { order(item, qty) }
 
 actor Bakery(name: String) : Shop {
-  state baked = 0                  // public: rules see Bakery.baked(b, n)
-  state open = false
-  private state ovens = 2          // hidden from rules
+  state baked is 0                 // public: rules see Bakery.baked(b, n)
+  state open is false
+  private state ovens is 2         // hidden from rules
 
   // Several handlers for one message are clauses: the first whose
   // patterns and guard fit runs. `sender` is who sent it (an Option).
@@ -196,22 +196,22 @@ actor Bakery(name: String) : Shop {
   on close() { open := false }
   on discontinue(item) { delete price(item, _) }   // remove facts
   on hire(who: String) {
-    let helper = spawn Customer(who)       // make an actor at the end of the tick
+    let helper is spawn Customer(who)      // make an actor at the end of the tick
     helper <- want("cake", 1)
   }
 }
 
 actor Customer(name: String) {
-  state spent = 0
+  state spent is 0
   on want(item, qty) { @bakery <- order(item, qty) }
   on receipt(item, cents) { spent := spent + cents }
   on sorry(item) { emit print("{name} can't get {item}") }
 }
 
 // Named actors made at tick 0.
-spawn @bakery = Bakery("Crumb")
-spawn @ana = Customer("Ana")
-spawn @ben = Customer("Ben")
+spawn @bakery is Bakery("Crumb")
+spawn @ana is Customer("Ana")
+spawn @ben is Customer("Ben")
 
 // Actor state in queries: Class.field(actor, value); Class(a) lists them.
 rule spender(who, s) if Customer.name(c, who), Customer.spent(c, s), s > 0
@@ -250,8 +250,8 @@ at 7 "Closing time" {
 // ── 9. Effects ───────────────────────────────────────────────────
 // Code never changes the world while it runs: it asks, and the tick decides.
 // Functions are pure unless they declare more with `!`.
-fn kids_of(p) ! reads = [c for parent(p, c)]     // may read facts
-fn stamp(text) ! time = "{text} at tick {now}"    // may read the clock
+fn kids_of(p) ! reads is [c for parent(p, c)]    // may read facts
+fn stamp(text) ! time is "{text} at tick {now}"   // may read the clock
 rule many_kids(p) if parent(p, _), len(kids_of(p)) >= 2
 when just_opened(b) { emit print(stamp("Open")) }
 
@@ -259,7 +259,7 @@ when just_opened(b) { emit print(stamp("Open")) }
 actor Clerk() {
   on note(item: String) ! reads, emits { emit print("{item}: {price[item]}") }
 }
-spawn @clerk = Clerk()
+spawn @clerk is Clerk()
 at 5 { @clerk <- note("cake") }
 
 // ── 10. Tests ────────────────────────────────────────────────────
@@ -309,13 +309,14 @@ Floor keeps what a program means apart from how it is written, so the program ab
 
 | Syntax | File | In short |
 |---|---|---|
-| Recommended (the default) | [examples/00-learn.floor](../examples/00-learn.floor) | Classic Floor with the changes the language survey found most familiar: rules read `if`, comprehensions read `for`, method-style calls, `relation` and `delete` |
+| Recommended (the default) | [examples/00-learn.floor](../examples/00-learn.floor) | `is` for definitions, `=` for equality, `:=` for state updates, `if` rules, `for` comprehensions, method-style calls, `relation` and `delete` |
 | Classic Floor | [learn/classic.floor](learn/classic.floor) | Floor as first designed: Prolog-style `:-` rules, ML-style functions, `\|>` pipes, `<-` for messages |
 | Python-like | [learn/python.floor](learn/python.floor) | Indentation, `#` comments, `def` and `class`, `lambda`, `x if c else y`, `self.field = value` |
 | JavaScript-like | [learn/javascript.floor](learn/javascript.floor) | Braces, `function` and `class`, arrow functions, `c ? a : b`, `&&`, `${}` templates, `this.x = v`, `new` |
 | Ruby/Elixir-like | [learn/ruby.floor](learn/ruby.floor) | `do … end` blocks, `#{}` interpolation, `\|x\|` blocks, `case … of` with `->` |
 | Haskell/ML-like | [learn/haskell.floor](learn/haskell.floor) | Indentation, `--` comments, `\x -> …` lambdas, `case … of`, `data` types, functions without a keyword |
 | Two-letter | [learn/minimal.floor](learn/minimal.floor) | Every keyword is two letters and every operator one symbol |
+| Subject-first | [learn/subject-first.floor](learn/subject-first.floor) | Start with names instead of declaration keywords where the shape is enough |
 
 The comments in those files are the ones written for the default syntax, so where they name a keyword or an operator, read it in the file's own spelling.
 
@@ -340,8 +341,8 @@ words:                # and any keyword's spelling
 fun double(x) = x * 2
 ```
 
-- **`syntax`** is a preset: `recommended`, `classic`, `python`, `javascript`, `ruby`, `haskell` or `minimal`. Or it is a number, a *version of the default syntax*.
-- **Options**, one per line, change single features on top of it. Their names and values are the ones in the playground's Syntax tab and in `SyntaxOptions`: `blocks` (`braces`, `indent`, `end`), `comments` (`slash`, `hash`, `dash`), `interpolation`, `lambda`, `conditional`, `match`, `chains`, `logicOps`, `equality`, `comparisons`, `concat`, `spread`, `rules`, `clauseKeywords` (`true`, `false`), `comprehension`, `send`, `assign`, `implements`, `spawn`, `updates`. [syntax-survey.md](syntax-survey.md) lists every choice.
+- **`syntax`** is a preset: `recommended`, `subject-first`, `classic`, `python`, `javascript`, `ruby`, `haskell` or `minimal`. Or it is a number, a *version of the default syntax*.
+- **Options**, one per line, change single features on top of it. Their names and values are the ones in the playground's Syntax tab and in `SyntaxOptions`: `blocks` (`braces`, `indent`, `end`), `comments` (`slash`, `hash`, `dash`), `interpolation`, `lambda`, `conditional`, `match`, `chains`, `logicOps`, `definition` (`is`, `equals`), `equality` (`single`, `double`), `comparisons`, `concat`, `spread`, `rules`, `subjectFirst` (`true`, `false`), `clauseKeywords` (`true`, `false`), `comprehension`, `send`, `assign`, `implements`, `spawn`, `updates`. [syntax-survey.md](syntax-survey.md) lists every choice.
 - **`words:`** respells keywords, one indented `concept: spelling` per line.
 - Front matter looks the same whatever syntax the file is in: `#` comments, `key: value`, values bare or quoted. It must be the very first thing in the file. Errors in it point at its own lines, and the program's line numbers are the file's.
 
@@ -352,8 +353,9 @@ A file **without** front matter is in the latest default syntax. The default is 
 | Version | Is | |
 |---|---|---|
 | `syntax: 1` | Classic Floor | Floor's first default: `:-` rules, `[x \| query]` comprehensions, `\|>` pipes, `rel` and `retract` |
-| `syntax: 2` | Recommended | The default now: `if` rules, `[x for query]` comprehensions, method-style calls, `relation` and `delete` |
+| `syntax: 2` | Previous default | `if` rules, `[x for query]` comprehensions, method-style calls, `relation` and `delete` |
+| `syntax: 3` | Recommended | The current default: version 2 with `is` for definitions and `=` for equality in expressions and queries. State updates still use `:=`. |
 
-When the default changes again it gets the next number, and `syntax: 2` goes on reading exactly as it does today. Nobody has to name the notation they use: no front matter means "the current default", and a number means "the default as it was then". `--convert recommended --pin` writes `syntax: 2` rather than `syntax: recommended`.
+When the default changes again it gets the next number, and `syntax: 3` goes on reading exactly as it does today. Nobody has to name the notation they use: no front matter means "the current default", and a number means "the default as it was then". `--convert recommended --pin` writes `syntax: 3` rather than `syntax: recommended`.
 
 Front matter only chooses the notation. The same program written in two syntaxes is the same program: Floor checks this whenever it converts one.

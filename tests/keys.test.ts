@@ -49,10 +49,10 @@ describe("annotations in every syntax", () => {
       const syn = new Syntax(p.options);
       const text = syn.print(core);
       expect(samePrograms(core, syn.parse(text))).toBe(true);
-      expect(text).toContain(`(item: String ${p.options.words.key}, cost: Number)`);
-      expect(text).toContain("unit: String | Number): String");
-      expect(text).toContain("xs: [Number], p: {x: Number, y: Number}");
-      expect(text).toContain("in_cart[item]");
+      expect(text).toContain(p.options.lisp ? "[item: String cost: Number] (key item)" : `(item: String ${p.options.words.key}, cost: Number)`);
+      expect(text).toContain(p.options.lisp ? "unit: (| String Number)] : String" : "unit: String | Number): String");
+      expect(text).toContain(p.options.lisp ? "xs: [Number] p: {x: Number y: Number}" : "xs: [Number], p: {x: Number, y: Number}");
+      expect(text).toContain(p.options.lisp ? "(lookup in_cart item)" : "in_cart[item]");
     });
   }
 

@@ -5,7 +5,7 @@
 // and comments and blank lines are put back where they were.
 
 import type { Annotations, Arm, Atom, BodyItem, Decl, Expr, Handler, Lattice, Past, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
-import { recordWord, type SyntaxOptions } from "./options.ts";
+import { computedArrow, recordWord, type SyntaxOptions } from "./options.ts";
 import { handlerNames, sugarSelf, sugarSelfExpr } from "./sugar.ts";
 
 /** Builtins printed as methods (`xs.map(f)`) when chains are "method". */
@@ -123,6 +123,11 @@ export class Printer {
     return `(${names.map((n, i) => `${n}${lattice?.col === i ? `: ${lattice.fn}` : types?.[i] ? `: ${this.type(types[i]!)}` : ""}${keys?.includes(i) ? ` ${this.w.key}` : ""}`).join(", ")})`;
   }
 
+  private clauseParams(h: Pick<Handler, "params" | "types" | "pats">, lvl: number): string {
+    const names = h.pats?.map(p => this.ex(p, { ...this.c0(lvl), min: CMP + 1 })) ?? h.params;
+    return this.params(names, h.types);
+  }
+
   // ---------- declarations ----------
 
   decl(d: Decl, lvl: number): string[] {
@@ -132,16 +137,21 @@ export class Printer {
     switch (d.k) {
       case "type":
         if (d.asRecord) return [`${p}${recordWord(o)} ${d.name}${this.params(d.ctors[0].fields, d.ctors[0].types)}`];
-        return [`${p}${w.type} ${d.name} = ${d.ctors.map((c) => c.name + (c.fields.length ? this.params(c.fields, c.types) : "")).join(" | ")}`];
-      case "fn":
-        if (d.asRelation) return [`${p}${w.rel} ${d.name}${this.params(d.params, d.types)}${d.ret ? `: ${this.type(d.ret)}` : ""}${effectList(d.effects)} ${o.comparisons === "minimal" ? ">" : "=>"} ${this.ex(d.body, { lvl, min: 0, tail: true, oneLine: false })}`];
-        return [`${p}${this.kw(w.fn, `${d.name}${this.params(d.params, d.types)}`)}${d.ret ? `: ${this.type(d.ret)}` : ""}${effectList(d.effects)} = ${this.ex(d.body, { lvl, min: 0, tail: true, oneLine: false })}`];
+        return [`${p}${o.subjectFirst ? "" : w.type + " "}${d.name} ${this.definition} ${d.ctors.map((c) => c.name + (c.fields.length ? this.params(c.fields, c.types) : "")).join(" | ")}`];
+      case "fn": {
+        const word = d.asRelation ? (o.subjectFirst ? "" : w.rel) : w.fn;
+        const sep = d.asRelation ? computedArrow(o, !!d.guard) : this.definition;
+        const ret = d.ret ? `: ${this.type(d.ret)}` : "";
+        const min = sep === "=" && o.equality === "single" ? CMP + 1 : 1;
+        const guard = d.guard ? ` if ${this.ex(d.guard, { ...this.c0(lvl), min })}` : "";
+        const head = this.kw(word, d.name + this.clauseParams(d, lvl));
+        return [`${p}${head}${ret}${effectList(d.effects)}${guard} ${sep} ${this.ex(d.body, { ...this.c0(lvl), tail: true })}`];
+      }
       case "rel":
         return [`${p}${w.rel} ${d.name}${this.params(d.cols, d.types, d.keys, d.lattice)}`];
       case "alias":
-        if (d.cols && d.args) return [`${p}${w.rel} ${d.name}(${d.cols.join(", ")}) = ${d.of}(${d.args.join(", ")})`];
-        if (d.args) return [`${p}${w.rel} ${d.name} = ${d.of}(${d.args.join(", ")})`];
-        return [`${p}${w.rel} ${d.name} = ${d.of}`];
+        if (d.cols && d.args) return [`${p}${w.rel} ${d.name}(${d.cols.join(", ")}) ${this.definition} ${d.of}(${d.args.join(", ")})`];
+        return [`${p}${o.subjectFirst ? "" : w.rel + " "}${d.name} ${this.definition} ${d.of}${d.args ? `(${d.args.join(", ")})` : ""}`];
       case "fact": {
         const atoms = d.atoms.map((a) => this.atom(a, lvl, false, o.clauseKeywords)).join(", ");
         return [`${p}${o.clauseKeywords ? `${w.fact} ` : ""}${atoms}`];
@@ -159,7 +169,8 @@ export class Printer {
       case "actor": return this.actor(d, lvl);
       case "spawn": {
         const call = `${d.cls}(${d.args.map((a) => this.ex(a, this.c0(lvl))).join(", ")})`;
-        return [o.spawn === "decl" ? `${p}${w.spawn} @${d.name} = ${call}` : `${p}@${d.name} = ${w.spawn} ${call}`];
+        if (o.subjectFirst) return [`${p}@${d.name} ${this.definition} ${call}`];
+        return [o.spawn === "decl" ? `${p}${w.spawn} @${d.name} ${this.definition} ${call}` : `${p}@${d.name} ${this.definition} ${w.spawn} ${call}`];
       }
       case "at":
         if (d.scene) return this.block(`${o.comparisons === "minimal" ? "at" : "scene"} ${this.strLit(d.label!)}`, this.stmts(d.block, lvl + 1), lvl, this.simpleStmts(d.block));
@@ -189,6 +200,8 @@ export class Printer {
   }
 
   /** A one-line summary of a declaration, for display. */
+  private get definition() { return this.o.definition === "is" ? "is" : "="; }
+
   header(d: Decl): string {
     const w = this.w;
     switch (d.k) {
@@ -222,14 +235,12 @@ export class Printer {
       if (m.s) {
         const s = m.s;
         const kw = [s.priv ? w.private : "", w.state].filter(Boolean).join(" ");
-        return [`${p}${kw ? kw + " " : ""}${this.stateName(s.name)}${s.ty ? `: ${this.type(s.ty)}` : ""} = ${this.ex(s.init, { lvl: lvl + 1, min: 0, tail: true, oneLine: false })}`];
+        return [`${p}${kw ? kw + " " : ""}${this.stateName(s.name)}${s.ty ? `: ${this.type(s.ty)}` : ""} ${this.definition} ${this.ex(s.init, { lvl: lvl + 1, min: 0, tail: true, oneLine: false })}`];
       }
       const h = m.h!;
       const names = handlerNames(h);
       const body = o.assign === "self" ? sugarSelf(h.body, fields, names) : h.body;
-      const params = h.pats
-        ? `(${h.pats.map((pat, i) => (pat.k === "var" && h.types?.[i] ? `${pat.name}: ${this.type(h.types[i]!)}` : this.ex(pat, { lvl, min: 6, tail: false, oneLine: false }))).join(", ")})`
-        : this.params(h.params, h.types);
+      const params = this.clauseParams(h, lvl);
       const g = h.guard && (o.assign === "self" ? sugarSelfExpr(h.guard, fields, names) : h.guard);
       const guard = g ? ` if ${this.ex(g, { lvl, min: 1, tail: false, oneLine: false })}` : "";
       const signature = this.kw(w.on, `${h.name}${params}${effectList(h.effects)}${guard}`);
@@ -273,10 +284,10 @@ export class Printer {
         return [`${p}${w.self}.${s.name} = ${this.ex(s.e, c)}`];
       case "let": {
         const lhs = this.ex(s.pat, { ...c, min: CMP + 1, tail: false });
-        return [`${p}${o.assign === "self" ? "" : w.let + " "}${lhs} = ${this.ex(s.e, c)}`];
+        return [`${p}${o.assign === "self" ? "" : w.let + " "}${lhs} ${this.definition} ${this.ex(s.e, c)}`];
       }
       case "spawn":
-        return [`${p}${o.assign === "self" ? "" : w.let + " "}${s.name} = ${w.spawn} ${s.cls}(${args(s.args)})`];
+        return [`${p}${o.assign === "self" ? "" : w.let + " "}${s.name} ${this.definition} ${w.spawn} ${s.cls}(${args(s.args)})`];
       case "insert": case "retract": {
         const a = this.atom(s.atom, lvl);
         if (o.updates === "signs") return [`${p}${s.k === "insert" ? "+" : "-"}${a}`];
@@ -306,15 +317,31 @@ export class Printer {
       case "for":
         return this.block(`${w.for} ${this.query(s.body, lvl)}`, this.stmts(s.block, lvl + 1), lvl, this.simpleStmts(s.block));
       case "match": {
-        const head = `${o.match === "haskell" ? w.case : w.match} ${this.ex(s.e, { ...c, min: 1, tail: false })}`;
+        const head = this.matchHead(this.ex(s.e, { ...c, min: 1, tail: false }));
         const arms = this.nodes(s.arms, lvl + 1, (a) => this.stmtArm(a, lvl + 1));
         return this.block(head, arms, lvl, false, o.match === "haskell" ? "of" : undefined);
       }
     }
   }
 
-  private armHead(a: Arm<unknown>, lvl: number): string {
+  private matchHead(subject: string): string {
+    if (this.o.match === "if") return `if ${subject} is${this.o.blocks === "indent" ? "" : ":"}`;
+    return `${this.o.match === "haskell" ? this.w.case : this.w.match} ${subject}`;
+  }
+
+  private armHead(a: Arm<unknown>, lvl: number, commaSeparated = false): string {
     const o = this.o;
+    // Only the implicit comparison operand shares the pattern's source location.
+    // Without commas a leading '<' could continue the preceding expression.
+    if (commaSeparated && o.match === "if" && a.pat.k === "var" && a.guard) {
+      const guard = a.guard;
+      const negated = guard.k === "unary" && guard.op === "not";
+      const test = negated ? guard.e : guard;
+      if (test.k === "binary" && test.l.loc === a.pat.loc && (test.op === "<" || test.op === ">")) {
+        const op = negated ? (test.op === "<" ? ">=" : "<=") : test.op;
+        return `${op} ${this.ex(test.r, { lvl, min: CMP + 1, tail: false, oneLine: false })}`;
+      }
+    }
     const pat = this.ex(a.pat, { lvl, min: 6, tail: false, oneLine: false });
     const guard = a.guard ? ` if ${this.ex(a.guard, { lvl, min: 1, tail: false, oneLine: false })}` : "";
     if (o.match === "python") return `${this.kw(this.w.case, pat)}${guard}`;
@@ -325,7 +352,7 @@ export class Printer {
     const o = this.o;
     const p = this.pad(lvl);
     const head = this.armHead(a, lvl);
-    const arrow = o.match === "rust" ? " =>" : o.match === "haskell" ? " ->" : ":";
+    const arrow = o.match === "python" ? ":" : o.match === "haskell" ? " ->" : " =>";
     if (a.body.length === 1 && !this.hasTrivia(a.body[0]) && this.simpleStmts(a.body)) {
       return [`${p}${head}${arrow} ${this.stmt(a.body[0], lvl).join("\n").trim()}`];
     }
@@ -511,7 +538,7 @@ export class Printer {
         return [`${sub(e.t, 1)} if ${sub(e.cond, 1)} ${w.else} ${sub(e.e, 0, true)}`, 0];
       }
       case "let":
-        return [`${w.let} ${this.ex(e.pat, { ...c, min: CMP + 1, tail: false })} = ${inner(e.value)} in ${sub(e.body, 0, true)}`, 0];
+        return [`${w.let} ${this.ex(e.pat, { ...c, min: CMP + 1, tail: false })} ${this.definition} ${inner(e.value)} in ${sub(e.body, 0, true)}`, 0];
       case "lambda": {
         const body = sub(e.body, 0, true);
         const ps = e.params;
@@ -546,19 +573,18 @@ export class Printer {
 
   private matchExpr(e: Extract<Expr, { k: "match" }>, c: Ctx): string {
     const o = this.o;
-    const w = this.w;
-    const head = `${o.match === "haskell" ? w.case : w.match} ${this.ex(e.e, { ...c, min: 1, tail: false })}`;
-    const arrow = o.match === "rust" ? " =>" : o.match === "haskell" ? " ->" : ":";
+    const head = this.matchHead(this.ex(e.e, { ...c, min: 1, tail: false }));
+    const arrow = o.match === "python" ? ":" : o.match === "haskell" ? " ->" : " =>";
     const multi = !c.oneLine && (o.blocks !== "indent" || c.tail);
     if (multi) {
       const lvl = c.lvl + 1;
       const arms = this.nodes(e.arms, lvl, (a) => [
-        `${this.pad(lvl)}${this.armHead(a, lvl)}${arrow} ${this.ex(a.body, { lvl, min: 0, tail: true, oneLine: false })}${o.blocks === "braces" ? "," : ""}`,
+        `${this.pad(lvl)}${this.armHead(a, lvl, o.blocks === "braces")}${arrow} ${this.ex(a.body, { lvl, min: 0, tail: true, oneLine: false })}${o.blocks === "braces" ? "," : ""}`,
       ]);
       const lines = this.block(head, arms, c.lvl, false, o.match === "haskell" ? "of" : undefined);
       return lines.map((l, i) => (i === 0 ? l.trimStart() : l)).join("\n");
     }
-    const arms = e.arms.map((a) => `${this.armHead(a, c.lvl)}${arrow} ${this.ex(a.body, { ...c, min: 0, tail: false })}`).join(", ");
+    const arms = e.arms.map((a) => `${this.armHead(a, c.lvl, true)}${arrow} ${this.ex(a.body, { ...c, min: 0, tail: false })}`).join(", ");
     const of = o.match === "haskell";
     if (o.blocks === "braces") return `${head}${of ? " of" : ""} { ${arms} }`;
     if (o.blocks === "end") return `${head}${of ? " of" : " do"} ${arms} end`;

@@ -6,6 +6,7 @@ import type { CompiledProgram, Runtime, Value, Why, WhyNot, Premise, Pattern, Or
 export type WhyTarget = { rel: string; pattern: Pattern } | { src: string };
 
 export interface WhyHelpers {
+  lisp?: boolean;
   esc: (s: string) => string;
   val: (v: Value) => string;
   sendHtml: (to: string, name: string, args: Value[]) => string;
@@ -15,8 +16,9 @@ export interface WhyHelpers {
 
 export function renderWhy(rt: Runtime, prog: CompiledProgram, tick: number, target: WhyTarget | null, canBack: boolean, h: WhyHelpers): string {
   const { esc } = h;
+  const examples = h.lisp ? "(knows @ana s)   ·   (together @dov x)" : "knows(@ana, s)   ·   together(@dov, x)";
   let out = `<form id="whyform" class="whyform" autocomplete="off"><label class="sr" for="whyq">A fact or a query</label>` +
-    `<input id="whyq" spellcheck="false" placeholder="knows(@ana, s)   ·   together(@dov, x)   ·   any query" value="${target && "src" in target ? esc(target.src) : ""}">` +
+    `<input id="whyq" spellcheck="false" placeholder="${examples}   ·   any query" value="${target && "src" in target ? esc(target.src) : ""}">` +
     `<button type="submit">Why?</button></form>`;
   if (!target) {
     return out + `<p class="muted">Click a row in the State, Watches or Tick tab, or type a fact above, to see why it holds at tick ${tick}: ` +
@@ -87,7 +89,12 @@ function node(rt: Runtime, prog: CompiledProgram, w: Why, depth: number, h: WhyH
   const { esc } = h;
   const isView = !!prog.rels.get(w.rel)?.view;
   const info = prog.rels.get(w.rel);
-  const fact = isView ? `<strong>${esc(w.text)}</strong>` : `<span class="mono">${info?.kind === "prev" ? `${esc(prog.frontend?.word("prev") ?? "prev")} ` : ""}${factHtml(info?.of ?? w.rel, w.tuple, h)}</span>`;
+  let text = factHtml(info?.of ?? w.rel, w.tuple, h);
+  if (info?.kind === "prev") {
+    text = `${esc(prog.frontend?.word("prev") ?? "prev")} ${text}`;
+    if (h.lisp) text = `(${text})`;
+  }
+  const fact = isView ? `<strong>${esc(w.text)}</strong>` : `<span class="mono">${text}</span>`;
   const line = `${fact} <span class="how">${how(rt, w, h)}</span>`;
   if (w.how.k === "prev" && w.how.why) return `<details ${depth < 3 ? "open" : ""}><summary class="whyline">${line}</summary><ul><li>${node(rt, prog, w.how.why, depth + 1, h)}</li></ul></details>`;
   if (w.how.k !== "rule") return `<div class="whyline leaf">${line}</div>`;
@@ -110,7 +117,8 @@ function premise(rt: Runtime, prog: CompiledProgram, p: Premise, depth: number, 
 }
 
 function factHtml(rel: string, t: readonly (Value | null)[], h: WhyHelpers): string {
-  return `${h.esc(rel)}(${t.map((v) => (v === null ? "_" : h.val(v))).join(", ")})`;
+  const args = t.map((v) => v === null ? "_" : h.val(v));
+  return h.lisp ? `(${[h.esc(rel), ...args].join(" ")})` : `${h.esc(rel)}(${args.join(", ")})`;
 }
 
 function renderWhyNot(rt: Runtime, w: WhyNot, tick: number, h: WhyHelpers): string {
