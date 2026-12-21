@@ -56,6 +56,31 @@ show area(Rect(2, 3))
 - `show expr` prints a value when the program loads.
 - Functions are **pure**: the checker rejects a function that reads a relation, uses `now` or uses `self`, unless it declares `! reads` or `! time` (see [Effects](#effects)).
 
+### Function clauses
+
+Put patterns directly in the parameter list. As with actor handlers, Floor tries clauses in source order. The first clause whose arguments match and whose optional `if` guard holds supplies the result. A false guard tries the next clause; an error in the selected body does not.
+
+```floor
+fn length([]) is 0
+fn length([_, ...rest]) is 1 + length(rest)
+
+fn describe(Some(n)) if n < 0 is "negative"
+fn describe(Some(_)) is "nonnegative"
+fn describe(None) is "missing"
+
+fn same(x, x) is true
+fn same(_, _) is false
+```
+
+Repeated names in a pattern require equal values. The clauses form one function, so `map(xs, describe)` works as usual. All clauses take the same number of arguments. Type annotations must agree; declare `!` effects on every clause or none. Put a catch-all last. The checker warns about missing cases it can identify. An unmatched call raises an error, not `None`.
+
+Computed relations (`relation ... => ...`) use the same ordered clauses. Ordinary relation rules (`relation ... if ...` without `=>`) still contribute **all** their answers, regardless of order.
+
+```floor
+relation safe_div(_, 0) => None
+relation safe_div(a, b) => Some(a / b)
+```
+
 ### Patterns
 
 Used by `match`, `let`, `in`, `=` in queries, and the arguments of relation atoms: `_`, a name (binds it, or compares if already bound), a literal, `@ref`, `Ctor(p, ...)`, `[p, ...]`, `[p, ...rest]`.

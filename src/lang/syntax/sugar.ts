@@ -142,8 +142,8 @@ export function sugarSelfExpr(e: Expr, fields: ReadonlySet<string>, params: stri
     x.k === "var" && fields.has(x.name) && !shadow.has(x.name) ? { k: "field", obj: { k: "self", loc: x.loc }, name: x.name, loc: x.loc } : null);
 }
 
-/** The names a handler (or clause) binds for its body: its parameters, or its patterns' variables. */
-export function handlerNames(h: Handler): string[] {
+/** Names bound in the guard and body of a handler or function clause. */
+export function handlerNames(h: Pick<Handler, "params" | "pats">): string[] {
   if (!h.pats) return h.params;
   const out = new Set<string>();
   h.pats.forEach((p) => patNames(p, out));

@@ -112,6 +112,62 @@ function roundTrip(src: string, syn: Syntax) {
   return { core, text, back };
 }
 
+describe("ordered function clauses", () => {
+  const src = `
+    fn pick(Some([n, ...xs]), limit: Number): Number ! reads if n = limit or n > 0 is n
+    fn pick(None, _) is 0
+    fn pick(_, limit) is limit
+    fn same(x, x) is true
+    fn same(_, _) is false
+    fn sign(x) if x < 0 is -1
+    relation score(0) => 0
+    relation score(x) if x > 0 => x
+    relation score(Some(n)) if n = 0 => 1
+    relation score(_) => -1
+    relation positive(x) if x > 0
+    relation mapped(y) if y = [1].map(x => x + 1)
+    rule equal(x) if x = 1
+  `;
+
+  for (const p of PRESETS) {
+    it(`${p.id}: preserves ordered patterns, guards and the distinction from rules`, () => {
+      const syn = new Syntax(p.options);
+      const { core, text, back } = roundTrip(src, syn);
+      expect(samePrograms(core, back)).toBe(true);
+      expect(syn.print(back)).toBe(text);
+      expect(back.decls[0]).toMatchObject({
+        k: "fn", params: ["_", "limit"], pats: [{ k: "ctor", args: [{ k: "list", rest: { name: "xs" } }] }, { k: "var" }],
+        types: [null, { name: "Number" }], ret: { name: "Number" }, effects: ["reads"], guard: { op: "or" },
+      });
+      expect(back.decls[3]).toMatchObject({ params: ["x", "x"] });
+      expect(back.decls[3]).not.toHaveProperty("pats");
+      expect(back.decls[5]).toMatchObject({ k: "fn", guard: { op: "<" } });
+      for (const d of back.decls.slice(6, 10)) expect(d).toMatchObject({ k: "fn", asRelation: true });
+      expect(back.decls.slice(10).map(d => d.k)).toEqual(["rule", "rule", "rule"]);
+    });
+  }
+
+  it("keeps pattern bindings local to guards and bodies with explicit sigils", () => {
+    const syn = new Syntax({ ...DEFAULT_SYNTAX.options, sigils: "explicit" });
+    const { core, text, back } = roundTrip("fn f(Some(abs)) if [abs].any(testIt) is abs\nfn testIt(x) is true", syn);
+    expect(text).toContain("fn f(Some(abs)) if [abs].any(&testIt) is abs");
+    expect(samePrograms(core, back)).toBe(true);
+  });
+
+  it("allows legacy '=' definitions without eating the body as a comparison", () => {
+    const s = DEFAULT_SYNTAX;
+    expect(s.print(s.parse("fn f(x) if x > 0 = x"))).toBe("fn f(x) if x > 0 is x\n");
+  });
+
+  it("keeps rule boundaries and schema modifiers separate from computed clauses", () => {
+    const syn = new Syntax(PRESETS.find(p => p.id === "subject-first")!.options);
+    const { core, back } = roundTrip("rule p(x) if q(x)\nfn is(x) is x", syn);
+    expect(samePrograms(core, back)).toBe(true);
+    expect(() => DEFAULT_SYNTAX.parse("relation f(x key) => x")).toThrow(/keyed by all/);
+    expect(() => DEFAULT_SYNTAX.parse("relation f(x: min) => x")).toThrow(/keyed by all/);
+  });
+});
+
 describe("architecture", () => {
   const files = (dir: string) => readdirSync(root + dir).map((f) => [dir + "/" + f, readFileSync(root + dir + "/" + f, "utf8")] as const);
   it("the semantic layers never import the syntax layer", () => {

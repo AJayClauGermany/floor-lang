@@ -349,6 +349,7 @@ class Inference {
           return opaque();
         }
         const name = e.fn.name;
+        if (name === "%noclause") return new K(); // bottom: imposes no result kind
         const callee = this.fns.get(name);
         if (callee) {
           if (e.args.length !== callee.params.length) throw new Skip(`calls ${name} with the wrong number of arguments`);
@@ -1562,6 +1563,7 @@ class Gen {
           return;
         }
         const name = e.fn.name;
+        if (name === "%noclause") { c.op(OP.unreachable); return; } // retry in the interpreter for the diagnostic
         if (this.order.includes(name)) {
           e.args.forEach((a) => go(a));
           c.op(OP.call);

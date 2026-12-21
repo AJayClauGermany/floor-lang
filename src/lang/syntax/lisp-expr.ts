@@ -23,10 +23,10 @@ function entries(fs: Form[]): [Form, Form?][] {
   return out;
 }
 
-export function params(f: Form, handler = false): { params: string[]; types?: Annotations; pats?: Expr[] } {
+export function params(f: Form, patterns = false): { params: string[]; types?: Annotations; pats?: Expr[] } {
   const params: string[] = [], types: Annotations = [], pats: Expr[] = [];
   for (const [key, ty] of entries(list(f, "["))) {
-    if (handler) {
+    if (patterns) {
       const p = pattern(key);
       if (ty && p.k !== "var") fail(key, "Only a named parameter can have a type");
       pats.push(p);

@@ -350,14 +350,18 @@ type Pat =
 
 const WILD: Pat = { k: "_" };
 
-function toPat(e: Expr): Pat {
+function toPat(e: Expr, seen = new Set<string>()): Pat {
   switch (e.k) {
-    case "wild": case "var": return WILD;
+    case "wild": return WILD;
+    case "var":
+      if (seen.has(e.name)) return { k: "lit" }; // equality constraint, not a wildcard
+      seen.add(e.name);
+      return WILD;
     case "bool": return { k: "c", name: String(e.v), args: [] };
-    case "ctor": return { k: "c", name: e.name, args: e.args.map(toPat) };
+    case "ctor": return { k: "c", name: e.name, args: e.args.map((a) => toPat(a, seen)) };
     case "list": {
-      let tail: Pat = e.rest ? toPat(e.rest) : { k: "c", name: "[]", args: [] };
-      for (let i = e.items.length - 1; i >= 0; i--) tail = { k: "c", name: "::", args: [toPat(e.items[i]), tail] };
+      let tail: Pat = e.rest ? toPat(e.rest, seen) : { k: "c", name: "[]", args: [] };
+      for (let i = e.items.length - 1; i >= 0; i--) tail = { k: "c", name: "::", args: [toPat(e.items[i], seen), tail] };
       return tail;
     }
     default: return { k: "lit" };
@@ -826,7 +830,7 @@ class Typer {
    * Bind a pattern to a value of type `t`. Returns the new environment, or a reason
    * why no value of that type ever matches. `fresh`: names shadow (let, match).
    */
-  private bind(p: Expr, t: Ty, env: Env, fresh: boolean, from: string): Env | string {
+  private bind(p: Expr, t: Ty, env: Env, fresh: boolean, from: string, positions?: Ty[]): Env | string {
     if (p.k !== "var" && p.k !== "wild") t = open(t);
     if (isEmpty(t)) {
       // unreachable: bind everything to the empty type so nothing downstream is reported
@@ -873,8 +877,8 @@ class Typer {
         if (!t.any && !t.list) return `${holds()}, never lists`;
         const e = elem(t);
         let out: Env = env;
-        for (const it of p.items) {
-          const r = this.bind(it, e, out, fresh, from && `${from} (an element)`);
+        for (const [i, it] of p.items.entries()) {
+          const r = this.bind(it, positions?.[i] ?? e, out, fresh, from && `${from} (an element)`);
           if (typeof r === "string") return r;
           out = r;
         }
@@ -988,9 +992,12 @@ class Typer {
       case "match": {
         const v = this.expr(e.e, c);
         if (isEmpty(v)) return BOT;
+        // The synthetic list in a clause match is a tuple of separately typed arguments.
+        const positions = e.e.k === "list" && noClause(e.arms.at(-1)?.body)
+          ? e.e.items.map((a) => a.k === "var" ? c.env.get(a.name)?.ty ?? ANY : ANY) : undefined;
         let out = BOT;
         for (const arm of e.arms) {
-          const r = this.bind(arm.pat, v, c.env, true, "");
+          const r = this.bind(arm.pat, v, c.env, true, "", positions);
           if (typeof r === "string") continue;
           if (arm.guard) this.truth(this.expr(arm.guard, { ...c, env: r }), arm.guard.loc, "match guard");
           out = join(out, this.expr(arm.body, { ...c, env: r }));
@@ -1288,17 +1295,20 @@ class Typer {
   }
 
   private exhaustiveArms(arms: { pat: Expr; guard?: Expr; body?: unknown }[], loc: Loc) {
-    // handler clauses, merged into a match (semantics/clauses.ts), end in an arm that fails
+    // Merged clauses (semantics/clauses.ts) end in an arm that fails.
     const fails = arms.map((a) => noClause(a.body)).find((x) => x);
     const wild = this.p.frontend?.word("wild") || "_";
     if (fails) {
       // one column per argument (with several, each clause's pattern is the list of them)
       const [name, k] = fails;
-      const cols = (p: Expr) => (k === 1 ? [toPat(p)] : p.k === "list" ? p.items.map(toPat) : []);
+      const cols = (p: Expr) => {
+        const seen = new Set<string>();
+        return k === 1 ? [toPat(p)] : p.k === "list" ? p.items.map((a) => toPat(a, seen)) : [];
+      };
       const rows = arms.filter((a) => !a.guard && !noClause(a.body)).map((a) => cols(a.pat));
       const w = missing(rows, k, (n) => this.families.get(n) ?? null);
       if (!w) return;
-      if (w.every((p) => p.k === "_") && !rows.length) { this.warn(`Every clause of '${name}' has a guard, so a ${name} message that fails them all is an error: add a clause without one`, loc); return; }
+      if (w.every((p) => p.k === "_") && !rows.length) { this.warn(`Every clause of '${name}' has a guard, so a ${name} ${Array.isArray(arms[0].body) ? "message" : "call"} that fails them all is an error: add a clause without one`, loc); return; }
       this.warn(`No clause of '${name}' handles ${name}(${w.map((p) => printPat(p, wild)).join(", ")})`, loc);
       return;
     }
@@ -1320,11 +1330,11 @@ function bodyMentions(body: BodyItem[], name: string): boolean {
   return out.has(name);
 }
 
-/** The message name and arity of a clause match's last arm, which fails: `let _ = %noclause("go", [to])`. */
+/** A failing `%noclause` expression, wrapped in a let for handlers. */
 function noClause(body: unknown): [string, number] | null {
-  if (!Array.isArray(body) || body.length !== 1) return null;
-  const s = body[0] as Stmt;
-  if (s.k !== "let" || s.e.k !== "call" || s.e.fn.k !== "var" || s.e.fn.name !== "%noclause") return null;
-  const [m, xs] = s.e.args;
+  const s = Array.isArray(body) && body.length === 1 ? body[0] as Stmt : null;
+  const e = s?.k === "let" ? s.e : body as Expr;
+  if (e?.k !== "call" || e.fn.k !== "var" || e.fn.name !== "%noclause") return null;
+  const [m, xs] = e.args;
   return m?.k === "str" && typeof m.parts[0] === "string" && xs?.k === "list" ? [m.parts[0], xs.items.length] : null;
 }

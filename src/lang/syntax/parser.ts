@@ -7,7 +7,7 @@
 import { EFFECTS, isRelationType } from "../core/model.ts";
 import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, EffectKind, Expr, Handler, Lattice, MessageSig, Past, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
 import { lex, FloorError, type Lexed, type Loc, type Token } from "./lexer.ts";
-import { activeWords, recordWord, type SyntaxOptions, type Word } from "./options.ts";
+import { activeWords, computedArrow, recordWord, type SyntaxOptions, type Word } from "./options.ts";
 import { desugarSelf, desugarSelfExpr, handlerNames } from "./sugar.ts";
 import { Sigils, type Marks } from "./sigils.ts";
 
@@ -106,6 +106,7 @@ class Parser {
   private ci = 0; // next unclaimed comment
   private nest = 0; // bracket nesting, for python-style conditionals inside for-comprehensions
   private noCondAt = -1;
+  private definitionAt = -1; // an unparenthesised '=' ends a guard in an '=' definition
   private parens = new WeakSet<Expr>();
   private methods = new WeakSet<Expr>();
   private toks: Token[];
@@ -246,28 +247,27 @@ class Parser {
   }
 
   /**
-   * A handler's parameters: names, optionally typed, or patterns (`on go(Place(p), _)`).
+   * Function and handler clauses: optionally typed names or patterns (`on go(Place(p), _)`).
    * `pats` is set only when some parameter is not a plain name.
    */
-  handlerParams(): { names: string[]; types?: Annotations; pats?: Expr[] } {
+  clauseParams(computed = false): { names: string[]; types?: Annotations; pats?: Expr[] } {
     this.expectP("(");
     const types: Annotations = [];
     const pats: Expr[] = [];
     const names = this.commaList(")", () => {
-      const n = this.peek();
-      if (this.t.kind === "ident" && !this.isWord("self") && (this.isP(",", n) || this.isP(")", n) || this.isP(":", n))) {
-        const tok = this.next();
-        let ty: TypeExpr | null = null;
-        if (this.isP(":")) { this.next(); ty = this.typeExpr(); }
-        types.push(ty);
-        pats.push({ k: "var", name: tok.value, loc: tok.loc });
-        return tok.value;
-      }
-      // a pattern, as in a match arm: anything else is compared by value
+      if (computed && this.marked("?")) this.err("Use '?' in a rule, not in a column or parameter declaration");
       const p = this.pattern();
-      types.push(null);
+      let ty: TypeExpr | null = null;
+      if (this.isP(":")) {
+        if (p.k !== "var") this.err("Only a named parameter can have a type");
+        this.next();
+        if (computed && (this.isFixed("min") || this.isFixed("max"))) this.err("A computed relation is keyed by all its inputs");
+        ty = this.typeExpr();
+      }
+      if (computed && this.isWord("key")) this.err("A computed relation is keyed by all its inputs");
+      types.push(ty);
       pats.push(p);
-      return "_";
+      return p.k === "var" ? p.name : "_";
     });
     const plain = pats.every((p) => p.k === "var");
     return { names, ...(types.some((t) => t) ? { types } : {}), ...(plain ? {} : { pats }) };
@@ -498,18 +498,34 @@ class Parser {
   }
   isNeck(tok = this.t) { return this.o.rules === "neck" ? this.isP(":-", tok) : this.isFixed("if", tok); }
 
-  /** For bare declarations: what follows `name(...)`? */
-  afterParens(): Token {
+  /** Index of the token following `name(...)`. */
+  afterParens(): number {
     let j = this.i + 1;
-    if (!this.isP("(", this.toks[j])) return this.toks[j];
+    if (!this.isP("(", this.toks[j])) return j;
     let depth = 0;
     for (; j < this.toks.length; j++) {
       const tk = this.toks[j];
       if (tk.kind === "punct" && (tk.value === "(" || tk.value === "[" || tk.value === "{")) depth++;
-      if (tk.kind === "punct" && (tk.value === ")" || tk.value === "]" || tk.value === "}")) { depth--; if (depth === 0) return this.toks[j + 1]; }
+      if (tk.kind === "punct" && (tk.value === ")" || tk.value === "]" || tk.value === "}")) { depth--; if (depth === 0) return j + 1; }
       if (tk.kind === "eof") break;
     }
-    return this.toks[this.toks.length - 1];
+    return this.toks.length - 1;
+  }
+
+  /** `if` also starts a rule. Probe just one guard, without claiming comments or sigils. */
+  private afterGuard(at: number): Token {
+    const probe = new Parser(this.lx, { ...this.c, marks: new Map() });
+    probe.i = at + 1;
+    probe.ci = this.ci;
+    try {
+      probe.binary(0);
+      // In subject-first notation `is(...)` can start the next declaration.
+      if (probe.isFixed("is") && probe.isP("(", probe.peek()) && probe.t.loc.line > probe.endLine(probe.prevReal())) return this.toks[at];
+      return probe.t;
+    } catch (e) {
+      if (!(e instanceof FloorError)) throw e;
+      return this.toks[at]; // not a binary expression, e.g. a query starting with `forall`
+    }
   }
 
   /** A column, or a relation given to a definition: `trusts`, `Character`, `Character.place`. */
@@ -558,6 +574,13 @@ class Parser {
     const bareAlias = o.subjectFirst && t.kind === "ident" && this.isDefinition(this.peek());
     if (bareAlias || this.isWord("rel")) {
       if (!bareAlias) this.next();
+      if (this.isP("(", this.peek())) {
+        const i = this.afterParens(), after = this.toks[i];
+        if (this.isP(computedArrow(o, false), after) || this.isP("!", after) || this.isP(":", after) ||
+            (this.isFixed("if", after) && this.isP(computedArrow(o, true), this.afterGuard(i)))) {
+          return this.fnRest(start, "relation");
+        }
+      }
       const name = this.expectIdent("a relation name").value;
       if (this.isDefinition()) {
         this.next();
@@ -570,15 +593,6 @@ class Parser {
       }
       const cols = this.typedParams("a column name", true);
       if (cols.marked && !this.isNeck()) this.err("Use '?' in a rule, not in a column or parameter declaration", cols.marked);
-      const arrow = o.comparisons === "minimal" ? ">" : "=>";
-      if (this.isP(arrow) || this.isP("!") || this.isP(":")) {
-        if (cols.keys || cols.lattice) this.err("A computed relation is keyed by all its inputs");
-        let ret: TypeExpr | undefined;
-        if (this.isP(":")) { this.next(); ret = this.typeExpr(); }
-        const effects = this.effects();
-        this.expectP(arrow);
-        return { k: "fn", name, params: cols.names, types: cols.types, ret, effects, body: this.expr(), asRelation: true, loc: this.span(start) };
-      }
       if (this.isNeck()) {
         // a rule may mark which columns take relations; value types belong on a signature
         if (cols.keys || cols.lattice || cols.types?.some((t) => t && !isRelationType(t))) {
@@ -664,9 +678,12 @@ class Parser {
       return { k: "test", name, items: this.block(() => this.testItem()), loc: this.span(start) };
     }
     if ((bare || o.subjectFirst) && (t.kind === "ident" || this.isWord("now")) && this.isP("(", this.peek())) {
-      const after = this.afterParens();
-      if (o.subjectFirst && (this.isP(o.comparisons === "minimal" ? ">" : "=>", after) || this.isP(":", after) || this.isP("!", after))) return this.fnRest(start, true);
-      if (o.words.fn === "" && (this.isDefinition(after) || this.isP(":", after) || this.isP("!", after))) return this.fnRest(start);
+      const i = this.afterParens(), after = this.toks[i];
+      const guarded = this.isFixed("if", after);
+      const sep = guarded && (o.subjectFirst || !o.words.fn) ? this.afterGuard(i) : after;
+      const annotated = this.isP(":", after) || this.isP("!", after);
+      if (o.subjectFirst && (this.isP(computedArrow(o, guarded), sep) || annotated)) return this.fnRest(start, "bare");
+      if (!o.words.fn && (this.isDefinition(sep) || annotated)) return this.fnRest(start);
       if (!o.clauseKeywords) return this.isNeck(after) ? this.ruleRest(start) : this.factRest(start);
     }
     const kinds = [o.words.fn, o.words.type, o.words.rel, o.clauseKeywords ? o.words.fact : "", o.clauseKeywords ? o.words.rule : "",
@@ -731,16 +748,29 @@ class Parser {
     this.err(`Expected '${w.expect}' or '${w.without}' in a test, but found ${this.describe(this.t)}`);
   }
 
-  fnRest(start: Loc, allowArrow = false): Decl {
+  fnRest(start: Loc, kind: "fn" | "relation" | "bare" = "fn"): Decl {
     const name = this.expectIdent("a function name").value;
-    const ps = this.typedParams();
+    const ps = this.clauseParams(kind === "relation");
     let ret: TypeExpr | undefined;
     if (this.isP(":")) { this.next(); ret = this.typeExpr(); }
     const effects = this.effects();
-    const asRelation = allowArrow && this.isP(this.o.comparisons === "minimal" ? ">" : "=>");
-    if (asRelation) this.next();
+    let guard: Expr | undefined;
+    if (this.isFixed("if")) {
+      if (kind !== "relation" && this.o.equality === "single") {
+        const sep = this.afterGuard(this.i);
+        if (!this.isFixed("is", sep) && !(kind === "bare" && this.isP(computedArrow(this.o, true), sep))) this.definitionAt = this.nest;
+      }
+      this.next();
+      guard = this.binary(0);
+      this.definitionAt = -1;
+    }
+    const arrow = computedArrow(this.o, !!guard);
+    const asRelation = kind === "relation" || (kind === "bare" && this.isP(arrow));
+    if (asRelation) this.expectP(arrow);
     else this.expectDefinition("before the function body");
-    return { k: "fn", name, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(ret ? { ret } : {}), ...(effects ? { effects } : {}), ...(asRelation ? { asRelation: true } : {}), body: this.expr(), loc: this.span(start) };
+    return { k: "fn", name, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(ps.pats ? { pats: ps.pats } : {}),
+      ...(ret ? { ret } : {}), ...(effects ? { effects } : {}), ...(guard ? { guard } : {}),
+      ...(asRelation ? { asRelation: true } : {}), body: this.expr(), loc: this.span(start) };
   }
   /** `! reads, time`: the effects a function or handler declares (checked in semantics/effects.ts). */
   effects(): EffectKind[] | undefined {
@@ -808,7 +838,7 @@ class Parser {
       if (onKw) {
         if (o.words.on) this.next();
         const m = this.expectIdent("a message name").value;
-        const ps = this.isP("(") ? this.handlerParams() : { names: [] as string[], types: undefined };
+        const ps = this.isP("(") ? this.clauseParams() : { names: [] as string[], types: undefined };
         const effects = this.effects();
         let guard: Expr | undefined;
         if (this.isFixed("if")) { this.next(); guard = this.binary(0); }
@@ -1292,7 +1322,7 @@ class Parser {
       case "|": return o.logicOps === "single" ? { op: "or", prec: 2 } : null;
       case "&": return o.logicOps === "single" ? { op: "and", prec: 3 } : null;
       case "==": return { op: "==", prec: CMP };
-      case "=": return o.equality === "single" ? { op: "==", prec: CMP } : null;
+      case "=": return o.equality === "single" && this.nest !== this.definitionAt ? { op: "==", prec: CMP } : null;
       case "!=": return { op: "!=", prec: CMP };
       case "<": case ">": return { op: t.value, prec: CMP };
       case "<=": case ">=": return { op: t.value, prec: CMP };

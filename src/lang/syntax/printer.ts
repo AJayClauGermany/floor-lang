@@ -5,7 +5,7 @@
 // and comments and blank lines are put back where they were.
 
 import type { Annotations, Arm, Atom, BodyItem, Decl, Expr, Handler, Lattice, Past, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
-import { recordWord, type SyntaxOptions } from "./options.ts";
+import { computedArrow, recordWord, type SyntaxOptions } from "./options.ts";
 import { handlerNames, sugarSelf, sugarSelfExpr } from "./sugar.ts";
 
 /** Builtins printed as methods (`xs.map(f)`) when chains are "method". */
@@ -123,6 +123,11 @@ export class Printer {
     return `(${names.map((n, i) => `${n}${lattice?.col === i ? `: ${lattice.fn}` : types?.[i] ? `: ${this.type(types[i]!)}` : ""}${keys?.includes(i) ? ` ${this.w.key}` : ""}`).join(", ")})`;
   }
 
+  private clauseParams(h: Pick<Handler, "params" | "types" | "pats">, lvl: number): string {
+    const names = h.pats?.map(p => this.ex(p, { ...this.c0(lvl), min: CMP + 1 })) ?? h.params;
+    return this.params(names, h.types);
+  }
+
   // ---------- declarations ----------
 
   decl(d: Decl, lvl: number): string[] {
@@ -133,9 +138,15 @@ export class Printer {
       case "type":
         if (d.asRecord) return [`${p}${recordWord(o)} ${d.name}${this.params(d.ctors[0].fields, d.ctors[0].types)}`];
         return [`${p}${o.subjectFirst ? "" : w.type + " "}${d.name} ${this.definition} ${d.ctors.map((c) => c.name + (c.fields.length ? this.params(c.fields, c.types) : "")).join(" | ")}`];
-      case "fn":
-        if (d.asRelation) return [`${p}${o.subjectFirst ? "" : w.rel + " "}${d.name}${this.params(d.params, d.types)}${d.ret ? `: ${this.type(d.ret)}` : ""}${effectList(d.effects)} ${o.comparisons === "minimal" ? ">" : "=>"} ${this.ex(d.body, { lvl, min: 0, tail: true, oneLine: false })}`];
-        return [`${p}${this.kw(w.fn, `${d.name}${this.params(d.params, d.types)}`)}${d.ret ? `: ${this.type(d.ret)}` : ""}${effectList(d.effects)} ${this.definition} ${this.ex(d.body, { lvl, min: 0, tail: true, oneLine: false })}`];
+      case "fn": {
+        const word = d.asRelation ? (o.subjectFirst ? "" : w.rel) : w.fn;
+        const sep = d.asRelation ? computedArrow(o, !!d.guard) : this.definition;
+        const ret = d.ret ? `: ${this.type(d.ret)}` : "";
+        const min = sep === "=" && o.equality === "single" ? CMP + 1 : 1;
+        const guard = d.guard ? ` if ${this.ex(d.guard, { ...this.c0(lvl), min })}` : "";
+        const head = this.kw(word, d.name + this.clauseParams(d, lvl));
+        return [`${p}${head}${ret}${effectList(d.effects)}${guard} ${sep} ${this.ex(d.body, { ...this.c0(lvl), tail: true })}`];
+      }
       case "rel":
         return [`${p}${w.rel} ${d.name}${this.params(d.cols, d.types, d.keys, d.lattice)}`];
       case "alias":
@@ -229,9 +240,7 @@ export class Printer {
       const h = m.h!;
       const names = handlerNames(h);
       const body = o.assign === "self" ? sugarSelf(h.body, fields, names) : h.body;
-      const params = h.pats
-        ? `(${h.pats.map((pat, i) => (pat.k === "var" && h.types?.[i] ? `${pat.name}: ${this.type(h.types[i]!)}` : this.ex(pat, { lvl, min: 6, tail: false, oneLine: false }))).join(", ")})`
-        : this.params(h.params, h.types);
+      const params = this.clauseParams(h, lvl);
       const g = h.guard && (o.assign === "self" ? sugarSelfExpr(h.guard, fields, names) : h.guard);
       const guard = g ? ` if ${this.ex(g, { lvl, min: 1, tail: false, oneLine: false })}` : "";
       const signature = this.kw(w.on, `${h.name}${params}${effectList(h.effects)}${guard}`);

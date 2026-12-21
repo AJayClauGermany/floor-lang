@@ -66,14 +66,19 @@ function parseDecl(f: Form, src?: string): Decl {
       return { k: "type", name: id, ctors: [{ name: id, fields: ps.params, types: ps.types }], asRecord: true, loc };
     }
     case "fn": case "rel-fn": {
-      check(f, 4, 7);
+      check(f, 4, 8);
       const typed = xs[3].text === ":";
-      if (typed) check(f, 6, 7);
+      if (typed) check(f, 6, 8);
       const ret = typed ? typeExpr(xs[4]) : undefined;
       let i = typed ? 5 : 3;
       const fx = i < xs.length - 1 && head(xs[i]) === "!" ? effects(xs[i++]) : undefined;
+      let guard: Expr | undefined;
+      if (i < xs.length - 1 && head(xs[i]) === "guard") {
+        check(xs[i], 2);
+        guard = expr(list(xs[i++])[1]);
+      }
       check(f, i + 1);
-      return { k: "fn", name: name(xs[1]), ...params(xs[2]), ret, effects: fx, body: expr(xs[i]), asRelation: k === "rel-fn" || undefined, loc };
+      return { k: "fn", name: name(xs[1]), ...params(xs[2], true), ret, effects: fx, guard, body: expr(xs[i]), asRelation: k === "rel-fn" || undefined, loc };
     }
     case "rel": {
       check(f, 3, Infinity);
@@ -350,7 +355,8 @@ export function declaration(d: Decl): string {
     case "fn": {
       const ret = d.ret ? ` : ${typeText(d.ret)}` : "";
       const op = d.asRelation ? "rel-fn" : "fn";
-      return compact(`(${op} ${d.name} ${paramsText(d.params, d.types)}${ret}${effectText(d.effects)}`, [ex(d.body)]);
+      const guard = d.guard ? ` (guard ${ex(d.guard)})` : "";
+      return compact(`(${op} ${d.name} ${paramsText(d.params, d.types, d.pats)}${ret}${effectText(d.effects)}${guard}`, [ex(d.body)]);
     }
     case "rel": {
       const key = d.keys ? ` (key ${d.keys.map(i => d.cols[i]).join(" ")})` : "";

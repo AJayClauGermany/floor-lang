@@ -258,6 +258,11 @@ describe("imports are the effect row", () => {
 });
 
 describe("exactly the interpreter's answers", () => {
+  it("compiles recursive function clauses and falls back on an unmatched call", () => {
+    const w = useWasm(compile(`fn fact_of(0) is 1\nfn fact_of(n) if n > 0 is n * fact_of(n - 1)`));
+    expect(w.call("fact_of", [5], {})).toBe(120);
+    expect(w.call("fact_of", [-1], {})).toBeUndefined();
+  });
   // Random expressions over the values that floating point gets wrong most often.
   const values: Value[] = [0, -0, 1, -1, 0.5, -0.5, 2.5, -2.5, 3, 7, 1e308, -1e-308, Infinity, -Infinity, NaN, 0.49999999999999994];
   let seed = 7;

@@ -71,7 +71,11 @@ export class Sigils {
   decl(d: Decl): Decl {
     this.relNames = relationRefs(d, this.params, this.defined, (n) => this.functions.has(n));
     switch (d.k) {
-      case "fn": return { ...d, body: rewriteExpr(d.body, new Set(d.params), this.scope()) };
+      case "fn": {
+        const locals = new Set(handlerNames(d)), visit = this.scope();
+        const guard = d.guard && rewriteExpr(d.guard, locals, visit);
+        return { ...d, guard, body: rewriteExpr(d.body, locals, visit) };
+      }
       case "show": return { ...d, e: this.expr(d.e) };
       case "watch": return { ...d, body: this.query(d.body) };
       case "at": return { ...d, block: this.stmts(d.block) };

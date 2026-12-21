@@ -8,11 +8,9 @@ fn square(x) is x * x
 fn hypot(a, b) is sqrt(square(a) + square(b))
 show hypot(3, 4)
 
-// Recursion and pattern matching on lists.
-fn length(xs) is match xs {
-  [] => 0,
-  [_, ...rest] => 1 + length(rest),
-}
+// Ordered clauses: the empty list is the base case.
+fn length([]) is 0
+fn length([_, ...rest]) is 1 + length(rest)
 show length(["a", "b", "c"])
 
 // Method-style calls: xs.map(f) is just map(xs, f), so calls chain left to right.

@@ -56,6 +56,9 @@ export type OptionKey = Exclude<keyof SyntaxOptions, "words" | "lisp">;
 
 export const recordWord = (o: SyntaxOptions) => o.comparisons === "minimal" || o.words.actor === "record" ? "rc" : "record";
 
+// Minimal's `>` after `if` would be a rule comparison. Use its match-arm separator instead.
+export const computedArrow = (o: SyntaxOptions, guarded: boolean) => o.comparisons === "minimal" ? (guarded ? ":" : ">") : "=>";
+
 export const CLASSIC_WORDS: Record<Word, string> = {
   type: "type", fn: "fn", let: "let", then: "then", else: "else", match: "match", case: "case",
   true: "true", false: "false", show: "show", rel: "rel", fact: "fact", rule: "rule", never: "never",
