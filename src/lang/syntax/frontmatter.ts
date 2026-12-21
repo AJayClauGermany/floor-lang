@@ -137,6 +137,7 @@ export function frontMatterOptions(fm: FrontMatter, src = ""): SyntaxOptions {
     }
   }
   const o: SyntaxOptions = { ...base, ...fm.options, words: { ...base.words, ...fm.words } } as SyntaxOptions;
+  if (base.lisp && !same(base, o)) throw new FloorError("Lisp uses fixed notation; remove syntax overrides", lineLoc(src, 1), "syntax");
   const problems = validate(o);
   if (problems.length) throw new FloorError(`The front matter asks for a syntax that can't be used: ${problems.join("; ")}`, lineLoc(src, 1), "syntax");
   return o;
@@ -171,8 +172,10 @@ export interface FrontMatterOptions {
 
 /** Front matter for a syntax: the nearest preset, then the options and spellings that differ from it. */
 export function printFrontMatter(o: SyntaxOptions, opts: FrontMatterOptions = {}): string {
+  if (o.lisp) return "---\nsyntax: lisp\n---\n";
   let best = PRESETS[0], diff = differences(best.options, o);
   for (const p of PRESETS.slice(1)) {
+    if (p.options.lisp) continue;
     const d = differences(p.options, o);
     if (d.options.length + d.words.length < diff.options.length + diff.words.length) { best = p; diff = d; }
   }

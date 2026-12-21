@@ -159,9 +159,9 @@ describe("notation", () => {
     it(`reads and prints in ${p.label}`, () => {
       const syntax = new Syntax(preset(p.id));
       const text = convert(src, DEFAULT_SYNTAX, syntax);
-      expect(text).toContain(` ${syntax.options.words.since} `);
+      expect(text).toContain(p.options.lisp ? "(since (p x) (r x))" : ` ${syntax.options.words.since} `);
       expect(samePrograms(syntax.parse(text), DEFAULT_SYNTAX.parse(src))).toBe(true);
-      expect(timeline(Floor.run(text, { syntax }), "a(x)")).toEqual(timeline(Floor.run(src), "a(x)"));
+      expect(timeline(Floor.run(text, { syntax }), syntax.printQuery(DEFAULT_SYNTAX.parseQuery("a(x)")))).toEqual(timeline(Floor.run(src), "a(x)"));
     });
   }
 });

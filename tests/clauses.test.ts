@@ -172,8 +172,8 @@ describe("notation", () => {
       const text = convert(src, DEFAULT_SYNTAX, syntax);
       expect(samePrograms(syntax.parse(text), DEFAULT_SYNTAX.parse(src))).toBe(true);
       const rt = Floor.run(text, { syntax });
-      expect(rows(rt, "Guarded.n(@g, n)")).toEqual(["3"]);
-      expect(rows(rt, "Walker.log(@w, l)")).toEqual(['["shop bakery"]']);
+      expect(rows(rt, syntax.printQuery(DEFAULT_SYNTAX.parseQuery("Guarded.n(@g, n)")))).toEqual(["3"]);
+      expect(rows(rt, syntax.printQuery(DEFAULT_SYNTAX.parseQuery("Walker.log(@w, l)")))).toEqual(['["shop bakery"]']);
     });
   }
 });

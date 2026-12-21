@@ -1,8 +1,7 @@
 // The Guide tab: a one-page tour of Floor, shown in the chosen syntax.
 
-import { DEFAULT_SYNTAX, convert, type Syntax } from "../lang/index.ts";
-
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+import type { Syntax } from "../lang/index.ts";
+import { makeFmt } from "./lessons.ts";
 
 /** The guide's code, written in the default syntax and converted to the chosen one. */
 export const SNIPPETS: Record<string, string> = {
@@ -25,7 +24,7 @@ watch ancestor(who, "Cy")                           // a live query`,
   objects: `record Receipt(amount, tick)        // immutable value
 interface Account { deposit(amount) }
 actor Savings(owner) : Account {
-  state balance = 0                 // public: rules see Savings.balance(a, b)
+  state balance = 0                 // public: rules see the balance
   private state notes = []          // hidden from rules
   on clear() => { balance: 0 }      // next fields, computed together
   on deposit(amount) {
@@ -45,14 +44,9 @@ scene "The storm" { @ana <- go("lighthouse") }      // ordered input`,
 };
 
 export function guideHtml(syntax: Syntax): string {
-  const code = (id: string) => {
-    let text = SNIPPETS[id];
-    try { text = convert(text, DEFAULT_SYNTAX, syntax); } catch { /* show the default form */ }
-    return `<pre>${esc(text)}</pre>`;
-  };
-  let send = `@ana <- go("cave")`;
-  try { send = syntax.printStmts(DEFAULT_SYNTAX.parseStmts(send)); } catch { /* keep the default form */ }
-  const conv = { expr: "len([c for Character(c)])", send };
+  const f = makeFmt(syntax);
+  const code = (id: string) => f.code(SNIPPETS[id]);
+  const lisp = syntax.options.lisp;
   return /* html */ `
 <div class="guide">
 <h2>Floor in one page</h2>
@@ -77,11 +71,11 @@ ${code("functional")}
 
 <h3 class="p-logic">Logic: facts, rules, queries</h3>
 ${code("logic")}
-<p>Body order never matters: Floor plans each query. Aggregates are <em>stratified</em>, so a result can't flip back and forth. A plain <code>not</code> may go through a cycle (<code>win(x) if move(x, y), not win(y)</code>): then each fact is true, false, or <em>undefined</em>, shown hatched (the well-founded semantics). Rules always terminate unless arithmetic in a head keeps inventing values (Floor stops at a limit).</p>
+<p>Body order never matters: Floor plans each query. Aggregates are <em>stratified</em>, so a result can't flip back and forth. A plain ${f.kw("not")} may go through a cycle: for example, ${f.q("win(x)")} depends on ${f.q("move(x, y), not win(y)")}. Then each fact is true, false, or <em>undefined</em>, shown hatched (the well-founded semantics). Rules always terminate unless arithmetic in a head keeps inventing values (Floor stops at a limit).</p>
 
 <h3 class="p-obj">Objects: records and actors</h3>
 ${code("objects")}
-<p>A record is an immutable value with named fields. An actor has a stable identity and owns its state across ticks. No one else can write its state; rules can read the public part. Interfaces give polymorphism without inheritance, and are relations too: <code>Account(a)</code>.</p>
+<p>A record is an immutable value with named fields. An actor has a stable identity and owns its state across ticks. No one else can write its state; rules can read the public part. Interfaces give polymorphism without inheritance, and are relations too: ${f.q("Account(a)")}.</p>
 
 <h3 class="p-react">Reactive: ticks and reactions</h3>
 ${code("reactive")}
@@ -96,7 +90,7 @@ ${code("reactive")}
   <tr><td>requests</td><td><code>when</code> reactions, the console</td><td>+ send messages (<code>sends</code>), emit effects (<code>emits</code>)</td></tr>
   <tr><td>changes</td><td>handlers (and <code>at</code> blocks)</td><td>+ insert and delete facts (<code>writes</code>), create actors (<code>spawns</code>), change their own state (<code>state</code>)</td></tr>
 </table>
-<p>A function can declare <code>! reads</code> or <code>! time</code> to read facts or the clock; it can then only be used where that is allowed. A handler can declare what it does, <code>on lend(t) ! reads, writes { … }</code>, and Floor checks it. See the <a href="#effects" data-example="effects">Effects example</a>.</p>
+<p>A function can declare <code>${lisp ? "(! reads)" : "! reads"}</code> or <code>${lisp ? "(! time)" : "! time"}</code> to read facts or the clock; it can then only be used where that is allowed. A handler can declare what it does, <code>${lisp ? "(on lend [t] (! reads writes) …)" : "on lend(t) ! reads, writes { … }"}</code>, and Floor checks it. See the <a href="#effects" data-example="effects">Effects example</a>.</p>
 
 <h3>What happens in one tick</h3>
 <ol>
@@ -112,15 +106,15 @@ ${code("reactive")}
 <h3>Syntax and front matter</h3>
 <p>How Floor looks is a choice (the Syntax tab); what a program means is not. A file can start with front matter that says which syntax it is in, so whatever reads it reads it right:</p>
 <pre>---
-syntax: python
+syntax: ${lisp ? "lisp" : "python"}
 ---</pre>
-<p>Without front matter a file is in the latest default syntax. <code>syntax: 3</code> pins this version. Use <code>syntax: 2</code> for the previous default or <code>syntax: 1</code> for classic Floor. Single options and keyword spellings can follow the preset.</p>
+<p>Without front matter a file is in the latest default syntax. <code>syntax: 3</code> pins this version. Use <code>syntax: 2</code> for the previous default or <code>syntax: 1</code> for classic Floor. ${lisp ? "Lisp has fixed notation and uses <code>;</code> for line comments." : "Single options and keyword spellings can follow the preset."}</p>
 
 <h3>Console</h3>
-<p>Type a query (<code>knows(who, s)</code>), an expression (<code>${esc(syntax.printExpr(DEFAULT_SYNTAX.parseExpr(conv.expr)))}</code>) or a message (<code>${esc(conv.send)}</code>). Queries and expressions run against the selected tick; a message runs one more tick, and is replayed whenever you edit the code.</p>
+<p>Type a query (${f.q("knows(who, s)")}), an expression (${f.e("len([c for Character(c)])")}) or a message (${f.s(`@ana <- go("cave")`)}). Queries and expressions run against the selected tick; a message runs one more tick, and is replayed whenever you edit the code.</p>
 
 <h3>Why and why not</h3>
-<p>Click any row in the State, Watches or Tick tab, or type <code>why knows(@ana, s)</code> in the console, to see why it holds at the selected tick: the rule, its bindings and the facts it used, down to the facts the program started with and the messages that changed them. If nothing matches, the Why tab shows, for each rule, the first part of its body that ruled it out.</p>
+<p>Click any row in the State, Watches or Tick tab, or type <code>why</code> followed by a query like ${f.q("knows(@ana, s)")} in the console, to see why it holds at the selected tick: the rule, its bindings and the facts it used, down to the facts the program started with and the messages that changed them. If nothing matches, the Why tab shows, for each rule, the first part of its body that ruled it out.</p>
 
 <h3>Examples</h3>
 <p><a href="#learn" data-example="learn">The whole language</a> · <a href="#functions" data-example="functions">Functional</a> · <a href="#logic" data-example="logic">Logic</a> · <a href="#reactive" data-example="reactive">Reactive</a> · <a href="#objects" data-example="objects">Objects</a> · <a href="#story" data-example="story">Story: all four together</a> · <a href="#effects" data-example="effects">Effects</a></p>

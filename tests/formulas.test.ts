@@ -164,8 +164,8 @@ rule some(s) if student(s), (took(s, 1) or not (took(s, 2) and course(2)))`;
       expect(text).toContain(`${syntax.options.words.forall} `);
       expect(samePrograms(syntax.parse(text), DEFAULT_SYNTAX.parse(src))).toBe(true);
       const rt = Floor.run(text, { syntax });
-      expect(rows(rt, "done(s)")).toEqual(["@a"]);
-      expect(rows(rt, "some(s)")).toEqual(["@a", "@b", "@c"]);
+      expect(rows(rt, syntax.printQuery(DEFAULT_SYNTAX.parseQuery("done(s)")))).toEqual(["@a"]);
+      expect(rows(rt, syntax.printQuery(DEFAULT_SYNTAX.parseQuery("some(s)")))).toEqual(["@a", "@b", "@c"]);
     });
   }
   it("leaves the word free as a name elsewhere", () => {

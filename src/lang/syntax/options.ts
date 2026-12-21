@@ -19,6 +19,8 @@ export type Word =
   | "always" | "eventually" | "leads_to" | "within" | "only_after";
 
 export interface SyntaxOptions {
+  /** Alternative grammar, not a spelling override. */
+  lisp?: boolean;
   // general
   blocks: "braces" | "indent" | "end";
   comments: "slash" | "hash" | "dash";
@@ -50,7 +52,7 @@ export interface SyntaxOptions {
   words: Record<Word, string>;
 }
 
-export type OptionKey = Exclude<keyof SyntaxOptions, "words">;
+export type OptionKey = Exclude<keyof SyntaxOptions, "words" | "lisp">;
 
 export const recordWord = (o: SyntaxOptions) => o.comparisons === "minimal" || o.words.actor === "record" ? "rc" : "record";
 
@@ -169,6 +171,12 @@ export const PRESETS: Preset[] = [
         always: "al", eventually: "ev", leads_to: "to", within: "wi", only_after: "af",
       },
     },
+  },
+  {
+    id: "lisp",
+    label: "Lisp",
+    blurb: "Prefix forms, [parameters] and ; comments. Try (fn square [x] (* x x)).",
+    options: { ...CLASSIC, lisp: true, equality: "single" },
   },
 ];
 

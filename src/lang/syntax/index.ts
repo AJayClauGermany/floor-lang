@@ -7,6 +7,7 @@ import type { BodyItem, Decl, Expr, Program, Stmt, TypeExpr } from "../core/mode
 import { CLASSIC, PRESETS, RECOMMENDED, sameOptions, validate, type SyntaxOptions } from "./options.ts";
 import { parseExpr, parseProgram, parseQuery, parseStmts, reservedWords } from "./parser.ts";
 import { Printer } from "./printer.ts";
+import { lisp } from "./lisp.ts";
 import { Sigils } from "./sigils.ts";
 import { frontMatterOptions, parseFrontMatter, printFrontMatter, stripFrontMatter, withoutFrontMatter, type FrontMatter, type FrontMatterOptions } from "./frontmatter.ts";
 
@@ -29,20 +30,22 @@ export class Syntax implements Frontend {
   /** Problems with these options (e.g. two concepts spelled the same). Empty if usable. */
   problems(): string[] { return validate(this.options); }
 
-  get reserved(): Set<string> { return (this._reserved ??= reservedWords(this.options)); }
+  get reserved(): Set<string> { return (this._reserved ??= this.options.lisp ? new Set<string>() : reservedWords(this.options)); }
 
-  parse(src: string): Program { return parseProgram(src, this.options); }
+  parse(src: string): Program { return this.options.lisp ? lisp.parse(src) : parseProgram(src, this.options); }
   private sigils(decls?: Decl[]) {
     const mode = this.options.sigils;
     return mode && mode !== "current" ? new Sigils(mode === "explicit", decls) : undefined;
   }
   print(p: Program): string {
+    if (this.options.lisp) return lisp.print(p);
     const marks = this.sigils(p.decls);
     return this.printer.program(marks ? { ...p, decls: p.decls.map(d => marks.decl(d)) } : p);
   }
 
   word(c: Concept): string {
     const o = this.options;
+    if (o.lisp) return lisp.word(c);
     switch (c) {
       case "not": return o.logicOps === "words" ? "not" : "!";
       case "and": return o.logicOps === "words" ? "and" : o.logicOps === "c" ? "&&" : "&";
@@ -59,14 +62,14 @@ export class Syntax implements Frontend {
     }
   }
 
-  parseQuery(src: string): BodyItem[] { return parseQuery(src, this.options); }
-  parseExpr(src: string): Expr { return parseExpr(src, this.options); }
-  parseStmts(src: string): Stmt[] { return parseStmts(src, this.options); }
-  printQuery(q: BodyItem[]): string { return this.printer.query(this.sigils()?.query(q) ?? q, 0, true); }
-  printExpr(e: Expr): string { return this.printer.ex(this.sigils()?.expr(e) ?? e, { lvl: 0, min: 0, tail: false, oneLine: true }); }
-  printType(t: TypeExpr): string { return this.printer.type(t); }
-  printStmts(ss: Stmt[]): string { return this.printer.stmts(this.sigils()?.stmts(ss) ?? ss, 0).join("\n"); }
-  printHeader(d: Decl): string { return this.printer.header(this.sigils([d])?.decl(d) ?? d); }
+  parseQuery(src: string): BodyItem[] { return this.options.lisp ? lisp.parseQuery(src) : parseQuery(src, this.options); }
+  parseExpr(src: string): Expr { return this.options.lisp ? lisp.parseExpr(src) : parseExpr(src, this.options); }
+  parseStmts(src: string): Stmt[] { return this.options.lisp ? lisp.parseStmts(src) : parseStmts(src, this.options); }
+  printQuery(q: BodyItem[]): string { return this.options.lisp ? lisp.printQuery(q) : this.printer.query(this.sigils()?.query(q) ?? q, 0, true); }
+  printExpr(e: Expr): string { return this.options.lisp ? lisp.printExpr(e) : this.printer.ex(this.sigils()?.expr(e) ?? e, { lvl: 0, min: 0, tail: false, oneLine: true }); }
+  printType(t: TypeExpr): string { return this.options.lisp ? lisp.printType(t) : this.printer.type(t); }
+  printStmts(ss: Stmt[]): string { return this.options.lisp ? lisp.printStmts(ss) : this.printer.stmts(this.sigils()?.stmts(ss) ?? ss, 0).join("\n"); }
+  printHeader(d: Decl): string { return this.options.lisp ? lisp.printHeader(d) : this.printer.header(this.sigils([d])?.decl(d) ?? d); }
 
   /** Names in a program that are keywords in this syntax, so it can't be written in it. */
   clashes(p: Program): string[] {

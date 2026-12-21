@@ -65,7 +65,7 @@ describe("relation aliases", () => {
       const core = DEFAULT_SYNTAX.parse(src);
       const text = syn.print(core);
       const prefix = p.options.subjectFirst ? "" : `${p.options.words.rel} `;
-      expect(text.split("\n"), p.id).toContain(`${prefix}friends_with ${p.options.definition === "is" ? "is" : "="} friends`);
+      expect(text.split("\n"), p.id).toContain(p.options.lisp ? "(alias friends_with friends)" : `${prefix}friends_with ${p.options.definition === "is" ? "is" : "="} friends`);
       expect(samePrograms(core, syn.parse(text)), p.id).toBe(true);
     }
   });
@@ -120,7 +120,7 @@ watch c.child_of(p)
         const syn = new Syntax(p.options);
         const core = DEFAULT_SYNTAX.parse(family);
         const text = syn.print(core);
-        expect(text, p.id).toContain(` child_of(c, p) ${p.options.definition === "is" ? "is" : "="} parent(p, c)`);
+        expect(text, p.id).toContain(p.options.lisp ? "(alias child_of [c p] (parent p c))" : ` child_of(c, p) ${p.options.definition === "is" ? "is" : "="} parent(p, c)`);
         expect(samePrograms(core, syn.parse(text)), p.id).toBe(true);
       }
     });

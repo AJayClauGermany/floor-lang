@@ -92,6 +92,7 @@ export interface Ctx {
   tests(): TestResult[] | null;
   /** Lines typed into the console. */
   typed: string[];
+  lookedUp(rel: string): boolean;
   /** The id of the chosen syntax preset ("custom" for a mix). */
   syntaxName: string;
 }
@@ -124,6 +125,12 @@ export function makeCtx(prog: CompiledProgram | null, rt: Runtime | null, ok: bo
       return tests;
     },
     typed,
+    lookedUp: (rel) => typed.some((line) => {
+      try {
+        const e = syntax.parseExpr(line);
+        return e.k === "lookup" && e.rel === rel;
+      } catch { return false; }
+    }),
     syntaxName: syntax.name,
   };
 }
@@ -196,11 +203,11 @@ export const LESSONS: Lesson[] = [
 <p>The code in the editor is a working program. It runs again as you type, so there is no Run button.
 ${f.kw("show")} prints a value in the <strong>Output</strong> panel under the editor when the program loads.</p>
 <p>The panels can be resized: drag the bars between them, or use <strong>Write</strong>, <strong>Balanced</strong> and <strong>Run</strong> at the top to switch between a big editor and a big inspector.</p>`,
-    code: `// Lesson 1. Lines that start with // are comments.
+    code: `// Lesson 1. These first two lines are comments.
 // show prints a value in the Output panel.
 show "Hello, Floor"
 show 1 + 2 * 3
-show "1 + 2 is {1 + 2}"     // {...} inside a string is filled in
+show "1 + 2 is {1 + 2}"     // The result is filled in for us
 `,
     tasks: [
       {
@@ -223,7 +230,7 @@ show "1 + 2 is {1 + 2}"     // {...} inside a string is filled in
     body: (f) => `
 <p>Values in Floor never change: numbers, strings, lists ${f.e("[1, 2, 3]")}, records ${f.e(`{name: "Ana", age: 31}`)}. To "change" a value you make a new one.</p>
 <p>${f.kw("fn")} declares a function. A function is <em>pure</em>: it only computes its result from its arguments. It can't read the facts, the clock or any actor, so the same arguments always give the same answer.</p>
-<p>${f.e("x => x * 2")} is a function with no name (a lambda). ${f.e("xs.map(f)")} is just another way to write ${f.e("map(xs, f)")}, so calls chain from left to right.</p>`,
+<p>${f.e("x => x * 2")} is a function with no name (a lambda). ${f.syntax.options.lisp ? `${f.e("map(xs, f)")} applies the function ${f.e("f")} to each element of ${f.e("xs")}.` : `${f.e("xs.map(f)")} is just another way to write ${f.e("map(xs, f)")}, so calls chain from left to right.`}</p>`,
     code: `fn square(x) is x * x
 fn hypot(a, b) is sqrt(square(a) + square(b))
 show hypot(3, 4)
@@ -246,7 +253,7 @@ show {...ana(), age: 32}
         answer: [{ add: "fn double(x) is x * 2\nshow double(21)" }],
       },
       {
-        text: () => `Show the sum of the squares of the numbers 1 to 10 (it's <code>385</code>). Hint: <code>range(1, 11)</code> counts from 1 up to, but not including, 11.`,
+        text: (f) => `Show the sum of the squares of the numbers 1 to 10 (it's <code>385</code>). Hint: ${f.e("range(1, 11)")} counts from 1 up to, but not including, 11.`,
         check: (c) => c.shown("385"),
         answer: [{ add: "show range(1, 11).map(square).sum()" }],
       },
@@ -326,7 +333,7 @@ rule grandparent(g, c) if parent(g, p), parent(p, c)
         answer: [{ add: `fact parent("Dan", "Finn")` }],
       },
       {
-        text: (f) => `Write a rule <code>sibling(a, b)</code>: two people with the same parent. Make sure nobody is their own sibling (${f.e("a != b")}).`,
+        text: (f) => `Write a rule ${f.q("sibling(a, b)")}: two people with the same parent. Make sure nobody is their own sibling (${f.e("a != b")}).`,
         check: (c) => c.has(`sibling("Ben", "Cleo")`) && !c.has("sibling(x, x)"),
         hint: (f) => `Join two ${f.q("parent(p, _)")} rows on the same <code>p</code>.`,
         answer: [{ add: `rule sibling(a, b) if parent(p, a), parent(p, b), a != b` }],
@@ -344,7 +351,7 @@ rule grandparent(g, c) if parent(g, p), parent(p, c)
 ${f.code(`rule ancestor(a, d) if parent(a, d)
 rule ancestor(a, d) if parent(a, m), ancestor(m, d)`)}
 <p>Floor keeps applying them until nothing new appears, and this always finishes.</p>
-<p>A <em>query</em> is the part after ${f.kw("neck")}: it asks for every combination of values that makes it true. Put a constant in any position, and a variable in the others, so one relation answers questions in every direction: ${f.q(`ancestor("Ada", d)`)} or ${f.q(`ancestor(a, "Eve")`)}.</p>
+<p>A rule's body is a <em>query</em>, like ${f.q("parent(a, m), ancestor(m, d)")}. It asks for every combination of values that makes it true. Put a constant in any position, and a variable in the others, so one relation answers questions in every direction: ${f.q(`ancestor("Ada", d)`)} or ${f.q(`ancestor(a, "Eve")`)}.</p>
 <p>${f.kw("watch")} keeps a query's answer in the ${f.tab("watches", "Watches")} tab. The <strong>console</strong> under the Output runs a query once.</p>`,
     code: `fact parent("Ada", "Ben"), parent("Ada", "Cleo")
 fact parent("Ben", "Dan"), parent("Cleo", "Eve"), parent("Eve", "Finn")
@@ -397,13 +404,13 @@ rule ancestor(a, d) if parent(a, m), ancestor(m, d)
 `,
     tasks: [
       {
-        text: () => `Write a rule <code>family_size(p, n)</code>: how many descendants each person has. Ada has 5.`,
+        text: (f) => `Write a rule ${f.q("family_size(p, n)")}: how many descendants each person has. Ada has 5.`,
         check: (c) => c.has(`family_size("Ada", 5)`) && c.has(`family_size("Finn", 0)`),
         hint: (f) => `Like <code>kids</code>, but count ${f.q("ancestor(p, d)")}.`,
         answer: [{ add: `rule family_size(p, n) if person(p), n = len([d for ancestor(p, d)])` }],
       },
       {
-        text: () => `Write a rule <code>founder(p)</code>: a person with no parent. Only Ada is one.`,
+        text: (f) => `Write a rule ${f.q("founder(p)")}: a person with no parent. Only Ada is one.`,
         check: (c) => c.has(`founder("Ada")`) && !c.has(`founder("Ben")`),
         answer: [{ add: `rule founder(p) if person(p), not parent(_, p)` }],
       },
@@ -491,7 +498,7 @@ at 1 "Serve" { @ben <- ball(@ana, 1) }
         answer: [{ add: `at 10 "Second serve" { @ana <- ball(@ben, 1) }` }],
       },
       {
-        text: (f) => `Write a rule <code>leading(p)</code> for the player with the most hits. ${f.e("max(xs)")} gives the largest number in a list.`,
+        text: (f) => `Write a rule ${f.q("leading(p)")} for the player with the most hits. ${f.e("max(xs)")} gives the largest number in a list.`,
         check: (c) => c.has("leading(p)") && !c.has("leading(p), Player.hits(p, h), Player.hits(_, h2), h2 > h"),
         answer: [{ add: `rule leading(p) if Player.hits(p, h), h = max([x for Player.hits(_, x)])` }],
       },
@@ -528,7 +535,7 @@ at 5 { @tank <- fill(5) }
     tasks: [
       { text: () => `Look at the Output: the tank is full from tick 2 on, but the message appears only once.` },
       {
-        text: (f) => `Make the tank empty itself: add a ${f.kw("when")} that sends <code>drain()</code> to a full tank. It should be full twice, and print twice.`,
+        text: (f) => `Make the tank empty itself: add a ${f.kw("when")} that sends ${f.e("drain()")} to a full tank. It should be full twice, and print twice.`,
         check: (c) => c.effects.filter((e) => e.name === "print").length === 2 && c.ever("full(@tank)") && !c.has("full(@tank)"),
         hint: (f) => `The message is ${f.s("t <- drain()")}.`,
         answer: [{ add: `when full(t) { t <- drain() }` }],
@@ -579,8 +586,10 @@ at 3 { @acct <- withdraw(5) }
     title: "Keys, lookups and types",
     tab: "state",
     body: (f) => `
-<p>A ${f.kw("rel")} declaration names a relation's columns, and can say what each one holds: ${f.q("stock(item: String key, qty: Number)")}. Types are optional. Floor infers them anyway (the State tab shows them under the column names), but a declared one is checked strictly.</p>
-<p>${f.kw("key")} means one row per item. Inserting a row for an item that is already there replaces it, so the table works like a dictionary. ${f.e(`stock["apple"]`)} looks a row up: ${f.e("Some(3)")}, or ${f.e("None")} if there is none, and ${f.e(".getOr(0)")} gives a default.</p>`,
+<p>A ${f.kw("rel")} declaration names a relation's columns, and can say what each one holds:</p>
+${f.code("relation stock(item: String key, qty: Number)")}
+<p>Types are optional. Floor infers them anyway (the State tab shows them under the column names), but a declared one is checked strictly.</p>
+<p>${f.kw("key")} means one row per item. Inserting a row for an item that is already there replaces it, so the table works like a dictionary. ${f.e(`stock["apple"]`)} looks a row up: ${f.e("Some(3)")}, or ${f.e("None")} if there is none. Use ${f.e(`stock["apple"].getOr(0)`)} to give a default.</p>`,
     code: `relation stock(item: String key, qty: Number)
 fact stock("apple", 3), stock("pear", 1)
 
@@ -598,7 +607,7 @@ at 2 { @shop <- sell("pear") }
     tasks: [
       {
         text: (f) => `Look up the apples in the console: ${f.console(`stock["apple"]`, "expr")}.`,
-        check: (c) => c.typed.some((t) => /stock\s*\[/.test(t)),
+        check: (c) => c.lookedUp("stock"),
         answer: [{ console: `stock["apple"]`, kind: "expr" }],
       },
       {
@@ -634,7 +643,7 @@ rule busy(who) if loan(_, who), loans_of(who) >= 2
 `,
     tasks: [
       {
-        text: (f) => `Fix it: write <code>! reads</code> after the function's parameters, to declare that it reads facts. Then <code>busy</code> holds for Ana.`,
+        text: (f) => `Fix it: write <code>${f.syntax.options.lisp ? "(! reads)" : "! reads"}</code> after the function's parameters, to declare that it reads facts. Then <code>busy</code> holds for Ana.`,
         check: (c) => c.ok && c.has(`busy("Ana")`),
         answer: [{ replace: "fn loans_of(who) is len([t for loan(t, who)])", with: "fn loans_of(who) ! reads is len([t for loan(t, who)])" }],
       },
@@ -649,9 +658,9 @@ rule busy(who) if loan(_, who), loans_of(who) >= 2
     body: (f) => `
 <p>A ${f.kw("test")} block makes claims about the program's timeline, and the ${f.tab("tests", "Tests")} tab checks them as you type.</p>
 <ul>
-  <li>${f.kw("expect")} <em>query</em> holds at the last tick; ${f.kw("expect")} ${f.kw("not")} <em>query</em> has no answer there.</li>
+  <li>${f.kw("expect")} checks that a query holds at the last tick. Add ${f.kw("not")} to check that it has no answer there.</li>
   <li>Add <code>at N</code> to check tick N, or <code>by N</code> for any tick up to N.</li>
-  <li>${f.kw("without")} <code>at N { … }</code> checks a run of the program <em>without</em> its <code>at N</code> blocks: "what if this never happened?"</li>
+  <li>${f.kw("without")} checks a run of the program <em>without</em> the inputs at a given tick: "what if this never happened?"</li>
 </ul>`,
     code: `actor Counter(name) {
   state count is 0
@@ -697,7 +706,7 @@ test "the clicks add up" {
     title: "Syntax is a choice",
     tab: "syntax",
     body: (f) => `
-<p>What a Floor program means is kept apart from how it is written. The ${f.tab("syntax", "Syntax")} tab rewrites your code in another notation: like Python, JavaScript, Ruby, Haskell, or the original Floor with Prolog-style rules. You can also change one feature at a time. Floor checks the rewritten program is the same program.</p>
+<p>What a Floor program means is kept apart from how it is written. The ${f.tab("syntax", "Syntax")} tab rewrites your code in another notation: like Lisp, Python, JavaScript, Ruby, Haskell, or the original Floor with Prolog-style rules. Lisp uses fixed notation; the other presets let you change one feature at a time. Floor checks the rewritten program is the same program.</p>
 <p>The tutorial follows your choice: every code sample in it, and every lesson's code, is shown in the syntax you pick. You are reading the <strong>${esc(f.syntax.name === "custom" ? "custom" : f.syntax.name)}</strong> syntax now.</p>`,
     code: `type Mood is Calm | Angry(at)
 
