@@ -375,12 +375,25 @@ describe("the examples and tools", () => {
     expect(cli("examples/14-imports/players.floor")).toContain("Tester throws");
   });
 
-  it("runs with the libraries --env names in scope", () => {
-    const game = "examples/14-imports/main.floor";
-    expect(cli(game, "--env", "none")).toBe(cli(game));
-    expect(cli("examples/11-relations.floor", "--env", "none")).toContain("To import it: from unstable_relations use");
-    expect(cli("--env", "unstable_relations,unstable_lists,unstable_math", "examples/11-relations.floor")).toBe(cli("examples/11-relations.floor"));
-    expect(cli(game, "--env", "nope")).toContain("which is not a library");
+  // one process each: starting the command line takes about a second on a slow machine
+  it.each([
+    [["examples/14-imports/main.floor", "--env", "none"], 'name="Cy" n=31'],
+    [["examples/11-relations.floor", "--env", "none"], "To import it: from unstable_relations use"],
+    [["--env", "unstable_relations,unstable_lists,unstable_math", "examples/11-relations.floor"], "watch "],
+    [["examples/14-imports/main.floor", "--env", "nope"], "which is not a library"],
+  ])("runs with the libraries --env names in scope: %j", (args, out) => {
+    expect(cli(...args)).toContain(out);
+  });
+
+  it("gives the same answers whether the libraries a program uses are in scope or imported", () => {
+    const outcome = (file: string, env?: string[]) => {
+      const rt = Floor.run(readFileSync(`${root}examples/${file}`, "utf8"), {
+        file, env, read: (p) => { try { return readFileSync(`${root}examples/${p}`, "utf8"); } catch { return null; } },
+      });
+      return [rt.shows.map((s) => s.text), rt.history.map((r) => r.effects.map((e) => e.args)), rt.prog.watches.map((w) => rt.watchRows(w).rows)];
+    };
+    expect(outcome("14-imports/main.floor", [])).toEqual(outcome("14-imports/main.floor"));
+    expect(outcome("11-relations.floor", ["unstable_relations", "unstable_lists", "unstable_math"])).toEqual(outcome("11-relations.floor"));
   });
 
   it.each(PRESETS.map((p) => [p.id, p] as const))("plays the same game written in %s", (_, p) => {
