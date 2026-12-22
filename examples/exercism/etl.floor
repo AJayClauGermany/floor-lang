@@ -1,0 +1,12 @@
+// ETL: a table of points and their letters becomes one of letters and their points.
+
+relation legacy(points, letters)
+rule worth(letter.lower(), points) if legacy(points, letters), letter in letters
+
+fact legacy(1, ["A", "E"]), legacy(2, ["D", "G"])
+
+test "etl" {
+  expect worth("a", 1)
+  expect worth("g", 2)
+  expect not worth("A", _)
+}

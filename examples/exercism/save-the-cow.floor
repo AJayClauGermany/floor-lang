@@ -1,0 +1,32 @@
+// Save the Cow: guess the letters of a word. The tenth wrong guess loses.
+
+type Outcome is Ongoing | Win | Lose
+
+actor Game(pub word) {
+  pub state guessed is []
+  pub state mistakes is 0
+
+  pub on guess(_) if outcome(word, guessed, mistakes) != Ongoing { emit too_late() }
+  pub on guess(letter) if word.contains(letter) and not guessed.contains(letter) => {guessed: guessed ++ [letter]}
+  pub on guess(_) => {mistakes: mistakes + 1}
+}
+
+fn masked(word, guessed) is
+  word.split("").map(c => if guessed.contains(c) then c else "_").join()
+
+fn outcome(word, guessed, mistakes) is
+  if masked(word, guessed) = word then Win else if mistakes = 10 then Lose else Ongoing
+
+rule board(g, masked(word, guessed), max(0, 9 - mistakes), outcome(word, guessed, mistakes)) if
+  Game.word(g, word), Game.guessed(g, guessed), Game.mistakes(g, mistakes)
+
+spawn @game is Game("hello")
+scene "A good start" { @game <- guess("l") }
+scene "A bad guess" { @game <- guess("x") }
+scene "The rest" { @game <- guess("h"), @game <- guess("e"), @game <- guess("o") }
+
+test "save the cow" {
+  expect board(@game, "__ll_", 9, Ongoing) at "A good start"
+  expect board(@game, "__ll_", 8, Ongoing) at "A bad guess"
+  expect board(@game, "hello", 8, Win)
+}

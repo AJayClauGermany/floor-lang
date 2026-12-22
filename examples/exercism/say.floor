@@ -1,0 +1,28 @@
+// Say: a number below a trillion, in words.
+
+fn small() is [
+  "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+  "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+]
+fn tens() is ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+
+fn say(n) if n < 0 or n > 999999999999 is None
+fn say(n) is Some(words(n))
+
+fn words(n) if n < 20 is small().nth(n).getOr("")
+fn words(n) if n < 100 is tens().nth(floor(n / 10)).getOr("") ++ and_rest(n, 10, "-")
+fn words(n) if n < 1000 is n.counted(100, "hundred")
+fn words(n) if n < 1000000 is n.counted(1000, "thousand")
+fn words(n) if n < 1000000000 is n.counted(1000000, "million")
+fn words(n) is n.counted(1000000000, "billion")
+
+fn counted(n, unit, name) is "{words(floor(n / unit))} {name}" ++ and_rest(n, unit, " ")
+fn and_rest(n, unit, space) is if n % unit = 0 then "" else space ++ words(n % unit)
+
+test "say" {
+  expect say(0) = Some("zero")
+  expect say(22) = Some("twenty-two")
+  expect say(1234) = Some("one thousand two hundred thirty-four")
+  expect say(987654321123) = Some("nine hundred eighty-seven billion six hundred fifty-four million three hundred twenty-one thousand one hundred twenty-three")
+  expect say(-1) = None
+}

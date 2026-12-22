@@ -22,7 +22,8 @@ const MAIN = "main.floor";
 interface Loadable { id: string; file: string; title: string; src: string; pages?: Page[] }
 
 // An example is a file, or a folder with a main.floor and the files it imports from.
-const raw = import.meta.glob("../../examples/**/*.floor", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+// The Exercism solutions are for reading in the repository, and too many for the menu.
+const raw = import.meta.glob(["../../examples/**/*.floor", "!../../examples/exercism/**"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 const EXAMPLES: Loadable[] = Object.entries(raw)
   .map(([path, src]) => [path.replace("../../examples/", ""), src] as const)
   .filter(([path]) => !path.includes("/") || path.endsWith(`/${MAIN}`))

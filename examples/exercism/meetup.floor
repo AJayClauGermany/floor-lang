@@ -1,0 +1,32 @@
+// Meetup: which date is "the third Tuesday of August 2013", or "the teenth Monday"?
+
+type Week is First | Second | Third | Fourth | Last | Teenth
+
+fn weekdays() is ["Saturday", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
+
+// Zeller's congruence, which counts January and February in the year before.
+fn weekday(year, month, day) if month < 3 is weekday(year - 1, month + 12, day)
+fn weekday(year, month, day) is
+  let days is day + floor(13 * (month + 1) / 5) + year + floor(year / 4) - floor(year / 100) + floor(year / 400) in
+  weekdays().nth(days % 7).getOr("")
+
+fn leap(year) is year % 4 = 0 and (year % 100 != 0 or year % 400 = 0)
+fn days_in(year, 2) is if leap(year) then 29 else 28
+fn days_in(_, month) is if [4, 6, 9, 11].contains(month) then 30 else 31
+
+fn meetup(year, month, week, name) is
+  let days is range(1, days_in(year, month) + 1).filter(d => weekday(year, month, d) = name) in
+  match week {
+    First => days.nth(0),
+    Second => days.nth(1),
+    Third => days.nth(2),
+    Fourth => days.nth(3),
+    Last => days.last(),
+    Teenth => days.find(d => d >= 13),
+  }
+
+test "meetups" {
+  expect meetup(2013, 5, Teenth, "Monday") = Some(13)
+  expect meetup(2013, 8, Third, "Tuesday") = Some(20)
+  expect meetup(2012, 2, Last, "Wednesday") = Some(29)
+}

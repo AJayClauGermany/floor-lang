@@ -1,0 +1,17 @@
+// Pythagorean Triplet: which a < b < c have a² + b² = c² and add up to n?
+
+// With a and n known, the two equations leave one possible b.
+fn triplets(n) is [
+  [a, b, c] for
+    a in range(1, n / 3),
+    b = n * (n - 2 * a) / (2 * (n - a)),
+    b % 1 = 0,
+    a < b,
+    c = n - a - b
+]
+
+test "triplets" {
+  expect triplets(12) = [[3, 4, 5]]
+  expect triplets(90) = [[9, 40, 41], [15, 36, 39]]
+  expect triplets(1001) = []
+}

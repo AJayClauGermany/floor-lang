@@ -1,0 +1,14 @@
+// Isogram: a word or phrase where no letter repeats.
+
+fn letters(phrase) is phrase.lower().split("").filter(c => not " -".contains(c))
+
+fn isogram(phrase) is
+  let ls is letters(phrase) in
+  ls = ls.unique()
+
+test "isograms" {
+  expect isogram("")
+  expect isogram("lumberjacks")
+  expect isogram("six-year-old")
+  expect not isogram("Alphabet")
+}

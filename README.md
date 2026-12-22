@@ -293,6 +293,7 @@ npm test
 | `src/check.ts`, `src/lsp/`, `editors/vscodium/` | The tools: the checker on the command line, the language server, and the VSCodium extension that starts it ([tooling](docs/tooling.md)) |
 | `src/playground/` | The web playground (`lessons.ts` is the tutorial's content and checks, `tutorial.ts` its pane, `layout.ts` the resizable panels) |
 | `examples/` | The whole language in one program (`00-learn.floor`), then tutorial programs, one per paradigm, then all four together, then effects, then a program driven by its host, then other logics written in Floor's rules, equations, a round-trip story, and rules that take relations (`11-relations.floor`), replayable randomness (`13-random.floor`), and a game in three files (`14-imports/`) |
+| `examples/exercism/`, [docs/exercism.md](docs/exercism.md) | 74 [Exercism](https://github.com/exercism/problem-specifications) exercises solved in Floor, to see how ordinary programs read, and what that showed about the language: what reads well, what gets in the way, and idioms to decide on |
 | `docs/learn.md`, `docs/learn/` | Learn X in Y minutes, where X = Floor: the whole language at a glance, the same program in every syntax, and front matter. `scripts/learn.ts` (`npm run learn`) writes them from `examples/00-learn.floor` |
 | `docs/language.md` | Language reference |
 | `docs/design.md` | Design notes: semantics, trade-offs, prior art, open questions |

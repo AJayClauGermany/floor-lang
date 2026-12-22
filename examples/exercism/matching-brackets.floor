@@ -1,0 +1,20 @@
+// Matching Brackets: does every bracket close, in the right order?
+
+fn paired(text) is closes(text.split(""), [])
+
+// `waiting` is the brackets still to come, soonest first.
+fn closes([], waiting) is empty(waiting)
+fn closes(["(", ...rest], waiting) is closes(rest, [")", ...waiting])
+fn closes(["[", ...rest], waiting) is closes(rest, ["]", ...waiting])
+fn closes(["\{", ...rest], waiting) is closes(rest, ["}", ...waiting])
+fn closes([c, ...rest], [c, ...waiting]) is closes(rest, waiting)
+fn closes([c, ..._], _) if ")]}".contains(c) is false
+fn closes([_, ...rest], waiting) is closes(rest, waiting)
+
+test "brackets" {
+  expect paired("([\{}(\{}[])])")
+  expect paired("(((185 + 223.85) * 15) - 543)/2")
+  expect not paired("[(])")
+  expect not paired("\{[)][]}")
+  expect not paired("[[")
+}

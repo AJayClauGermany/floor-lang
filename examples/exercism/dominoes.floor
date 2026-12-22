@@ -1,0 +1,22 @@
+// Dominoes: can all the stones be laid in a ring, so that touching halves match?
+
+fn chains([]) is true
+fn chains([[left, right], ...stones]) is lay(left, right, stones)
+
+// Lay every stone, from one that shows `from` to one that shows `to`.
+fn lay(to, from, []) is to = from
+fn lay(to, from, stones) is range(0, len(stones)).any(i => lay_stone(to, from, stones, i))
+
+fn lay_stone(to, from, stones, i) is
+  let others is stones.take(i) ++ stones.drop(i + 1) in
+  match stones.nth(i) {
+    Some([a, b]) => (a = from and lay(to, b, others)) or (b = from and lay(to, a, others)),
+    None => false,
+  }
+
+test "dominoes" {
+  expect chains([])
+  expect chains([[1, 2], [3, 1], [2, 3]])
+  expect not chains([[1, 2]])
+  expect not chains([[1, 2], [2, 1], [3, 4], [4, 3]])
+}

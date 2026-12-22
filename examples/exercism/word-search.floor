@@ -1,0 +1,29 @@
+// Word Search: where do words start and end in a grid of letters, in any of eight directions?
+
+fn indexed(xs) is zip(range(0, len(xs)), xs)
+
+relation puzzle(name, lines, words)
+rule letter(p, x + 1, y + 1, c) if
+  puzzle(p, lines, _), [y, line] in indexed(lines), [x, c] in indexed(line.split(""))
+
+rule direction(dx, dy) if dx in [-1, 0, 1], dy in [-1, 0, 1], dx != 0 or dy != 0
+
+rule spelling(p, word, i, c) if
+  puzzle(p, _, words), word in words, [i, c] in indexed(word.split(""))
+
+rule found(p, word, [x, y], [x + dx * last, y + dy * last]) if
+  spelling(p, word, 0, initial), letter(p, x, y, initial),
+  direction(dx, dy), last = len(word) - 1,
+  forall spelling(p, word, i, c) { letter(p, x + dx * i, y + dy * i, c) }
+
+fact puzzle("small", [
+  "jefblpepre",
+  "tclojurerm",
+  "ykavajxxle",
+], ["clojure", "java", "ruby"])
+
+test "word search" {
+  expect found("small", "clojure", [2, 2], [8, 2])
+  expect found("small", "java", [6, 3], [3, 3])
+  expect not found("small", "ruby", _, _)
+}

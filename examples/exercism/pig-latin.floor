@@ -1,0 +1,24 @@
+// Pig Latin: "pig latin" is "igpay atinlay".
+
+fn vowel(c) is "aeiou".contains(c)
+
+fn starts_with_vowel_sound(word) is
+  vowel(word.split("").first().getOr("")) or word.startsWith("xr") or word.startsWith("yt")
+
+fn pig(word) if starts_with_vowel_sound(word) is word ++ "ay"
+fn pig(word) is move_consonants([], word.split("")).join() ++ "ay"
+
+// Consonants move to the end up to the first vowel. "qu" moves whole, and y is a vowel unless it comes first.
+fn move_consonants(moved, ["q", "u", ...rest]) is rest ++ moved ++ ["q", "u"]
+fn move_consonants(moved, [c, ...rest]) if not vowel(c) and (c != "y" or moved = []) is move_consonants(moved ++ [c], rest)
+fn move_consonants(moved, rest) is rest ++ moved
+
+fn translate(phrase) is phrase.split(" ").map(pig).join(" ")
+
+test "pig latin" {
+  expect translate("apple") = "appleay"
+  expect translate("square") = "aresquay"
+  expect translate("rhythm") = "ythmrhay"
+  expect translate("yttria") = "yttriaay"
+  expect translate("quick fast run") = "ickquay astfay unray"
+}

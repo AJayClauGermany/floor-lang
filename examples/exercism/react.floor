@@ -1,0 +1,31 @@
+// React: cells that depend on other cells, as in a spreadsheet, and callbacks when they change.
+
+actor Input(first) {
+  pub state value is first
+  pub on set(x) => {value: x}
+}
+spawn @input is Input(1)
+
+// A computed cell is a rule. Nothing has to say when it must be worked out again.
+rule plus_one(x + 1) if Input.value(@input, x)
+rule minus_one(x - 1) if Input.value(@input, x)
+rule product(a * b) if plus_one(a), minus_one(b)
+rule difference(a - b) if plus_one(a), minus_one(b)
+
+// A callback is a `when`. This one is called twice; `difference` never changes, so its callback isn't.
+actor Log() { pub on changed(cell, x) { insert called(self, cell, x) } }
+relation called(log, cell, value)
+spawn @log is Log()
+when product(x), not prev product(x), not now(0) { @log <- changed("product", x) }
+when difference(x), not prev difference(x), not now(0) { @log <- changed("difference", x) }
+
+scene "Three" { @input <- set(3) }
+scene "Five" { @input <- set(5) }
+
+test "react" {
+  expect product(8) at "Three"
+  expect product(24)
+  expect called(@log, "product", 8)
+  expect called(@log, "product", 24)
+  expect not called(@log, "difference", _)
+}

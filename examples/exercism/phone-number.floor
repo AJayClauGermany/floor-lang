@@ -1,0 +1,28 @@
+// Phone Number: clean up a North American number, or say what is wrong with it.
+
+type Cleaned is Ok(digits) | Error(why)
+
+fn clean(phrase) is
+  let cs is phrase.split("").filter(c => not "+()-. ".contains(c)) in
+  if cs.any(c => "abcdefghijklmnopqrstuvwxyz".contains(lower(c))) then Error("letters not permitted")
+  else if cs.any(c => not "0123456789".contains(c)) then Error("punctuations not permitted")
+  else without_country(cs)
+
+fn without_country(ds) if len(ds) < 10 is Error("must not be fewer than 10 digits")
+fn without_country(ds) if len(ds) > 11 is Error("must not be greater than 11 digits")
+fn without_country(["1", ...ds]) if len(ds) = 10 is local(ds)
+fn without_country(ds) if len(ds) = 11 is Error("11 digits must start with 1")
+fn without_country(ds) is local(ds)
+
+fn local(["0", ..._]) is Error("area code cannot start with zero")
+fn local(["1", ..._]) is Error("area code cannot start with one")
+fn local([_, _, _, "0", ..._]) is Error("exchange code cannot start with zero")
+fn local([_, _, _, "1", ..._]) is Error("exchange code cannot start with one")
+fn local(ds) is Ok(ds.join())
+
+test "phone numbers" {
+  expect clean("+1 (223) 456-7890") = Ok("2234567890")
+  expect clean("22234567890") = Error("11 digits must start with 1")
+  expect clean("523-abc-7890") = Error("letters not permitted")
+  expect clean("(223) 156-7890") = Error("exchange code cannot start with one")
+}

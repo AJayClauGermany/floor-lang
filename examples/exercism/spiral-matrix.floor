@@ -1,0 +1,21 @@
+// Spiral Matrix: the numbers from 1, winding inwards clockwise.
+
+// A spiral is its top row, above a smaller spiral turned a quarter clockwise.
+fn spiral(size) is winding(size, size, 1)
+
+fn winding(0, _, _) is []
+fn winding(rows, columns, start) is
+  [range(start, start + columns), ...turned(winding(columns, rows - 1, start + columns))]
+
+fn turned([]) is []
+fn turned(rows) is
+  range(0, len(rows.first().getOr([]))).map(c => rows.reverse().map(row => row.nth(c).getOr(0)))
+
+test "spirals" {
+  expect spiral(0) = []
+  expect spiral(3) = [
+    [1, 2, 3],
+    [8, 9, 4],
+    [7, 6, 5],
+  ]
+}

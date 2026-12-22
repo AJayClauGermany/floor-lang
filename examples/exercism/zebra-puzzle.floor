@@ -1,0 +1,33 @@
+// Zebra Puzzle: five houses in a row, fifteen clues. Who drinks water, and who owns the zebra?
+
+fn without(xs, x) is xs.filter(y => y != x)
+
+fn orders([]) is [[]]
+fn orders(xs) is [[x, ...others] for x in xs, others in orders(xs.without(x))]
+
+fn next_to(a, b) is abs(a - b) = 1
+
+// Every name stands for the number of the house it belongs to, 1 to 5.
+rule solution(english, spaniard, ukrainian, norwegian, japanese, water, zebra) if
+  houses = orders([1, 2, 3, 4, 5]),
+  [red, green, ivory, yellow, blue] in houses,
+  green = ivory + 1,
+  [english, spaniard, ukrainian, norwegian, japanese] in houses,
+  english = red, norwegian = 1, next_to(norwegian, blue),
+  [coffee, tea, milk, juice, water] in houses,
+  coffee = green, tea = ukrainian, milk = 3,
+  [dancing, painting, reading, football, chess] in houses,
+  painting = yellow, football = juice, chess = japanese,
+  [dog, snail, fox, horse, zebra] in houses,
+  dog = spaniard, snail = dancing, next_to(reading, fox), next_to(painting, horse)
+
+rule lives(who, house) if
+  solution(e, s, u, n, j, _, _),
+  [who, house] in [["English", e], ["Spaniard", s], ["Ukrainian", u], ["Norwegian", n], ["Japanese", j]]
+rule drinks_water(who) if solution(_, _, _, _, _, house, _), lives(who, house)
+rule owns_zebra(who) if solution(_, _, _, _, _, _, house), lives(who, house)
+
+test "zebra" {
+  expect drinks_water("Norwegian")
+  expect owns_zebra("Japanese")
+}

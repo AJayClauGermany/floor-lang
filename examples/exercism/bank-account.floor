@@ -1,0 +1,37 @@
+// Bank Account: open, close, deposit and withdraw. Requests that make no sense are refused.
+
+actor Account() {
+  pub state open is false
+  pub state balance is 0
+
+  pub on open_up() if open { self <- refuse("account already open") }
+  pub on open_up() { open := true, balance := 0 }
+
+  pub on close() if open { open := false }
+  pub on deposit(amount) if open and amount > 0 { balance := balance + amount }
+  pub on withdraw(amount) if open and amount > 0 and amount <= balance { balance := balance - amount }
+
+  pub on close() { self <- refuse("account not open") }
+  pub on deposit(_) { self <- refuse(if open then "amount must be greater than 0" else "account not open") }
+  pub on withdraw(amount) { self <- refuse(
+    if not open then "account not open"
+    else if amount > balance then "amount must be less than balance"
+    else "amount must be greater than 0"
+  ) }
+
+  on refuse(why) { insert refused(self, why, now) }
+}
+relation refused(account, why, tick)
+
+spawn @ana is Account()
+spawn @ben is Account()
+scene "Ana saves" { @ana <- open_up(), @ana <- deposit(100), @ana <- withdraw(30) }
+scene "Ana overdraws" { @ana <- withdraw(500) }
+scene "Ben forgets to open his" { @ben <- deposit(50) }
+
+test "accounts" {
+  expect Account.balance(@ana, 70) at "Ana saves"
+  expect Account.balance(@ana, 70)
+  expect refused(@ana, "amount must be less than balance", _)
+  expect refused(@ben, "account not open", _)
+}

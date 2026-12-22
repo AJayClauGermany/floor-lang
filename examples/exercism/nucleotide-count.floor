@@ -1,0 +1,12 @@
+// Nucleotide Count: how often is each nucleotide in a strand of DNA?
+
+fn count_nucleotides(strand) is
+  let found is strand.split("") in
+  if found.any(c => not "ACGT".contains(c)) then None
+  else Some([[base, n] for base in ["A", "C", "G", "T"], n = found.count(c => c = base)])
+
+test "nucleotide count" {
+  expect count_nucleotides("") = Some([["A", 0], ["C", 0], ["G", 0], ["T", 0]])
+  expect count_nucleotides("GGGGGGG") = Some([["A", 0], ["C", 0], ["G", 7], ["T", 0]])
+  expect count_nucleotides("AGXXACT") = None
+}

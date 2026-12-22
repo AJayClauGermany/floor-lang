@@ -1,0 +1,28 @@
+// Robot Name: every robot gets a random name like RX837, and no two robots share one.
+
+from unstable_random use pick, between
+
+fn letter(seed) is pick("ABCDEFGHIJKLMNOPQRSTUVWXYZ".split(""), seed).getOr("A")
+fn digit(seed) is str(between(0, 9, seed))
+fn random_name(seed) is
+  letter([seed, 1]) ++ letter([seed, 2]) ++ digit([seed, 3]) ++ digit([seed, 4]) ++ digit([seed, 5])
+
+actor Robot(serial) {
+  state resets is 0
+  pub state name is random_name([serial, 0])
+  pub on reset() => {resets: resets + 1, name: random_name([serial, resets + 1])}
+}
+
+// Two robots that end up with one name both get another.
+when Robot.name(a, name), Robot.name(b, name), a != b { a <- reset() }
+
+spawn @r1 is Robot(1)
+spawn @r2 is Robot(2)
+scene "Factory settings" { @r1 <- reset() }
+
+rule renamed(r) if Robot.name(r, name), prev Robot.name(r, old), name != old
+test "names" {
+  expect renamed(@r1) at "Factory settings"
+  expect not renamed(@r2) at "Factory settings"
+  expect not (Robot.name(@r1, name) and Robot.name(@r2, name))
+}

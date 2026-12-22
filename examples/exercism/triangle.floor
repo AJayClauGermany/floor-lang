@@ -1,0 +1,19 @@
+// Triangle: is it equilateral, isosceles or scalene?
+
+fn is_triangle(sides) is
+  let [a, b, c] is sides.sort() in
+  a > 0 and a + b >= c
+
+fn different_sides(sides) is sides.unique().len()
+
+fn equilateral(sides) is is_triangle(sides) and different_sides(sides) = 1
+fn isosceles(sides) is is_triangle(sides) and different_sides(sides) <= 2
+fn scalene(sides) is is_triangle(sides) and different_sides(sides) = 3
+
+test "triangles" {
+  expect equilateral([2, 2, 2])
+  expect not equilateral([0, 0, 0])
+  expect isosceles([3, 4, 4])
+  expect not isosceles([1, 1, 3])
+  expect scalene([5, 4, 6])
+}

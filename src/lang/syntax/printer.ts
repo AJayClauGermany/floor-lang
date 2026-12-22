@@ -257,7 +257,8 @@ export class Printer {
       if (h.patch && body[0]?.k === "let" && body[0].e.k === "record") {
         const patch = body[0].e;
         const fields = patch.fields.map(f => ({ ...f, name: this.stateName(f.name) }));
-        return [`${p}${signature} ${o.comparisons === "minimal" ? "=" : "=>"} ${this.ex({ ...patch, fields }, this.c0(lvl + 1))}`];
+        // after a guard '=' would be read as part of it
+        return [`${p}${signature} ${o.comparisons === "minimal" && !h.guard ? "=" : "=>"} ${this.ex({ ...patch, fields }, this.c0(lvl + 1))}`];
       }
       return this.block(signature, this.stmts(body, lvl + 2), lvl + 1, this.simpleStmts(body));
     });

@@ -1,0 +1,26 @@
+// Circular Buffer: a queue with room for so many things. When it is full, a write fails or overwrites the oldest.
+
+actor Buffer(size) {
+  pub state items is []
+  pub state taken is None        // what the last read gave, or None if there was nothing
+
+  pub on read() => {items: items.rest(), taken: items.first()}
+  pub on write(x) if len(items) < size => {items: items ++ [x]}
+  pub on write(x) { emit full(self, x) }
+  pub on overwrite(x) if len(items) < size => {items: items ++ [x]}
+  pub on overwrite(x) => {items: items.rest() ++ [x]}
+  pub on clear() => {items: []}
+}
+
+spawn @buffer is Buffer(2)
+scene "Fill it" { @buffer <- write("a"), @buffer <- write("b"), @buffer <- write("c") }
+scene "Overwrite" { @buffer <- overwrite("d") }
+scene "Read" { @buffer <- read() }
+scene "Clear and read" { @buffer <- clear(), @buffer <- read() }
+
+test "buffer" {
+  expect Buffer.items(@buffer, ["a", "b"]) at "Fill it"
+  expect Buffer.items(@buffer, ["b", "d"]) at "Overwrite"
+  expect Buffer.taken(@buffer, Some("b")) at "Read"
+  expect Buffer.taken(@buffer, None) at "Clear and read"
+}

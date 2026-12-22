@@ -1,0 +1,21 @@
+// Change: give an amount of money in as few coins as possible.
+
+relation till(name, coins, target)
+
+// `min` keeps one purse per amount. Purses compare by their number of coins first.
+relation purse(till, amount, best: min)
+rule purse(t, 0, [0, []]) if till(t, _, _)
+rule purse(t, amount + coin, [n + 1, sort([coin, ...spent])]) if
+  purse(t, amount, [n, spent]), till(t, coins, target), coin in coins, amount + coin <= target
+
+rule change(t, spent) if till(t, _, target), purse(t, target, [_, spent])
+
+fact till("two coins", [1, 5, 10, 25, 100], 15)
+fact till("not greedy", [1, 4, 15, 20, 50], 23)
+fact till("impossible", [5, 10], 94)
+
+test "change" {
+  expect change("two coins", [5, 10])
+  expect change("not greedy", [4, 4, 15])
+  expect not change("impossible", _)
+}

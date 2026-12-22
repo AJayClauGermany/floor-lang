@@ -1,0 +1,29 @@
+// Kindergarten Garden: each child has two cups next to each other, in both rows.
+
+fn numbered(xs) is zip(range(1, len(xs) + 1), xs)
+
+fact seed("G", "grass"), seed("C", "clover"), seed("R", "radishes"), seed("V", "violets")
+
+rule child(n, name) if [n, name] in numbered([
+  "Alice", "Bob", "Charlie", "David", "Eve", "Fred",
+  "Ginny", "Harriet", "Ileana", "Joseph", "Kincaid", "Larry",
+])
+
+relation garden(name, diagram)
+rule cup(g, row, column, plant) if
+  garden(g, diagram),
+  [row, line] in numbered(diagram.split("\n")),
+  [column, letter] in numbered(line.split("")),
+  seed(letter, plant)
+
+rule grows(g, name, row, column, plant) if
+  cup(g, row, column, plant), child(ceil(column / 2), name)
+
+fact garden("two children", "VVCG\nVVRC")
+
+test "kindergarten" {
+  expect grows("two children", "Alice", 1, 1, "violets")
+  expect grows("two children", "Bob", 1, 3, "clover")
+  expect grows("two children", "Bob", 2, 4, "clover")
+  expect not grows("two children", "Alice", _, _, "grass")
+}

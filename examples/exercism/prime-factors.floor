@@ -1,0 +1,14 @@
+// Prime Factors: which primes, multiplied together, make this number?
+
+fn factors(n) is factors_from(n, 2)
+
+fn factors_from(1, _) is []
+fn factors_from(n, d) if d * d > n is [n]
+fn factors_from(n, d) if n % d = 0 is [d, ...factors_from(n / d, d)]
+fn factors_from(n, d) is factors_from(n, d + 1)
+
+test "prime factors" {
+  expect factors(1) = []
+  expect factors(12) = [2, 2, 3]
+  expect factors(901255) = [5, 17, 23, 461]
+}

@@ -1,0 +1,13 @@
+// Leap: is this a leap year?
+
+fn divisible_by(n, d) is n % d = 0
+
+fn leap(year) is
+  year.divisible_by(4) and (not year.divisible_by(100) or year.divisible_by(400))
+
+test "leap years" {
+  expect leap(1996)
+  expect leap(2000)
+  expect not leap(2015)
+  expect not leap(1900)
+}

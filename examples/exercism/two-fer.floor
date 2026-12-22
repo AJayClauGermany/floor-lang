@@ -1,0 +1,9 @@
+// Two Fer: "One for X, one for me", where X is "you" if there is no name.
+
+fn two_fer(None) is two_fer(Some("you"))
+fn two_fer(Some(name)) is "One for {name}, one for me."
+
+test "two fer" {
+  expect two_fer(None) = "One for you, one for me."
+  expect two_fer(Some("Alice")) = "One for Alice, one for me."
+}

@@ -1,0 +1,36 @@
+// Robot Simulator: a robot turns right (R), turns left (L) and advances (A).
+
+type Facing is North | East | South | West
+
+fn right(North) is East
+fn right(East) is South
+fn right(South) is West
+fn right(West) is North
+fn left(facing) is facing.right().right().right()
+
+fn ahead(North) is {x: 0, y: 1}
+fn ahead(East) is {x: 1, y: 0}
+fn ahead(South) is {x: 0, y: -1}
+fn ahead(West) is {x: -1, y: 0}
+
+actor Robot(start_x, start_y, start_facing) {
+  pub state x is start_x
+  pub state y is start_y
+  pub state facing is start_facing
+
+  on step("R") => {facing: facing.right()}
+  on step("L") => {facing: facing.left()}
+  on step("A") => {x: x + facing.ahead().x, y: y + facing.ahead().y}
+  pub on follow(instructions) {
+    for [i, letter] in zip(range(0, len(instructions)), instructions.split("")) { self <- step(letter) }
+  }
+}
+
+spawn @robot is Robot(7, 3, North)
+scene "Orders" { @robot <- follow("RAALAL") }
+
+test "the robot follows its orders" {
+  expect Robot.x(@robot, 9)
+  expect Robot.y(@robot, 4)
+  expect Robot.facing(@robot, West)
+}

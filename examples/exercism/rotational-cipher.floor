@@ -1,0 +1,22 @@
+// Rotational Cipher: shift every letter along the alphabet. ROT13 shifts by 13.
+
+fn lowercase() is "abcdefghijklmnopqrstuvwxyz".split("")
+fn uppercase() is lowercase().map(upper)
+
+fn shifted(alphabet, by) is alphabet.drop(by) ++ alphabet.take(by)
+
+// The key pairs every letter with the one that stands for it.
+fn key_for(by) is
+  zip(lowercase() ++ uppercase(), lowercase().shifted(by) ++ uppercase().shifted(by))
+
+fn encoded(c, key) is [to for [from, to] in key, from = c].first().getOr(c)
+
+fn rotate(text, by) is
+  let key is key_for(by) in
+  text.split("").map(c => c.encoded(key)).join()
+
+test "rotation" {
+  expect rotate("OMG", 5) = "TRL"
+  expect rotate("Let's eat, Grandma!", 21) = "Gzo'n zvo, Bmviyhv!"
+  expect rotate("The quick brown fox jumps over the lazy dog.", 13) = "Gur dhvpx oebja sbk whzcf bire gur ynml qbt."
+}

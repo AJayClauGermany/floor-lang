@@ -1,0 +1,17 @@
+// Allergies: one number says everything someone is allergic to, a bit for each thing.
+
+fact allergen(1, "eggs"), allergen(2, "peanuts"), allergen(4, "shellfish"), allergen(8, "strawberries")
+fact allergen(16, "tomatoes"), allergen(32, "chocolate"), allergen(64, "pollen"), allergen(128, "cats")
+
+fn has_bit(score, bit) is floor(score / bit) % 2 = 1
+
+fn allergies(score) ! reads is [thing for allergen(bit, thing), score.has_bit(bit)]
+fn allergic_to(score, thing) ! reads is allergies(score).contains(thing)
+
+test "allergies" {
+  expect allergies(0) = []
+  expect allergies(3) = ["eggs", "peanuts"]
+  expect allergies(509) = ["eggs", "shellfish", "strawberries", "tomatoes", "chocolate", "pollen", "cats"]
+  expect allergic_to(5, "shellfish")
+  expect not allergic_to(5, "peanuts")
+}

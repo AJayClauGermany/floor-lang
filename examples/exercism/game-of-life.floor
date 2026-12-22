@@ -1,0 +1,23 @@
+// Game of Life: each tick is a generation. A cell with 3 neighbours comes alive, and with 2 it stays as it is.
+
+relation seed(x, y)
+
+rule neighbour(x + dx, y + dy, x, y) if
+  prev alive(x, y), dx in [-1, 0, 1], dy in [-1, 0, 1], dx != 0 or dy != 0
+rule neighbours(x, y, n) if
+  neighbour(x, y, _, _), n = len([[a, b] for neighbour(x, y, a, b)])
+
+rule alive(x, y) if now(0), seed(x, y)
+rule alive(x, y) if neighbours(x, y, 3)
+rule alive(x, y) if neighbours(x, y, 2), prev alive(x, y)
+
+fact seed(1, 0), seed(1, 1), seed(1, 2)
+scene "one generation" {}
+scene "two generations" {}
+
+test "a blinker turns" {
+  expect alive(0, 1) at "one generation"
+  expect alive(2, 1) at "one generation"
+  expect not alive(1, 0) at "one generation"
+  expect alive(1, 0) at "two generations"
+}

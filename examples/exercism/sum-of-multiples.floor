@@ -1,0 +1,12 @@
+// Sum of Multiples: add up every number below a limit that is a multiple of one of the factors.
+
+fn multiple_of_any(n, factors) is factors.any(f => f > 0 and n % f = 0)
+
+fn sum_of_multiples(factors, limit) is
+  range(1, limit).filter(n => n.multiple_of_any(factors)).sum()
+
+test "sum of multiples" {
+  expect sum_of_multiples([3, 5], 1) = 0
+  expect sum_of_multiples([3, 5], 20) = 78
+  expect sum_of_multiples([2, 3, 5, 7, 11], 10000) = 39614537
+}
