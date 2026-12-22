@@ -1,0 +1,32 @@
+// Flower Field: write on each empty square how many flowers are next to it.
+
+fn at(garden, row, column) if row < 0 or column < 0 is " "
+fn at(garden, row, column) is
+  garden.nth(row).getOr("").split("").nth(column).getOr(" ")
+
+fn flowers_near(garden, row, column) is
+  len([1 for r in range(row - 1, row + 2), c in range(column - 1, column + 2), garden.at(r, c) = "*"])
+
+fn mark(garden, row, column) is
+  if garden.at(row, column) = "*" then "*"
+  else match garden.flowers_near(row, column) {
+    0 => " ",
+    n => str(n),
+  }
+
+fn annotate(garden) is
+  [garden.annotated_row(line, row) for [row, line] in zip(range(0, len(garden)), garden)]
+fn annotated_row(garden, line, row) is
+  range(0, len(line)).map(column => garden.mark(row, column)).join()
+
+test "flower field" {
+  expect annotate(["   ", " * ", "   "]) = ["111", "1*1", "111"]
+  expect annotate([" *  * ", "  *   ", "    * ", "   * *", " *  * ", "      "]) = [
+    "1*22*1",
+    "12*322",
+    " 123*2",
+    "112*4*",
+    "1*22*2",
+    "111111",
+  ]
+}

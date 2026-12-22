@@ -1,0 +1,34 @@
+// Yacht: score five dice in one of the game's categories.
+
+type Category is
+  Ones | Twos | Threes | Fours | Fives | Sixes |
+  FullHouse | FourOfAKind | LittleStraight | BigStraight | Choice | Yacht
+
+fn face(dice, n) is n * dice.count(d => d = n)
+
+fn score(dice, category) is match [category, dice.sort()] {
+  [Ones, _] => dice.face(1),
+  [Twos, _] => dice.face(2),
+  [Threes, _] => dice.face(3),
+  [Fours, _] => dice.face(4),
+  [Fives, _] => dice.face(5),
+  [Sixes, _] => dice.face(6),
+  [Yacht, [a, a, a, a, a]] => 50,
+  [FullHouse, [a, a, b, b, b]] if a != b => sum(dice),
+  [FullHouse, [a, a, a, b, b]] if a != b => sum(dice),
+  [FourOfAKind, [a, a, a, a, _]] => 4 * a,
+  [FourOfAKind, [_, a, a, a, a]] => 4 * a,
+  [LittleStraight, [1, 2, 3, 4, 5]] => 30,
+  [BigStraight, [2, 3, 4, 5, 6]] => 30,
+  [Choice, _] => sum(dice),
+  _ => 0,
+}
+
+test "yacht" {
+  expect score([5, 5, 5, 5, 5], Yacht) = 50
+  expect score([1, 1, 2, 1, 5], Ones) = 3
+  expect score([2, 2, 4, 4, 4], FullHouse) = 16
+  expect score([6, 6, 4, 6, 6], FourOfAKind) = 24
+  expect score([3, 5, 4, 1, 2], LittleStraight) = 30
+  expect score([1, 2, 3, 4, 6], BigStraight) = 0
+}

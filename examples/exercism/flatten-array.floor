@@ -1,0 +1,11 @@
+// Flatten Array: take the values out of lists within lists. None is left out.
+
+fn flat([]) is []
+fn flat([None, ...rest]) is flat(rest)
+fn flat([x, ...rest]) if typeOf(x) = "list" is flat(x) ++ flat(rest)
+fn flat([x, ...rest]) is [x, ...flat(rest)]
+
+test "flatten" {
+  expect flat([0, 2, [[2, 3], 8, 100, 4, [[[50]]]], -2]) = [0, 2, 2, 3, 8, 100, 4, 50, -2]
+  expect flat([None, [[None]], 3]) = [3]
+}

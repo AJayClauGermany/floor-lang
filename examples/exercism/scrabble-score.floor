@@ -1,0 +1,16 @@
+// Scrabble Score: add up what each letter of a word is worth.
+
+fact tiles("AEIOULNRST", 1), tiles("DG", 2), tiles("BCMP", 3), tiles("FHVWY", 4)
+fact tiles("K", 5), tiles("JX", 8), tiles("QZ", 10)
+
+relation worth(letter key, points)
+rule worth(letter, n) if tiles(letters, n), letter in letters.split("")
+
+fn points(letter) ! reads is worth[letter].getOr(0)
+fn score(word) ! reads is word.upper().split("").map(points).sum()
+
+test "scrabble" {
+  expect score("a") = 1
+  expect score("quirky") = 22
+  expect score("OxyphenButazone") = 41
+}

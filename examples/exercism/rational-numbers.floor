@@ -1,0 +1,29 @@
+// Rational Numbers: arithmetic on fractions, always in lowest terms.
+
+record Rational(top, bottom)
+
+fn gcd(a, 0) is abs(a)
+fn gcd(a, b) is gcd(b, a % b)
+
+fn over(top, bottom) if bottom < 0 is over(-top, -bottom)
+fn over(top, bottom) is
+  let d is gcd(top, bottom) in
+  Rational(top / d, bottom / d)
+
+fn plus(a, b) is over(a.top * b.bottom + b.top * a.bottom, a.bottom * b.bottom)
+fn minus(a, b) is over(a.top * b.bottom - b.top * a.bottom, a.bottom * b.bottom)
+fn times(a, b) is over(a.top * b.top, a.bottom * b.bottom)
+fn divided_by(a, b) is over(a.top * b.bottom, a.bottom * b.top)
+fn magnitude(a) is over(abs(a.top), abs(a.bottom))
+
+fn power(a, n) if n < 0 is over(a.bottom.pow(-n), a.top.pow(-n))
+fn power(a, n) is over(a.top.pow(n), a.bottom.pow(n))
+fn root_power(x, a) is x.pow(a.top / a.bottom)
+
+test "rationals" {
+  expect over(1, 2).plus(over(2, 3)) = over(7, 6)
+  expect over(1, 2).minus(over(1, 2)) = over(0, 1)
+  expect over(1, 2).divided_by(over(-2, 3)) = over(-3, 4)
+  expect over(-1, 2).power(3) = over(-1, 8)
+  expect over(3, -4) = Rational(-3, 4)
+}

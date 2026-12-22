@@ -1,0 +1,14 @@
+// Pascal's Triangle: every number is the sum of the two above it.
+
+fn next_row(row) is zip([0, ...row], row ++ [0]).map(sum)
+
+fn triangle(0) is []
+fn triangle(1) is [[1]]
+fn triangle(n) is
+  let above is triangle(n - 1) in
+  above ++ [next_row(above.last().getOr([]))]
+
+test "pascal" {
+  expect triangle(0) = []
+  expect triangle(4) = [[1], [1, 1], [1, 2, 1], [1, 3, 3, 1]]
+}

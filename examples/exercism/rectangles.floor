@@ -1,0 +1,34 @@
+// Rectangles: how many are there in an ASCII drawing?
+
+fn indexed(xs) is zip(range(0, len(xs)), xs)
+
+relation drawing(name, lines)
+rule cell(d, x, y, c) if
+  drawing(d, lines), [y, line] in indexed(lines), [x, c] in indexed(line.split(""))
+
+// Lines drawn between two corners, across and down.
+rule across(d, y, x1, x2) if
+  cell(d, x1, y, "+"), cell(d, x2, y, "+"), x1 < x2,
+  forall x in range(x1, x2) { cell(d, x, y, "+") or cell(d, x, y, "-") }
+rule down(d, x, y1, y2) if
+  cell(d, x, y1, "+"), cell(d, x, y2, "+"), y1 < y2,
+  forall y in range(y1, y2) { cell(d, x, y, "+") or cell(d, x, y, "|") }
+
+rule rectangle(d, x1, y1, x2, y2) if
+  across(d, y1, x1, x2), across(d, y2, x1, x2), down(d, x1, y1, y2), down(d, x2, y1, y2)
+
+fn rectangles(d) ! reads is len([1 for rectangle(d, x1, y1, x2, y2)])
+
+fact drawing("two and one more", [
+  "  +-+",
+  "  | |",
+  "+-+-+",
+  "| | -",
+  "+-+-+",
+])
+
+test "rectangles" {
+  expect rectangle("two and one more", 2, 0, 4, 2)
+  expect rectangles("two and one more") = 2
+  expect rectangles("no drawing") = 0
+}

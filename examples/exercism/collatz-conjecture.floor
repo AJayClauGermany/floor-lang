@@ -1,0 +1,15 @@
+// Collatz Conjecture: halve an even number, or triple an odd one and add 1.
+// How many steps does it take to reach 1?
+
+fn steps(1) is 0
+fn steps(n) if n % 2 = 0 is 1 + steps(n / 2)
+fn steps(n) is 1 + steps(3 * n + 1)
+
+fn collatz(n) is if n > 0 then Some(steps(n)) else None
+
+test "collatz" {
+  expect collatz(1) = Some(0)
+  expect collatz(12) = Some(9)
+  expect collatz(1000000) = Some(152)
+  expect collatz(0) = None
+}

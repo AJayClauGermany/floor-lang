@@ -1,0 +1,19 @@
+// Perfect Numbers: is the sum of a number's proper divisors equal to it, more, or less?
+
+type Kind is Perfect | Abundant | Deficient
+
+// Divisors come in pairs, d and n / d, with d up to the square root of n.
+fn proper_divisors(n) is
+  [f for d in range(1, floor(sqrt(n)) + 1), n % d = 0, f in [d, n / d], f < n]
+
+fn classify(n) if n < 1 is None
+fn classify(n) is
+  let total is proper_divisors(n).sum() in
+  Some(if total = n then Perfect else if total > n then Abundant else Deficient)
+
+test "perfect numbers" {
+  expect classify(6) = Some(Perfect)
+  expect classify(12) = Some(Abundant)
+  expect classify(4) = Some(Deficient)
+  expect classify(0) = None
+}

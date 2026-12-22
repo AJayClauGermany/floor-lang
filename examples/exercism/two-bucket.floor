@@ -1,0 +1,41 @@
+// Two Bucket: fill, empty and pour two buckets until one of them holds just the right amount.
+
+relation puzzle(name, size_one, size_two, goal, start)
+
+// Every state the buckets can reach, with the fewest moves to it.
+relation reached(puzzle, one, two, moves: min)
+rule reached(p, a, 0, 1) if puzzle(p, a, _, _, "one")
+rule reached(p, 0, b, 1) if puzzle(p, _, b, _, "two")
+rule reached(p, a2, b2, moves + 1) if
+  reached(p, a, b, moves),
+  puzzle(p, size_one, size_two, _, start),
+  [a2, b2] in [
+    [size_one, b], [a, size_two],       // fill one
+    [0, b], [a, 0],                     // empty one
+    pour(a, b, size_two),               // pour the first into the second
+    pour(b, a, size_one).reverse(),     // and the second into the first
+  ],
+  not start_undone(start, a2, b2, size_one, size_two)
+
+fn pour(giving, taking, size) is
+  let poured is min(giving, size - taking) in
+  [giving - poured, taking + poured]
+
+// The bucket you start with may never be empty while the other is full.
+fn start_undone("one", a, b, _, size_two) is a = 0 and b = size_two
+fn start_undone("two", a, b, size_one, _) is a = size_one and b = 0
+
+rule solved(p, moves, "one", b) if puzzle(p, _, _, goal, _), reached(p, goal, b, moves)
+rule solved(p, moves, "two", a) if puzzle(p, _, _, goal, _), reached(p, a, goal, moves)
+rule best(p, moves, bucket, other) if
+  solved(p, moves, bucket, other), moves = min([m for solved(p, m, _, _)])
+
+fact puzzle("from one", 3, 5, 1, "one")
+fact puzzle("from two", 3, 5, 1, "two")
+fact puzzle("impossible", 6, 15, 5, "one")
+
+test "two buckets" {
+  expect best("from one", 4, "one", 5)
+  expect best("from two", 8, "two", 3)
+  expect not best("impossible", _, _, _)
+}

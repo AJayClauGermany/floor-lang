@@ -1,0 +1,30 @@
+// Wordy: work out "What is 5 plus 13?", from left to right.
+
+type Answer is Ok(value) | Error(why)
+
+fn numeral(word) is
+  let ds is (if word.startsWith("-") then word.split("").rest() else word.split("")) in
+  ds != [] and ds.all(d => "0123456789".contains(d))
+
+fn answer(question) is match question.split("?").join().split(" ") {
+  ["What", "is", n, ...rest] if numeral(n) => work_out(number(n), rest),
+  ["What", "is", ..._] => Error("syntax error"),
+  _ => Error("unknown operation"),
+}
+
+fn work_out(n, []) is Ok(n)
+fn work_out(n, ["plus", m, ...rest]) if numeral(m) is work_out(n + number(m), rest)
+fn work_out(n, ["minus", m, ...rest]) if numeral(m) is work_out(n - number(m), rest)
+fn work_out(n, ["multiplied", "by", m, ...rest]) if numeral(m) is work_out(n * number(m), rest)
+fn work_out(n, ["divided", "by", m, ...rest]) if numeral(m) is work_out(n / number(m), rest)
+fn work_out(_, [word, ..._]) if numeral(word) or known(word) is Error("syntax error")
+fn work_out(_, _) is Error("unknown operation")
+
+fn known(word) is ["plus", "minus", "multiplied", "divided"].contains(word)
+
+test "wordy" {
+  expect answer("What is 5?") = Ok(5)
+  expect answer("What is -3 plus 7 multiplied by -2?") = Ok(-8)
+  expect answer("What is 52 cubed?") = Error("unknown operation")
+  expect answer("What is 1 plus plus 2?") = Error("syntax error")
+}

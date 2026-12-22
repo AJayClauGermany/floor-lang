@@ -1,0 +1,54 @@
+// Poker: which hands win? Hands that tie win together.
+
+record Card(rank, suit)
+
+fn rank("J") is 11
+fn rank("Q") is 12
+fn rank("K") is 13
+fn rank("A") is 14
+fn rank(n) is number(n)
+
+// "10H" is Card(10, "H").
+fn card(text) is
+  let [suit, ...digits] is text.split("").reverse() in
+  Card(rank(digits.reverse().join()), suit)
+
+// The ranks of a hand, those there are most of first: a full house is [3, 3, 3, 9, 9].
+fn ranks(cards) is
+  let rs is cards.map(c => c.rank) in
+  match rs.sortBy(r => [-rs.count(x => x = r), -r]) {
+    [14, 5, 4, 3, 2] => [5, 4, 3, 2, 1],
+    sorted => sorted,
+  }
+
+fn is_straight([a, b, c, d, e]) is a = b + 1 and b = c + 1 and c = d + 1 and d = e + 1
+fn is_flush(cards) is cards.map(c => c.suit).unique().len() = 1
+
+// Better kinds of hand get higher numbers, from a high card to a straight flush.
+fn kind(cards) is match ranks(cards) {
+  rs if is_straight(rs) and is_flush(cards) => 8,
+  [a, a, a, a, _] => 7,
+  [a, a, a, b, b] => 6,
+  _ if is_flush(cards) => 5,
+  rs if is_straight(rs) => 4,
+  [a, a, a, _, _] => 3,
+  [a, a, b, b, _] => 2,
+  [a, a, _, _, _] => 1,
+  _ => 0,
+}
+
+// Lists compare from the left: first the kind of hand, then its ranks.
+fn strength(hand) is
+  let cards is hand.split(" ").map(card) in
+  [kind(cards), ranks(cards)]
+
+fn best_hands(hands) is
+  let best is hands.map(strength).max() in
+  hands.filter(h => strength(h) = best)
+
+test "poker" {
+  expect best_hands(["4S 5S 7H 8D JC"]) = ["4S 5S 7H 8D JC"]
+  expect best_hands(["3S 4S 5D 6H JH", "3H 4H 5C 6C JD"]) = ["3S 4S 5D 6H JH", "3H 4H 5C 6C JD"]
+  expect best_hands(["4S 5H 4C 8D 4H", "4D AH 3S 2D 5C"]) = ["4D AH 3S 2D 5C"]
+  expect best_hands(["4H 6H 7H 8H 5H", "5S 7S 8S 9S 6S"]) = ["5S 7S 8S 9S 6S"]
+}

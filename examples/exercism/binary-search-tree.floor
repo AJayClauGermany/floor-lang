@@ -1,0 +1,18 @@
+// Binary Search Tree: smaller or equal values go left, larger ones go right.
+
+type Tree is Empty | Node(left, value, right)
+
+fn add(Empty, x) is Node(Empty, x, Empty)
+fn add(Node(left, value, right), x) if x <= value is Node(left.add(x), value, right)
+fn add(Node(left, value, right), x) is Node(left, value, right.add(x))
+
+fn tree(xs) is xs.fold(Empty, add)
+
+fn in_order(Empty) is []
+fn in_order(Node(left, value, right)) is in_order(left) ++ [value] ++ in_order(right)
+
+test "binary search tree" {
+  expect tree(["4", "2"]) = Node(Node(Empty, "2", Empty), "4", Empty)
+  expect tree(["4", "5"]) = Node(Empty, "4", Node(Empty, "5", Empty))
+  expect tree(["2", "1", "3", "6", "7", "5"]).in_order() = ["1", "2", "3", "5", "6", "7"]
+}

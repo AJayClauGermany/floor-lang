@@ -1,0 +1,14 @@
+// Armstrong Numbers: is the number the sum of its digits, each raised to the number of digits?
+
+fn digits(n) is str(n).split("").map(number)
+
+fn armstrong(n) is
+  let ds is digits(n) in
+  n = ds.map(d => d.pow(len(ds))).sum()
+
+test "armstrong numbers" {
+  expect armstrong(5)
+  expect armstrong(153)
+  expect armstrong(9926315)
+  expect not armstrong(100)
+}

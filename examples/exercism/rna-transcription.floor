@@ -1,0 +1,13 @@
+// RNA Transcription: replace each DNA nucleotide with its complement.
+
+fn complement("G") is "C"
+fn complement("C") is "G"
+fn complement("T") is "A"
+fn complement("A") is "U"
+
+fn to_rna(dna) is dna.split("").map(complement).join()
+
+test "transcription" {
+  expect to_rna("") = ""
+  expect to_rna("ACGTGGTCTTAA") = "UGCACCAGAAUU"
+}

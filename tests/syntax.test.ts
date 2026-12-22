@@ -382,6 +382,17 @@ describe("the two-letter syntax", () => {
     expect(text).toContain("!(x = 3)");
     expect(samePrograms(minimal.parse(text), core)).toBe(true);
   });
+  it("keeps a transition's arrow apart from its guard", () => {
+    const core = DEFAULT_SYNTAX.parse(`actor Dial() {
+      state n is 0
+      on turn(x) if x < 10 => {n: x}
+      on turn(x) if x = 10 { n := 0 }
+      on turn(_) => {n: 9}
+    }`);
+    const text = minimal.print(core);
+    expect(text).toContain("if x < 10 => {n: x}");
+    expect(samePrograms(minimal.parse(text), core)).toBe(true);
+  });
 });
 
 describe("conversion", () => {

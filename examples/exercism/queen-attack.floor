@@ -1,0 +1,23 @@
+// Queen Attack: can two queens on a chessboard attack each other?
+
+record Queen(row, column)
+type Placed is Ok(queen) | Error(why)
+
+fn place(row, _) if row < 0 is Error("row not positive")
+fn place(row, _) if row > 7 is Error("row not on board")
+fn place(_, column) if column < 0 is Error("column not positive")
+fn place(_, column) if column > 7 is Error("column not on board")
+fn place(row, column) is Ok(Queen(row, column))
+
+fn can_attack(a, b) is
+  a.row = b.row or
+  a.column = b.column or
+  abs(a.row - b.row) = abs(a.column - b.column)
+
+test "queens" {
+  expect place(2, 2) = Ok(Queen(2, 2))
+  expect place(8, 4) = Error("row not on board")
+  expect Queen(2, 4).can_attack(Queen(2, 6))
+  expect Queen(2, 2).can_attack(Queen(5, 5))
+  expect not Queen(2, 4).can_attack(Queen(6, 6))
+}

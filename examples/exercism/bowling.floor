@@ -1,0 +1,32 @@
+// Bowling: the score of a finished game, given how many pins each roll knocked down.
+
+type Score is Ok(points) | Error(why)
+
+fn score(rolls) if rolls.any(r => r < 0) is Error("Negative roll is invalid")
+fn score(rolls) if rolls.any(r => r > 10) is Error("Pin count exceeds pins on the lane")
+fn score(rolls) is frame(1, rolls, 0)
+
+// A strike counts the next two rolls too, and a spare the next one.
+fn frame(10, rolls, total) is last_frame(rolls, total)
+fn frame(n, [10, a, b, ...rest], total) is frame(n + 1, [a, b, ...rest], total + 10 + a + b)
+fn frame(_, [a, b, ..._], _) if a + b > 10 is Error("Pin count exceeds pins on the lane")
+fn frame(n, [a, b, c, ...rest], total) if a + b = 10 is frame(n + 1, [c, ...rest], total + 10 + c)
+fn frame(n, [a, b, ...rest], total) is frame(n + 1, rest, total + a + b)
+fn frame(_, _, _) is unfinished()
+
+fn last_frame([10, a, b], total) if a = 10 or a + b <= 10 is Ok(total + 10 + a + b)
+fn last_frame([10, _, _], _) is Error("Pin count exceeds pins on the lane")
+fn last_frame([a, b, ..._], _) if a < 10 and a + b > 10 is Error("Pin count exceeds pins on the lane")
+fn last_frame([a, b, c], total) if a + b = 10 is Ok(total + 10 + c)
+fn last_frame([a, b], total) if a + b < 10 is Ok(total + a + b)
+fn last_frame([_, _, _, ..._], _) is Error("Cannot roll after game is over")
+fn last_frame(_, _) is unfinished()
+
+fn unfinished() is Error("Score cannot be taken until the end of the game")
+
+test "bowling" {
+  expect score([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) = Ok(0)
+  expect score([6, 4, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) = Ok(16)
+  expect score([10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10]) = Ok(300)
+  expect score([0, 0]) = Error("Score cannot be taken until the end of the game")
+}

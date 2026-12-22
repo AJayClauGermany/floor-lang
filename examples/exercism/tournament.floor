@@ -1,0 +1,45 @@
+// Tournament: the table of a football competition, from the result of each game.
+
+fn numbered(xs) is zip(range(1, len(xs) + 1), xs)
+
+relation season(name, results)
+rule game(s, n, home, away, result) if
+  season(s, results), [n, line] in numbered(results), [home, away, result] = line.split(";")
+
+fact opposite("win", "loss"), opposite("loss", "win"), opposite("draw", "draw")
+rule played(s, n, team, result) if game(s, n, team, _, result)
+rule played(s, n, team, result) if game(s, n, _, team, theirs), opposite(theirs, result)
+
+rule standing(s, team, wins, draws, losses, 3 * wins + draws) if
+  played(s, _, team, _),
+  wins = len([n for played(s, n, team, "win")]),
+  draws = len([n for played(s, n, team, "draw")]),
+  losses = len([n for played(s, n, team, "loss")])
+
+fn spaces(n) is range(0, n).map(i => " ").join()
+fn left(text, width) is text ++ spaces(width - len(text))
+fn right(n, width) is spaces(width - len(str(n))) ++ str(n)
+
+fn line([_, team, wins, draws, losses, points]) is
+  left(team, 30) ++ " | " ++ [wins + draws + losses, wins, draws, losses, points].map(n => right(n, 2)).join(" | ")
+
+// Most points first, then by name.
+fn table(s) ! reads is
+  ["Team                           | MP |  W |  D |  L |  P"] ++
+  [[-p, team, w, d, l, p] for standing(s, team, w, d, l, p)].sort().map(line)
+
+fact season("short", [
+  "Allegoric Alaskans;Blithering Badgers;win",
+  "Allegoric Alaskans;Blithering Badgers;win",
+  "Devastating Donkeys;Blithering Badgers;draw",
+])
+
+test "tournament" {
+  expect standing("short", "Allegoric Alaskans", 2, 0, 0, 6)
+  expect table("short") = [
+    "Team                           | MP |  W |  D |  L |  P",
+    "Allegoric Alaskans             |  2 |  2 |  0 |  0 |  6",
+    "Blithering Badgers             |  3 |  0 |  1 |  2 |  1",
+    "Devastating Donkeys            |  1 |  0 |  1 |  0 |  1",
+  ]
+}

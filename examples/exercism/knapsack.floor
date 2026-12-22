@@ -1,0 +1,22 @@
+// Knapsack: the most valuable things that fit in a bag, taking each at most once.
+
+relation bag(name, capacity)
+relation item(bag, n, weight, value)
+
+// Go past the items in order, with the best value so far for each weight.
+relation packed(bag, n, weight, value: max)
+rule packed(b, 1, 0, 0) if bag(b, _)
+rule packed(b, n + 1, w, v) if packed(b, n, w, v), item(b, n, _, _)
+rule packed(b, n + 1, w + weight, v + value) if
+  packed(b, n, w, v), item(b, n, weight, value), bag(b, capacity), w + weight <= capacity
+
+rule most(b, best) if bag(b, _), best = max([v for packed(b, _, _, v)])
+
+fact bag("small", 10)
+fact item("small", 1, 5, 10), item("small", 2, 4, 40), item("small", 3, 6, 30), item("small", 4, 4, 50)
+fact bag("nothing fits", 10), item("nothing fits", 1, 100, 1)
+
+test "knapsack" {
+  expect most("small", 90)
+  expect most("nothing fits", 0)
+}

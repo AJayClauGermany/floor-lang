@@ -1,0 +1,25 @@
+// Space Age: how old is someone in years on another planet, given their age in seconds?
+
+relation orbital_period(planet key, earth_years)
+fact orbital_period("Mercury", 0.2408467)
+fact orbital_period("Venus", 0.61519726)
+fact orbital_period("Earth", 1)
+fact orbital_period("Mars", 1.8808158)
+fact orbital_period("Jupiter", 11.862615)
+fact orbital_period("Saturn", 29.447498)
+fact orbital_period("Uranus", 84.016846)
+fact orbital_period("Neptune", 164.79132)
+
+fn earth_years(seconds) is seconds / 31557600
+fn two_decimals(x) is round(x * 100) / 100
+
+fn age(seconds, planet) ! reads is match orbital_period[planet] {
+  Some(period) => Some(two_decimals(earth_years(seconds) / period)),
+  None => None,
+}
+
+test "space age" {
+  expect age(1000000000, "Earth") = Some(31.69)
+  expect age(2134835688, "Mercury") = Some(280.88)
+  expect age(680804807, "Sun") = None
+}

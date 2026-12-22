@@ -1,0 +1,30 @@
+// House: this is the house that Jack built, one verse longer each time.
+
+fn story() is [
+  ["house that Jack built.", ""],
+  ["malt", "lay in"],
+  ["rat", "ate"],
+  ["cat", "killed"],
+  ["dog", "worried"],
+  ["cow with the crumpled horn", "tossed"],
+  ["maiden all forlorn", "milked"],
+  ["man all tattered and torn", "kissed"],
+  ["priest all shaven and shorn", "married"],
+  ["rooster that crowed in the morn", "woke"],
+  ["farmer sowing his corn", "kept"],
+  ["horse and the hound and the horn", "belonged to"],
+]
+
+fn tale([[house, _]]) is house
+fn tale([[who, did], ...earlier]) is "{who} that {did} the {tale(earlier)}"
+
+fn verse(n) is "This is the {story().take(n).reverse().tale()}"
+fn recite(from_verse, to_verse) is range(from_verse, to_verse + 1).map(verse)
+
+test "the house" {
+  expect recite(1, 1) = ["This is the house that Jack built."]
+  expect recite(3, 4) = [
+    "This is the rat that ate the malt that lay in the house that Jack built.",
+    "This is the cat that killed the rat that ate the malt that lay in the house that Jack built.",
+  ]
+}

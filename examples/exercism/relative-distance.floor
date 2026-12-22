@@ -1,0 +1,20 @@
+// Relative Distance: how many steps of parent, child or sibling are there between two people?
+
+relation parent(family, parent, child)
+
+rule related(f, a, b) if parent(f, a, b) or parent(f, b, a)
+rule related(f, a, b) if parent(f, p, a), parent(f, p, b), a != b
+
+relation distance(family, a, b, steps: min)
+rule distance(f, a, b, 1) if related(f, a, b)
+rule distance(f, a, c, n + 1) if distance(f, a, b, n), related(f, b, c), a != c
+
+fact parent("Smith", "Vera", "Tomoko"), parent("Smith", "Tomoko", "Aditi")
+fact parent("Jones", "Dalia", "Olga"), parent("Jones", "Dalia", "Yassin"), parent("Jones", "Olga", "Kai")
+
+test "relatives" {
+  expect distance("Smith", "Vera", "Aditi", 2)
+  expect distance("Jones", "Olga", "Yassin", 1)
+  expect distance("Jones", "Kai", "Yassin", 2)
+  expect not distance("Smith", "Vera", "Olga", _)
+}

@@ -1,0 +1,19 @@
+// Bob: a teenager who has five answers to anything you say.
+
+fn silent(said) is trim(said) = ""
+fn question(said) is trim(said).split("").last() = Some("?")
+fn shouting(said) is upper(said) = said and lower(said) != said
+
+fn bob(said) if silent(said) is "Fine. Be that way!"
+fn bob(said) if shouting(said) and question(said) is "Calm down, I know what I'm doing!"
+fn bob(said) if shouting(said) is "Whoa, chill out!"
+fn bob(said) if question(said) is "Sure."
+fn bob(_) is "Whatever."
+
+test "bob" {
+  expect bob("Tom-ay-to, tom-aaaah-to.") = "Whatever."
+  expect bob("WATCH OUT!") = "Whoa, chill out!"
+  expect bob("4?") = "Sure."
+  expect bob("WHAT'S GOING ON?") = "Calm down, I know what I'm doing!"
+  expect bob("   ") = "Fine. Be that way!"
+}

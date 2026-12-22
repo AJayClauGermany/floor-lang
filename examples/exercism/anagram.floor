@@ -1,0 +1,14 @@
+// Anagram: which candidates use exactly the letters of a word, without being that word?
+
+fn sorted_letters(word) is word.lower().split("").sort()
+
+fn anagram_of(candidate, word) is
+  lower(candidate) != lower(word) and sorted_letters(candidate) = sorted_letters(word)
+
+fn anagrams(word, candidates) is candidates.filter(c => c.anagram_of(word))
+
+test "anagrams" {
+  expect anagrams("solemn", ["lemons", "cherry", "melons"]) = ["lemons", "melons"]
+  expect anagrams("Orchestra", ["cashregister", "Carthorse", "radishes"]) = ["Carthorse"]
+  expect anagrams("BANANA", ["Banana"]) = []
+}

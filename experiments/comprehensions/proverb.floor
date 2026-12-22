@@ -1,0 +1,22 @@
+// Proverb: for want of a nail the kingdom was lost.
+
+fn proverb([]) is []
+fn proverb([first, ...rest]) is
+  ["For want of a {lost} the {next} was lost." for [lost, next] in zip([first, ...rest], rest)] ++
+  ["And all for the want of a {first}."]
+
+test "proverb" {
+  expect proverb([]) = []
+  expect proverb(["nail"]) = ["And all for the want of a nail."]
+  expect proverb(["nail", "shoe", "horse"]) = [
+    "For want of a nail the shoe was lost.",
+    "For want of a shoe the horse was lost.",
+    "And all for the want of a nail.",
+  ]
+  expect proverb(["nail", "shoe", "horse", "rider"]) = [
+    "For want of a nail the shoe was lost.",
+    "For want of a shoe the horse was lost.",
+    "For want of a horse the rider was lost.",
+    "And all for the want of a nail.",
+  ]
+}

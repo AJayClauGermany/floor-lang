@@ -1,0 +1,19 @@
+// Clock: a time of day without dates. Adding minutes wraps around midnight.
+
+record Clock(minutes)
+
+fn wrap(minutes) is Clock((minutes % 1440 + 1440) % 1440)
+fn clock(hour, minute) is wrap(hour * 60 + minute)
+fn plus(c, minutes) is wrap(c.minutes + minutes)
+fn minus(c, minutes) is wrap(c.minutes - minutes)
+
+fn two_digits(n) is if n < 10 then "0{n}" else str(n)
+fn face(c) is "{two_digits(floor(c.minutes / 60))}:{two_digits(c.minutes % 60)}"
+
+test "clock" {
+  expect clock(8, 0).face() = "08:00"
+  expect clock(-25, -160).face() = "20:20"
+  expect clock(23, 59).plus(2).face() = "00:01"
+  expect clock(0, 3).minus(4).face() = "23:59"
+  expect clock(15, 37) = clock(39, 37)
+}
