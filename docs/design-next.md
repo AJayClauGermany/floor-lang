@@ -397,7 +397,6 @@ Files can import named definitions from each other and from a standard library: 
 - **What the prelude holds.** It has the functions that programs can hardly be written without. The rest is in libraries, which this repository's JavaScript environment still brings into scope. Leaving them out by default would make every program say what it uses.
 - **Passing on an import.** A file can't make public what it imported (`pub from "dice.floor" use roll`), so a library can't be split into files behind one front.
 - **Finer visibility.** `pub` is all or nothing. Rust has `pub(crate)`; an actor might open a message to its own class, or to one interface.
-- **Are messages private by default?** They are now, like state. A handler exists to be sent to, so most need `pub`. An interface already opens the messages it lists.
 - **How `pub` is written.** A marker on each definition, as in Rust and Gleam. Alternatives are one list at the top (Elm, Haskell), or a `pub` section.
 - **Checks.** A file can't pass on its `never` and `warn` checks, because they have no names.
 - **Whole-file imports.** `from "dice.floor"` with no list, or under a prefix as in Elm and Gleam, would shorten long lists but hide where names come from.
