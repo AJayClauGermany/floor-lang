@@ -102,7 +102,7 @@ The others are in [libraries](#the-standard-library). The command line and the p
 
 ## Imports and libraries
 
-```floor
+```floor sketch
 from unstable_random use roll, shuffle        // a library: a bare name
 from "dice.floor" use Throw, points as worth  // a file: a path in quotes
 use pick from unstable_random                 // either order can be read
@@ -178,9 +178,12 @@ A name that is missing says where it is: `Unknown function or relation 'sqrt'. I
 **The seed is always the last argument, and the same seed always gives the same answer.** So these are ordinary pure functions: a run can be replayed and tested, and a rule can use them. A seed is any value except a function. Put in it whatever should make this draw different from the others:
 
 ```floor
-pub on attack(other) {
-  let hit is chance(0.6, [now, self, "hit"])
-  let damage is roll(8, [now, self, "damage"])
+from unstable_random use chance, roll
+actor Fighter() {
+  pub on attack(other) {
+    let hit is chance(0.6, [now, self, "hit"])
+    let damage is roll(8, [now, self, "damage"])
+  }
 }
 ```
 
@@ -224,8 +227,10 @@ Hosts can inspect `rt.prog.catalog.values()` or `rt.relInfo(name)` and call `rt.
 ```floor
 relation in_cart(item: String key, qty: Number)
 
-pub on add(item, qty) {
-  insert in_cart(item, in_cart[item].getOr(0) + qty)   // replaces the item's row
+actor Cart() {
+  pub on add(item: String, qty: Number) {
+    insert in_cart(item, in_cart[item].getOr(0) + qty)   // replaces the item's row
+  }
 }
 ```
 
@@ -237,7 +242,15 @@ pub on add(item, qty) {
 
 ### Min and max columns
 
+<!--
 ```floor
+fact born("Ada", 1950)
+fact road("Ada", "Ben", 5), road("Ada", "Cy", 1), road("Cy", "Ben", 1)
+test "the shortest trip" { expect trip("Ben", d), d = 2 }
+```
+-->
+
+```floor more
 relation trip(to, d: min)          // one row per `to`, with the smallest d
 rule trip("Ada", 0) if born("Ada", _)
 rule trip(b, d + km) if trip(a, d), road(a, b, km)
@@ -296,7 +309,23 @@ watch win(x)       // win("b"); win("d") and win("e") are undefined
 
 **Over all of history.** Three more operators, from past-time temporal logic, look further back than one tick:
 
+<!--
 ```floor
+type Mood is Calm | Angry(at)
+actor Character(pub name) {
+  pub state mood is Calm
+  pub state place is "village"
+  pub on insult(by) { mood := Angry(by) }
+}
+relation friends(a, b)
+relation home(c)
+relation arrived(c, t)
+relation went(c, place)
+relation has(c, thing)
+```
+-->
+
+```floor more
 rule grudge(name, against) if once Character.mood(c, Angry(a)), Character.name(c, name), Character.name(a, against)
 rule loyal(a, b) if historically friends(a, b)
 rule home_since(c, t) if home(c) since arrived(c, t)
@@ -311,7 +340,21 @@ never "{c} came back without the key" if Character.place(c, "village"), once wen
 
 **First-order queries.** `and`, `or` and `not` combine relations as they combine conditions, and `forall` says "every":
 
+<!--
 ```floor
+relation friends(a, b)
+relation born(p, year)
+relation parent(p, c)
+relation adult(p)
+relation student(s)
+relation course(c)
+relation required(c)
+relation took(s, c)
+relation passed(s, c)
+```
+-->
+
+```floor more
 rule friend(a, b) if friends(a, b) or friends(b, a)
 rule alone(p) if born(p, _), not (parent(p, _) or parent(_, p))
 rule grown_family(p) if parent(p, _), forall parent(p, c) { adult(c) }
@@ -352,7 +395,17 @@ rule a.knows_of(c) if a.friends_with(b), b.friends(c), a != c
 
 A column can take a relation instead of a value ([a hands-on walkthrough](relations-guide.md)). Write the definition once:
 
+<!--
 ```floor
+fact trusts("Ana", "Ben"), trusts("Ben", "Cara")
+fact on_top("cup", "table")
+rule leans_on(a, b) if on_top(a, b)
+relation road(x, y)
+actor Villager(pub trusts) { }
+```
+-->
+
+```floor more
 relation reach(edge, x, y) if edge(x, y)
 relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
 
@@ -366,7 +419,13 @@ relation back(to, from) is reach(road, from, to)  // and its columns in another 
 - A head column is a **relation parameter** when the rule's body uses it as a relation (`edge(x, y)`, `not edge(…)`, `edge[k]`, or passing it on, `reach(edge, …)`) and no rule for that relation uses it as a value. Nothing has to mark it. A column used as a relation in one rule and as a value in another is an error.
 - A parameter may be marked, `relation reach(edge: Relation, x, y) if edge(x, y)`: the column then takes relations whatever the body does, and using it as a value is an error. A mark on one rule marks the column for the whole definition. `edge: Relation(String, String)` also says what columns the relations it takes have, checked at each use. A definition can have a signature like any relation, and each use gets its value types, key and `min`/`max` column:
 
+  <!--
   ```floor
+  relation road(a, b, km)
+  ```
+  -->
+
+  ```floor more
   relation shortest(edge: Relation(Any, Any, Number), x, y, d: min)
   relation shortest(edge, x, y, d) if edge(x, y, d)
   relation shortest(edge, x, z, n) if shortest(edge, x, y, d), edge(y, z, e), n = d + e
@@ -401,12 +460,24 @@ Set operations take one-column relations, so `union` keeps meaning the union of 
 
 Any atom can be written with its first argument in front, the way method-style calls are: `a.friends(b)` is `friends(a, b)`. This reads as subject, verb, object, so it suits relations named for what they say about their first column:
 
+<!--
 ```floor
+actor Person() {
+  pub on introduce(c) { }
+}
+spawn @ana is Person()
+spawn @cara is Person()
+```
+-->
+
+```floor more
 relation friends_with(a, b)
 fact @ana.friends_with(@cara)
 rule a.knows_of(c) if a.friends_with(b), b.friends_with(c), not a.friends_with(c)
 when a.knows_of(c), not prev a.knows_of(c) { a <- introduce(c) }
-pub on befriend(other) { insert self.friends_with(other) }
+actor Host() {
+  pub on befriend(other) { insert self.friends_with(other) }
+}
 ```
 
 - It works wherever an atom goes: facts, rule heads and bodies, `not`, `prev`, `insert`, `delete`, checks, `when`, `watch`, `for`, comprehensions, tests, and the console (`why @ana.friends_with(x)`).
@@ -417,7 +488,15 @@ pub on befriend(other) { insert self.friends_with(other) }
 
 ### Checks
 
+<!--
 ```floor
+relation balance(who, amount)
+rule light_is_on() if lamp(true)
+relation lamp(on)
+```
+-->
+
+```floor more
 never "{who}'s balance would drop to {b}" if balance(who, b), b < 0
 warn  "No keeper for the light" if now(_), not light_is_on()
 ```
@@ -454,10 +533,19 @@ spawn @bob is Checking("Bob")
 - `spawn @name is Class(args)` creates an actor at tick 0. Inside handlers, `let x is spawn Class(args)` creates one at the end of the tick.
 - **Clauses.** Several handlers for one message are clauses, tried in order as in Erlang: the first whose patterns match the arguments and whose guard holds runs.
 
+  <!--
   ```floor
-  pub on go(Home) { at := Home }
-  pub on go(Shop(name)) if name != "closed" { at := Shop(name) }
-  pub on go(_) { sender <- cant_go(self) }
+  type Place is Home | Shop(name) | Cave
+  ```
+  -->
+
+  ```floor more
+  actor Walker() {
+    pub state at is Home
+    pub on go(Home) { at := Home }
+    pub on go(Shop(name)) if name != "closed" { at := Shop(name) }
+    pub on go(_) { sender <- cant_go(self) }
+  }
   ```
 
   A parameter is a name (optionally typed), or any pattern a `match` arm takes; `if` after the parameters (and any `!` effects) is the guard, which can read the actor's state. All clauses take the same number of arguments, and declare effects on all or none. A clause after one that matches everything is an error, and the checker warns about messages no clause handles ("No clause of 'go' handles go(Cave)"). Such a message fails like any handler error: it is logged with the error and the actor's state is unchanged. The checker merges the clauses into one handler whose body is a `match` (`semantics/clauses.ts`), so interfaces and effects see one handler.
@@ -484,7 +572,20 @@ Used in handlers, `at` blocks and `when` blocks.
 
 ## Reactive
 
+<!--
 ```floor
+type Event is Storm
+fn budget() is 100
+fact spent("rope", 120)
+rule total(sum([c for spent(_, c)])) if spent(_, _)
+actor Character() {
+  pub on experience(event) { }
+}
+rule together(a, b) if Character(a), Character(b), a != b
+```
+-->
+
+```floor more
 when total(t), t > budget() { emit alert("Over budget: {t}") }
 at 3 "The storm" { for Character(c) { c <- experience(Storm) } }
 watch together(a, b)
@@ -527,7 +628,7 @@ Named scenes enforce ownership throughout the program. Without scenes, use `--ac
 relation note(who key, topic key, text)
 actor Reader() {
   pub state edits is 0
-  pub on remember(topic, text) ! emits {
+  pub on remember(topic, text) ! state, writes, emits {
     edits := edits + 1
     insert note(self, topic, text)
     emit saved(topic)
@@ -558,7 +659,19 @@ Tick 0 is the initial state: facts, top-level spawns, and their consequences. A 
 
 ### Tests
 
+<!--
 ```floor
+relation knows(who, secret)
+actor Character() {
+  pub on hear(s) { self <- learn(s) }
+  on learn(s) { insert knows(self, s) }
+}
+spawn @dov is Character()
+at 3 { @dov <- hear("the map") }
+```
+-->
+
+```floor more
 test "Dov learns the secret only because Ben came to help" {
   expect knows(@dov, _) by 6
   expect not knows(@dov, _) at 3
@@ -573,7 +686,20 @@ test "Dov learns the secret only because Ben came to help" {
 - `without at N { ... }` checks its expectations against a run of the program with its `at N` blocks left out: "what if this scene never happened?", written down. They nest.
 - Four expectations look at the whole run, from future-time temporal logic (on a finite run, so what is still owed when it stops counts as not done):
 
+  <!--
   ```floor
+  relation ordered(who, item)
+  relation sold(item, to, price)
+  actor Bakery() {
+    pub on order(who, item) { insert ordered(who, item)  self <- sell(who, item) }
+    on sell(who, item) { insert sold(item, who, 3) }
+  }
+  spawn @bakery is Bakery()
+  at 1 { @bakery <- order("Ana", "cake") }
+  ```
+  -->
+
+  ```floor more
   test "orders" {
     expect always Bakery(@bakery)                       // at every tick
     expect eventually sold("cake", _, _)                // at some tick
@@ -594,7 +720,7 @@ test "Dov learns the secret only because Ben came to help" {
 
 Floor infers what every relation column, actor field and function result can hold, and reports an error before running only when the program would certainly fail if that code runs. Annotations are optional (see [below](#annotations)). For example:
 
-```floor
+```floor error
 relation born(who, year)
 fact born("Ada", 1950)
 rule adult(p) if born(p, y), y >= "18"   // error: Can't compare number with string
@@ -621,7 +747,7 @@ The playground shows types under the column names in the State tab (declared one
 
 ```floor
 type Shape is Circle(r: Number) | Rect(w: Number, h: Number)
-fn area(s: Shape): Number is match s { ... }
+fn area(s: Shape): Number is match s { Circle(r) => 3.14 * r * r, Rect(w, h) => w * h }
 relation born(who: String, year: Number)
 
 interface Account { deposit(amount: Number) }
@@ -686,12 +812,23 @@ Using an effect where it isn't allowed is an error that names the place, the eff
 
 **Declaring effects.** A function or handler may list its effects after its signature with `!`:
 
+<!--
 ```floor
+relation loan(title: String key, who: String, due: Number)
+```
+-->
+
+```floor more
 fn loans_of(who) ! reads is len([t for loan(t, who, _)])
 fn due_date() ! time is now + 3
 
 actor Desk() {
-  pub on lend(title: String, who: String) ! reads, time, writes, emits { … }
+  pub on lend(title: String, who: String) ! reads, time, writes, emits {
+    if loans_of(who) < 3 {
+      insert loan(title, who, due_date())
+      emit lent(title)
+    }
+  }
 }
 ```
 

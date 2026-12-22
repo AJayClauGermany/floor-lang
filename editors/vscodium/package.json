@@ -1,0 +1,45 @@
+{
+  "name": "floor",
+  "displayName": "Floor",
+  "description": "Checks Floor programs as you type, in .floor files and in Markdown, and runs their tests.",
+  "version": "0.1.0",
+  "publisher": "floor-lang",
+  "license": "Apache-2.0",
+  "private": true,
+  "engines": { "vscode": "^1.91.0" },
+  "categories": ["Programming Languages"],
+  "main": "./extension.cjs",
+  "activationEvents": ["onLanguage:markdown"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "floor",
+        "aliases": ["Floor"],
+        "extensions": [".floor"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "configurationDefaults": {
+      "[floor]": { "editor.semanticHighlighting.enabled": true, "editor.tabSize": 2 },
+      "[markdown]": { "editor.semanticHighlighting.enabled": true }
+    },
+    "configuration": {
+      "title": "Floor",
+      "properties": {
+        "floor.serverPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "The language server to run instead of the one in this extension, such as `/path/to/floor-lang/src/lsp/server.ts`. With that one, a change to the language shows up here after **Floor: Restart Language Server**. A `.ts` file needs Node 22.7 or newer on your `PATH`."
+        },
+        "floor.checkSeconds": {
+          "type": "number",
+          "default": 5,
+          "minimum": 1,
+          "description": "How long checking a file and running its tests may take before it is stopped."
+        }
+      }
+    },
+    "commands": [{ "command": "floor.restart", "title": "Restart Language Server", "category": "Floor" }]
+  }
+}

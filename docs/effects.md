@@ -119,7 +119,7 @@ The context, the effect and the advice are separate parts, so adding a context o
 
 Functions and handlers may declare their effects after their signature, with the textbook `!`:
 
-```floor
+```floor sketch
 fn loans_of(who) ! reads = len([t for loan(t, who, _)])
 fn due_date() ! time = now + 3
 
@@ -199,7 +199,7 @@ Writing every context's row in one place made three things visible.
 2. **The clock has two spellings.** A rule may read the clock as the relation `now(t)` but not as the expression `now`, while checks and watches may use both. The effect is the same (`reads` of the clock), so `now` in a rule could simply mean a read of the `now` relation; the engine would then re-run such a rule each tick, as it already does for `now(t)`. That would remove a rule rather than explain it.
 3. **A bug (fixed): a function value stored in state read an old snapshot.** A lambda made in a handler captured that handler's context (`Closure.ctx`). Stored in a state field and called in a later tick, it still read the database of the tick it was made in:
 
-   ```floor
+   ```floor sketch
    pub on make() { f := (y => len([x for p(x)])) }   // tick 1: p is empty
    pub on use() { emit print("{f(0)}") }              // tick 4, p has 2 rows: printed 0
    ```

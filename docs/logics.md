@@ -50,7 +50,15 @@ This pass also changed Floor in three places:
 
 **Argumentation.** In Dung's abstract argumentation, an argument stands when every attacker falls, and falls when a standing argument attacks it. The grounded extension, the most skeptical answer, is exactly the well-founded model of:
 
+<!--
 ```floor
+fact argument("a"), argument("b"), argument("c")
+fact attacks("a", "b"), attacks("b", "c")
+test "c is defended" { expect stands("a"), falls("b"), stands("c") }
+```
+-->
+
+```floor more
 rule falls(x) if attacks(y, x), stands(y)
 rule contested(x) if attacks(y, x), not falls(y)
 rule stands(x) if argument(x), not contested(x)
@@ -95,7 +103,26 @@ There are also smaller gaps in notation, not in meaning:
 
 A rule describes one tick and can't wait for a later one, so future-time temporal logic lives in tests, which see the whole run. Four operators, checked over the run with the finite-trace semantics (LTLf: what is still owed when the program stops counts as not done):
 
+<!--
 ```floor
+fact price("bread", 3), price("coffee", 9)
+relation in_cart(item key, qty)
+fn budget() is 10
+rule items(len([i for in_cart(i, _)])) if now(_)
+rule unpriced(i) if in_cart(i, _), not price(i, _)
+rule total(sum([n * p for in_cart(i, n), price(i, p)])) if now(_)
+actor Cart() {
+  pub on add(item, n) { insert in_cart(item, n) }
+  pub on trim() { delete in_cart("coffee", _) }
+}
+spawn @cart is Cart()
+when total(t), t > budget() { @cart <- trim() }
+at 1 { @cart <- add("caviar", 1)  @cart <- add("bread", 1) }
+at 2 { @cart <- add("coffee", 1) }
+```
+-->
+
+```floor more
 test "the cart puts itself right" {
   expect always items(n), n <= 10                       // G: at every tick
   expect eventually unpriced("caviar")                  // F: at some tick

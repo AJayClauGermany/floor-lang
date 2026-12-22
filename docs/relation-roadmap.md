@@ -187,7 +187,14 @@ rule by_road(x, y, d) if shortest(road, x, y, d)
 
 The definition needs no new syntax. A head column is a **relation parameter** when its rule's body uses it as a relation and no rule for that relation uses it as a value, or when it is marked `: Relation`:
 
+<!--
 ```floor
+relation trusts(a, b)
+relation road(a, b)
+```
+-->
+
+```floor more
 relation reach(edge, x, y) if edge(x, y)
 relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
 rule trusted(a, b) if reach(trusts, a, b)

@@ -48,7 +48,7 @@ In [the six-round match](../examples/12-dilemma.floor), both players copy the op
 
 Define *nice* here as never defecting unless the opponent defected in a **strictly earlier** round of this match. The example prints the action, but `move` can already hold the next choice by the end of the tick. Record the action with `insert turn(self, other, played, move, seen)` immediately after `played := played + 1` in `on play`, then add these declarations at top level:
 
-```floor
+```floor sketch
 rule provoked(p, q, r) if turn(p, q, r, _, _), turn(p, q, s, _, "D"), s < r
 rule niceness_gap(p, q, r) if turn(p, q, r, "D", _), not provoked(p, q, r)
 

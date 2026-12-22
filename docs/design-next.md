@@ -132,7 +132,7 @@ Where the evidence conflicts, or inference can't decide, the type is `Any`. The 
 
 The four mistakes in the table above would become compile errors:
 
-```floor
+```floor sketch
 rule told(n, s) if Character.name(c, n), knows(n, s)
 //   'n' is a String here (Character.name holds names), but knows' first column
 //   holds Character actors (from: insert knows(self, secret)). This query can
@@ -155,11 +155,11 @@ Two more things come with this step:
 - Values from outside are `any`. The host can send any message with any arguments, so handler parameters, and the state and relations they feed, are often `any`. A field updated with `balance + amount` is `number | string`, because `+` with a string joins text.
 - What is reported as an error, only when it is certain to fail if the code runs: a join or pattern that can never match; `+ - * / % < > ++ and or not` on kinds they reject; a condition that is never true or false; a field no value has; calling a non-function; `in` or `...` on a non-list; a builtin given the wrong kind or number of arguments; a call with the wrong number of arguments.
 - What is a warning: a `match` that doesn't handle every case (with an example of a missing value, such as `Some(Calm)` or `[_, _, ..._]`), and a message that no possible receiver handles, or handles with a different number of arguments. Unknown messages are warnings, not errors, because the runtime treats them as logged events rather than failures; the objects example sends one on purpose.
-- The playground shows warnings above every tab and the inferred type under each column heading in the State tab. `npm run floor -- file.floor --types` prints them. Types on hover in the editor are not done yet.
+- The playground shows warnings above every tab and the inferred type under each column heading in the State tab. `npm run floor -- file.floor --types` prints them. An editor with the [language server](tooling.md#in-an-editor) shows them on hover; the playground's editor doesn't yet.
 
 #### Step 2: optional annotations
 
-```floor
+```floor sketch
 type Shape = Circle(r: Number) | Rect(w: Number, h: Number)
 fn area(s: Shape): Number = match s { ... }
 
@@ -209,7 +209,7 @@ Koka-style effect rows would make them one rule, `pure ⊂ reads ⊂ handler` (w
 
 Several languages agree on this idea: LogiQL functional dependencies (`balance[who] = b`), SQL `PRIMARY KEY`, Soufflé's `choice-domain`, and Datomic's cardinality-one attributes.
 
-```floor
+```floor sketch
 relation in_cart(item: String key, qty: Number)
 
 pub on add(item, qty) {
@@ -287,9 +287,15 @@ What was built instead of counting: for each rule, the engine re-derives only th
 
 Floor rejects aggregates in recursion (stratification), so shortest paths can't be written today. Lattice semantics allow monotone aggregates where stratified ones are refused:
 
+<!--
 ```floor
+relation edge(x, y, w)
+```
+-->
+
+```floor more
 relation dist(node, d: min)            // keep the smallest d per node
-fact dist("home", 0)
+rule dist("home", 0) if edge("home", _, _)
 rule dist(y, d + w) if dist(x, d), edge(x, y, w)
 ```
 
@@ -321,7 +327,7 @@ As built (step 9): as above, except that the starting row comes from a rule (`ru
 
 Several systems let a program look at the past: Datomic's `as-of` database values, Dedalus's `@next`, Lustre's `pre` and `->`, Lucid's `fby`, and past-time temporal logic (`since`, `previously`).
 
-```floor
+```floor sketch
 was knows(@dov, s) at 3                       // what was true in scene 3
 rule moved(c) if Character.place(c, p), prev Character.place(c, q), p != q
 rule scared_for(c, 3) if Character.mood(c, Afraid) since 3 ticks
@@ -354,7 +360,7 @@ As built (step 5), no witnesses are kept: step 3 used re-derivation rather than 
 
 Inspirations: Pyret's `check:` blocks (a teaching language), Python doctests, Rust's `#[test]`, and Gherkin's *given / when / then*.
 
-```floor
+```floor sketch
 test "Dov only learns the secret because Ben came to the lighthouse" {
   expect knows(@dov, _) by tick 6
   without at 3 { expect not knows(@dov, _) }
