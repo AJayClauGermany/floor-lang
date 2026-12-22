@@ -47,7 +47,13 @@ That is why running a function backwards belongs in queries. Backwards, `square`
 
 **Implication and equivalence.** A single rule says its body implies its head, not the converse. Under the closed-world reading, a derived fact must have support from *some* rule. Combining all the rules for `ancestor` gives a logical equivalence (Clark's completion):
 
+<!--
 ```floor
+relation parent(p, child)
+```
+-->
+
+```floor more
 rule ancestor(a, d) if parent(a, d)
 rule ancestor(a, d) if parent(a, m), ancestor(m, d)
 // means
@@ -86,7 +92,7 @@ rule squared(n, s) if n in [1, 2, 3], square(n, s)    // 1 1, 2 4, 3 9
 
 When the result is known and an argument is not, Floor solves for the argument:
 
-```floor
+```floor more
 fact area(16), area(9), area(-1)
 rule side(a, s) if area(a), square(s) = a              // side(16, -4), side(16, 4), side(9, -3), side(9, 3)
 
@@ -101,6 +107,21 @@ rule halves(xs, ys) if xs ++ ys = [1, 2, 3]            // all four splits: Prolo
 fn reversed(xs) is match xs { [] => [], [h, ...t] => reversed(t) ++ [h] }
 rule backwards(xs) if reversed(xs) = ["c", "b", "a"]  // ["a", "b", "c"]
 ```
+
+<!--
+```floor more
+fact reading(100), reading(0), reading(-40)
+fact address("ana@example.org")
+test "the answers in the comments" {
+  expect side(16, -4), side(16, 4), side(9, -3), side(9, 3)
+  expect not side(-1, _)
+  expect fahrenheit(100, 212), fahrenheit(0, 32), fahrenheit(-40, -40)
+  expect user_of("ana@example.org", "ana")
+  expect 4 = len([1 for halves(xs, ys)])
+  expect backwards(["a", "b", "c"])
+}
+```
+-->
 
 The same works anywhere a query does: rules, comprehensions (`[s for square(s) = 9]` is `[-3, 3]`), `not square(_, a)`, `for` loops in handlers, watches, tests, and the console (`square(x) = 16`).
 

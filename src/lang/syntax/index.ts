@@ -9,6 +9,7 @@ import { parseExpr, parseProgram, parseQuery, parseStmts, reservedWords } from "
 import { Printer } from "./printer.ts";
 import { lisp } from "./lisp.ts";
 import { Sigils } from "./sigils.ts";
+import { tokens, type SourceToken } from "./tokens.ts";
 import { frontMatterOptions, parseFrontMatter, printFrontMatter, stripFrontMatter, withoutFrontMatter, type FrontMatter, type FrontMatterOptions } from "./frontmatter.ts";
 
 export * from "./options.ts";
@@ -16,6 +17,7 @@ export { SYNTAX_VERSIONS, SYNTAX_VERSION, parseFrontMatter, printFrontMatter, is
 export type { FrontMatter, FrontMatterOptions } from "./frontmatter.ts";
 export { reservedWords } from "./parser.ts";
 export { METHOD_NAMES } from "./printer.ts";
+export type { SourceToken, SourceTokenKind } from "./tokens.ts";
 
 export class Syntax implements Frontend {
   readonly name: string;
@@ -33,6 +35,8 @@ export class Syntax implements Frontend {
   get reserved(): Set<string> { return (this._reserved ??= this.options.lisp ? new Set<string>() : reservedWords(this.options)); }
 
   parse(src: string): Program { return this.options.lisp ? lisp.parse(src) : parseProgram(src, this.options); }
+  /** The words of a text, for tools (see tokens.ts). Never throws. */
+  tokens(src: string): SourceToken[] { return tokens(src, this.options); }
   private sigils(decls?: Decl[]) {
     const mode = this.options.sigils;
     return mode && mode !== "current" ? new Sigils(mode === "explicit", decls) : undefined;

@@ -22,6 +22,7 @@ import { CompileErrors, compileProgram, type CheckOptions, type CompiledProgram 
 import { Runtime, type RuntimeOptions } from "./semantics/runtime.ts";
 import { runTests, type TestOptions, type TestResult } from "./semantics/testing.ts";
 import { FloorError } from "./core/errors.ts";
+import type { Program } from "./core/model.ts";
 import { DEFAULT_SYNTAX, Syntax, readSource } from "./syntax/index.ts";
 import { link, type ReadFile } from "./modules.ts";
 export { hasImports, resolvePath, stdNames } from "./modules.ts";
@@ -61,6 +62,7 @@ export type { Driver, OnInputOptions, EveryOptions } from "./host/drive.ts";
 export { compileFunctions, useWasm, WasmFunctions } from "./wasm/functions.ts";
 export type { WasmBuild, WasmFn, WasmOptions, Kind as WasmKind, WasmEffect } from "./wasm/functions.ts";
 export { Syntax, CLASSIC_SYNTAX, DEFAULT_SYNTAX, convert, PRESETS, FEATURES, VOCABULARY, CLASSIC, RECOMMENDED, preset, validate } from "./syntax/index.ts";
+export type { SourceToken, SourceTokenKind } from "./syntax/tokens.ts";
 export { readSource, frontMatterFor, parseFrontMatter, printFrontMatter, isDefault, SYNTAX_VERSIONS, SYNTAX_VERSION } from "./syntax/index.ts";
 export type { SyntaxOptions, Preset, Feature, Word, Group, Source, ConvertOptions, FrontMatter, FrontMatterOptions } from "./syntax/index.ts";
 
@@ -95,6 +97,15 @@ export function compile(src: string, opts: CompileOptions = {}): CompiledProgram
     if (e instanceof FloorError) throw new CompileErrors([e]);
     throw e;
   }
+  return compileModel(ast, { ...opts, syntax });
+}
+
+/**
+ * Link and check a program that is parsed already, which is what `compile` does next. Tools
+ * that keep the parsed program, or parse it their own way, start here (src/tools/).
+ */
+export function compileModel(ast: Program, opts: CompileOptions = {}): CompiledProgram {
+  const syntax = opts.syntax ?? DEFAULT_SYNTAX;
   const errors: FloorError[] = [];
   const linked = link(ast, { file: opts.file, read: opts.read, env: opts.env, syntax }, (e) => errors.push(e));
   if (errors.length) throw new CompileErrors(errors);

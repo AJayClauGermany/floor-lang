@@ -3,3 +3,4 @@ dist
 dist-single
 dist-component
 *.log
+dist-vscodium

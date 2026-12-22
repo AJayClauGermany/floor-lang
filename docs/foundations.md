@@ -100,7 +100,7 @@ rule m(y) if n(x), y = f(x)
 
 Annotations can name `Option(T)` but a user can't write their own `type Tree(a)`, and every function type is `Fn`. Two small additions would let annotations say what learners already mean:
 
-```floor
+```floor sketch
 type Tree(a) = Leaf | Node(left: Tree(a), value: a, right: Tree(a))
 fn insert(t: Tree(a), x: a): Tree(a) = ...
 fn twice(f: (Number) -> Number, x: Number): Number = f(f(x))
@@ -150,14 +150,22 @@ What Floor lacks from first-order logic is disjunction and universal quantificat
 
 "Every friend of `a` knows `s`" can be written today, but only through double negation and an extra relation:
 
+<!--
 ```floor
+relation friend(a, f)
+relation secret(s)
+relation knows(who, s)
+```
+-->
+
+```floor more
 rule missing(a, s) if friend(a, f), secret(s), not knows(f, s)
 rule all_friends_know(a, s) if friend(a, _), secret(s), not missing(a, s)
 ```
 
 This runs and gives the right answer. The proposal is to let the program say what it means, and have the checker produce the rules above:
 
-```floor
+```floor sketch
 rule all_friends_know(a, s) if secret(s), friend(a, _), forall friend(a, f) { knows(f, s) }
 rule at_ease(c) if Character(c), (Character.mood(c, Calm) or not exists knows(c, _))
 ```
@@ -199,7 +207,7 @@ Higher-order logic lets formulas quantify over predicates. Full higher-order uni
 
 **HiLog: higher-order syntax, first-order semantics** (Chen, Kifer and Warren 1993). Relation names can appear as arguments, but the semantics stays first-order, so all of Datalog's guarantees remain. For Floor this means *generic rules*, instantiated by the checker:
 
-```floor
+```floor sketch
 rule closure(r)(a, b) if r(a, b)
 rule closure(r)(a, c) if r(a, b), closure(r)(b, c)
 
@@ -259,16 +267,39 @@ Two parts of the theory are missing: queries over more of the past than one tick
 
 Past-time LTL has four operators: *yesterday* (`Y`, Floor's `prev`), *once* (`O`, at some tick so far), *historically* (`H`, at every tick so far) and *since* (`p S q`: `q` happened, and `p` has held ever since). Each can be computed from the current tick and `prev` of itself, which means each is expressible in Floor today. This program runs and its test passes:
 
+<!--
 ```floor
+actor Bell() {
+  pub on start() { insert alarm("bell") }
+  pub on stop() { delete alarm("bell") }
+}
+spawn @bell is Bell()
+at 1 { @bell <- start() }
+at 3 { @bell <- stop() }
+```
+-->
+
+```floor more
 rule ever_alarm(x) if alarm(x)                       // once alarm(x)
 rule ever_alarm(x) if prev ever_alarm(x)
 rule ringing_since_start(x) if alarm(x), not prev alarm(x)   // alarm(x) since it started
 rule ringing_since_start(x) if alarm(x), prev ringing_since_start(x)
 ```
 
+<!--
+```floor more
+test "it rang, and has stopped" {
+  expect not ever_alarm("bell") at 0
+  expect ringing_since_start("bell") at 2
+  expect not ringing_since_start("bell")
+  expect ever_alarm("bell")
+}
+```
+-->
+
 The proposal is to make them query operators that the checker compiles into hidden relations exactly like these, as it does for `prev`:
 
-```floor
+```floor sketch
 rule has_been_afraid(c) if once Character.mood(c, Afraid)
 rule loyal(a, b) if historically friends(a, b)
 rule home_since(c, t) if home(c) since arrived(c, t)
@@ -290,7 +321,7 @@ watch knows(c, s) within 3          // true now or in one of the last 3 ticks (n
 
 Rules can't look into the future, but tests can: a test runs the whole program and then checks its timeline. Today `expect q`, `at N` and `by N` are three ad-hoc temporal operators. The patterns that matter most:
 
-```floor
+```floor sketch
 test "every request is answered within 2 ticks" {
   expect always (asked(c, q) leads to answered(c, q) within 2)
 }
@@ -316,7 +347,7 @@ In Floor only actors can react to a message, and rules can only see what a handl
 
 **Event relations.** A base relation declared `event` holds its rows for one tick only: they are cleared when the next tick commits. Rules over them are rules over occurrences:
 
-```floor
+```floor sketch
 relation clicked(button) : event
 rule pressed_twice(b) if clicked(b), prev clicked(b)
 ```
@@ -325,7 +356,7 @@ The engine already handles a base relation whose rows all disappear as an ordina
 
 **The message log as relations.** The runtime already records every message's sender, receiver, name, arguments and status (`MessageLog`). Exposing it as built-in event relations gives:
 
-```floor
+```floor sketch
 when received(a, learn(s, teller)), Character(a) { emit print("{a} learns {s} from {teller}") }
 never "{a} acted while dead" if received(a, _), died(a, _)
 test "Ben is told" { expect received(@ben, learn("map", _)) by 6 }
@@ -385,7 +416,7 @@ Against the theories:
 
 **From:** Erlang's `receive` clauses and function heads, Elixir's multi-clause functions.
 
-```floor
+```floor sketch
 actor Character(name) {
   pub state mood = Calm
   pub on experience(Storm) if mood == Calm { mood := Afraid }
@@ -409,7 +440,7 @@ actor Character(name) {
 
 **From:** Smalltalk's `doesNotUnderstand:`, Ruby's `method_missing`, Self's delegation, JavaScript's `Proxy`.
 
-```floor
+```floor sketch
 actor Logger(target) {
   pub on _(m) { emit print("forwarding {m}")  target <- m }
 }
@@ -437,7 +468,7 @@ A request–reply today passes `self` by hand: `@bank <- balance(self)`, and the
 
 Today a failing handler is skipped and logged; the actor keeps its old state. Nothing in the program can react to failure. Floor can do better than Erlang here, because it has logic: **failure is a fact, and a supervisor is a rule**.
 
-```floor
+```floor sketch
 // built in: failed(actor, message, reason) is an event relation (3.3),
 // and stopped(actor, reason) is a base relation
 actor Worker(n) {
@@ -475,7 +506,7 @@ This could start as a warning, or an opt-in strict mode. It makes "who can affec
 
 Interfaces say which messages an actor understands, not in which order. A protocol says that too:
 
-```floor
+```floor sketch
 interface Door {
   open()  close()  lock(key)
   protocol (open() close())* lock(_)       // must be closed to lock; nothing after locking

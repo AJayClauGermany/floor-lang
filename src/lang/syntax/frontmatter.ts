@@ -143,11 +143,11 @@ export function frontMatterOptions(fm: FrontMatter, src = ""): SyntaxOptions {
   return o;
 }
 
-/** The body of `src` without its front matter: those lines are left blank, so every other line keeps its number. */
+/** The body of `src` without its front matter: those lines are blanked with spaces, so everything after keeps its line and offset. */
 export function withoutFrontMatter(src: string, fm: FrontMatter | null): string {
   if (!fm) return src;
   const lines = src.split("\n");
-  return lines.map((l, i) => (i < fm.lines ? "" : l)).join("\n");
+  return lines.map((l, i) => (i < fm.lines ? l.replace(/[^\r]/g, " ") : l)).join("\n");
 }
 
 /** The front matter of `src` removed altogether, for text that will be printed again. */

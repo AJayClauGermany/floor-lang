@@ -30,7 +30,14 @@ Floor has two kinds of objects: **records** are immutable values, and **actors**
 
 In **Recommended**, the default syntax, `is` introduces a definition, `=` tests equality or asks a query to find matching values, and `:=` updates an actor's state. Older code still works: `=` is accepted in definitions and `==` is an alias for `=` in expressions and queries.
 
+<!--
 ```floor
+relation died(c, t)
+spawn @ben is Character("Ben")
+```
+-->
+
+```floor more
 type Mood is Calm | Afraid | Angry(at) | Grieving(whom)
 type Event is Storm | Threat(by) | Kindness(by) | Loss(of)
 record Report(weight: Number, heard: Number)
@@ -84,7 +91,7 @@ For host-driven programs without scenes, `Floor.start(source, { actorOnly: true 
 
 Definitions can come [from other files, and from a standard library](docs/language.md#imports-and-libraries) [Every program has a small prelude; the host decides which libraries are in scope without an import.](docs/language.md#the-standard-library) A definition is private to its file, and an actor's state and messages to the actor, until `pub` makes them public. `unstable_` marks a library that may still change:
 
-```floor
+```floor sketch
 from "players.floor" use Player, standing
 from unstable_random use roll
 
@@ -199,6 +206,17 @@ Run the program's `test` blocks (the exit code is 1 if one fails):
 npm run floor -- examples/05-story.floor --test
 ```
 
+## Checking and editors
+
+`npm run check` checks files without running them: everything has to compile, and every `test` has to pass. It takes `.floor` files, and Markdown pages with ```` ```floor ```` blocks, so an example in the docs can't go out of date unnoticed. With no paths it checks this README, `docs/` and `examples/`.
+
+```sh
+npm run check
+npm run check -- docs/language.md examples
+```
+
+The same checks run as you type in VSCodium, or any editor with a language server client, along with hover, go to definition, references, outline and completion. `npm run extension` builds the VSCodium extension, and `npm run lsp -- --stdio` starts the server for other editors. See [tooling](docs/tooling.md).
+
 ## Embedding
 
 ```ts
@@ -249,7 +267,7 @@ npm test
 
 `npm run bench` reports how much work the reactive core does on the examples and on a larger synthetic program.
 
-`tests/laws.test.ts` states the properties Floor promises (determinism, atomic ticks, messages to different actors commute, termination, and more; see [docs/foundations.md](docs/foundations.md#part-5-laws)) and checks each one. The suite also covers each paradigm, the tick semantics (snapshot reads, next-tick delivery, rollback, edge-triggered reactions) and the checker's errors. For every example it also checks, at every tick, that incremental evaluation gives exactly the same result as evaluating from scratch. `tests/wasm.test.ts` checks that functions compiled to WebAssembly give every example the same history, that their imports are exactly their effects, and, on random functions, awkward numbers (NaN, -0, infinities) and random strings, lists, records, constructors and closures, that they give exactly the interpreter's answers. `tests/host.test.ts` covers the host contract and the tick drivers. `tests/tutorial.test.ts` runs every tutorial lesson in every syntax preset. It checks that the starter code runs, that no task starts out done, and that each task's answer completes it, so a language change that breaks a lesson fails the suite. `tests/frontmatter.test.ts` covers front matter and the versions of the default syntax. `tests/learn.test.ts` checks that the Learn page runs, that its copies in every syntax read back from their front matter alone as the same program with the same history, and that they are up to date (`npm run learn` writes them). `tests/syntax.test.ts` checks that the semantic layers never import the syntax layer, and that every example, written in every preset and in random combinations of options, reads back as the same program, keeps its comments, prints stably and runs with the same history.
+`tests/laws.test.ts` states the properties Floor promises (determinism, atomic ticks, messages to different actors commute, termination, and more; see [docs/foundations.md](docs/foundations.md#part-5-laws)) and checks each one. The suite also covers each paradigm, the tick semantics (snapshot reads, next-tick delivery, rollback, edge-triggered reactions) and the checker's errors. For every example it also checks, at every tick, that incremental evaluation gives exactly the same result as evaluating from scratch. `tests/wasm.test.ts` checks that functions compiled to WebAssembly give every example the same history, that their imports are exactly their effects, and, on random functions, awkward numbers (NaN, -0, infinities) and random strings, lists, records, constructors and closures, that they give exactly the interpreter's answers. `tests/host.test.ts` covers the host contract and the tick drivers. `tests/tutorial.test.ts` runs every tutorial lesson in every syntax preset. It checks that the starter code runs, that no task starts out done, and that each task's answer completes it, so a language change that breaks a lesson fails the suite. `tests/frontmatter.test.ts` covers front matter and the versions of the default syntax. `tests/learn.test.ts` checks that the Learn page runs, that its copies in every syntax read back from their front matter alone as the same program with the same history, and that they are up to date (`npm run learn` writes them). `tests/tools.test.ts` checks every program in the docs and examples as `npm run check` does, and `tests/lsp.test.ts` drives the language server as an editor would. `tests/syntax.test.ts` checks that the semantic layers never import the syntax layer, and that every example, written in every preset and in random combinations of options, reads back as the same program, keeps its comments, prints stably and runs with the same history.
 
 ## Layout
 
@@ -271,6 +289,8 @@ npm test
 | `src/lang/host/` | Embedding: the host contract (`contract.ts`: what a program needs and offers, as text or a WIT world), its implementation for a typed component (`typed.ts`), and tick drivers (`drive.ts`) |
 | `src/lang/wasm/` | Functions compiled to WebAssembly: a binary encoder, and a compiler whose imports are the functions' effects |
 | `component/` | The whole runtime as a WebAssembly component (its WIT world and glue), and a Python host for a program's typed component; built by `scripts/component.ts` |
+| `src/tools/` | What every tool shares, in terms of the semantic model rather than any syntax: programs in Markdown (`literate.ts`), parsing past errors (`parse.ts`), what each name refers to (`symbols.ts`), and checking a file with its tests (`check.ts`) |
+| `src/check.ts`, `src/lsp/`, `editors/vscodium/` | The tools: the checker on the command line, the language server, and the VSCodium extension that starts it ([tooling](docs/tooling.md)) |
 | `src/playground/` | The web playground (`lessons.ts` is the tutorial's content and checks, `tutorial.ts` its pane, `layout.ts` the resizable panels) |
 | `examples/` | The whole language in one program (`00-learn.floor`), then tutorial programs, one per paradigm, then all four together, then effects, then a program driven by its host, then other logics written in Floor's rules, equations, a round-trip story, and rules that take relations (`11-relations.floor`), replayable randomness (`13-random.floor`), and a game in three files (`14-imports/`) |
 | `docs/learn.md`, `docs/learn/` | Learn X in Y minutes, where X = Floor: the whole language at a glance, the same program in every syntax, and front matter. `scripts/learn.ts` (`npm run learn`) writes them from `examples/00-learn.floor` |
