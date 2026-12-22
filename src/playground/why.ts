@@ -1,6 +1,6 @@
 // The Why tab: why a fact holds at the selected tick, or why it doesn't.
 import { FloorError } from "../lang/index.ts";
-import type { CompiledProgram, Runtime, Value, Why, WhyNot, Premise, Pattern, Origin, TickRecord } from "../lang/index.ts";
+import type { Loc, CompiledProgram, Runtime, Value, Why, WhyNot, Premise, Pattern, Origin, TickRecord } from "../lang/index.ts";
 
 /** What the Why tab explains: facts matching a pattern, or a whole query. */
 export type WhyTarget = { rel: string; pattern: Pattern } | { src: string };
@@ -10,6 +10,8 @@ export interface WhyHelpers {
   esc: (s: string) => string;
   val: (v: Value) => string;
   sendHtml: (to: string, name: string, args: Value[]) => string;
+  /** A place in the program, as a link to it where there is one. */
+  line: (loc: Loc) => string;
   /** Register a target and get the index its link carries in data-why. */
   link: (t: WhyTarget) => number;
 }
@@ -62,7 +64,7 @@ const tickLink = (t: number) => `<a href="#" data-t="${t}">tick ${t}</a>`;
 function how(rt: Runtime, w: Why, h: WhyHelpers): string {
   const x = w.how;
   switch (x.k) {
-    case "fact": return `a fact, <button class="linkish" data-line="${x.loc.line}" data-col="${x.loc.col}">line ${x.loc.line}</button>`;
+    case "fact": return `a fact, ${h.line(x.loc)}`;
     case "clock": return "the clock";
     case "prev": return `it held at the end of ${tickLink(x.tick)}`;
     case "spawned": return x.since === 0 ? "set when the actor was spawned" : `set when the actor was spawned at ${tickLink(x.since)}`;
@@ -74,7 +76,7 @@ function how(rt: Runtime, w: Why, h: WhyHelpers): string {
     }
     case "unknown": return h.esc(x.reason);
     case "rule": {
-      const line = `<button class="linkish" data-line="${x.loc.line}" data-col="${x.loc.col}">line ${x.loc.line}</button>`;
+      const line = h.line(x.loc);
       if (x.library) return `by the library's rule <span class="mono">${h.esc(x.library)}</span>, used at ${line}`;
       return x.view ? `its query holds (${line})` : `by the rule at ${line}`;
     }
@@ -150,7 +152,7 @@ function renderWhyNot(rt: Runtime, w: WhyNot, tick: number, h: WhyHelpers): stri
   if (w.rules.length > 1) out += `<p class="muted">Every rule that could give it is ruled out:</p>`;
   for (const m of w.rules) {
     out += `<div class="miss">`;
-    if (m.rule >= 0) out += `<div><button class="linkish" data-line="${m.loc.line}" data-col="${m.loc.col}">line ${m.loc.line}</button> <span class="mono">${esc(m.src)}</span></div>`;
+    if (m.rule >= 0) out += `<div>${h.line(m.loc)} <span class="mono">${esc(m.src)}</span></div>`;
     if (m.item) out += `<div>stops at <span class="mono bad">${esc(m.item)}</span></div>`;
     out += `<div>${esc(m.reason)}.</div>`;
     if (m.tried.length && m.tried.some((b) => b.length)) out += `<div class="muted small">tried ${m.tried.map((b) => bindings(b, h) || "no bindings").join(" · ")}</div>`;

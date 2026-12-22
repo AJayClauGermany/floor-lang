@@ -19,13 +19,13 @@ fn budget(): Number is 15
 relation in_cart(item: String key, qty: Number)
 
 actor Shopper(name: String) {
-  private state actions: Number is 0
+  state actions: Number is 0
 
-  on add(item: String, qty: Number) {
+  pub on add(item: String, qty: Number) {
     insert in_cart(item, in_cart[item].getOr(0) + qty)
     actions := actions + 1
   }
-  on remove(item: String) {
+  pub on remove(item: String) {
     delete in_cart(item, _)
     actions := actions + 1
   }

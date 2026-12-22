@@ -4,6 +4,8 @@
 // --sigils chooses binding markers for --convert output, or for unpinned input when running.
 // --types prints the type of every relation column (declared or inferred), and marks key and min/max columns.
 // --effects prints what each declaration can do besides compute a value, from pure to changes.
+// --env none runs with only the prelude in scope, so all else has to be imported; --env a,b names
+// the libraries to have in scope instead (default: what the JavaScript runtime has).
 // --actor-only restricts mutation to actors and their own rows.
 // --why explains, at the last tick, why a fact holds or why nothing matches it.
 // --convert prints the program in another notation instead of running it, starting with front
@@ -20,7 +22,7 @@ import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, conver
 
 const args = process.argv.slice(2);
 const opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--sigils", "--why", "--wasm-out"].includes(args[i - 1]));
+const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--sigils", "--env", "--why", "--wasm-out"].includes(args[i - 1]));
 const verbose = args.includes("--ticks");
 const presetSyntax = (id: string | undefined) => {
   if (id === undefined) return new Syntax();
@@ -32,10 +34,14 @@ const presetSyntax = (id: string | undefined) => {
   return new Syntax(p.options);
 };
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--actor-only] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
+  console.error("usage: npm run floor -- <file.floor> [--env none|<library,...>] [--actor-only] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
   process.exit(2);
 }
 const src = readFileSync(file, "utf8");
+/** An imported file, or null if there is none. */
+const read = (path: string) => { try { return readFileSync(path, "utf8"); } catch { return null; } };
+/** An error's place, naming its file: this one, or one it imports from. */
+const place = (e: FloorError) => (e.loc?.file ? e.describe() : `${file}:${e.describe()}`);
 const withSigils = (base: Syntax) => {
   if (!args.includes("--sigils")) return base;
   const sigils = opt("--sigils");
@@ -59,16 +65,16 @@ if (opt("--convert")) {
 }
 let prog;
 try {
-  prog = compile(src, { syntax, actorOnly: args.includes("--actor-only") });
+  prog = compile(src, { syntax, actorOnly: args.includes("--actor-only"), file, read, ...(args.includes("--env") ? { env: (opt("--env") ?? "").split(",").filter((x) => x && x !== "none") } : {}) });
 } catch (e) {
   if (e instanceof CompileErrors) {
-    for (const err of e.errors) console.error(`${file}:${err.describe()}`);
+    for (const err of e.errors) console.error(place(err));
     process.exit(1);
   }
   throw e;
 }
-for (const w of prog.warnings) console.error(`${file}:${w.describe()} (warning)`);
-for (const h of prog.hints) console.error(`${file}:${h.describe()} (hint)`);
+for (const w of prog.warnings) console.error(`${place(w)} (warning)`);
+for (const h of prog.hints) console.error(`${place(h)} (hint)`);
 if (args.includes("--test")) {
   const results = runTests(prog);
   console.log(formatTests(results));
@@ -86,13 +92,13 @@ if (args.includes("--types")) {
 }
 if (args.includes("--effects")) {
   const rows = prog.effects.rows.filter((r) => r.label !== "fact" && r.context !== "init" && !r.label.startsWith("spawn"));
-  const width = Math.min(32, Math.max(...rows.map((r) => r.label.length + String(r.loc.line).length + 3)));
+  const width = Math.min(32, Math.max(...rows.map((r) => r.label.length + String(r.loc.line).length + (r.loc.file ? r.loc.file.length + 1 : 0) + 3)));
   for (const t of TIERS) {
     const mine = rows.filter((r) => tierOf(r.effects) === t.name);
     if (!mine.length) continue;
     console.log(`${t.name}: ${t.means}`);
     for (const r of mine) {
-      const where = `${r.label} (${r.loc.line})`.padEnd(width);
+      const where = `${r.label} (${r.loc.file ? `${r.loc.file}:` : ""}${r.loc.line})`.padEnd(width);
       console.log(`  ${where}  ${r.effects.join(", ") || "-"}${r.declared ? `   declared ! ${r.declared.join(", ")}` : ""}`);
     }
   }
@@ -128,7 +134,7 @@ for (const rec of rt.history) {
     if (verbose) for (const s of rec.stats) console.log(`  stratum ${s.index} {${s.rels.map((r) => relLabel(prog, r)).join(", ")}}: ${s.mode} (${s.reason})`);
   }
   for (const v of rec.violations) console.log(`  ${v.level}: ${v.message}`);
-  for (const e of rec.errors) console.log(`  error (${e.from}${e.loc ? " " + e.loc.line + ":" + e.loc.col : ""}): ${e.message}`);
+  for (const e of rec.errors) console.log(`  error (${e.from}${e.loc ? " " + (e.loc.file ? e.loc.file + ":" : "") + e.loc.line + ":" + e.loc.col : ""}): ${e.message}`);
 }
 if (wasm) console.log(`WebAssembly ran ${wasm.stats.calls} call${wasm.stats.calls === 1 ? "" : "s"}; ${wasm.stats.fallbacks} went back to the interpreter`);
 for (const w of prog.watches) {

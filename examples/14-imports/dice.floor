@@ -1,0 +1,16 @@
+// Throwing two dice. `pub` lets other files import a definition; `side` is only for this one.
+// Files import from each other, and from libraries, the same way.
+from unstable_random use roll
+
+pub type Throw is Double(n: Number) | Pair(a: Number, b: Number)
+
+fn side(seed) is roll(6, seed)
+
+pub fn throw(seed): Throw is
+  let a is side([seed, 1]) in let b is side([seed, 2]) in if a = b then Double(a) else Pair(a, b)
+
+// A double counts twice.
+pub fn points(t: Throw): Number is match t {
+  Double(n) => 4 * n,
+  Pair(a, b) => a + b,
+}

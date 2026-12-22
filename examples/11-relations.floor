@@ -5,10 +5,10 @@
 // runs. Floor's library defines the usual ones the same way (closure, inverse,
 // transitivity_gap, reflexive, ...), and a program pays only for the ones it uses.
 
-actor Villager(name) {
-  state trusts is None
-  on trust(other) => { trusts: Some(other) }
-  on doubt() => { trusts: None }
+actor Villager(pub name) {
+  pub state trusts is None
+  pub on trust(other) => { trusts: Some(other) }
+  pub on doubt() => { trusts: None }
 }
 
 spawn @ana is Villager("Ana")

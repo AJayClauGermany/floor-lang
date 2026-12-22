@@ -9,24 +9,34 @@ import { LESSON_PREFIX, allDone, lessonProgramId, taskStates, tutorialHtml, upda
 import {
   compile, CompileErrors, FloorError, Runtime, show, display, key, Ref, Ctor, columnTypes, relLabel,
   Syntax, CLASSIC, CLASSIC_SYNTAX, DEFAULT_SYNTAX, PRESETS, FEATURES, VOCABULARY, validate, samePrograms, convert, runTests,
-  readSource, frontMatterFor, parseFrontMatter,
+  readSource, frontMatterFor, parseFrontMatter, resolvePath,
 } from "../lang/index.ts";
-import type { CompiledProgram, TickRecord, Value, SyntaxOptions, Group, TestResult } from "../lang/index.ts";
+import type { CompiledProgram, Loc, TickRecord, Value, SyntaxOptions, Group, TestResult } from "../lang/index.ts";
 import type { Tuple } from "../lang/semantics/tuples.ts";
 
 // ---------- examples ----------
-const raw = import.meta.glob("../../examples/*.floor", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
-const EXAMPLES = Object.entries(raw)
+/** A file of a program. The first page is the program: the others are there to import from. */
+interface Page { name: string; text: string }
+const MAIN = "main.floor";
+interface Loadable { id: string; file: string; title: string; src: string; pages?: Page[] }
+
+// An example is a file, or a folder with a main.floor and the files it imports from.
+const raw = import.meta.glob("../../examples/**/*.floor", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const EXAMPLES: Loadable[] = Object.entries(raw)
+  .map(([path, src]) => [path.replace("../../examples/", ""), src] as const)
+  .filter(([path]) => !path.includes("/") || path.endsWith(`/${MAIN}`))
   .map(([path, src]) => {
-    const file = path.split("/").pop()!.replace(".floor", "");
+    const file = path.replace(`/${MAIN}`, "").replace(".floor", "");
     const id = file.replace(/^\d+-/, "");
     const title = src.split("\n")[0].replace(/^\/\/\s*/, "").replace(/[.:].*$/, "");
-    return { id, file, title, src };
+    const folder = `../../examples/${file}/`;
+    const pages = Object.entries(raw).filter(([p]) => p.startsWith(folder) && p !== folder + MAIN).map(([p, text]) => ({ name: p.slice(folder.length), text }));
+    return { id, file, title, src, pages };
   })
   .sort((a, b) => a.file.localeCompare(b.file));
 const DEFAULT = "story";
 /** Everything the editor can load: the examples, and each lesson's code. */
-const PROGRAMS = [
+const PROGRAMS: Loadable[] = [
   ...EXAMPLES,
   ...LESSONS.map((l) => ({ id: lessonProgramId(l), file: "", title: l.title, src: l.code })),
 ];
@@ -49,7 +59,9 @@ const tupleText = (t: Tuple) => t.map((v) => key(v)).join("|");
 
 // ---------- state ----------
 let exampleId = DEFAULT;
-let src = "";
+/** The program's files, main.floor first, and which one the editor shows. */
+let pages: Page[] = [{ name: MAIN, text: "" }];
+let page = 0;
 let prog: CompiledProgram | null = null;
 let rt: Runtime | null = null;
 let errors: FloorError[] = [];
@@ -88,32 +100,135 @@ function loadSyntax(): Syntax {
 let syntax = loadSyntax();
 let syntaxNote: { ok: boolean; text: string } | null = null;
 
-/** The text saved for an example: in the syntax it was written in. */
-function savedSource(id: string): string | null {
+/** The files saved for an example, in the syntax they were written in; files of its own it was saved without are added. */
+function savedPages(id: string): Page[] | null {
   const raw = store.get(`floor:src:${id}`);
   if (raw === null) return null;
-  let text = raw, from = CLASSIC_SYNTAX;
+  let text = raw, from = CLASSIC_SYNTAX, others: Page[] | undefined;
   try {
-    const j = JSON.parse(raw) as { text: string; syntax: SyntaxOptions };
-    if (j && typeof j.text === "string") { text = j.text; from = new Syntax(j.syntax); }
+    const j = JSON.parse(raw) as { text: string; syntax: SyntaxOptions; pages?: Page[] };
+    if (j && typeof j.text === "string") {
+      text = j.text;
+      from = new Syntax({ ...CLASSIC, ...j.syntax, words: { ...CLASSIC.words, ...j.syntax.words } });
+      others = j.pages?.filter((p) => typeof p?.name === "string" && typeof p.text === "string");
+    }
   } catch { /* an older, plain-text save in classic Floor */ }
-  if (JSON.stringify(from.options) === JSON.stringify(syntax.options)) return text;
-  try { return convert(text, from, syntax); } catch { return text; }
+  const own = PROGRAMS.find((e) => e.id === id)?.pages?.map((p) => ({ ...p, text: rewritten(p.text, DEFAULT_SYNTAX) }));
+  return [{ name: MAIN, text: rewritten(text, from) }, ...(others?.map((p) => ({ ...p, text: rewritten(p.text, from) })) ?? own ?? [])];
 }
-function saveSource(id: string, text: string) {
-  store.set(`floor:src:${id}`, JSON.stringify({ text, syntax: syntax.options }));
+function savePages() {
+  store.set(`floor:src:${exampleId}`, JSON.stringify({ text: pages[0].text, syntax: syntax.options, pages: pages.slice(1) }));
 }
-function exampleSource(text: string): string {
-  try { return convert(text, DEFAULT_SYNTAX, syntax); } catch { return text; }
+const sameSyntax = (a: Syntax, b: Syntax) => JSON.stringify(a.options) === JSON.stringify(b.options);
+/** `text` in the chosen syntax, if it can be read. A file whose front matter names its syntax stays in it. */
+function rewritten(text: string, from: Syntax): string {
+  if (sameSyntax(from, syntax)) return text;
+  try { return readSource(text, from).frontMatter ? text : convert(text, from, syntax); } catch { return text; }
+}
+/** What a page is written in: what its front matter says, or the chosen syntax. */
+function pageSyntax(p: Page): Syntax {
+  try { return readSource(p.text, syntax).syntax; } catch { return syntax; }
 }
 
 // ---------- editor ----------
 const editor = createEditor($("editor"), "", syntax, (text) => {
-  src = text;
-  followFrontMatter(text);
-  saveSource(exampleId, text);
+  pages[page].text = text;
+  if (page === 0) followFrontMatter(text);
+  savePages();
   schedule();
 });
+
+// ---------- files ----------
+/** The page a place is on, or -1 for a place in the standard library. */
+const pageOf = (loc: Loc) => (loc.file === undefined ? 0 : pages.findIndex((p) => p.name === loc.file));
+/** A place in the program: a button that shows it, unless it is in the standard library. */
+function lineLink(loc: Loc, cls = "linkish"): string {
+  const text = `${loc.file ? `${esc(loc.file)} ` : ""}line ${loc.line}`;
+  const p = pageOf(loc);
+  return p < 0 ? `<span class="muted">${text}</span>` : `<button class="${cls}" data-page="${p}" data-line="${loc.line}" data-col="${loc.col}">${text}</button>`;
+}
+
+function markErrors() {
+  editor.markErrors(errors.filter((e) => e.loc && pageOf(e.loc) === page).map((e) => e.loc!.line));
+  renderPages();
+}
+
+function openPage(i: number) {
+  page = Math.max(0, Math.min(i, pages.length - 1));
+  editor.open(pages[page].name, pages[page].text, page === 0 ? syntax : pageSyntax(pages[page]));
+  markErrors();
+}
+
+let deleting = -1; // the file whose × was pressed once
+let naming: { note: string; value: string } | null = null; // the name box, while a file is being added
+
+/** Runs with nothing in scope but the prelude, so imports matter. */
+let bare = store.get("floor:bare") === "1";
+
+function renderPages() {
+  const bad = new Set(errors.flatMap((e) => (e.loc ? [pageOf(e.loc)] : [])));
+  $("pages").innerHTML = pages.map((p, i) =>
+    `<div class="page${i === page ? " on" : ""}${bad.has(i) ? " bad" : ""}"><button data-open="${i}"${i === page ? ` aria-current="true"` : ""} title="${i === 0 ? "The program. It can import from the other files" : `Import from it with ${esc(importLine(p.name, "name"))}`}">${esc(p.name)}${bad.has(i) ? `<span class="sr"> (has errors)</span>` : ""}</button>` +
+    `${i ? `<button class="del" data-del="${i}" aria-label="Delete ${esc(p.name)}" title="Delete this file">${i === deleting ? "Delete?" : "×"}</button>` : ""}</div>`).join("") +
+    (naming
+      ? `<input id="page-name" aria-label="Name of the new file" placeholder="dice.floor" spellcheck="false" value="${esc(naming.value)}">${naming.note ? `<span class="note" role="alert">${esc(naming.note)}</span>` : ""}`
+      : `<button class="add" data-add title="Add a file to import from">+ File</button>`) +
+    `<label class="env" title="Run without the libraries this playground brings into scope, so a program must import what it uses beyond the prelude"><input type="checkbox" data-bare${bare ? " checked" : ""}> Prelude only</label>`;
+}
+
+const importLine = (file: string, name: string) => inSyntax(syntax, `from "${file}" use ${name}`, "program");
+
+function addPage(typed: string) {
+  const name = resolvePath(typed.trim().replace(/(\.floor)?$/, ".floor"));
+  const note = !/^[\w-]+(\/[\w-]+)*\.floor$/.test(name) ? "Use letters, digits, - and _"
+    : pages.some((p) => p.name === name) ? `There is already a ${name}` : "";
+  if (note) { naming = { note, value: typed }; renderPages(); $("page-name").focus(); return; }
+  naming = null;
+  const text = inSyntax(syntax, `// ${MAIN} can use what is defined here, once it asks for it by name:\n//   ${importLine(name, "double")}\npub fn double(x) is x * 2`, "program");
+  pages.push({ name, text: text.trimEnd() + "\n" });
+  savePages();
+  openPage(pages.length - 1);
+  editor.view.focus();
+  schedule();
+}
+
+$("pages").addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest("button");
+  if (!b) return;
+  if (b.dataset.open) { openPage(Number(b.dataset.open)); editor.view.focus(); }
+  else if (b.dataset.del) {
+    const i = Number(b.dataset.del);
+    if (deleting !== i) { deleting = i; renderPages(); ($("pages").querySelector(`[data-del="${i}"]`) as HTMLElement).focus(); return; }
+    deleting = -1;
+    pages.splice(i, 1);
+    savePages();
+    openPage(i === page ? i - 1 : page > i ? page - 1 : page);
+    schedule();
+  } else { naming = { note: "", value: "" }; renderPages(); $("page-name").focus(); }
+});
+$("pages").addEventListener("change", (e) => {
+  const box = e.target as HTMLInputElement;
+  if (box.dataset.bare === undefined) return;
+  bare = box.checked;
+  store.set("floor:bare", bare ? "1" : "");
+  runProgram(false);
+});
+$("pages").addEventListener("keydown", (e) => {
+  if ((e.target as HTMLElement).id !== "page-name") return;
+  if (e.key === "Enter") { e.preventDefault(); addPage((e.target as HTMLInputElement).value); }
+  if (e.key === "Escape") { naming = null; renderPages(); ($("pages").querySelector("[data-add]") as HTMLElement).focus(); }
+});
+$("pages").addEventListener("focusout", (e) => {
+  const t = e.target as HTMLInputElement;
+  if (t.id !== "page-name" || !naming || t.value.trim()) return;
+  naming = null;
+  setTimeout(renderPages);
+});
+document.addEventListener("click", (e) => {
+  if (deleting < 0 || (e.target as HTMLElement).closest(".del")) return;
+  deleting = -1;
+  renderPages();
+}, true);
 let timer: number | undefined;
 function schedule() {
   clearTimeout(timer);
@@ -136,12 +251,12 @@ function fingerprint(rec: TickRecord): string {
 function runProgram(fresh: boolean) {
   const t0 = performance.now();
   try {
-    prog = compile(src, { syntax });
+    prog = compile(pages[0].text, { syntax, file: MAIN, ...(bare ? { env: [] } : {}), read: (path) => pages.find((p) => p.name === path)?.text });
     errors = [];
   } catch (e) {
     if (e instanceof CompileErrors) {
       errors = e.errors;
-      editor.markErrors(errors.map((x) => x.loc?.line ?? 0));
+      markErrors();
       renderStatus(0);
       renderPanel();
       updateTutorial();
@@ -149,7 +264,7 @@ function runProgram(fresh: boolean) {
     }
     throw e;
   }
-  editor.markErrors([]);
+  markErrors();
   rt = new Runtime(prog);
   try {
     rt.run(200);
@@ -177,7 +292,10 @@ function loadExample(id: string, fresh = true) {
   const ex = PROGRAMS.find((e) => e.id === id) ?? EXAMPLES.find((e) => e.id === DEFAULT)!;
   exampleId = ex.id;
   ($("example") as HTMLSelectElement).value = ex.id;
-  src = savedSource(ex.id) ?? exampleSource(ex.src);
+  pages = savedPages(ex.id) ?? [{ name: MAIN, text: ex.src }, ...(ex.pages ?? [])].map((p) => ({ ...p, text: rewritten(p.text, DEFAULT_SYNTAX) }));
+  naming = null;
+  deleting = -1;
+  errors = [];
   consoleInputs = [];
   consoleLog = [];
   typed = [];
@@ -192,7 +310,9 @@ function loadExample(id: string, fresh = true) {
   }
   prevPrints = null;
   sel = -1;
-  editor.setDoc(src);
+  followFrontMatter(pages[0].text);
+  editor.forget();
+  openPage(0);
   clearTimeout(timer);
   runProgram(fresh);
 }
@@ -270,7 +390,7 @@ function renderOutput() {
 
 function errorList(): string {
   const box = (cls: string, e: FloorError) =>
-    `<div class="${cls}">${e.loc ? `<button data-line="${e.loc.line}" data-col="${e.loc.col}">line ${e.loc.line}</button>` : ""}${esc(e.message)}</div>`;
+    `<div class="${cls}">${e.loc ? lineLink(e.loc, "") : ""}${esc(e.message)}</div>`;
   if (errors.length) return errors.map((e) => box("errbox", e)).join("");
   return [...(prog?.warnings ?? []).map((e) => box("warnbox", e)), ...(prog?.hints ?? []).map((e) => box("hintbox", e))].join("");
 }
@@ -291,7 +411,7 @@ function renderPanel() {
   if (tab === "watches") body = watchView(rec, prev);
   if (tab === "flow") body = flowView(rec);
   if (tab === "tests") body = testsView();
-  if (tab === "why") body = renderWhy(rt, prog, rec.tick, whyTarget, whyBack.length > 0, { esc, val, sendHtml, link: whyLink, lisp: syntax.options.lisp });
+  if (tab === "why") body = renderWhy(rt, prog, rec.tick, whyTarget, whyBack.length > 0, { esc, val, sendHtml, link: whyLink, line: lineLink, lisp: syntax.options.lisp });
   p.innerHTML = head + body;
   if (tab === "state") {
     const f = document.getElementById("relfilter") as HTMLInputElement | null;
@@ -327,7 +447,7 @@ function tickView(rec: TickRecord): string {
       `<li><span class="mono">${esc(r.src)}</span><span class="from" style="flex-basis:100%">${r.bindings.map(([k, v]) => `${esc(k)} = ${val(v)}`).join(", ")} · its messages arrive next tick` +
       `${viewLink(prog!.whens[r.when].view, prog!.whens[r.when].plan.locals, r.bindings, r.src)}</span></li>`).join("") + `</ul>`;
   }
-  if (rec.errors.length) h += `<h3>Errors</h3>` + rec.errors.map((e) => `<div class="errbox">${e.loc ? `<button data-line="${e.loc.line}" data-col="${e.loc.col}">line ${e.loc.line}</button>` : ""}${esc(e.message)}</div>`).join("");
+  if (rec.errors.length) h += `<h3>Errors</h3>` + rec.errors.map((e) => `<div class="errbox">${e.loc ? lineLink(e.loc, "") : ""}${esc(e.message)}</div>`).join("");
 
   const changed = [...rec.changes].filter(([n]) => n !== "now" && !prog!.rels.get(n)?.view);
   if (changed.length) {
@@ -395,9 +515,9 @@ function stateView(rec: TickRecord, prev: TickRecord | null): string {
       const before = prev?.actors.get(a.id);
       h += `<div class="actor"><div class="hd"><span class="id">@${esc(a.id)}</span><span class="cls">${esc(a.cls)}${rec.spawned.includes(a.id) && rec.tick > 0 ? " · new" : ""}</span></div><dl>`;
       for (const [k, v] of a.fields) {
-        const priv = cls.state.find((s) => s.name === k)?.priv;
+        const pub = cls.shown.has(k);
         const changed = before && key(before.fields.get(k)!) !== key(v);
-        h += `<dt class="${priv ? "priv" : ""}">${esc(k)}${priv ? " (private)" : ""}</dt><dd class="${changed ? "changed" : ""}">${val(v)}</dd>`;
+        h += `<dt class="${pub ? "" : "priv"}"${pub ? "" : ` title="Private: rules can't read it"`}>${pub ? "pub " : ""}${esc(k)}</dt><dd class="${changed ? "changed" : ""}">${val(v)}</dd>`;
       }
       h += `</dl></div>`;
     }
@@ -433,10 +553,10 @@ function testsView(): string {
   const failed = rs.filter((r) => !r.passed).length;
   let h = `<p class="${failed ? "bad" : "muted"}">${rs.length - failed} of ${rs.length} test${rs.length === 1 ? "" : "s"} passed.</p>`;
   for (const r of rs) {
-    h += `<div class="test ${r.passed ? "ok" : "bad"}"><div><span class="mark">${r.passed ? "✓" : "✗"}</span> <button class="linkish" data-line="${r.loc.line}" data-col="${r.loc.col}">${esc(r.name)}</button></div><ul>`;
+    h += `<div class="test ${r.passed ? "ok" : "bad"}"><div><span class="mark">${r.passed ? "✓" : "✗"}</span> <button class="linkish" data-page="0" data-line="${r.loc.line}" data-col="${r.loc.col}">${esc(r.name)}</button></div><ul>`;
     for (const e of r.expects) {
       const where = e.without.length ? ` <span class="muted">without at ${e.without.join(", at ")}</span>` : "";
-      h += `<li class="${e.passed ? "ok" : "bad"}"><span class="mark">${e.passed ? "✓" : "✗"}</span> <button class="linkish mono" data-line="${e.loc.line}" data-col="${e.loc.col}">${esc(e.src)}</button>${where}` +
+      h += `<li class="${e.passed ? "ok" : "bad"}"><span class="mark">${e.passed ? "✓" : "✗"}</span> <button class="linkish mono" data-page="0" data-line="${e.loc.line}" data-col="${e.loc.col}">${esc(e.src)}</button>${where}` +
         `<div class="${e.passed ? "muted small" : "o-err"}">${esc(e.detail)}</div></li>`;
     }
     h += `</ul></div>`;
@@ -522,23 +642,28 @@ function setSyntax(next: SyntaxOptions) {
   }
   const to = new Syntax(next);
   const from = syntax;
-  let text = src, same = true;
-  try {
-    const read = readSource(src, from);
-    const before = read.syntax.parse(read.body);
-    const clash = to.clashes(before);
-    if (clash.length) {
-      syntaxNote = { ok: false, text: `Your code uses ${clash.map((n) => `'${n}'`).join(", ")} as a name, which is a keyword in that syntax. Rename it first.` };
+  let same = true;
+  const texts: string[] = [];
+  for (const p of pages) {
+    const which = pages.length > 1 ? p.name : "Your code";
+    try {
+      const read = readSource(p.text, from);
+      if (read.frontMatter && p !== pages[0]) { texts.push(p.text); continue; } // it says what it is written in, and stays so
+      const before = read.syntax.parse(read.body);
+      const clash = to.clashes(before);
+      if (clash.length) {
+        syntaxNote = { ok: false, text: `${which} uses ${clash.map((n) => `'${n}'`).join(", ")} as a name, which is a keyword in that syntax. Rename it first.` };
+        renderPanel();
+        return;
+      }
+      const body = to.print(before);
+      texts.push(read.frontMatter ? frontMatterFor(to) + body : body); // front matter, if there was one, names the new syntax
+      same &&= samePrograms(before, to.parse(body));
+    } catch (e) {
+      syntaxNote = { ok: false, text: `Fix the errors in ${pages.length > 1 ? p.name : "your code"} first: it has to be read before it can be rewritten. (${e instanceof Error ? e.message : e})` };
       renderPanel();
       return;
     }
-    const body = to.print(before);
-    text = read.frontMatter ? frontMatterFor(to) + body : body; // front matter, if there was one, names the new syntax
-    same = samePrograms(before, to.parse(body));
-  } catch (e) {
-    syntaxNote = { ok: false, text: `Fix the errors in your code first: it has to be read before it can be rewritten. (${e instanceof Error ? e.message : e})` };
-    renderPanel();
-    return;
   }
   convertInputs(from, to);
   syntax = to;
@@ -546,10 +671,12 @@ function setSyntax(next: SyntaxOptions) {
   syntaxNote = same
     ? { ok: true, text: `Rewritten as ${syntaxLabel(to)}. Floor checked it is the same program.` }
     : { ok: false, text: "The rewritten code reads back as a different program. This is a bug in the printer; please report it." };
-  editor.setSyntax(syntax);
   updatePlaceholder();
   renderTutorial();
-  editor.setDoc(text);
+  pages.forEach((p, i) => { p.text = texts[i]; });
+  editor.setSyntax(page === 0 ? syntax : pageSyntax(pages[page]));
+  editor.setDoc(texts[page]);
+  savePages();
   clearTimeout(timer);
   runProgram(false);
 }
@@ -561,7 +688,7 @@ function setSyntax(next: SyntaxOptions) {
 function followFrontMatter(text: string) {
   let read;
   try { read = readSource(text, syntax); } catch { return; } // a broken one is reported when the program runs
-  if (!read.frontMatter || JSON.stringify(read.syntax.options) === JSON.stringify(syntax.options)) return;
+  if (!read.frontMatter || sameSyntax(read.syntax, syntax)) return;
   const from = syntax;
   syntax = read.syntax;
   store.set("floor:syntax", JSON.stringify(syntax.options));
@@ -576,6 +703,7 @@ function followFrontMatter(text: string) {
 /** Put front matter naming the current syntax at the top of the program, or take it away. */
 function toggleFrontMatter() {
   let fm;
+  const src = pages[page].text;
   try { fm = parseFrontMatter(src); } catch (e) {
     syntaxNote = { ok: false, text: `Fix the front matter first: ${e instanceof Error ? e.message : e}` };
     renderPanel();
@@ -610,11 +738,11 @@ watch goal(a)`, "program");
       <p>Lisp uses fixed notation. Put the operation first, enclose parameters in <code>[]</code> and start comments with <code>;</code>. Choose another preset to customize individual features and keywords.</p>`;
   }
   let hasFm = false;
-  try { hasFm = !!parseFrontMatter(src); } catch { hasFm = true; }
+  try { hasFm = !!parseFrontMatter(pages[page].text); } catch { hasFm = true; }
   h += `<h3>Front matter</h3><p class="muted">A file can start with a few lines between <code>---</code> that say which syntax it is in, so any tool reads it right.
     Without them it is in the latest default syntax; <code>syntax: 3</code> pins this version of the default. See <code>docs/learn.md</code>.</p>
     <pre>${esc(frontMatterFor(syntax).trimEnd())}</pre>
-    <button data-frontmatter class="fm-toggle">${hasFm ? "Remove the front matter from this program" : "Add this front matter to the program"}</button>`;
+    <button data-frontmatter class="fm-toggle">${hasFm ? `Remove the front matter from ${pages.length > 1 ? pages[page].name : "this program"}` : `Add this front matter to ${pages.length > 1 ? pages[page].name : "the program"}`}</button>`;
   if (o.lisp) return h;
   for (const g of Object.keys(GROUP_TITLES) as Group[]) {
     const feats = FEATURES.filter((f) => f.group === g);
@@ -754,7 +882,7 @@ $("tabs").addEventListener("click", (e) => {
 $("panel").addEventListener("click", (e) => {
   const t = e.target as HTMLElement;
   const line = t.closest("[data-line]") as HTMLElement | null;
-  if (line) { editor.goto(Number(line.dataset.line), Number(line.dataset.col)); return; }
+  if (line) { if (Number(line.dataset.page ?? page) !== page) openPage(Number(line.dataset.page)); editor.goto(Number(line.dataset.line), Number(line.dataset.col)); return; }
   const why = t.closest("[data-why]") as HTMLElement | null;
   if (why) { e.preventDefault(); openWhy(whyLinks[Number(why.dataset.why)]); return; }
   if (t.closest("[data-whyback]")) { whyTarget = whyBack.pop() ?? null; renderPanel(); return; }
@@ -846,6 +974,7 @@ function useAnswer(task: number, k: number) {
   if (!a) return;
   if (exampleId !== lessonProgramId(currentLesson)) loadExample(lessonProgramId(currentLesson), false);
   const { kind, text } = answerText(a, syntax);
+  if (kind !== "console" && page !== 0) openPage(0);
   const doc = editor.view.state.doc.toString();
   if (kind === "add") {
     const end = doc.length;

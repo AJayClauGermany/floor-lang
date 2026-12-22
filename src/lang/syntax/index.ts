@@ -142,6 +142,7 @@ export function namesOf(p: Program): Set<string> {
     }
     if (!x || typeof x !== "object") return;
     const o = x as Record<string, unknown>;
+    if (typeof o.as === "string" && /^[a-z_]/.test(o.as)) out.add(o.as); // an import's new name
     const skipName = o.k === "ref" || (key === "decl" && o.k === "spawn"); // @names can't clash with keywords
     for (const k of skipName ? ["rel", "msg"] : ["name", "rel", "msg"]) {
       const v = o[k];

@@ -183,12 +183,13 @@ syntax: lisp
 
 ; ── 7. Actors ────────────────────────────────────────────────────
 ; An actor owns its state; nobody else can write it. Others send messages,
-; which arrive on the next tick. Rules can read public state as facts.
+; which arrive on the next tick. What an actor has is private until `pub`:
+; rules can read public state, and others can send public messages.
 (interface Shop
   (order [item qty]))
 
-; public: rules see Bakery.baked(b, n)
-; hidden from rules
+; rules see Bakery.baked(b, n)
+; private: only this actor sees it
 ; Several handlers for one message are clauses: the first whose
 ; patterns and guard fit runs. `sender` is who sent it (an Option).
 ; change our own state
@@ -197,13 +198,13 @@ syntax: lisp
 ; an effect for the outside world
 ; remove facts
 ; make an actor at the end of the tick
-(actor Bakery [name: String]
+(actor Bakery [(pub name): String]
   (implements Shop)
-  (state baked 0)
-  (state open false)
-  (private ovens 2)
+  (pub (state baked 0))
+  (pub (state open false))
+  (state ovens 2)
 
-  (on order [item qty] (guard (and open (> qty 0)))
+  (pub (on order [item qty] (guard (and open (> qty 0)))
     (match (lookup price item)
       (case (Some cents)
         (set! baked (+ baked qty))
@@ -211,28 +212,28 @@ syntax: lisp
         (send sender (receipt item (* qty cents)))
         (emit (print (interpolate name " sells " qty " " item))))
       (case None
-        (send sender (sorry item)))))
-  (on order [item _]
-    (send sender (sorry item)))
-  (on open_up []
+        (send sender (sorry item))))))
+  (pub (on order [item _]
+    (send sender (sorry item))))
+  (pub (on open_up []
     (set! open true)
-    (insert (opened self now)))
-  (on close []
-    (set! open false))
-  (on discontinue [item]
-    (retract (price item _)))
-  (on hire [who: String]
+    (insert (opened self now))))
+  (pub (on close []
+    (set! open false)))
+  (pub (on discontinue [item]
+    (retract (price item _))))
+  (pub (on hire [who: String]
     (spawn helper (Customer who))
-    (send helper (want "cake" 1))))
+    (send helper (want "cake" 1)))))
 
-(actor Customer [name: String]
-  (state spent 0)
-  (on want [item qty]
-    (send @bakery (order item qty)))
-  (on receipt [item cents]
-    (set! spent (+ spent cents)))
-  (on sorry [item]
-    (emit (print (interpolate name " can't get " item)))))
+(actor Customer [(pub name): String]
+  (pub (state spent 0))
+  (pub (on want [item qty]
+    (send @bakery (order item qty))))
+  (pub (on receipt [item cents]
+    (set! spent (+ spent cents))))
+  (pub (on sorry [item]
+    (emit (print (interpolate name " can't get " item))))))
 
 ; Named actors made at tick 0.
 (spawn @bakery (Bakery "Crumb"))
@@ -299,8 +300,8 @@ syntax: lisp
 
 ; Handlers may declare what they do, and Floor checks it.
 (actor Clerk []
-  (on note [item: String] (! reads emits)
-    (emit (print (interpolate item ": " (lookup price item))))))
+  (pub (on note [item: String] (! reads emits)
+    (emit (print (interpolate item ": " (lookup price item)))))))
 (spawn @clerk (Clerk))
 (at 5
   (send @clerk (note "cake")))
@@ -335,7 +336,20 @@ syntax: lisp
   (expect (just_opened b) leads-to (sold _ _ _) within 1)
   (expect (sold _ _ _) only-after (opened @bakery _)))
 
-; ── 11. Syntax and front matter ──────────────────────────────────
+; ── 11. Imports ──────────────────────────────────────────────────
+; `from … use …` lists the names to bring in, from a library (a bare name)
+; or another file (a path in quotes). Functions, relations, types and actor
+; classes can be imported once their file marks them `pub`, as in
+;   pub fn balance(till) is …
+; Particular actors, ticks and checks stay behind.
+;   from "till.floor" use Till, balance as takings
+; `unstable_` marks a library that may still change. A random draw depends
+; only on its seed, the last argument, so a run can always be replayed.
+(use unstable_random roll shuffle)
+(show [(roll 6 "a") (roll 6 "a") (roll 6 "b")])  ; [2, 2, 4]
+(show (shuffle ["pie" "cake" "bun"] "today"))
+
+; ── 12. Syntax and front matter ──────────────────────────────────
 ; Floor's meaning is kept apart from how it is written. A file can start
 ; with front matter that says which syntax it uses, as a preset and any
 ; single options:

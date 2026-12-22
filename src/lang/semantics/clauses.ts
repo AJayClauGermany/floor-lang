@@ -13,7 +13,7 @@
 // A message no clause matches fails like any handler error (Erlang's function_clause):
 // the message is logged with the error and the actor's state is unchanged.
 
-import { FloorError, type Loc } from "../core/errors.ts";
+import { FloorError, lineOf, type Loc } from "../core/errors.ts";
 import type { Annotations, Arm, Decl, EffectKind, Expr, Handler, Program, Stmt } from "../core/model.ts";
 import { EFFECTS } from "../core/model.ts";
 import { canonical } from "../core/compare.ts";
@@ -81,7 +81,7 @@ export function mergeClauses(ast: Program, report: (e: FloorError) => void): { a
       const { subject, arms, fail, ...signature } = merge<Stmt[]>(d.name, g, report);
       const loc = h.loc;
       arms.push({ pat: { k: "wild", loc }, body: [{ k: "let", pat: { k: "wild", loc }, e: fail, loc }] });
-      handlers.push({ ...signature, body: [{ k: "match", e: subject, arms, loc }] });
+      handlers.push({ ...signature, ...(g.some((c) => c.pub) ? { pub: true as const } : {}), body: [{ k: "match", e: subject, arms, loc }] });
     }
     const out: Decl = { ...d, handlers, order: d.order && dropRepeats(d.order, d.handlers) };
     written.set(out, d);
@@ -113,7 +113,7 @@ function merge<B extends Expr | Stmt[]>(actor: string | null, clauses: (Clause &
     if (arity(c) !== k) {
       report(new FloorError(`Every clause of ${what} must take the same number of arguments: this one takes ${arity(c)}, the first takes ${k}`, c.loc, "check"));
     } else if (all) {
-      report(new FloorError(`This clause of ${what} never runs: the clause at line ${all.line} handles every ${first.name} ${actor ? "message" : "call"}`, c.loc, "check"));
+      report(new FloorError(`This clause of ${what} never runs: the clause at ${lineOf(all)} handles every ${first.name} ${actor ? "message" : "call"}`, c.loc, "check"));
     } else if (catchAll(c)) all = c.loc;
   }
   const declared = clauses.filter((c) => c.effects);

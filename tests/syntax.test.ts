@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  CLASSIC, CLASSIC_SYNTAX, DEFAULT_SYNTAX, commentsOf, convert, FEATURES, Floor, PRESETS, samePrograms, show, Syntax, validate, VOCABULARY,
+  CLASSIC, CLASSIC_SYNTAX, DEFAULT_SYNTAX, commentsOf, convert, FEATURES, Floor, PRESETS, RECOMMENDED, samePrograms, show, Syntax, validate, VOCABULARY,
   TupleSet, type Runtime, type SyntaxOptions,
 } from "../src/lang/index.ts";
 import { lex } from "../src/lang/syntax/lexer.ts";
@@ -245,14 +245,14 @@ describe("binding sigils", () => {
     show [2, 3].map(square)
     fact point(2)
     actor Counter(label) {
-      state n = 0
-      on add(offset) {
+      pub state n = 0
+      pub on add(offset) {
         for point(x) {
           n := n + x + offset
           emit result("{label}: {n}, {x}")
         }
       }
-      on reset(n) => { n: n }
+      pub on reset(n) => { n: n }
     }
     spawn @a = Counter("A")
     relation current(v) if Counter.n(@a, v)
@@ -318,7 +318,7 @@ describe("binding sigils", () => {
     const syn = profile("explicit");
     expect(() => syn.parse("fn f(x) = ?x")).toThrow(/query variable/);
     expect(() => syn.parse("fact p(1)\nshow &p")).toThrow(/function passed as a value/);
-    expect(() => syn.parse("actor A() { state $n = 1 on f(n) { emit seen($n) } }")).toThrow(/actor state field/);
+    expect(() => syn.parse("actor A() { state $n = 1 pub on f(n) { emit seen($n) } }")).toThrow(/actor state field/);
     expect(() => profile("minimal").parse("actor A() { state $n = 1 }")).toThrow();
   });
 });
@@ -440,7 +440,7 @@ describe("printing edge cases", () => {
     const a = DEFAULT_SYNTAX.parse("fn f(x) = if x > 1 then 1 else 2");
     const b = DEFAULT_SYNTAX.parse("fn f(x) = if x < 100 then 1 else 2");
     expect(samePrograms(a, b)).toBe(false);
-    const src = `actor A {\n  state n = 0\n  on go(x) {\n    // only big ones\n    if x > 3 { n := x }\n  }\n}\n`;
+    const src = `actor A {\n  pub state n = 0\n  pub on go(x) {\n    // only big ones\n    if x > 3 { n := x }\n  }\n}\n`;
     const core = DEFAULT_SYNTAX.parse(src);
     expect(DEFAULT_SYNTAX.print(core)).toContain("if x > 3");
     expect(commentsOf(core)).toEqual(["only big ones"]);
@@ -456,5 +456,13 @@ describe("printing edge cases", () => {
     }
     expect(DEFAULT_SYNTAX.print(DEFAULT_SYNTAX.parse("fn f(x) = getOr(None, 1)"))).toContain("(None).getOr(1)");
     expect(DEFAULT_SYNTAX.print(DEFAULT_SYNTAX.parse("fn f(x) = x + 0.0000001"))).toContain("x + 0.0000001");
+  });
+});
+
+describe("options that can't be read back", () => {
+  it("refuses bare functions and bare rules with ==, which look the same", () => {
+    const bare = { ...RECOMMENDED, clauseKeywords: false, words: { ...RECOMMENDED.words, fn: "" } };
+    expect(validate(bare)).toEqual([]);
+    expect(validate({ ...bare, equality: "double" }).join()).toContain("could be either");
   });
 });

@@ -1,6 +1,6 @@
 // The Guide tab: a one-page tour of Floor, shown in the chosen syntax.
 
-import type { Syntax } from "../lang/index.ts";
+import { PRELUDE, STD, type Syntax } from "../lang/index.ts";
 import { makeFmt } from "./lessons.ts";
 
 /** The guide's code, written in the default syntax and converted to the chosen one. */
@@ -24,10 +24,10 @@ watch ancestor(who, "Cy")                           // a live query`,
   objects: `record Receipt(amount, tick)        // immutable value
 interface Account { deposit(amount) }
 actor Savings(owner) : Account {
-  state balance = 0                 // public: rules see the balance
-  private state notes = []          // hidden from rules
-  on clear() => { balance: 0 }      // next fields, computed together
-  on deposit(amount) {
+  pub state balance = 0             // pub: rules can read it
+  state notes = []                  // private: only this actor can
+  pub on clear() => { balance: 0 }      // next fields, computed together
+  pub on deposit(amount) {
     balance := balance + amount     // the actor's own state
     insert ledger(self, amount, now) // a fact, applied at the end of the tick
     emit print("{owner} +{amount}") // an effect for the outside world
@@ -41,6 +41,10 @@ spawn @alice = Savings("Alice")`,
 never "{who} is overdrawn" if balance(who, b), b < 0  // rolls the tick back
 warn "No keeper" if now(_), not keeper(_)            // only flags it
 scene "The storm" { @ana <- go("lighthouse") }      // ordered input`,
+  imports: `from unstable_random use roll, shuffle   // a library, by name
+from "dice.floor" use Throw, points as worth   // another file, in quotes
+show roll(6, "first")                 // the same seed, the same roll
+pub fn deal(cards, round) is cards.shuffle(["deal", round])`,
 };
 
 export function guideHtml(syntax: Syntax): string {
@@ -75,11 +79,17 @@ ${code("logic")}
 
 <h3 class="p-obj">Objects: records and actors</h3>
 ${code("objects")}
-<p>A record is an immutable value with named fields. An actor has a stable identity and owns its state across ticks. No one else can write its state; rules can read the public part. Interfaces give polymorphism without inheritance, and are relations too: ${f.q("Account(a)")}.</p>
+<p>A record is an immutable value with named fields. An actor has a stable identity and owns its state across ticks. No one else can write its state, and rules can read only what is marked ${f.kw("pub")}. Messages are private too: without ${f.kw("pub")}, or an interface that has it, a message is one the actor can only send itself. Interfaces give polymorphism without inheritance, and are relations too: ${f.q("Account(a)")}.</p>
 
 <h3 class="p-react">Reactive: ticks and reactions</h3>
 ${code("reactive")}
 <p>Named scenes run in source order, one per tick. In a scene program, only actors change their fields and rows beginning with their own identity. Use numbered <code>at</code> blocks instead for sparse schedules.</p>
+
+<h3>Imports: libraries and other files</h3>
+${code("imports")}
+<p>A definition is private to its file until ${f.kw("pub")} makes it public. Only the names in the list come in, and each brings what it needs. You can import functions, relations, types, interfaces and actor classes. Particular actors, scenes, reactions, checks and watches stay with the file that runs. Both orders work: ${f.kw("from")} … ${f.kw("use")} … or ${f.kw("use")} … ${f.kw("from")} …. Add a file with <strong>+ File</strong> above the editor, or open the <a href="#imports" data-example="imports">Imports example</a>.</p>
+<p>Every program has the <em>prelude</em>: ${PRELUDE.map((n) => `<code>${n}</code>`).join(" ")}. The rest is in libraries: ${Object.keys(STD).map((n) => `<code>${n}</code>`).join(", ")}. This playground also brings all of them but <code>unstable_random</code> into scope, so importing from those is optional and changes nothing. Tick <strong>Prelude only</strong> above the editor to run without that.</p>
+<p>Names starting with <code>unstable_</code> are libraries that may change in any version. A random draw is a function of its last argument, the seed, so a run can be replayed. Make draws differ by what you put in the seed, such as ${f.e(`[now, self, "attack"]`)}. For a different run each time, send the program a seed. See the <a href="#random" data-example="random">Random example</a>.</p>
 
 <h3>Effects: what each place may do</h3>
 <p>Code never changes the world while it runs: it asks, and the tick decides. So each place you write code allows some effects and not others, and you can see where a program moves from computing to changing things.</p>
@@ -117,7 +127,7 @@ syntax: ${lisp ? "lisp" : "python"}
 <p>Click any row in the State, Watches or Tick tab, or type <code>why</code> followed by a query like ${f.q("knows(@ana, s)")} in the console, to see why it holds at the selected tick: the rule, its bindings and the facts it used, down to the facts the program started with and the messages that changed them. If nothing matches, the Why tab shows, for each rule, the first part of its body that ruled it out.</p>
 
 <h3>Examples</h3>
-<p><a href="#learn" data-example="learn">The whole language</a> · <a href="#functions" data-example="functions">Functional</a> · <a href="#logic" data-example="logic">Logic</a> · <a href="#reactive" data-example="reactive">Reactive</a> · <a href="#objects" data-example="objects">Objects</a> · <a href="#story" data-example="story">Story: all four together</a> · <a href="#effects" data-example="effects">Effects</a></p>
+<p><a href="#learn" data-example="learn">The whole language</a> · <a href="#functions" data-example="functions">Functional</a> · <a href="#logic" data-example="logic">Logic</a> · <a href="#reactive" data-example="reactive">Reactive</a> · <a href="#objects" data-example="objects">Objects</a> · <a href="#story" data-example="story">Story: all four together</a> · <a href="#effects" data-example="effects">Effects</a> · <a href="#random" data-example="random">Random</a> · <a href="#imports" data-example="imports">Imports</a></p>
 </div>
 `;
 }

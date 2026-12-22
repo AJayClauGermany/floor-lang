@@ -11,12 +11,16 @@ import type { Concept } from "../core/frontend.ts";
 export type Word =
   | "type" | "fn" | "let" | "then" | "else" | "match" | "case" | "true" | "false" | "show"
   | "rel" | "fact" | "rule" | "never" | "warn" | "watch" | "for"
-  | "actor" | "interface" | "implements" | "state" | "private" | "on" | "spawn" | "self"
+  | "actor" | "interface" | "implements" | "state" | "on" | "spawn" | "self"
   | "insert" | "retract" | "emit" | "when" | "now" | "key"
   // contextual: only keywords where nothing else could go, so they can still be names
   | "prev" | "test" | "expect" | "without" | "once" | "historically" | "since" | "forall"
   // contextual, inside an expectation; leads_to and only_after may be phrases of up to three words
-  | "always" | "eventually" | "leads_to" | "within" | "only_after";
+  | "always" | "eventually" | "leads_to" | "within" | "only_after"
+  // contextual, at the start of an import
+  | "from" | "use"
+  // contextual, before a declaration, a member of an actor or one of its parameters
+  | "pub";
 
 export interface SyntaxOptions {
   /** Alternative grammar, not a spelling override. */
@@ -26,6 +30,7 @@ export interface SyntaxOptions {
   comments: "slash" | "hash" | "dash";
   interpolation: "brace" | "dollar" | "hash";
   sigils: "current" | "minimal" | "explicit";
+  imports: "from" | "names";
   // functional
   lambda: "arrow" | "backslash" | "python" | "bars";
   conditional: "then" | "ternary" | "python";
@@ -63,15 +68,16 @@ export const CLASSIC_WORDS: Record<Word, string> = {
   type: "type", fn: "fn", let: "let", then: "then", else: "else", match: "match", case: "case",
   true: "true", false: "false", show: "show", rel: "rel", fact: "fact", rule: "rule", never: "never",
   warn: "warn", watch: "watch", for: "for", actor: "actor", interface: "interface", implements: "implements",
-  state: "state", private: "private", on: "on", spawn: "spawn", self: "self", insert: "insert",
+  state: "state", pub: "pub", on: "on", spawn: "spawn", self: "self", insert: "insert",
   retract: "retract", emit: "emit", when: "when", now: "now", key: "key",
   prev: "prev", test: "test", expect: "expect", without: "without",
   once: "once", historically: "historically", since: "since", forall: "forall",
   always: "always", eventually: "eventually", leads_to: "leads to", within: "within", only_after: "only after",
+  from: "from", use: "use",
 };
 
 export const CLASSIC: SyntaxOptions = {
-  blocks: "braces", comments: "slash", interpolation: "brace", sigils: "current",
+  blocks: "braces", comments: "slash", interpolation: "brace", sigils: "current", imports: "from",
   lambda: "arrow", conditional: "then", match: "rust", chains: "pipe",
   logicOps: "words", definition: "equals", equality: "double", comparisons: "full", concat: "plusplus", spread: "dots",
   rules: "neck", clauseKeywords: true, subjectFirst: false, comprehension: "bar",
@@ -123,7 +129,7 @@ export const PRESETS: Preset[] = [
     options: {
       ...CLASSIC, blocks: "indent", comments: "hash", lambda: "python", conditional: "python", match: "python",
       chains: "method", rules: "if", comprehension: "for", send: "dot", assign: "self", implements: "keyword",
-      words: w({ fn: "def", on: "def", actor: "class", interface: "protocol", state: "" }),
+      words: w({ fn: "def", on: "def", actor: "class", interface: "protocol", state: "", use: "import", pub: "public" }),
     },
   },
   {
@@ -131,9 +137,9 @@ export const PRESETS: Preset[] = [
     label: "JavaScript-like",
     blurb: "Braces, function and class, arrow functions, c ? a : b, &&, ${} templates, this.x = v, new.",
     options: {
-      ...CLASSIC, interpolation: "dollar", conditional: "ternary", chains: "method", logicOps: "c",
+      ...CLASSIC, interpolation: "dollar", imports: "names", conditional: "ternary", chains: "method", logicOps: "c",
       rules: "if", comprehension: "for", send: "dot", assign: "self", implements: "keyword", spawn: "assign",
-      words: w({ fn: "function", actor: "class", state: "", on: "", self: "this", spawn: "new" }),
+      words: w({ fn: "function", actor: "class", state: "", on: "", self: "this", spawn: "new", use: "import", pub: "public" }),
     },
   },
   {
@@ -143,7 +149,7 @@ export const PRESETS: Preset[] = [
     options: {
       ...CLASSIC, blocks: "end", comments: "hash", interpolation: "hash", lambda: "bars", match: "haskell",
       chains: "method", rules: "if", comprehension: "for", send: "dot", assign: "equals", spawn: "assign",
-      words: w({ fn: "def", on: "def", actor: "class", state: "attr", spawn: "new" }),
+      words: w({ fn: "def", on: "def", actor: "class", state: "attr", spawn: "new", pub: "public" }),
     },
   },
   {
@@ -160,7 +166,7 @@ export const PRESETS: Preset[] = [
     label: "Two-letter",
     blurb: "The challenge: every keyword is two ASCII letters and every operator is one ASCII symbol.",
     options: {
-      blocks: "braces", comments: "hash", interpolation: "brace", sigils: "current",
+      blocks: "braces", comments: "hash", interpolation: "brace", sigils: "current", imports: "from",
       lambda: "bars", conditional: "ternary", match: "python", chains: "method",
       logicOps: "single", definition: "equals", equality: "single", comparisons: "minimal", concat: "caret", spread: "star",
       rules: "if", clauseKeywords: false, subjectFirst: false, comprehension: "bar",
@@ -168,10 +174,11 @@ export const PRESETS: Preset[] = [
       words: {
         type: "ty", fn: "fn", let: "my", then: "th", else: "el", match: "mt", case: "", true: "tt", false: "ff",
         show: "sh", rel: "rl", fact: "ft", rule: "ru", never: "no", warn: "nb", watch: "lo", for: "ea",
-        actor: "ac", interface: "tr", implements: "is", state: "st", private: "pv", on: "on", spawn: "mk",
+        actor: "ac", interface: "tr", implements: "is", state: "st", on: "on", spawn: "mk",
         self: "me", insert: "ad", retract: "rm", emit: "io", when: "on", now: "nw", key: "ky",
         prev: "pv", test: "ts", expect: "ex", without: "wo", once: "oc", historically: "hs", since: "sn", forall: "fa",
         always: "al", eventually: "ev", leads_to: "to", within: "wi", only_after: "af",
+        from: "fr", use: "us", pub: "pb",
       },
     },
   },
@@ -238,6 +245,13 @@ export const FEATURES: Feature[] = [
       { value: "brace", label: '"{x}"', like: "Python f-strings, C#, Rust" },
       { value: "dollar", label: '"${x}"', like: "JavaScript, Kotlin, Scala, Groovy" },
       { value: "hash", label: '"#{x}"', like: "Ruby, Elixir, CoffeeScript" },
+    ],
+  },
+  {
+    key: "imports", group: "general", title: "Imports", help: "Which comes first: the file or the names. Both orders can always be read.",
+    choices: [
+      { value: "from", label: 'from "dice.floor" use roll', like: "Python" },
+      { value: "names", label: 'use roll from "dice.floor"', like: "JavaScript, TypeScript" },
     ],
   },
   {
@@ -386,6 +400,11 @@ export const FEATURES: Feature[] = [
 
 /** Vocabulary: alternative spellings worth trying, per concept, with where they come from. */
 export const VOCABULARY: { word: Word; group: Group; choices: Choice<string>[] }[] = [
+  { word: "use", group: "general", choices: [
+    { value: "use", label: "use", like: "Rust, PHP, Perl" }, { value: "import", label: "import", like: "Python, JavaScript, Java, Haskell" }] },
+  { word: "pub", group: "general", choices: [
+    { value: "pub", label: "pub", like: "Rust, Zig, Gleam" }, { value: "public", label: "public", like: "Java, C#, Swift, TypeScript" },
+    { value: "export", label: "export", like: "JavaScript modules" }] },
   { word: "fn", group: "functional", choices: [
     { value: "fn", label: "fn", like: "Rust, Gleam" }, { value: "def", label: "def", like: "Python, Scala, Ruby, Elixir" },
     { value: "fun", label: "fun", like: "Kotlin, Koka, OCaml" }, { value: "function", label: "function", like: "JavaScript, Lua" },
@@ -457,7 +476,7 @@ export function activeWords(o: SyntaxOptions): Map<string, Concept[]> {
   };
   const used: Word[] = [
     "type", "fn", "let", "else", "match", "true", "false", "show", "rel", "never", "warn", "watch", "for",
-    "actor", "interface", "state", "private", "on", "spawn", "self", "emit", "when", "now",
+    "actor", "interface", "state", "on", "spawn", "self", "emit", "when", "now",
   ];
   if (o.conditional === "then") used.push("then");
   if (o.match === "python" || o.match === "haskell") used.push("case");
@@ -486,7 +505,7 @@ export function validate(o: SyntaxOptions): string[] {
     }
   }
   const mustHave: Word[] = ["type", "let", "else", "match", "true", "false", "show", "rel", "never", "warn", "watch", "for",
-    "actor", "interface", "private", "spawn", "self", "emit", "when", "now"];
+    "actor", "interface", "spawn", "self", "emit", "when", "now"];
   for (const k of mustHave) if (!o.words[k]) errs.push(`${k} needs a keyword`);
   if (o.conditional === "then" && !o.words.then) errs.push("then needs a keyword");
   if (o.match === "haskell" && !o.words.case) errs.push("case needs a keyword in case ... of matches");
@@ -496,7 +515,7 @@ export function validate(o: SyntaxOptions): string[] {
   // contextual words (key after a column, prev, once and historically before an atom,
   // since between two, forall at the start of a query item, test at the start of a
   // declaration, expect and without inside a test) may share a spelling with names
-  for (const k of ["key", "prev", "test", "expect", "without", "once", "historically", "since", "forall", "always", "eventually", "within"] as const) {
+  for (const k of ["key", "prev", "test", "expect", "without", "once", "historically", "since", "forall", "always", "eventually", "within", "from", "use", "pub"] as const) {
     if (!o.words[k]) errs.push(`${k} needs a keyword`);
     else if (!/^[a-z_][A-Za-z0-9_]*$/.test(o.words[k])) errs.push(`'${o.words[k]}' is not a lowercase word`);
   }
@@ -517,8 +536,19 @@ export function validate(o: SyntaxOptions): string[] {
       if (ltl[i][1] && ltl[i][1] === ltl[j][1]) errs.push(`'${ltl[i][1]}' starts both ${ltl[i][0]} and ${ltl[j][0]}`);
     }
   }
+  // these start a declaration, so they can't be spelled like another one's keyword
+  for (const k of ["from", "use", "pub"] as const) {
+    const other = activeWords(o).get(o.words[k])?.[0] ?? (o.words[k] === o.words.test ? "test" : undefined);
+    if (other) errs.push(`'${o.words[k]}' spells both ${k} and ${other}`);
+    if (FIXED_WORDS.includes(o.words[k]) || o.words[k] === "as") errs.push(`'${o.words[k]}' is already a keyword`);
+  }
+  for (const [a, b] of [["from", "use"], ["from", "pub"], ["use", "pub"]] as const) {
+    if (o.words[a] === o.words[b]) errs.push(`'${o.words[a]}' spells both ${a} and ${b}`);
+  }
   // state, on and fn may all be empty: members are told apart by their shape.
   if (o.lambda === "bars" && o.logicOps === "c") errs.push("|x| lambdas clash with || for or");
+  // p(n) if n = f(x): a function p with the guard n, or a rule that gives n a value
+  if (!o.words.fn && !o.clauseKeywords && o.equality === "double") errs.push("without a word for functions or rules, 'p(n) if n = 1' could be either; compare with a single = or give one of them a keyword");
   if (o.chains === "pipe" && o.comparisons === "minimal") errs.push("|> pipes need two-character operators; use nested calls or methods");
   return errs;
 }

@@ -3,13 +3,13 @@
 // not the reaction, so the listener can reply directly to `sender`.
 
 actor Person() {
-  state visiting is None
+  pub state visiting is None
 
-  on witness(secret) { insert heard(self, secret, self, self, 1) }
-  on visit(other) => { visiting: Some(other) }
-  on leave() => { visiting: None }
+  pub on witness(secret) { insert heard(self, secret, self, self, 1) }
+  pub on visit(other) => { visiting: Some(other) }
+  pub on leave() => { visiting: None }
 
-  on share(other) {
+  pub on share(other) {
     for strongest(self, secret, origin, p) {
       // Once the listener has acknowledged this story, repeat it more cautiously.
       let weight is if confirmed(self, other, secret, origin) then p / 4 else p / 2
@@ -17,7 +17,7 @@ actor Person() {
     }
   }
 
-  on learn(secret, origin, weight) {
+  pub on learn(secret, origin, weight) {
     match sender {
       Some(teller) => {
         insert heard(self, secret, origin, teller, weight)
@@ -27,7 +27,7 @@ actor Person() {
     }
   }
 
-  on acknowledged(secret, origin) {
+  pub on acknowledged(secret, origin) {
     match sender {
       Some(listener) => { insert confirmed(self, listener, secret, origin) }
       None => {}

@@ -21,7 +21,7 @@ type Group = "funTag" | "logicTag" | "objTag" | "reactTag";
 const GROUPS: Record<Group, Concept[]> = {
   funTag: ["type", "fn", "let", "then", "else", "match", "case", "show", "true", "false"],
   logicTag: ["rel", "fact", "rule", "never", "warn", "watch", "not", "and", "or", "for"],
-  objTag: ["actor", "interface", "implements", "spawn", "state", "on", "private", "self", "insert", "retract", "emit"],
+  objTag: ["actor", "interface", "implements", "spawn", "state", "on", "pub", "self", "insert", "retract", "emit"],
   reactTag: ["when", "now"],
 };
 
@@ -62,6 +62,7 @@ function floorLang(syntax: Syntax) {
   if (o.lisp) {
     for (const w of ["interpolate", "var", "call", "+", "-", "*", "/", "%", "=", "==", "!=", "<", "<=", ">", ">=", "++", "|>"]) words.set(w, "funTag");
     for (const w of ["send", "set!", "patch"]) words.set(w, "objTag");
+    for (const w of ["use", "as"]) words.set(w, "funTag");
     for (const w of ["alias", "atom", "query", "guard", "key", "lookup", "comp", "prev", "once", "historically", "since", "forall", "rel-fn", "rel-rule"]) words.set(w, "logicTag");
     for (const w of ["test", "expect", "without", "always", "eventually", "leads-to", "within", "only-after"]) words.set(w, "reactTag");
   }
@@ -120,6 +121,12 @@ function floorLang(syntax: Syntax) {
         if (inExpect && /[)\w]\s+$/.test(before) && [o.words.leads_to, o.words.only_after, o.words.within].some((p) => p.split(" ").includes(m[0]))) return "reactTag";
         // the contextual key word: after a column (name or type), before ',' or ')'
         if (m[0] === o.words.key && /[A-Za-z0-9_\])]\s*$/.test(stream.string.slice(0, stream.start)) && /^\s*[,)]/.test(stream.string.slice(stream.pos))) return "logicTag";
+        // an import: from and the use word starting a line, and each after the other's part
+        const { from, use } = o.words;
+        const starts = /^\s*$/.test(before);
+        if (m[0] === from && (starts ? /^\s+("|[a-z_]\w*\s)/.test(after) : new RegExp(`^\\s*${use}\\s.*\\s$`).test(before) && /^\s+["a-z_]/.test(after))) return "funTag";
+        if (m[0] === use && (starts ? /^\s+[A-Za-z_]/.test(after) && new RegExp(`\\s${from}\\s`).test(after) : new RegExp(`^\\s*${from}\\s+("[^"]*"|\\w+)\\s+$`).test(before))) return "funTag";
+        if (m[0] === "as" && new RegExp(`^\\s*(${from}|${use})\\s`).test(before)) return "funTag";
         if (/^[A-Z]/.test(m[0])) return "typeName";
         if (stream.peek() === "(") return "variableName.function";
         return "variableName";
@@ -173,23 +180,34 @@ const errorField = StateField.define<DecorationSet>({
 
 export function createEditor(parent: HTMLElement, doc: string, syntax: Syntax, onChange: (src: string) => void) {
   const lang = new Compartment();
-  const view = new EditorView({
-    parent,
-    state: EditorState.create({
-      doc,
-      extensions: [
-        basicSetup,
-        keymap.of([indentWithTab]),
-        lang.of(floorLang(syntax)),
-        syntaxHighlighting(style),
-        theme,
-        errorField,
-        EditorView.updateListener.of((u) => { if (u.docChanged) onChange(u.state.doc.toString()); }),
-      ],
-    }),
+  const fresh = (doc: string, syntax: Syntax) => EditorState.create({
+    doc,
+    extensions: [
+      basicSetup,
+      keymap.of([indentWithTab]),
+      lang.of(floorLang(syntax)),
+      syntaxHighlighting(style),
+      theme,
+      errorField,
+      EditorView.updateListener.of((u) => { if (u.docChanged) onChange(u.state.doc.toString()); }),
+    ],
   });
+  const view = new EditorView({ parent, state: fresh(doc, syntax) });
+  /** Files not shown now, each with its own cursor and undo history. */
+  const kept = new Map<string, EditorState>();
+  let current = "";
   return {
     view,
+    /** Show a file, where it was left if its text is the same. Doesn't count as a change. */
+    open(name: string, text: string, syntax: Syntax) {
+      if (current) kept.set(current, view.state);
+      const was = kept.get(name);
+      current = name;
+      view.setState(was && was.doc.toString() === text ? was : fresh(text, syntax));
+      view.dispatch({ effects: lang.reconfigure(floorLang(syntax)) });
+    },
+    /** Forget every file's cursor and undo history: another program is loaded. */
+    forget() { kept.clear(); current = ""; },
     setDoc(text: string) {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
     },

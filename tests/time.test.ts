@@ -135,11 +135,11 @@ const DESK = `
 // customers ask; the clerk answers one question per tick, the next one after
 actor Clerk() {
   state queue = []
-  on ask(who, q) {
+  pub on ask(who, q) {
     if empty(queue) { self <- work() }
     queue := queue ++ [[who, q]]
   }
-  on work() {
+  pub on work() {
     match queue {
       [[who, q], ...rest] => {
         queue := rest

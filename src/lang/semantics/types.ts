@@ -18,12 +18,12 @@
 // It also warns about `match` expressions that don't handle every case.
 
 import { SENDER } from "./clauses.ts";
+import { Builtin } from "./values.ts";
 import type { BodyItem, Expr, Stmt, TypeExpr } from "../core/model.ts";
-import { FloorError, type Loc } from "../core/errors.ts";
+import { byPlace, FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept } from "../core/frontend.ts";
 import type { ActorClass, CompiledProgram } from "./checker.ts";
 import { editDistance, isPattern, patVars, refs, type Plan, type Step } from "./interp.ts";
-import { BUILTINS } from "./builtins.ts";
 import { messageTypes } from "./contracts.ts";
 
 // ---------------------------------------------------------------- types
@@ -319,7 +319,7 @@ const SIGS: Record<string, { args: Arg[]; ret: (a: Ty[], fnRet: Ty) => Ty; lambd
   upper: { args: ["s"], ret: () => STR }, lower: { args: ["s"], ret: () => STR }, trim: { args: ["s"], ret: () => STR },
   split: { args: ["s", "s"], ret: () => listOf(STR) }, join: { args: ["l", "s"], ret: () => STR },
   startsWith: { args: ["s", "s"], ret: () => BOOL },
-  len: { args: ["sl"], ret: () => NUM }, count: { args: ["l"], ret: () => NUM, lambda: 1 }, empty: { args: ["l"], ret: () => BOOL }, "%empty": { args: ["l"], ret: () => BOOL }, "%noclause": { args: ["s", "l"], ret: () => BOT },
+  len: { args: ["sl"], ret: () => NUM }, count: { args: ["l"], ret: () => NUM, lambda: 1 }, empty: { args: ["l"], ret: () => BOOL }, "%empty": { args: ["l"], ret: () => BOOL }, "%noclause": { args: ["s", "l"], ret: () => BOT }, "%random": { args: ["*"], ret: () => NUM },
   contains: { args: ["sl"], ret: () => BOOL },
   map: { args: ["l"], ret: (_, f) => listOf(f), lambda: 1 },
   filter: { args: ["l"], ret: (a) => sameList(a[0]), lambda: 1 },
@@ -608,7 +608,7 @@ class Typer {
     this.final = true;
     this.pass();
     this.exhaustiveness();
-    const byLoc = (a: FloorError, b: FloorError) => (a.loc?.offset ?? 0) - (b.loc?.offset ?? 0);
+    const byLoc = (a: FloorError, b: FloorError) => byPlace(a.loc, b.loc);
     return {
       info: { rels: this.rels, fields: this.fields, fns: this.fns, ctorOwner: this.ctorOwner, emits: this.emits, ctors: this.ctors },
       errors: [...this.errors.values()].sort(byLoc),
@@ -620,13 +620,13 @@ class Typer {
 
   private err(msg: string, loc: Loc | undefined) {
     if (!this.final) return;
-    const k = `${loc?.offset}:${msg}`;
+    const k = `${loc?.file}:${loc?.offset}:${msg}`;
     if (!this.errors.has(k)) this.errors.set(k, new FloorError(msg, loc, "check"));
   }
 
   private warn(msg: string, loc: Loc | undefined) {
     if (!this.final) return;
-    const k = `${loc?.offset}:${msg}`;
+    const k = `${loc?.file}:${loc?.offset}:${msg}`;
     if (!this.warnings.has(k)) this.warnings.set(k, new FloorError(msg, loc, "check"));
   }
 
@@ -921,7 +921,7 @@ class Typer {
       case "var": {
         const v = c.env.get(e.name);
         if (v) return v.ty;
-        if (this.fnParams.has(e.name) || BUILTINS.has(e.name)) return FN;
+        if (this.fnParams.has(e.name) || this.builtin(e.name)) return FN;
         return ANY;
       }
       case "ctor": {
@@ -1072,13 +1072,20 @@ class Typer {
     return BOT;
   }
 
+  /** The built-in function a name stands for here, which an import can rename. */
+  private builtin(name: string): Builtin | undefined {
+    const g = this.p.interp.globals.get(name);
+    return g instanceof Builtin ? g : undefined;
+  }
+
   private call(e: Extract<Expr, { k: "call" }>, c: Ctx): Ty {
     const name = e.fn.k === "var" && !c.env.has(e.fn.name) ? e.fn.name : null;
-    if (name && !this.fnParams.has(name) && !BUILTINS.has(name)) {
+    const b = name && !this.fnParams.has(name) ? this.builtin(name) : undefined;
+    if (name && !this.fnParams.has(name) && !b) {
       for (const a of e.args) this.expr(a, c);
       return this.p.interp.relations.has(name) ? BOOL : ANY;
     }
-    const sig = name && !this.fnParams.has(name) ? SIGS[name] : undefined;
+    const sig = b && (SIGS[b.name] ?? SIGS[b.name.replace(/^%/, "")]);
     // an inline lambda given to a list builtin is only ever called with the list's elements
     const inline = sig?.lambda !== undefined && e.args[sig.lambda]?.k === "lambda" ? e.args[sig.lambda] as Extract<Expr, { k: "lambda" }> : null;
     const args = e.args.map((a) => (a === inline ? FN : this.expr(a, c)));
@@ -1091,8 +1098,7 @@ class Typer {
       decl?.forEach((t, i) => { if (t) this.fit(args[i], t, `Argument '${d?.params[i] ?? i + 1}' of ${name}`, e.args[i], c, e.args[i].loc); });
       return this.fns.get(name) ?? BOT;
     }
-    if (name && BUILTINS.has(name)) {
-      const b = BUILTINS.get(name)!;
+    if (b) {
       const [lo, hi] = typeof b.arity === "number" ? [b.arity, b.arity] : b.arity;
       if (args.length < lo || args.length > hi) {
         this.err(`${name} takes ${lo === hi ? lo : `${lo} to ${hi}`} argument${hi === 1 ? "" : "s"} but got ${args.length}`, e.loc);
@@ -1106,7 +1112,7 @@ class Typer {
           bad = true;
         }
       });
-      if (name === "min" || name === "max") {
+      if (b.name === "min" || b.name === "max") {
         if (args.length === 1 && !fits(args[0], "l")) { this.err(`${name} of one value expects a list but got ${singular(args[0])}`, e.args[0].loc); bad = true; }
       }
       if (bad) return BOT;
@@ -1253,6 +1259,12 @@ class Typer {
     if (nonActors || actors.any || !actors.refs || actors.refs.has("*")) return;
     const classes = [...actors.refs].map((n) => this.p.actors.get(n)).filter((x): x is ActorClass => !!x);
     if (!classes.length) return;
+    // a message to itself can only be sent by an actor of the class: anyone else's is certainly refused
+    const shut = classes.filter((k) => k.handlers.has(s.msg));
+    if (shut.length && shut.every((k) => !k.open.has(s.msg) && c.cls?.name !== k.name)) {
+      this.warn(`${shut[0].name}.${s.msg} is private: only the actor itself can send it. To let others, write ${this.q("pub")} before its handler`, s.loc);
+      return;
+    }
     if (classes.some((k) => k.handlers.get(s.msg)?.params.length === s.args.length)) {
       for (const k of classes) {
         const h = k.handlers.get(s.msg);

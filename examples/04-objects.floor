@@ -2,8 +2,9 @@
 //
 // An actor is a stable identity (@alice) whose state is a series of
 // immutable values over time. Other code can't reach in and change it:
-// it can only send messages. Its public state is visible to rules as
-// read-only facts, e.g. Savings.balance(@alice, b).
+// it can only send messages. Everything in an actor is private until `pub`
+// says otherwise: public state is visible to rules as read-only facts, e.g.
+// Savings.balance(@alice, b), and anyone can send a public message.
 
 // An interface names the messages an actor must understand.
 interface Account {
@@ -12,34 +13,34 @@ interface Account {
 }
 
 // Two classes, one interface: polymorphism without inheritance.
-actor Savings(owner) : Account {
-  state balance is 0
-  on deposit(amount) { balance := balance + amount }
-  on withdraw(amount) { balance := balance - amount }
-  on add_interest(rate) {
+actor Savings(pub owner) : Account {
+  pub state balance is 0
+  pub on deposit(amount) { balance := balance + amount }
+  pub on withdraw(amount) { balance := balance - amount }
+  pub on add_interest(rate) {
     let gained is round(balance * rate)
     balance := balance + gained
     emit print("{owner} earns {gained} interest")
   }
 }
 
-actor Checking(owner) : Account {
-  state balance is 0
-  private state fee is 1         // private: not visible to rules
+actor Checking(pub owner) : Account {
+  pub state balance is 0
+  state fee is 1             // private: not visible to rules
   // Clauses, as in Erlang: the first whose pattern and guard fit runs.
   // `sender` is the actor that sent the message (None from outside one).
-  on deposit(amount) if amount > 0 {
+  pub on deposit(amount) if amount > 0 {
     balance := balance + amount
     sender <- receipt(amount)
   }
-  on deposit(amount) { emit print("{owner} refuses a deposit of {amount}") }
-  on withdraw(amount) { balance := balance - amount - fee }
-  on transfer(amount, to) {
+  pub on deposit(amount) { emit print("{owner} refuses a deposit of {amount}") }
+  pub on withdraw(amount) { balance := balance - amount - fee }
+  pub on transfer(amount, to) {
     balance := balance - amount
     to <- deposit(amount)        // delivered on the next tick
     emit print("{owner} sends {amount} to {to}")
   }
-  on receipt(amount) { emit print("{owner}'s {amount} arrived") }
+  pub on receipt(amount) { emit print("{owner}'s {amount} arrived") }
 }
 
 spawn @alice is Savings("Alice")

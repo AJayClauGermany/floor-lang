@@ -387,12 +387,12 @@ Against the theories:
 
 ```floor
 actor Character(name) {
-  state mood = Calm
-  on experience(Storm) if mood == Calm { mood := Afraid }
-  on experience(Threat(by))            { mood := Angry(by) }
-  on experience(Loss(of))              { mood := Grieving(of) }
-  on experience(_)                     { }
-  on withdraw(n) if n > 0, n <= balance { balance := balance - n }
+  pub state mood = Calm
+  pub on experience(Storm) if mood == Calm { mood := Afraid }
+  pub on experience(Threat(by))            { mood := Angry(by) }
+  pub on experience(Loss(of))              { mood := Grieving(of) }
+  pub on experience(_)                     { }
+  pub on withdraw(n) if n > 0, n <= balance { balance := balance - n }
 }
 ```
 
@@ -442,8 +442,8 @@ Today a failing handler is skipped and logged; the actor keeps its old state. No
 // and stopped(actor, reason) is a base relation
 actor Worker(n) {
   state done = 0
-  on job(x) { done := done + 100 / x }     // job(0) fails
-  on reset() { restart }                    // back to initial state
+  pub on job(x) { done := done + 100 / x }     // job(0) fails
+  pub on reset() { restart }                    // back to initial state
 }
 
 when failed(w, _, _), Worker(w) { w <- reset() }                // one_for_one

@@ -1,7 +1,7 @@
 // Built-in pure functions. Every builtin is pure: same inputs, same output.
 
 import { FloorError } from "../core/errors.ts";
-import { Builtin, Ctor, Rec, compare, display, equals, isFn, key, show, typeName, type Value } from "./values.ts";
+import { Builtin, Ctor, Rec, compare, display, equals, isFn, key, ownName, show, typeName, type Value } from "./values.ts";
 
 type Call = (f: Value, args: Value[]) => Value;
 
@@ -22,6 +22,32 @@ const rec = (v: Value, fn: string): Rec =>
 
 export const SOME = (v: Value) => new Ctor("Some", [v]);
 export const NONE = new Ctor("None", []);
+
+/** A seed as it is hashed: a constructor counts by its own name, however its file was imported. */
+function seed(v: Value): Value {
+  if (isFn(v)) return fail(`A seed can't be or hold a function: ${show(v)}`);
+  if (Array.isArray(v)) return v.map(seed);
+  if (v instanceof Ctor) return new Ctor(ownName(v.name), v.args.map(seed));
+  if (v instanceof Rec) return new Rec(Object.fromEntries(Object.entries(v.fields).map(([k, x]) => [k, seed(x)])));
+  return v;
+}
+
+/**
+ * A number in [0, 1) from a string, with 53 bits: two multiply-and-xor streams over its
+ * code units, each finished by mixing in the other (after MurmurHash3 and cyrb53). It is
+ * part of the language's meaning: changing it changes what programs do.
+ */
+function hash01(s: string): number {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    a = Math.imul(a ^ c, 2654435761);
+    b = Math.imul(b ^ c, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return ((b & 0x1fffff) * 0x100000000 + (a >>> 0)) / 0x20000000000000;
+}
 
 function extremum(name: string, args: Value[], sign: number): Value {
   const xs = args.length === 1 ? list(args[0], name) : args;
@@ -69,6 +95,8 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
   ["%empty", 1, ([xs]) => list(xs, "empty").length === 0],
   // what a message no clause of its handler matches runs into (semantics/clauses.ts), as in Erlang
   ["%noclause", 2, ([m, xs]) => fail(`No clause of '${str(m, "noclause")}' handles ${str(m, "noclause")}(${list(xs, "noclause").map(show).join(", ")})`)],
+  // what the standard library's random functions are made of (lang/std/random.ts)
+  ["%random", 1, ([x]) => hash01(key(seed(x)))],
   ["contains", 2, ([xs, x]) =>
     typeof xs === "string" ? xs.includes(str(x, "contains")) : list(xs, "contains").some((y) => equals(x, y))],
   ["map", 2, ([xs, f], call) => list(xs, "map").map((x) => call(fnv(f, "map"), [x]))],
@@ -123,6 +151,12 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
 ];
 
 export const BUILTINS = new Map<string, Builtin>(defs.map(([n, a, f]) => [n, new Builtin(n, a, f)]));
+// Each also has a name no program can redefine, %first for first: what an imported file
+// means by `first` when the program that imports it has a `first` of its own.
+for (const [n, b] of [...BUILTINS]) if (!n.startsWith("%") && !BUILTINS.has(`%${n}`)) BUILTINS.set(`%${n}`, b);
+
+/** Every built-in function a program can be given, by name (std/index.ts says which are where). */
+export const BUILTIN_NAMES: readonly string[] = defs.map(([n]) => n).filter((n) => !n.startsWith("%"));
 
 /** Constructors every program can use without declaring them. */
 export const BUILTIN_CTORS: Record<string, string[]> = { Some: ["value"], None: [] };

@@ -9,14 +9,14 @@ describe("actor-only transitions", () => {
     const program = (body: string) => `
       relation knows(who, what)
       relation known_by(what, who) = knows(who, what)
-      actor Person() { on hear(x) { ${body} } }
+      actor Person() { pub on hear(x) { ${body} } }
     `;
     for (const body of ["insert knows(@other, x)", "if true { delete knows(_, x) }", "insert known_by(self, x)"]) {
       expect(() => Floor.compile(program(body), actorOnly)).toThrow(/Only the owner/);
     }
     expect(() => Floor.compile(program("insert known_by(x, self)  delete knows(self, _)"), actorOnly)).not.toThrow();
     expect(() => Floor.compile(`relation slot(who, k key, v)
-      actor A() { on save() { insert slot(self, 1, 2) } }`, actorOnly)).toThrow(/key .* must include its owner/);
+      actor A() { pub on save() { insert slot(self, 1, 2) } }`, actorOnly)).toThrow(/key .* must include its owner/);
   });
 
   it("lets scenes request changes but not perform them", () => {
@@ -29,8 +29,8 @@ describe("actor-only transitions", () => {
 
   it("infers local changes without hiding them or permitting undeclared sends", () => {
     const src = `actor A() {
-      state n = 0
-      on bump() ! emits { n := n + 1  insert count_at(self, n)  emit saw(n) }
+      pub state n = 0
+      pub on bump() ! emits { n := n + 1  insert count_at(self, n)  emit saw(n) }
     }`;
     const prog = Floor.compile(src, actorOnly);
     expect(prog.effects.rows.find(r => r.label === "on A.bump")?.effects).toEqual(["state", "writes", "emits"]);
@@ -39,10 +39,10 @@ describe("actor-only transitions", () => {
 
   it("reads fields as keyed snapshot relations even while the owner edits its draft", () => {
     const rt = Floor.run(`
-      actor Counter(label) {
-        private state hidden = 42
-        state n = 0
-        on bump() { n := n + 1  emit saw(n, Counter.n[self]) }
+      actor Counter(pub label) {
+        state hidden = 42
+        pub state n = 0
+        pub on bump() { n := n + 1  emit saw(n, Counter.n[self]) }
       }
       spawn @a = Counter("A")
       rule doubled(c, n * 2) if Counter(c), Some(n) = Counter.n[c]
@@ -53,8 +53,8 @@ describe("actor-only transitions", () => {
     expect(show(rt.evalExpr("Counter.n[@a]", 0))).toBe("Some(0)");
     expect(show(rt.evalExpr("Counter.label[@a]"))).toBe('Some("A")');
     expect(show(rt.evalExpr("Counter.n[@missing]"))).toBe("None");
-    expect(() => rt.evalExpr("Counter.hidden[@a]")).toThrow(/no key/);
-    expect(() => Floor.compile("actor A() { state n = 1 }\nfn bad(a) = A.n[a]", actorOnly)).toThrow(/functions are pure/);
+    expect(() => rt.evalExpr("Counter.hidden[@a]")).toThrow(/private to Counter/);
+    expect(() => Floor.compile("actor A() { pub state n = 1 }\nfn bad(a) = A.n[a]", actorOnly)).toThrow(/functions are pure/);
   });
 
   it("publishes input, handler and reaction effects together, or none on rejection", () => {
@@ -62,8 +62,8 @@ describe("actor-only transitions", () => {
     const rt = Floor.start(`
       actor Child() {}
       actor Parent() {
-        state n = 0
-        on set(x) {
+        pub state n = 0
+        pub on set(x) {
           n := x
           let child = spawn Child()
           insert adopted(self, child)
@@ -106,8 +106,8 @@ describe("actor-only transitions", () => {
   it("isolates queued inputs and historical values from host edits", () => {
     const rt = Floor.start(`
       actor Box() {
-        state items = []
-        on put(xs) { items := xs  emit saved(items) }
+        pub state items = []
+        pub on put(xs) { items := xs  emit saved(items) }
       }
       spawn @box = Box()
     `, { ...actorOnly, onEffect: e => (e.args[0] as number[]).push(99) });

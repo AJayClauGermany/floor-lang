@@ -22,11 +22,11 @@ relation basket = in_cart
 fact @ana.friends_with(@cara), friends(@ben, @ana)
 rule a.knows_of(c) if a.pals(b), b.friends_with(c), a != c
 actor P() {
-  on befriend(o) {
+  pub on befriend(o) {
     if self.friends_with(o) { emit already(o) } else { insert self.friends_with(o) }
   }
-  on unfriend(o) { delete pals(self, o) }
-  on add(item) { insert basket(item, basket[item].getOr(0) + 1) }
+  pub on unfriend(o) { delete pals(self, o) }
+  pub on add(item) { insert basket(item, basket[item].getOr(0) + 1) }
 }
 spawn @cara = P()
 at 1 { @cara <- befriend(@dov)  @cara <- add("pear") }
@@ -87,8 +87,8 @@ relation same(p, child) = parent(p, child)
 fact parent("Ada", "Ben"), "Cy".child_of("Ben")
 rule c.grandchild_of(g) if c.child_of(p), p.kid_of(g)
 actor Registry() {
-  on adopt(c, p) { if not c.child_of(p) { insert c.child_of(p) } }
-  on disown(c) { delete child_of(c, _) }
+  pub on adopt(c, p) { if not c.child_of(p) { insert c.child_of(p) } }
+  pub on disown(c) { delete child_of(c, _) }
 }
 spawn @reg = Registry()
 at 1 { @reg <- adopt("Dee", "Cy") }

@@ -2,6 +2,9 @@
 
 import type { Expr } from "../core/model.ts";
 
+/** A name without the file it is private to: `dice/Face` is `Face` in dice.floor (lang/modules.ts). */
+export const ownName = (name: string) => name.slice(name.lastIndexOf("/") + 1);
+
 export class Ctor {
   constructor(public readonly name: string, public readonly args: readonly Value[]) {}
 }
@@ -143,7 +146,7 @@ export function show(v: Value): string {
     case "boolean": return String(v);
   }
   if (Array.isArray(v)) return "[" + v.map(show).join(", ") + "]";
-  if (v instanceof Ctor) return v.args.length ? `${v.name}(${v.args.map(show).join(", ")})` : v.name;
+  if (v instanceof Ctor) return v.args.length ? `${ownName(v.name)}(${v.args.map(show).join(", ")})` : ownName(v.name);
   if (v instanceof Ref) return "@" + v.id;
   if (v instanceof Rec) {
     const ks = Object.keys(v.fields);
@@ -166,7 +169,7 @@ export function typeName(v: Value): string {
     case "boolean": return "bool";
   }
   if (Array.isArray(v)) return "list";
-  if (v instanceof Ctor) return v.name;
+  if (v instanceof Ctor) return ownName(v.name);
   if (v instanceof Ref) return "actor";
   if (v instanceof Rec) return "record";
   return "function";

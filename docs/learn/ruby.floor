@@ -152,17 +152,18 @@ warn "Nothing sold yet at tick #{t}" if now(t), t > 0, not sold(_, _, _)
 
 # ── 7. Actors ────────────────────────────────────────────────────
 # An actor owns its state; nobody else can write it. Others send messages,
-# which arrive on the next tick. Rules can read public state as facts.
+# which arrive on the next tick. What an actor has is private until `pub`:
+# rules can read public state, and others can send public messages.
 interface Shop do order(item, qty) end
 
-class Bakery(name: String) : Shop do
-  attr baked = 0  # public: rules see Bakery.baked(b, n)
-  attr open = false
-  private attr ovens = 2  # hidden from rules
+class Bakery(public name: String) : Shop do
+  public attr baked = 0  # rules see Bakery.baked(b, n)
+  public attr open = false
+  attr ovens = 2  # private: only this actor sees it
 
   # Several handlers for one message are clauses: the first whose
   # patterns and guard fit runs. `sender` is who sent it (an Option).
-  def order(item, qty) if open and qty > 0 do
+  public def order(item, qty) if open and qty > 0 do
     case price[item] of
       Some(cents) -> do
         baked = baked + qty  # change our own state
@@ -173,24 +174,24 @@ class Bakery(name: String) : Shop do
       None -> sender.sorry(item)
     end
   end
-  def order(item, _) do sender.sorry(item) end
-  def open_up() do
+  public def order(item, _) do sender.sorry(item) end
+  public def open_up() do
     open = true
     insert opened(self, now)
   end
-  def close() do open = false end
-  def discontinue(item) do retract price(item, _) end  # remove facts
-  def hire(who: String) do
+  public def close() do open = false end
+  public def discontinue(item) do retract price(item, _) end  # remove facts
+  public def hire(who: String) do
     let helper = new Customer(who)  # make an actor at the end of the tick
     helper.want("cake", 1)
   end
 end
 
-class Customer(name: String) do
-  attr spent = 0
-  def want(item, qty) do @bakery.order(item, qty) end
-  def receipt(item, cents) do spent = spent + cents end
-  def sorry(item) do emit print("#{name} can't get #{item}") end
+class Customer(public name: String) do
+  public attr spent = 0
+  public def want(item, qty) do @bakery.order(item, qty) end
+  public def receipt(item, cents) do spent = spent + cents end
+  public def sorry(item) do emit print("#{name} can't get #{item}") end
 end
 
 # Named actors made at tick 0.
@@ -242,7 +243,7 @@ when just_opened(b) do emit print(stamp("Open")) end
 
 # Handlers may declare what they do, and Floor checks it.
 class Clerk do
-  def note(item: String) ! reads, emits do emit print("#{item}: #{price[item]}") end
+  public def note(item: String) ! reads, emits do emit print("#{item}: #{price[item]}") end
 end
 @clerk = new Clerk()
 at 5 do @clerk.note("cake") end
@@ -273,7 +274,20 @@ test "the bakery over time" do
   expect sold(_, _, _) only after opened(@bakery, _)
 end
 
-# ── 11. Syntax and front matter ──────────────────────────────────
+# ── 11. Imports ──────────────────────────────────────────────────
+# `from … use …` lists the names to bring in, from a library (a bare name)
+# or another file (a path in quotes). Functions, relations, types and actor
+# classes can be imported once their file marks them `pub`, as in
+#   pub fn balance(till) is …
+# Particular actors, ticks and checks stay behind.
+#   from "till.floor" use Till, balance as takings
+# `unstable_` marks a library that may still change. A random draw depends
+# only on its seed, the last argument, so a run can always be replayed.
+from unstable_random use roll, shuffle
+show [roll(6, "a"), roll(6, "a"), roll(6, "b")]  # [2, 2, 4]
+show shuffle(["pie", "cake", "bun"], "today")
+
+# ── 12. Syntax and front matter ──────────────────────────────────
 # Floor's meaning is kept apart from how it is written. A file can start
 # with front matter that says which syntax it uses, as a preset and any
 # single options:

@@ -51,7 +51,7 @@ describe("or", () => {
   });
   it("works on actor state and kinds", () => {
     const rt = Floor.run(`
-      actor A() { state n = 0  on inc() { n := n + 1 } }
+      actor A() { pub state n = 0  pub on inc() { n := n + 1 } }
       actor B() { }
       spawn @a = A()  spawn @b = B()
       fact named(@b)

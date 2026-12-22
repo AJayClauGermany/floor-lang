@@ -59,8 +59,8 @@ describe("why", () => {
     const rt = Floor.run(`
       relation seen(who, what)
       actor Eye(name) {
-        state looks = 0
-        on see(x) { insert seen(name, x)  looks := looks + 1 }
+        pub state looks = 0
+        pub on see(x) { insert seen(name, x)  looks := looks + 1 }
       }
       spawn @e = Eye("eve")
       at 2 { @e <- see("owl") }
@@ -113,7 +113,7 @@ describe("why not", () => {
     relation friends(a, b)
     relation mood(who, m)
     fact friends(@ann, @bob), mood(@bob, Angry)
-    actor P() { on hi() { } }
+    actor P() { pub on hi() { } }
     spawn @ann = P()
     spawn @bob = P()
     spawn @cy = P()
@@ -159,7 +159,7 @@ describe("why not", () => {
     const r = Floor.run(`
       relation lamp(on)
       fact lamp(true)
-      actor K() { on off() { delete lamp(true) } }
+      actor K() { pub on off() { delete lamp(true) } }
       spawn @k = K()
       at 1 { @k <- off() }
     `);

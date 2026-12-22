@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compile, CompileErrors, Floor, formatWhy, formatWhyNot, PRESETS, RELATIONS_LIBRARY, relationsLibrary, readSource, samePrograms, show, Syntax, type Runtime } from "../src/lang/index.ts";
 
-// Floor's library of relations (src/lang/library.ts) is written in Floor, with relation
+// Floor's library of relations (src/lang/std/relations.ts) is written in Floor, with relation
 // parameters. Each definition is checked here against a direct calculation in JavaScript,
 // on random relations and on every relation over small domains, and against the laws of
 // relational algebra.
@@ -204,7 +204,7 @@ describe("the library of relations", () => {
 
   it("finds a missing edge between actors without changing them", () => {
     const rt = Floor.run(`
-      actor Person(name) { state trusts = name  on trust(p) { trusts := p } }
+      actor Person(name) { pub state trusts = name  pub on trust(p) { trusts := p } }
       spawn @ana = Person("Ana")
       spawn @ben = Person("Ben")
       spawn @cara = Person("Cara")
@@ -273,7 +273,7 @@ describe("the library of relations", () => {
 
 describe("domains", () => {
   const src = `
-    actor Person(name) { on invite(n) { let c = spawn Person(n) } }
+    actor Person(name) { pub on invite(n) { let c = spawn Person(n) } }
     spawn @ana = Person("Ana")
     spawn @ben = Person("Ben")
     fact knows(@ana, @ana), knows(@ben, @ben), knows(@ana, @ben)

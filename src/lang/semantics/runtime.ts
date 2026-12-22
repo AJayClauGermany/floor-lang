@@ -30,7 +30,7 @@ import type { Frontend } from "../core/frontend.ts";
 import type { ActorClass, CompiledProgram } from "./checker.ts";
 import type { Relation } from "./relations.ts";
 import { TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
-import { Closure, Ctor, Env, Rec, Ref, display, isFn, key, show, tupleKey, type Value } from "./values.ts";
+import { Closure, Ctor, Env, Rec, Ref, display, isFn, key, ownName, show, tupleKey, type Value } from "./values.ts";
 
 export interface Message {
   to: Ref;
@@ -261,8 +261,8 @@ export class Runtime {
     const ref = new Ref(a.id);
     base.get(cls.name)!.add([ref]);
     for (const i of cls.implements) base.get(i)!.add([ref]);
-    for (const pn of cls.params) this.storable(base, `${cls.name}.${pn}`, [ref, a.fields.get(pn)!]);
-    for (const s of cls.state) if (!s.priv) this.storable(base, `${cls.name}.${s.name}`, [ref, a.fields.get(s.name)!]);
+    for (const pn of cls.params) if (cls.shown.has(pn)) this.storable(base, `${cls.name}.${pn}`, [ref, a.fields.get(pn)!]);
+    for (const s of cls.state) if (s.pub) this.storable(base, `${cls.name}.${s.name}`, [ref, a.fields.get(s.name)!]);
   }
 
   private storable(base: Map<string, TupleSet>, rel: string, t: Tuple) {
@@ -354,6 +354,12 @@ export class Runtime {
       const cls = p.actors.get(actor.cls)!;
       const h = cls.handlers.get(m.name);
       if (!h) { messages.push({ ...m, status: "not understood" }); continue; }
+      if (!cls.open.has(m.name) && m.from !== `@${m.to.id}`) {
+        const error = `${cls.name}.${m.name} is private: only @${m.to.id} itself can send it. To let others, write ${this.interp.q("pub")} before its handler`;
+        messages.push({ ...m, status: "refused", error, loc: m.at ?? h.loc });
+        errors.push({ message: `${m.name}(${m.args.map(show).join(", ")}) to @${m.to.id} from ${senderName(m.from)} was refused: ${error}`, loc: m.at, from: m.from });
+        continue;
+      }
       if (h.params.length !== m.args.length) {
         messages.push({ ...m, status: "error", error: `${cls.name}.${m.name} takes ${h.params.length} arguments but got ${m.args.length}`, loc: h.loc });
         continue;
@@ -475,7 +481,7 @@ export class Runtime {
           const before = old.fields.get(s.name)!, after = draft.get(s.name)!;
           if (key(before) === key(after)) continue;
           changed = true;
-          if (s.priv) continue;
+          if (!s.pub) continue;
           if (isFn(after)) throw new FloorError(`${cls.name}.${s.name} can't hold a function`);
           const rel = touch(`${cls.name}.${s.name}`);
           rel.delete([new Ref(id), before]);
@@ -489,7 +495,7 @@ export class Runtime {
         const snap = this.makeActor(s.id, p.actors.get(s.cls)!, s.args);
         actors.set(s.id, snap);
         const cls = p.actors.get(s.cls)!;
-        for (const r of [cls.name, ...cls.implements, ...cls.params.map((x) => `${cls.name}.${x}`), ...cls.state.filter((x) => !x.priv).map((x) => `${cls.name}.${x.name}`)]) touch(r);
+        for (const r of [cls.name, ...cls.implements, ...[...cls.shown].map((x) => `${cls.name}.${x}`)]) touch(r);
         this.addActorFacts(base, snap);
         spawned.push(s.id);
       }
@@ -668,10 +674,10 @@ export class Runtime {
         case "assign": {
           const v = I.eval(s.e, env, ctx);
           const field = actor!.cls.state.find((f) => f.name === s.name);
-          if (field && !field.priv && holdsOpenFn(v)) {
+          if (field?.pub && holdsOpenFn(v)) {
             // rules read public state, and can't see what a function value inside it reads
             throw new FloorError(
-              `'${s.name}' is public state, which rules can read, so it can't hold a function that reads facts or the clock. Make it ${I.q("private")} state, or keep the data instead.`,
+              `'${s.name}' is public state, which rules can read, so it can't hold a function that reads facts or the clock. Leave out ${I.q("pub")}, or keep the data instead.`,
               s.loc,
             );
           }
@@ -688,7 +694,7 @@ export class Runtime {
         case "spawn": {
           const cls = this.prog.actors.get(s.cls)!;
           let id: string;
-          do { id = `${s.cls.toLowerCase()}${++buf.spawnCount}`; } while (this.actors.has(id));
+          do { id = `${ownName(s.cls).toLowerCase()}${++buf.spawnCount}`; } while (this.actors.has(id));
           buf.spawns.push({ id, cls: cls.name, args: s.args.map((a) => I.eval(a, env, ctx)) });
           env = env.with(s.name, new Ref(id));
           break;

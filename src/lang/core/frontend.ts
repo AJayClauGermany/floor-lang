@@ -15,9 +15,10 @@ export type Concept =
   // keywords
   | "type" | "fn" | "let" | "then" | "else" | "match" | "case" | "true" | "false" | "show"
   | "rel" | "fact" | "rule" | "never" | "warn" | "watch" | "for"
-  | "actor" | "interface" | "implements" | "state" | "private" | "on" | "spawn" | "self"
+  | "actor" | "interface" | "implements" | "state" | "pub" | "on" | "spawn" | "self"
   | "insert" | "retract" | "emit" | "when" | "now" | "key" | "prev" | "test" | "expect" | "without"
   | "once" | "historically" | "since" | "forall" | "always" | "eventually" | "leads_to" | "within" | "only_after"
+  | "from" | "use"
   // operators and notation
   | "not" | "and" | "or" | "assign" | "send" | "neck" | "spread" | "concat" | "eq" | "wild";
 
@@ -44,10 +45,10 @@ export const REFERENCE_WORDS: Record<Concept, string> = {
   type: "type", fn: "fn", let: "let", then: "then", else: "else", match: "match", case: "case",
   true: "true", false: "false", show: "show", rel: "rel", fact: "fact", rule: "rule", never: "never",
   warn: "warn", watch: "watch", for: "for", actor: "actor", interface: "interface", implements: ":",
-  state: "state", private: "private", on: "on", spawn: "spawn", self: "self", insert: "insert",
+  state: "state", pub: "pub", on: "on", spawn: "spawn", self: "self", insert: "insert",
   retract: "retract", emit: "emit", when: "when", now: "now", key: "key", prev: "prev", test: "test", expect: "expect",
   without: "without", once: "once", historically: "historically", since: "since", forall: "forall",
-  always: "always", eventually: "eventually", leads_to: "leads to", within: "within", only_after: "only after", not: "not", and: "and", or: "or",
+  always: "always", eventually: "eventually", leads_to: "leads to", within: "within", only_after: "only after", from: "from", use: "use", not: "not", and: "and", or: "or",
   assign: ":=", send: "<-", neck: ":-", spread: "...", concat: "++", eq: "==", wild: "_",
 };
 

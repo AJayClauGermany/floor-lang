@@ -45,12 +45,12 @@ fn feel(mood, event) is match event {
 }
 
 // Actors own transitions. Reports are immutable values.
-actor Character(name) {
+actor Character(pub name) {
   state mood is Calm
-  state place is "village"
-  on go(to) { place := to  insert went(self, to, now) }
-  on experience(event) => { mood: feel(mood, event) }
-  on learn(secret, teller, p: Number) { insert evidence(self, secret, Report(p, now)) }
+  pub state place is "village"
+  pub on go(to) { place := to  insert went(self, to, now) }
+  pub on experience(event) => { mood: feel(mood, event) }
+  pub on learn(secret, teller, p: Number) { insert evidence(self, secret, Report(p, now)) }
 }
 
 // Logic: derived facts. Actor state is visible to rules, read-only.
@@ -82,6 +82,25 @@ The [round-trip side story](examples/10-roundtrip.floor) uses `sender <- acknowl
 
 For host-driven programs without scenes, `Floor.start(source, { actorOnly: true })` enforces the same rule. A handler can change its own fields and rows starting with `self`. Other actors see only the published snapshot. See [actor-only checking](docs/language.md#actor-only-checking).
 
+Definitions can come [from other files, and from a standard library](docs/language.md#imports-and-libraries) [Every program has a small prelude; the host decides which libraries are in scope without an import.](docs/language.md#the-standard-library) A definition is private to its file, and an actor's state and messages to the actor, until `pub` makes them public. `unstable_` marks a library that may still change:
+
+```floor
+from "players.floor" use Player, standing
+from unstable_random use roll
+
+show roll(6, "a seed")    // the same seed always gives the same roll
+```
+
+```bash
+npm run floor -- examples/14-imports/main.floor
+```
+
+Run a program with nothing in scope but the prelude, so that it must import the rest:
+
+```bash
+npm run floor -- examples/14-imports/main.floor --env none
+```
+
 To see the whole language at a glance, read **[Learn X in Y minutes, where X = Floor](docs/learn.md)**: every part of Floor in one commented program that runs, and the same program in every other syntax.
 
 ## Playground
@@ -97,6 +116,8 @@ npm run dev
 New to Floor? Click **Tutorial** at the top of the playground. It's a walkthrough of fifteen short lessons, from values and functions through facts and rules, actors and ticks, reactions and checks, to keys, effects, tests and syntax. Each lesson puts runnable code in the editor and gives you tasks that tick themselves off as your program starts doing the right thing, with a hint and an answer for each. Lessons are shown in whichever syntax you choose. It opens on your first visit, and `#learn-<lesson>` links to a lesson (e.g. `#learn-facts`).
 
 You can resize the panels by dragging the bars between them, or with the arrow keys once a bar has focus. Double-click a bar to put it back. **Write** gives you a big editor, **Run** a big inspector and output, and **Balanced** splits them evenly. The playground remembers your sizes.
+
+**A program can have several files.** They are the tabs above the editor: `main.floor` is the program, and **+ File** adds one for it to import from. **Prelude only** runs it without the libraries that are otherwise in scope. An error in another file links to its line there. Start with the **Imports** and **Random** examples.
 
 The playground has an editor coloured by paradigm, a timeline of ticks you can scrub or play, and an inspector with eight tabs:
 
@@ -237,7 +258,7 @@ npm test
 | `src/lang/core/` | The semantic model (`model.ts`), errors, the `Frontend` interface the semantics uses to read and print code, and structural comparison |
 | `src/lang/semantics/values.ts`, `builtins.ts` | Immutable values and the pure standard library |
 | `src/lang/semantics/relations.ts` | The relation catalog shared by tables, derived views, actor fields and computed graphs |
-| `src/lang/semantics/generics.ts`, `src/lang/library.ts` | Rules that take relations, each use expanded into an ordinary relation before checking; and Floor's library of relations (closure, inverse, transitivity_gap, reflexive, sets, integer spans, possible worlds, evidence and weights), written that way in Floor |
+| `src/lang/semantics/generics.ts`, `src/lang/std/relations.ts` | Rules that take relations, each use expanded into an ordinary relation before checking; and Floor's library of relations (closure, inverse, transitivity_gap, reflexive, sets, integer spans, possible worlds, evidence and weights), written that way in Floor |
 | `src/lang/semantics/interp.ts` | Expressions, patterns, and the query planner/solver shared by every part of the language |
 | `src/lang/semantics/solve.ts` | Running functions backwards in queries: `square(x) = 16` gives x = -4 and x = 4, checked forwards; what can't be solved is a planning error |
 | `src/lang/semantics/checker.ts` | Checker: names, arities, safety, stratification |
@@ -246,11 +267,12 @@ npm test
 | `src/lang/semantics/engine.ts` | Reactive core: semi-naive, incremental Datalog evaluation |
 | `src/lang/semantics/runtime.ts` | Ticks, actors, messages, checks, reactions, effects, history |
 | `src/lang/syntax/` | Notations: options and presets, front matter and the versions of the default syntax (`frontmatter.ts`), lexer, parser (desugars), printer (re-sugars, keeps comments) |
+| `src/lang/modules.ts`, `src/lang/std/` | Imports: definitions from other files and from the standard library, linked into one program before checking; and those libraries, the prelude and the environment (`std/index.ts`) |
 | `src/lang/host/` | Embedding: the host contract (`contract.ts`: what a program needs and offers, as text or a WIT world), its implementation for a typed component (`typed.ts`), and tick drivers (`drive.ts`) |
 | `src/lang/wasm/` | Functions compiled to WebAssembly: a binary encoder, and a compiler whose imports are the functions' effects |
 | `component/` | The whole runtime as a WebAssembly component (its WIT world and glue), and a Python host for a program's typed component; built by `scripts/component.ts` |
 | `src/playground/` | The web playground (`lessons.ts` is the tutorial's content and checks, `tutorial.ts` its pane, `layout.ts` the resizable panels) |
-| `examples/` | The whole language in one program (`00-learn.floor`), then tutorial programs, one per paradigm, then all four together, then effects, then a program driven by its host, then other logics written in Floor's rules, equations, a round-trip story, and rules that take relations (`11-relations.floor`) |
+| `examples/` | The whole language in one program (`00-learn.floor`), then tutorial programs, one per paradigm, then all four together, then effects, then a program driven by its host, then other logics written in Floor's rules, equations, a round-trip story, and rules that take relations (`11-relations.floor`), replayable randomness (`13-random.floor`), and a game in three files (`14-imports/`) |
 | `docs/learn.md`, `docs/learn/` | Learn X in Y minutes, where X = Floor: the whole language at a glance, the same program in every syntax, and front matter. `scripts/learn.ts` (`npm run learn`) writes them from `examples/00-learn.floor` |
 | `docs/language.md` | Language reference |
 | `docs/design.md` | Design notes: semantics, trade-offs, prior art, open questions |

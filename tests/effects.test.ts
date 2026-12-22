@@ -27,7 +27,7 @@ describe("one rule for every context", () => {
   });
 
   it("lets reactions request but not change", () => {
-    const base = `actor A() { state x = 1  on f() { x := 2 } }\nspawn @a = A()\n`;
+    const base = `actor A() { state x = 1  pub on f() { x := 2 } }\nspawn @a = A()\n`;
     expect(compileError(base + `when A(a) { insert foo(a) }`)).toMatch(/A 'when' reaction can't insert into 'foo': it may only read facts, read the clock, send messages and emit effects/);
     expect(compileError(base + `when A(a) { delete foo(a) }\nrelation foo(x)`)).toMatch(/can't delete from 'foo'/);
     expect(compileError(base + `when A(a) { let b = spawn A() }`)).toMatch(/can't create an actor \(A\)/);
@@ -48,7 +48,7 @@ describe("one rule for every context", () => {
 
   it("allows list comprehensions in initial values, but not reads", () => {
     expect(compileError(`fact p(1)\nactor A() { state x = len([y for p(y)]) }`)).toMatch(/A state field's initial value reads 'p', but it must be pure/);
-    const rt = Floor.run(`actor A(n) { state xs = [i * 2 for i in range(0, n)] }\nspawn @a = A(3)`);
+    const rt = Floor.run(`actor A(n) { pub state xs = [i * 2 for i in range(0, n)] }\nspawn @a = A(3)`);
     expect(rows(rt, "A.xs(@a, xs)")).toEqual(["[0, 2, 4]"]);
   });
 
@@ -58,7 +58,7 @@ describe("one rule for every context", () => {
   });
 
   it("checks input from outside before running it", () => {
-    const rt = Floor.start(`relation p(x)\nactor A() { on f() { insert p(1) } }\nspawn @a = A()`);
+    const rt = Floor.start(`relation p(x)\nactor A() { pub on f() { insert p(1) } }\nspawn @a = A()`);
     expect(() => rt.perform(`insert p(2)`)).toThrow(/Input from outside can't insert into 'p'.*Facts change through actors/);
     expect(() => rt.perform(`spawn @b = A()`)).toThrow();
     expect(rows(rt, "p(x)")).toEqual([]);
@@ -70,9 +70,9 @@ describe("one rule for every context", () => {
 
 describe("declared effects", () => {
   it("checks a handler against what it declares", () => {
-    expect(compileError(`relation p(x)\nactor A() { on f() ! sends { insert p(2) } }`))
+    expect(compileError(`relation p(x)\nactor A() { pub on f() ! sends { insert p(2) } }`))
       .toMatch(/Handler 'A.f' is declared ! sends, but it inserts into 'p' \(writes\). Declare ! writes, sends, or take this out/);
-    expect(() => compile(`relation p(x)\nactor A() { state n = 0  on f() ! state, writes { n := n + 1  insert p(n) } }`)).not.toThrow();
+    expect(() => compile(`relation p(x)\nactor A() { state n = 0  pub on f() ! state, writes { n := n + 1  insert p(n) } }`)).not.toThrow();
   });
 
   it("only knows the seven effects, and functions only declare reads and time", () => {
@@ -157,14 +157,14 @@ describe("function values read the caller's tick", () => {
     return out;
   };
 
-  it("a lambda kept in private state reads the facts and clock of the tick it is called in", () => {
+  it("a lambda kept in state reads the facts and clock of the tick it is called in", () => {
     expect(printed(`
 relation p(x)
 actor A() {
-  private state f = 0
-  on make() { f := (y => "{len([x for p(x)])} at {now}") }
-  on add(v) { insert p(v) }
-  on use() { emit print(f(0)) }
+  state f = 0
+  pub on make() { f := (y => "{len([x for p(x)])} at {now}") }
+  pub on add(v) { insert p(v) }
+  pub on use() { emit print(f(0)) }
 }
 spawn @a = A()
 at 1 { @a <- make() }
@@ -178,10 +178,10 @@ at 4 { @a <- use() }
     expect(printed(`
 relation p(x)
 actor A() {
-  on start(b) { b <- take(y => [self, len([x for p(x)])]) }
-  on add(v) { insert p(v) }
+  pub on start(b) { b <- take(y => [self, len([x for p(x)])]) }
+  pub on add(v) { insert p(v) }
 }
-actor B() { on take(f) { emit print(f(0)) } }
+actor B() { pub on take(f) { emit print(f(0)) } }
 spawn @a = A()
 spawn @b = B()
 at 1 { @a <- add(1)  @a <- start(@b) }
@@ -193,11 +193,11 @@ at 1 { @a <- add(1)  @a <- start(@b) }
 relation p(x)
 fn n() ! reads = len([x for p(x)])
 actor A() {
-  state f = 0
-  private state g = 0
-  state h = 0
-  on make() { f := (y => len([x for p(x)])) }
-  on keep() { g := (y => len([x for p(x)]))  h := [n, (y => y + 1)].take(1) }
+  pub state f = 0
+  state g = 0
+  pub state h = 0
+  pub on make() { f := (y => len([x for p(x)])) }
+  pub on keep() { g := (y => len([x for p(x)]))  h := [n, (y => y + 1)].take(1) }
 }
 spawn @a = A()
 at 1 { @a <- make() }
@@ -205,7 +205,7 @@ at 2 { @a <- keep() }
 `);
     expect(rt.history[1].errors.map((e) => e.message).join()).toMatch(/'f' is public state, which rules can read, so it can't hold a function that reads facts or the clock/);
     expect(rt.history[2].errors.map((e) => e.message).join()).toMatch(/'h' is public state/);
-    expect(() => compile(`actor A() { state f = 0  on make() { f := (y => y + 1) } }`)).not.toThrow();
+    expect(() => compile(`actor A() { state f = 0  pub on make() { f := (y => y + 1) } }`)).not.toThrow();
   });
 });
 
@@ -227,8 +227,8 @@ relation p(x)
 fn f(x) = x + 1
 actor A() {
   state n = 0
-  on go() { n := n + 1  insert p(n)  self <- go()  emit log(n) }
-  on look() { for p(x) { emit log(x) } }
+  pub on go() { n := n + 1  insert p(n)  self <- go()  emit log(n) }
+  pub on look() { for p(x) { emit log(x) } }
 }
 spawn @a = A()
 rule q(x) if p(x)

@@ -11,9 +11,9 @@ rule a.friend(b) if a.friends(b)
 rule friend(a, b) if b.friends(a)
 rule lonely(a) if a.friends_with_nobody()
 rule a.friends_with_nobody() if Person(a), not a.friend(_)
-actor Person(name) {
-  on befriend(other) { insert self.friends(other) }
-  on unfriend(other) { delete self.friends(other) }
+actor Person(pub name) {
+  pub on befriend(other) { insert self.friends(other) }
+  pub on unfriend(other) { delete self.friends(other) }
 }
 spawn @ana = Person("Ana")
 spawn @ben = Person("Ben")
@@ -32,9 +32,9 @@ rule friend(a, b) if friends(a, b)
 rule friend(a, b) if friends(b, a)
 rule lonely(a) if friends_with_nobody(a)
 rule friends_with_nobody(a) if Person(a), not friend(a, _)
-actor Person(name) {
-  on befriend(other) { insert friends(self, other) }
-  on unfriend(other) { delete friends(self, other) }
+actor Person(pub name) {
+  pub on befriend(other) { insert friends(self, other) }
+  pub on unfriend(other) { delete friends(self, other) }
 }
 spawn @ana = Person("Ana")
 spawn @ben = Person("Ben")

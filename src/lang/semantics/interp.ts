@@ -9,8 +9,7 @@ import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import type { TupleSet } from "./tuples.ts";
 import {
-  Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type Value,
-} from "./values.ts";
+  Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type Value, ownName } from "./values.ts";
 import { Solver } from "./solve.ts";
 import { RelationCatalog } from "./relations.ts";
 
@@ -180,7 +179,17 @@ export function exprRelations(
 // ---------- the interpreter ----------
 
 export class Interp {
+  /** The private parameters and state of actor classes, as `Class.name`: no relation, so a query can't read them. */
+  readonly hidden = new Map<string, "parameter" | "state">();
   readonly globals = new Map<string, Value>(BUILTINS);
+  /** For a name the program doesn't have: where it could import it from, if somewhere (lang/modules.ts). */
+  offer?: (name: string, file?: string) => string | undefined;
+
+  /** What to say about an unknown name: where to import it from, or else `rest`. */
+  unknown(what: string, name: string, loc: Loc | undefined, rest = ""): string {
+    const from = this.offer?.(name, loc?.file);
+    return `Unknown ${what} '${ownName(name)}'${from ? `. ${from}` : rest}`;
+  }
   /** constructor name -> field names */
   readonly ctors = new Map<string, string[]>([["Some", ["value"]], ["None", []]]);
   readonly catalog = new RelationCatalog();
@@ -243,14 +252,14 @@ export class Interp {
         const v = env.get(e.name) ?? this.globals.get(e.name);
         if (v === undefined) {
           if (this.relations.has(e.name)) throw new FloorError(`'${e.name}' is a relation; query it like ${e.name}(...)`, e.loc);
-          throw new FloorError(`Unknown name '${e.name}'`, e.loc);
+          throw new FloorError(this.unknown("name", e.name, e.loc), e.loc);
         }
         return v;
       }
       case "ctor": {
         if (this.kinds.has(e.name)) return this.atomTest({ rel: e.name, args: e.args, loc: e.loc }, env, ctx);
         const fields = this.ctors.get(e.name);
-        if (!fields) throw new FloorError(`Unknown constructor '${e.name}'. Declare it with: type T = ${e.name} | ...`, e.loc);
+        if (!fields) throw new FloorError(this.unknown("constructor", e.name, e.loc, `. Declare it with: type T = ${e.name} | ...`), e.loc);
         if (fields.length !== e.args.length) {
           throw new FloorError(`${e.name} takes ${fields.length} argument${fields.length === 1 ? "" : "s"} but got ${e.args.length}`, e.loc);
         }
@@ -302,7 +311,7 @@ export class Interp {
         }
         if (e.fn.k === "var" && !env.has(e.fn.name) && !this.globals.has(e.fn.name)) {
           if (this.relations.has(e.fn.name)) return this.atomTest({ rel: e.fn.name, args: e.args, loc: e.loc }, env, ctx);
-          throw new FloorError(`Unknown function or relation '${e.fn.name}'`, e.fn.loc);
+          throw new FloorError(this.unknown("function or relation", e.fn.name, e.fn.loc), e.fn.loc);
         }
         const f = this.eval(e.fn, env, ctx);
         // `forall` and `not (...)` compile to %empty, a negation: when facts may be
@@ -352,7 +361,7 @@ export class Interp {
       }
       case "lookup": {
         const k = this.catalog.get(e.rel);
-        if (!k?.keys) throw new FloorError(`'${e.rel}' has no key columns`, e.loc);
+        if (!k?.keys) throw new FloorError(this.hidden.has(e.rel) ? this.unknownRel(e.rel) : `'${e.rel}' has no key columns`, e.loc);
         if (e.keys.length !== k.keys.length) throw new FloorError(`'${e.rel}' needs ${k.keys.length} key value(s)`, e.loc);
         const vals = e.keys.map((x) => this.eval(x, env, ctx));
         if (k.kind === "computed") return new Ctor("Some", [this.call(this.globals.get(k.name)!, vals, e.loc, ctx)]);
@@ -505,7 +514,7 @@ export class Interp {
     let out = it;
     if ((it.k === "atom" || it.k === "not") && it.prev) {
       // the checker declared %prev.rel for every relation read with prev
-      if (!this.relations.has(itemRel(it))) throw new FloorError(this.unknownRel(it.atom.rel), it.atom.loc);
+      if (!this.relations.has(itemRel(it))) throw new FloorError(this.unknownRel(it.atom.rel, it.atom.loc), it.atom.loc);
       out = { k: it.k, atom: { ...it.atom, rel: itemRel(it) }, loc: it.loc };
     } else if ((it.k === "atom" || it.k === "not") && !this.relations.has(it.atom.rel)) {
       const isFnName = this.globals.has(it.atom.rel);
@@ -531,7 +540,7 @@ export class Interp {
           loc: it.loc,
         };
       } else {
-        throw new FloorError(this.unknownRel(it.atom.rel), it.atom.loc);
+        throw new FloorError(this.unknownRel(it.atom.rel, it.atom.loc), it.atom.loc);
       }
     } else if (it.k === "guard" && it.e.k === "binary" && it.e.op === "==") {
       // in a query there is one equality: `a == b` is the equation `a = b`, so it can bind
@@ -554,13 +563,19 @@ export class Interp {
     return out;
   }
 
-  unknownRel(name: string): string {
+  unknownRel(name: string, loc?: Loc): string {
+    const hidden = this.hidden.get(name);
+    if (hidden) {
+      const [cls, field] = name.split(".");
+      const pub = this.frontend?.word("pub") ?? "pub", state = this.frontend?.word("state") ?? "state";
+      return `'${field}' is private to ${cls}: only the actor itself can read it. To let rules and queries read it, write ${pub} before it: ${hidden === "state" ? [pub, state, field].filter(Boolean).join(" ") : `${this.frontend?.word("actor") ?? "actor"} ${cls}(${pub} ${field})`}`;
+    }
     const near = [...this.relations.keys(), ...this.aliases.keys()]
       .filter((r) => !r.startsWith("%")) // hidden views of checks, reactions and watches
       .map((r) => [r, editDistance(r, name)] as const)
       .filter(([, d]) => d <= Math.max(1, Math.min(2, Math.floor(name.length / 3))))
       .sort((a, b) => a[1] - b[1])[0]?.[0];
-    return `Unknown relation '${name}'.${near ? ` Did you mean '${near}'?` : " Declare it with rel, or give it a fact or a rule."}`;
+    return this.unknown("relation", name, loc, near ? `. Did you mean '${near}'?` : ". Declare it with rel, or give it a fact or a rule.");
   }
 
   /**
@@ -706,7 +721,7 @@ export class Interp {
           throw new FloorError(
             vars.has(n) || !this.relations.has(n)
               ? `'${n}' in the head is not bound by the body. Every head variable must appear in the body.`
-              : `Unknown name '${n}'`,
+              : this.unknown("name", n, h.loc),
             h.loc,
           );
         }
@@ -721,7 +736,7 @@ export class Interp {
     if (vars.has(n) || this.globals.has(n) || this.relations.has(n)) return;
     // names only used inside comprehensions are local to them
     if (insideCompOnly(e, n)) return;
-    throw new FloorError(`Unknown name '${n}'. Variables must be bound by a relation, 'x = ...' or 'x in list'.`, loc);
+    throw new FloorError(this.unknown("name", n, loc, ". Variables must be bound by a relation, 'x = ...' or 'x in list'."), loc);
   }
 
   cachedPlan(items: BodyItem[], bound0: ReadonlySet<string>): Plan {

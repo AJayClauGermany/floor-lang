@@ -69,8 +69,8 @@ describe("a function is a relation", () => {
       rule no_root(a) if area(a), not square(_, a)
       rule roots(a, [s for square(s) = a]) if area(a)
       actor Asker() {
-        state got = []
-        on ask(a) { for square(s) = a { got := got ++ [s] } }
+        pub state got = []
+        pub on ask(a) { for square(s) = a { got := got ++ [s] } }
       }
       spawn @q = Asker()
       at 1 { @q <- ask(25) }`);

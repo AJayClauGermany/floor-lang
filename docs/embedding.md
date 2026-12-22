@@ -63,7 +63,9 @@ And the language makes five promises to every host, whatever the program:
 Some things are deliberately **not** in the language, because only the host knows them:
 
 - **Wall-clock time.** `now` is a tick count, not a time of day. A host that needs real time sends it in a message (`@thermostat <- reading(19.5, 1734300000)`), so it is an input like any other, recorded in the history and replayable. Making it an implicit effect would break promise 4.
-- **Randomness.** Same reason: a host that wants dice sends the roll, or a seed.
+- **Randomness.** Same reason: a host that wants dice sends a seed, in a message or as a fact. [`unstable_random`](language.md#the-standard-library) turns seeds into rolls, picks and shuffles, and the same seed gives the same ones, so a run with a seed in it can be replayed. The host decides where the seed comes from.
+- **What is in scope.** Every program has the [prelude](language.md#the-standard-library). The host decides which libraries are there without an import: `env: []` for none, or a list such as `env: ["unstable_math"]`. The default, `JS_ENV`, is every library but `unstable_random`. Importing something the environment already has changes nothing, so a program that imports all it uses runs in any environment.
+- **Where files are.** A program can [import from other files](language.md#imports-and-libraries), but Floor reads none itself. The host passes `compile`, `start` or `run` a `read(path)` that gives a file's text or `null`, and the program's own path as `file`, which imports are relative to. Without `read`, only libraries can be imported. The component build takes one file's text, so it can't import from other files yet.
 - **I/O of any kind.** Floor programs `emit` requests; the host decides what `print`, `heater` or `save` mean. In a test the host can simply record them.
 - **How long history is kept.** The runtime keeps every tick, which the playground and `why` need. A long-running service would keep a window, or write ticks to storage (ticks are already an event log). That is a budget the host should set.
 
@@ -88,6 +90,8 @@ The program offers:
 The language guarantees:
   ...
 ```
+
+Only what the program marks `pub` is offered: its own `pub` functions, and the messages its actors make public. Functions it imports are not passed on.
 
 `--wit` prints the same contract as a [WIT](https://component-model.bytecodealliance.org/design/wit.html) world: the effects become an imported interface, and the inputs, clock, signals and pure functions become exported ones. It is what a WebAssembly component of the program declares to a host in any language ([below](#one-program-as-a-typed-component)). All seven examples' worlds parse with the reference WIT parser (jco), which generates typed bindings from them, such as `deskLend(actor: string, title: string, who: string)`. Types come from declarations and inference. An effect's arguments are typed as the type checker infers them over every `emit` of it, and a constructor's arguments over every place it is built. Numbers, strings and booleans map onto `f64`, `string` and `bool`; an actor crosses as its id (`type actor = string`); lists and options map onto `list<T>` and `option<T>`. A declared type becomes a WIT `enum` or `variant`, documented with its declaration, and a record a WIT `record`:
 

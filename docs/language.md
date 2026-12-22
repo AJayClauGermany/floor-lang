@@ -87,11 +87,108 @@ Used by `match`, `let`, `in`, `=` in queries, and the arguments of relation atom
 
 ### Built-in functions
 
-Numbers: `abs floor ceil round sqrt pow clamp min max sum avg number`.
-Strings: `str` (display), `show` (source form), `upper lower trim split join startsWith`.
-Lists: `len count empty contains map filter fold any all find first last nth rest take drop reverse sort sortBy unique range flatten zip`.
-Records: `keys get has`. Options: `getOr`. Other: `typeOf`.
+Every program has the **prelude**: `len empty contains map filter fold range count sum min max any all str show getOr`. `str` gives a value's display form and `show` its source form.
+
+The others are in [libraries](#the-standard-library). The command line and the playground bring these into scope, so there they need no import:
+
+| Library | Functions |
+|---|---|
+| `unstable_math` | `abs floor ceil round sqrt pow clamp avg` |
+| `unstable_strings` | `upper lower trim split join startsWith number` |
+| `unstable_lists` | `find first last nth rest take drop reverse sort sortBy unique flatten zip` |
+| `unstable_values` | `keys get has` (records), `typeOf` |
+
 `min` and `max` take a list or several arguments. `first`, `last`, `nth` and `find` return `Some(x)` or `None`.
+
+## Imports and libraries
+
+```floor
+from unstable_random use roll, shuffle        // a library: a bare name
+from "dice.floor" use Throw, points as worth  // a file: a path in quotes
+use pick from unstable_random                 // either order can be read
+```
+
+**A definition is private to its file until `pub` makes it public**, as in Rust:
+
+```floor
+type Side is Heads | Tails                    // only this file can name it
+pub fn toss(n) is if n % 2 = 0 then Heads else Tails
+pub relation tossed(who, side)
+pub actor Tosser(name) { }
+```
+
+`pub` goes before a function, relation, fact, rule, type, record, interface or actor class. A function or relation with several clauses needs it on one of them.
+
+**An import lists names, and only those come in.** A definition brings whatever it needs with it, but the program can't name those helpers. In the State tab, `--types` and explanations, a private name shows the file it belongs to, like `dice/side`. `as` gives a definition another name, which must keep its capital or lack of one.
+
+A path is relative to the file that writes it. An imported file can import too, from libraries or from other files, circles included. It can have its own front matter; without it, it is read in the program's syntax.
+
+| Can be imported, if `pub` | Stays in its file |
+|---|---|
+| Functions | Particular actors (`spawn @ana`), and definitions that mention one |
+| Relations, with their facts and rules, and aliases | `at` and scenes |
+| Types and records, with their constructors | `when`, `never`, `warn` |
+| Interfaces and actor classes | `watch`, `show`, `test` |
+
+So importing from a file never runs it, and a file can have its own actors and tests for when it is the program. **Checks aren't imported either**: a `never` has no name to list, so a program that wants a file's invariant has to state it. Importing the relation of its counterexamples helps.
+
+An imported relation is one relation, shared by every file that imports it. A fact, a rule or an `insert` for it in any of the program's files adds to it. Anything else of the same name, such as a function or a second signature, is an error that suggests `as`.
+
+**Importing the same thing twice is fine**, and so is importing what is in scope already. The second import changes nothing.
+
+Names inside an imported file keep their meaning. If the program has its own `first` or `closure`, the file still gets the built-in one.
+
+These are errors, each saying what to do: a missing file or name, a private definition, one name for two different things, a constructor without its type, a name that the other file itself imports (import it from where it is defined), and `@ana` in a list. A file's definitions that nothing asks for are read but not checked. Run or test the file by itself to check all of it.
+
+### The standard library
+
+What a program can name without defining it comes in three layers:
+
+1. **The prelude** is in every program: types such as `Number` and `Option`, `Some` and `None`, `now`, and the [functions](#built-in-functions) programs can hardly be written without. Importing one is an error that says so.
+2. **The environment** is what whoever runs the program brings into scope. The JavaScript one, used by the command line and the playground, brings in every library except `unstable_random`.
+3. **Libraries** can be imported in any environment.
+
+| Library | Holds |
+|---|---|
+| `unstable_math`, `unstable_strings`, `unstable_lists`, `unstable_values` | [Built-in functions](#built-in-functions) |
+| `unstable_relations` | [The library of relations](#relations-that-take-relations): `closure`, `transitive`, … |
+| `unstable_random` | Choices that look random |
+
+**Names starting with `unstable_` can change or go in any version.** A library loses the prefix when it is finished.
+
+To see what a program really depends on, run it with only the prelude, or with libraries you name. In the playground, tick **Prelude only** above the editor. A host passes [`env`](embedding.md#the-boundary-language-and-host).
+
+```bash
+npm run floor -- examples/14-imports/main.floor --env none
+```
+
+A name that is missing says where it is: `Unknown function or relation 'sqrt'. It is in unstable_math. To import it: from unstable_math use sqrt`. A program's own definition wins over one from the environment.
+
+**`unstable_random`** makes choices that look random:
+
+| Function | Gives |
+|---|---|
+| `uniform(seed)` | A number from 0 up to, but not including, 1 |
+| `chance(p, seed)` | `true` with probability `p` |
+| `between(lo, hi, seed)` | A whole number, both ends included |
+| `roll(sides, seed)` | One roll of a die, `1` to `sides` |
+| `pick(xs, seed)` | `Some(x)` for one element of a list, `None` if it is empty |
+| `shuffle(xs, seed)` | The list in a random order |
+
+**The seed is always the last argument, and the same seed always gives the same answer.** So these are ordinary pure functions: a run can be replayed and tested, and a rule can use them. A seed is any value except a function. Put in it whatever should make this draw different from the others:
+
+```floor
+pub on attack(other) {
+  let hit is chance(0.6, [now, self, "hit"])
+  let damage is roll(8, [now, self, "damage"])
+}
+```
+
+Two calls with the same function and seed are the same draw: an actor that rolls twice in one tick needs something else in the seed, such as a counter. Different functions given one seed don't move together. `now` can't be used in a rule's expression; bind it with `now(t)`.
+
+Every run of the program is the same until a seed changes. For a different run each time, the host sends one: see [embedding.md](embedding.md#the-boundary-language-and-host). These draws are for games and simulations, not for secrets.
+
+[13-random.floor](../examples/13-random.floor) and [14-imports](../examples/14-imports/main.floor) are examples to change.
 
 ## Logic
 
@@ -127,7 +224,7 @@ Hosts can inspect `rt.prog.catalog.values()` or `rt.relInfo(name)` and call `rt.
 ```floor
 relation in_cart(item: String key, qty: Number)
 
-on add(item, qty) {
+pub on add(item, qty) {
   insert in_cart(item, in_cart[item].getOr(0) + qty)   // replaces the item's row
 }
 ```
@@ -284,7 +381,7 @@ relation back(to, from) is reach(road, from, to)  // and its columns in another 
 - A definition is checked as each use makes it, and an error in it says which: `… (in reach(sq), used on line 4)`, or `(in the library's closure(sq), used on line 2)`. Expansion that would never end (a definition passing itself ever larger relations) is an error.
 - Explanations, the State tab and test reports show instances as written, `reach(trusts, "Ana", "Cara")`.
 
-**The library.** Floor defines the usual relations this way, in Floor ([src/lang/library.ts](../src/lang/library.ts)). A program uses them without declaring anything, pays only for the ones it uses, and its own definitions of the same names come first, with a hint saying so (`'total' is also the name of a library definition, total(r, d). …`). Explanations through a library rule show the rule and the line that used it.
+**The library.** Floor defines the usual relations this way, in Floor ([src/lang/std/relations.ts](../src/lang/std/relations.ts)). They are in `unstable_relations`, which the default [environment](#the-standard-library) brings into scope. There a program uses them without declaring anything, pays only for the ones it uses, and its own definitions of the same names come first, with a hint saying so (`'total' is also the name of a library definition, total(r, d). …`). Explanations through a library rule show the rule and the line that used it.
 
 | Kind | Definitions |
 |---|---|
@@ -309,7 +406,7 @@ relation friends_with(a, b)
 fact @ana.friends_with(@cara)
 rule a.knows_of(c) if a.friends_with(b), b.friends_with(c), not a.friends_with(c)
 when a.knows_of(c), not prev a.knows_of(c) { a <- introduce(c) }
-on befriend(other) { insert self.friends_with(other) }
+pub on befriend(other) { insert self.friends_with(other) }
 ```
 
 - It works wherever an atom goes: facts, rule heads and bodies, `not`, `prev`, `insert`, `delete`, checks, `when`, `watch`, `for`, comprehensions, tests, and the console (`why @ana.friends_with(x)`).
@@ -335,23 +432,32 @@ Records and actors are both objects. A **record** is an immutable value with nam
 interface Account { deposit(amount)  withdraw(amount) }
 
 actor Checking(owner) : Account {
-  state balance is 0
-  private state fee is 1
-  on deposit(amount) { balance := balance + amount }
-  on withdraw(amount) { balance := balance - amount - fee }
+  pub state balance is 0
+  state fee is 1
+  pub on deposit(amount) { balance := balance + amount }
+  pub on withdraw(amount) { balance := balance - amount - fee }
 }
 spawn @bob is Checking("Bob")
 ```
 
-- `actor Name(params) [: Interface, ...] { members }`. Members are `state field is expr` (initial value, a pure expression of the parameters), `private state ...`, and `on message(params) { statements }`.
-- Constructor parameters are immutable. Public state and parameters are relations keyed by actor identity. `Character.mood(c, m)` enumerates matching rows; `Character.mood[@ana]` returns `Some(m)` or `None` if no matching actor exists. Both read the same snapshot, including inside a handler. Private fields have neither form. No other code can write an actor's state, and `@ana.mood` is an error.
+- `actor Name(params) [: Interface, ...] { members }`. Members are `state field is expr` (initial value, a pure expression of the parameters), and `on message(params) { statements }`. `pub` can go before a parameter, a `state` or an `on`.
+- **Everything in an actor is private until `pub` makes it public.** This table says what each part is for:
+
+  | Part | Changes | Without `pub` | With `pub` |
+  |---|---|---|---|
+  | Parameter, `actor Player(name)` | Never: fixed when the actor is made | Only the actor reads it | Rules and queries read it, as `Player.name(p, n)` |
+  | `state score is 0` | Only by the actor's own handlers | Only the actor reads it | Rules and queries read it |
+  | `on hit(n) { … }` | | Only the actor can send it, to itself: `self <- hit(1)` | Any actor, reaction, `at` block or host can send it |
+
+  An `on` handler is an event, not a method: sending it returns nothing and it runs on the next tick. To compute a value from an actor, use a function or a rule. Messages an actor handles for an interface are public without `pub`. A private message from anyone else, even another actor of the class, is *refused*; the checker warns where that is certain.
+- Public state and parameters are relations keyed by actor identity. `Character.mood(c, m)` enumerates matching rows; `Character.mood[@ana]` returns `Some(m)` or `None` if no matching actor exists. Both read the same snapshot, including inside a handler. Private fields have neither form. No other code can write an actor's state, and `@ana.mood` is an error.
 - `spawn @name is Class(args)` creates an actor at tick 0. Inside handlers, `let x is spawn Class(args)` creates one at the end of the tick.
 - **Clauses.** Several handlers for one message are clauses, tried in order as in Erlang: the first whose patterns match the arguments and whose guard holds runs.
 
   ```floor
-  on go(Home) { at := Home }
-  on go(Shop(name)) if name != "closed" { at := Shop(name) }
-  on go(_) { sender <- cant_go(self) }
+  pub on go(Home) { at := Home }
+  pub on go(Shop(name)) if name != "closed" { at := Shop(name) }
+  pub on go(_) { sender <- cant_go(self) }
   ```
 
   A parameter is a name (optionally typed), or any pattern a `match` arm takes; `if` after the parameters (and any `!` effects) is the guard, which can read the actor's state. All clauses take the same number of arguments, and declare effects on all or none. A clause after one that matches everything is an error, and the checker warns about messages no clause handles ("No clause of 'go' handles go(Cave)"). Such a message fails like any handler error: it is logged with the error and the actor's state is unchanged. The checker merges the clauses into one handler whose body is a `match` (`semantics/clauses.ts`), so interfaces and effects see one handler.
@@ -394,9 +500,9 @@ watch together(a, b)
 ```floor
 record Pair(left: Number, right: Number)
 actor Switch() {
-  state a is 1
+  pub state a is 1
   state b is 2
-  on swap() => { a: b, b: a }
+  pub on swap() => { a: b, b: a }
 }
 spawn @s is Switch()
 scene "Swap" { @s <- swap() }
@@ -421,12 +527,12 @@ Named scenes enforce ownership throughout the program. Without scenes, use `--ac
 relation note(who key, topic key, text)
 actor Reader() {
   state edits is 0
-  on remember(topic, text) ! emits {
+  pub on remember(topic, text) ! emits {
     edits := edits + 1
     insert note(self, topic, text)
     emit saved(topic)
   }
-  on forget() { delete note(self, _, _) }
+  pub on forget() { delete note(self, _, _) }
 }
 spawn @ana is Reader()
 at 1 { @ana <- remember("light", "out") }
@@ -521,7 +627,7 @@ relation born(who: String, year: Number)
 interface Account { deposit(amount: Number) }
 actor Savings(owner: String) : Account {
   state balance: Number is 0
-  on deposit(amount) { balance := balance + amount }   // amount: Number, from the interface
+  pub on deposit(amount) { balance := balance + amount }   // amount: Number, from the interface
 }
 ```
 
@@ -585,7 +691,7 @@ fn loans_of(who) ! reads is len([t for loan(t, who, _)])
 fn due_date() ! time is now + 3
 
 actor Desk() {
-  on lend(title: String, who: String) ! reads, time, writes, emits { … }
+  pub on lend(title: String, who: String) ! reads, time, writes, emits { … }
 }
 ```
 
@@ -605,6 +711,6 @@ Any fact can be explained at any tick: in the playground's Why tab, with `why fa
 
 ## Reserved words
 
-`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor; `key` only after a relation column; `prev`, `once` and `historically` only before a relation in a query, `since` only between two, and `forall` only before a query; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test, and `always`, `eventually`, `leads to`, `within` and `only after` only inside an expectation. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`) can't be used for your own types.
+`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state` and `on` only inside an actor; `pub` only before a definition, or in an actor before a parameter, `state` or `on`; `key` only after a relation column; `prev`, `once` and `historically` only before a relation in a query, `since` only between two, and `forall` only before a query; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test, and `always`, `eventually`, `leads to`, `within` and `only after` only inside an expectation. `from` and `use` are keywords only at the start of an import and between its parts, and `as` only after a name in its list. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`) can't be used for your own types.
 
 These are the default syntax's reserved words. Other syntaxes reserve their own spellings (`rel` and `retract` in classic Floor, `def` and `class` in the Python-like preset), and converting a program into a syntax where one of its names is a keyword is refused with a message naming it.

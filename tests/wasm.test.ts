@@ -53,12 +53,12 @@ rule fibs(n, fib(n)) if reading(_, v), n = clamp(round(v / 5), 0, 15)
 
 actor Sensor(name) {
   state last = 0
-  on read(v: Number) {
+  pub on read(v: Number) {
     last := v
     insert reading(name, v)
     if late(3) { emit print("{name} late: {c_to_f(v)}") }
   }
-  on oops(v) { last := ratio(v, 0) }
+  pub on oops(v) { last := ratio(v, 0) }
 }
 spawn @a = Sensor("a")
 spawn @b = Sensor("b")
@@ -92,8 +92,8 @@ rule halved(n, half(area(s), area(t))) if shape(n, s), shape("e", t)
 rule alike(a, b) if Person.mood(a, m), Person.mood(b, k), a != b, same_mood(m, k)
 
 actor Person(name) {
-  state mood = Calm
-  on hear(e) { mood := feel(mood, e) }
+  pub state mood = Calm
+  pub on hear(e) { mood := feel(mood, e) }
 }
 spawn @ana = Person("Ana")
 spawn @ben = Person("Ben")
@@ -115,10 +115,10 @@ fn dist(p) = abs(p.x) + abs(p.y)
 fn same_place(a, b) = {x: a.x, y: a.y} == {y: b.y, x: b.x}
 
 actor Cart(owner) {
-  state items = []
-  state pos = point(0, 0)
-  on add(n, q) { items := push(items, Item(n, q)) }
-  on step(dx) { pos := moved(pos, dx) }
+  pub state items = []
+  pub state pos = point(0, 0)
+  pub on add(n, q) { items := push(items, Item(n, q)) }
+  pub on step(dx) { pos := moved(pos, dx) }
 }
 rule size(c, n, t) if Cart.items(c, xs), n = len(xs), t = total(xs)
 rule labels(c, ns) if Cart.items(c, xs), ns = names(xs)
@@ -150,10 +150,10 @@ fn twice(f, x) = f(f(x))
 fn ranked(xs) = sortBy(xs, abs)
 
 actor Counter(tag) {
-  state xs = []
-  state k = 1
-  on add(n) { xs := xs ++ [n] }
-  on factor(n) { k := n }
+  pub state xs = []
+  pub state k = 1
+  pub on add(n) { xs := xs ++ [n] }
+  pub on factor(n) { k := n }
 }
 rule stats(c, t, e, h) if Counter.xs(c, xs), t = total(xs), e = evens(xs), h = heavy(xs, 2)
 rule tags(c, ls) if Counter.xs(c, xs), ls = labels(xs, "n")

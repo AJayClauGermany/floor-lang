@@ -25,7 +25,7 @@ describe("one relation interface", () => {
 
   it("tracks reads through computed lookups, even at historical ticks", () => {
     const src = `
-      actor Meter() { state n = 0  on set(x) { n := x } }
+      actor Meter() { pub state n = 0  pub on set(x) { n := x } }
       spawn @m = Meter()
       relation level(m) ! reads => getOr(Meter.n[m], 0)
       relation current(n) if Some(n) = level[@m]
@@ -43,9 +43,9 @@ describe("records, actors and scenes", () => {
     record Pair(left: Number, right: Number)
     relation flip(p: Pair): Pair => Pair(p.right, p.left)
     actor Switch() {
-      state a = 1
-      state b = 2
-      on swap() => { a: b, b: a }
+      pub state a = 1
+      pub state b = 2
+      pub on swap() => { a: b, b: a }
     }
     spawn @s = Switch()
     relation setting(p) if Switch.a(@s, x), Switch.b(@s, y), p = Pair(x, y)
@@ -81,7 +81,7 @@ describe("records, actors and scenes", () => {
 
   it("guards scene ownership and scheduling", () => {
     expect(() => Floor.compile(src + 'scene "Test" { insert p(1) }')).toThrow(/through actors/);
-    expect(() => Floor.compile(src + 'actor X() { on steal() { delete p(@s) } }')).toThrow(/Only the owner/);
+    expect(() => Floor.compile(src + 'actor X() { pub on steal() { delete p(@s) } }')).toThrow(/Only the owner/);
     expect(() => Floor.compile(src + 'scene "Before" {}')).toThrow(/Duplicate scene/);
     expect(() => Floor.compile(src + 'at 4 {}')).toThrow(/not both/);
     expect(() => Floor.compile(src.replace('without "Swap"', 'without "Missing"'))).toThrow(/Unknown scene/);

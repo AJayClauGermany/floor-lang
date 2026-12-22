@@ -427,11 +427,11 @@ rule ancestor(a, d) if parent(a, m), ancestor(m, d)
 <p>Facts and functions don't change. Things that do change are <em>actors</em>. An ${f.kw("actor")} declaration is like a class: it lists the actor's ${f.kw("state")} and how it handles each message (${f.kw("on")}).</p>
 <p>${f.kw("spawn")} creates one, with a name that starts with <code>@</code>. ${f.s(`@clicks <- add(5)`)} sends it a message. Only the actor itself can change its state, with ${f.kw("assign")}; everyone else has to ask.</p>
 <p><code>at</code> <code>N</code> is input from the outside world at <em>tick</em> N: a step in time. Use the <strong>timeline</strong> above the inspector (or the arrow keys) to step through the ticks and watch <code>count</code> in the State tab.</p>
-<p>Rules can read an actor's state, but not change it: ${f.q(`Counter.count(c, n)`)} is a relation with one row per counter.</p>`,
+<p>Everything in an actor is private until ${f.kw("pub")} makes it public. Public state can be read by rules, never changed: ${f.q(`Counter.count(c, n)`)} is a relation with one row per counter. A public message can be sent by anyone, a private one only by the actor to itself.</p>`,
     code: `actor Counter(name) {
-  state count is 0
-  on add(n) { count := count + n }
-  on reset() { count := 0 }
+  pub state count is 0
+  pub on add(n) { count := count + n }
+  pub on reset() { count := 0 }
 }
 
 spawn @clicks is Counter("clicks")
@@ -476,8 +476,8 @@ rule big(c) if Counter.count(c, n), n >= 10
 <p>So two players hitting a ball back and forth take one tick per hit. ${f.kw("insert")} adds a fact (here, which player hit the ball, and when: ${f.kw("now")} is the current tick). ${f.kw("emit")} sends something to the outside world; the playground prints it in the Output.</p>
 <p>Click a tick in the timeline: the ${f.tab("tick", "Tick")} tab lists the messages it delivered and what changed.</p>`,
     code: `actor Player(name) {
-  state hits is 0
-  on ball(from, n) {
+  pub state hits is 0
+  pub on ball(from, n) {
     hits := hits + 1
     insert hit(self, now)
     emit print("{name} hits the ball ({n})")
@@ -517,9 +517,9 @@ ${f.code(`when full(t) { emit print("{t} is full") }`)}
 <p>It fires once, at the tick its query <em>becomes</em> true, not again while it stays true. If it stops being true and later becomes true again, it fires again.</p>
 <p>A reaction can read facts, send messages and emit, but it can't change facts or state itself. To change something, it asks the actor that owns it, with a message that arrives next tick.</p>`,
     code: `actor Tank(name) {
-  state level is 0
-  on fill(n) { level := level + n }
-  on drain() { level := 0 }
+  pub state level is 0
+  pub on fill(n) { level := level + n }
+  pub on drain() { level := 0 }
 }
 spawn @tank is Tank("tank")
 
@@ -553,9 +553,9 @@ at 5 { @tank <- fill(5) }
 <p>${f.kw("warn")} only reports. Both fill in <code>{names}</code> in the message from the query's variables.</p>
 <p>Here, the withdrawal at tick 2 would leave the account below zero. Click tick 2 in the timeline: it is marked <em>rejected</em>.</p>`,
     code: `actor Account(owner) {
-  state balance is 0
-  on deposit(n) { balance := balance + n }
-  on withdraw(n) { balance := balance - n }
+  pub state balance is 0
+  pub on deposit(n) { balance := balance + n }
+  pub on withdraw(n) { balance := balance - n }
 }
 spawn @acct is Account("Ana")
 
@@ -594,7 +594,7 @@ ${f.code("relation stock(item: String key, qty: Number)")}
 fact stock("apple", 3), stock("pear", 1)
 
 actor Shop() {
-  on sell(item: String) {
+  pub on sell(item: String) {
     let q is stock[item].getOr(0)
     if q > 0 { insert stock(item, q - 1) } else { emit print("Out of {item}") }
   }
@@ -663,8 +663,8 @@ rule busy(who) if loan(_, who), loans_of(who) >= 2
   <li>${f.kw("without")} checks a run of the program <em>without</em> the inputs at a given tick: "what if this never happened?"</li>
 </ul>`,
     code: `actor Counter(name) {
-  state count is 0
-  on add(n) { count := count + n }
+  pub state count is 0
+  pub on add(n) { count := count + n }
 }
 spawn @clicks is Counter("clicks")
 
@@ -711,8 +711,8 @@ test "the clicks add up" {
     code: `type Mood is Calm | Angry(at)
 
 actor Person(name) {
-  state mood is Calm
-  on insult(by) { mood := Angry(by) }
+  pub state mood is Calm
+  pub on insult(by) { mood := Angry(by) }
 }
 spawn @ana is Person("Ana")
 spawn @ben is Person("Ben")
@@ -743,10 +743,10 @@ at 1 { @ana <- insult(@ben) }
 fn hear(mood, news) is if news = "storm" then Worried else mood
 
 actor Villager(name) {
-  state place is "{name}'s house"
-  state mood is Calm
-  on go(to) { place := to }
-  on learn(news) {
+  pub state place is "{name}'s house"
+  pub state mood is Calm
+  pub on go(to) { place := to }
+  pub on learn(news) {
     insert knows(self, news)
     mood := hear(mood, news)
   }

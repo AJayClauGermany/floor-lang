@@ -21,6 +21,8 @@ The language is split so that its meaning doesn't depend on how it's written:
 | semantics | `src/lang/semantics/` | Checker, interpreter, incremental engine, runtime, values | core |
 | syntax | `src/lang/syntax/` | Options and presets, lexer, parser, printer | core |
 
+Imports are resolved between syntax and semantics. `src/lang/modules.ts` parses each file a program imports from, renames its definitions so that no two files' names meet, and adds the ones that are needed to the program's model. The checker and the engine therefore only ever see one program. `src/lang/std/` holds the libraries, and says which names are the prelude and which libraries the default environment brings into scope. A place in another file carries that file's name (`Loc.file`), so errors and explanations point to it.
+
 The semantics never parses or prints text itself. When it needs to (the runtime reads a query typed into the console, or the checker quotes a keyword in an error message), it goes through the `Frontend` interface, which the `Syntax` class implements. A test enforces that `core/` and `semantics/` never import `syntax/`.
 
 The model keeps only what a program *means*. Notation is desugared by the parser and re-sugared by the printer:
@@ -45,7 +47,7 @@ One query language is used everywhere: rule bodies, checks, reactions, watches, 
 
 A handler can be several **clauses**, as in Erlang: `on go(Home) { … }`, `on go(Shop(n)) if n != "closed" { … }`. `semantics/clauses.ts` merges them before anything else reads the program into one handler whose body is a `match` on the arguments, ending in an arm that fails with "No clause of 'go' handles go(Cave)", so the runtime, interfaces and effects see one handler, and the type checker's exhaustiveness check warns about the cases no clause covers. Handlers also see **`sender`**, `Some(@actor)` or `None` for a message from outside any actor, and a send to an `Option` goes to Some's actor or nowhere.
 
-Rules need to see across objects, so encapsulation is **read-public, write-private**: an actor's public state is exposed to rules as read-only facts (`Character.mood(@ana, Calm)`), only the actor's own handlers can change it, and `private state` hides a field from rules altogether. Reading `@ana.mood` directly is an error that points you at both options.
+Rules need to see across objects, so encapsulation is **read-public, write-private**: an actor's public state is exposed to rules as read-only facts (`Character.mood(@ana, Calm)`), and only the actor's own handlers can change it. State, parameters and messages are private until `pub` makes them public, as definitions are to their file. Most handlers are there for others to send to, so most need `pub`; one rule for everything was preferred to an exception for messages. The messages an interface lists are public without it. Reading `@ana.mood` directly is an error that points you at both options.
 
 **Reactive handles time**, as the evaluation strategy rather than a library. A "signal" is just a query whose answer changes (`watch`); a reaction is a query whose answer *becomes* true (`when`). Time advances in ticks, so everything derived within a tick is consistent, and nothing observes a half-finished update.
 

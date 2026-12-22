@@ -18,7 +18,7 @@ describe("the host contract", () => {
         { name: "give_back", params: [{ name: "title", type: "String" }] },
       ],
     }]);
-    expect(c.functions.map((f) => `${f.name} ${f.effects.join(",")}`)).toEqual(["fee ", "loans_of reads", "available reads", "due_date time"]);
+    expect(c.functions.map((f) => `${f.name} ${f.effects.join(",")}`)).toEqual(["fee ", "available reads"]);
     expect(c.signals.map((s) => s.query)).toEqual(["loan(title, who, due)", "busy_reader(who)"]);
     expect(c.canReject).toBe(false);
   });
@@ -31,7 +31,7 @@ describe("the host contract", () => {
   });
 
   it("classes made only at run time are inputs too", () => {
-    const c = hostContract(compile("actor Cart() { on add(item: String) { } }\nactor Shop() { on open() { let c = spawn Cart() } }\nspawn @shop = Shop()"));
+    const c = hostContract(compile("actor Cart() { pub on add(item: String) { } }\nactor Shop() { pub on open() { let c = spawn Cart() } }\nspawn @shop = Shop()"));
     expect(c.inputs.map((i) => `${i.actor ?? "*"}:${i.cls}`)).toEqual(["shop:Shop", "*:Cart"]);
   });
 
@@ -71,7 +71,7 @@ describe("bring your own ticks", () => {
 
   it("onInput settles: the ticks one input causes run before the host hears back", () => {
     const rt = Floor.start(`
-actor Relay(n) { on ping(k: Number) { if k > 0 { self <- ping(k - 1) } else { emit done(n) } } }
+actor Relay(n) { pub on ping(k: Number) { if k > 0 { self <- ping(k - 1) } else { emit done(n) } } }
 spawn @r = Relay(1)`);
     const done: number[] = [];
     let flush = () => {};
@@ -83,7 +83,7 @@ spawn @r = Relay(1)`);
   });
 
   it("onInput stops a message loop", () => {
-    const rt = Floor.start("actor A() { on go() { self <- go() } }\nspawn @a = A()");
+    const rt = Floor.start("actor A() { pub on go() { self <- go() } }\nspawn @a = A()");
     const d = onInput(rt, { schedule: () => {}, maxTicks: 5 });
     d.send("@a", "go");
     const ran = d.flush();
@@ -180,15 +180,15 @@ describe("a program's typed world", () => {
     expect(c.functions.fahrenheit(21)).toBe(70);
     expect(c.functions.band(22)).toBe("comfortable"); // an enum case
     expect(c.functions.advice(18, 21)).toEqual({ band: "cool", power: { tag: "on", val: 75 } }); // a record
-    const div = typedExports(compile("fn ratio(a: Number, b: Number): Number = a / b"), {});
+    const div = typedExports(compile("pub fn ratio(a: Number, b: Number): Number = a / b"), {});
     expect(() => div.functions.ratio(1, 0)).toThrow("Division by zero");
   });
 
   it("declared types cross as variants, with arguments as declared or inferred", () => {
     const src = `type Shape = Circle(r: Number) | Rect(w: Number, h: Number)
-fn grow(s: Shape): Shape = match s { Circle(r) => Circle(r * 2), Rect(w, h) => Rect(w * 2, h * 2) }
-fn sizes(s: Shape) = match s { Circle(r) => [r], Rect(w, h) => [w, h] }
-fn biggest(xs: [Number]) = if len(xs) == 0 then None else Some(max(xs))`;
+pub fn grow(s: Shape): Shape = match s { Circle(r) => Circle(r * 2), Rect(w, h) => Rect(w * 2, h * 2) }
+pub fn sizes(s: Shape) = match s { Circle(r) => [r], Rect(w, h) => [w, h] }
+pub fn biggest(xs: [Number]) = if len(xs) == 0 then None else Some(max(xs))`;
     const prog = compile(src);
     const wit = toWit(hostContract(prog));
     expect(wit).toContain("  variant shape {\n    circle(f64),\n    rect(tuple<f64, f64>),\n  }");
@@ -204,7 +204,7 @@ fn biggest(xs: [Number]) = if len(xs) == 0 then None else Some(max(xs))`;
   });
 
   it("actors cross as their id", () => {
-    const prog = compile("actor Cat(name: String) { on chase(who: Cat) { insert chased(self, who) } }\nrelation chased(a: Cat, b: Cat)\nspawn @tom = Cat(\"Tom\")\nspawn @kit = Cat(\"Kit\")\nwatch chased(a, b)");
+    const prog = compile("actor Cat(name: String) { pub on chase(who: Cat) { insert chased(self, who) } }\nrelation chased(a: Cat, b: Cat)\nspawn @tom = Cat(\"Tom\")\nspawn @kit = Cat(\"Kit\")\nwatch chased(a, b)");
     expect(toWit(hostContract(prog))).toContain("cat-chase: func(actor: actor, who: actor) -> result<_, string>;");
     const c = typedExports(prog, {});
     c.clock.step();
@@ -215,12 +215,12 @@ fn biggest(xs: [Number]) = if len(xs) == 0 then None else Some(max(xs))`;
 
   it("records cross as WIT records, named where they first cross", () => {
     const src = `type Band = Cold | Warm
-fn birthday(person: {name: String, age: Number}) = {...person, age: person.age + 1}
-fn status(have: Number, want: Number) = {band: if have > 20 then Warm else Cold, demand: want - have}
-fn crowd(people: [{age: Number, name: String}]) = len(people)
-fn older(p) = p.age + 1
-fn rename(person: {name: String, age: Number}, to: String) = {...person, name: to, nick: person.name}
-actor Room(name) { on report(reading: {celsius: Number, humidity: Number}) { emit log(reading) } }
+pub fn birthday(person: {name: String, age: Number}) = {...person, age: person.age + 1}
+pub fn status(have: Number, want: Number) = {band: if have > 20 then Warm else Cold, demand: want - have}
+pub fn crowd(people: [{age: Number, name: String}]) = len(people)
+pub fn older(p) = p.age + 1
+pub fn rename(person: {name: String, age: Number}, to: String) = {...person, name: to, nick: person.name}
+actor Room(name) { pub on report(reading: {celsius: Number, humidity: Number}) { emit log(reading) } }
 spawn @hall = Room("hall")`;
     const prog = compile(src);
     const wit = toWit(hostContract(prog));
@@ -249,8 +249,8 @@ spawn @hall = Room("hall")`;
 
   it("types with no single WIT type cross as JSON", () => {
     const src = `type Tree = Leaf | Node(l: Tree, r: Tree)
-fn mirror(t: Tree): Tree = match t { Leaf => Leaf, Node(l, r) => Node(mirror(r), mirror(l)) }
-fn either(x: Number) = if x > 0 then "yes" else 0`;
+pub fn mirror(t: Tree): Tree = match t { Leaf => Leaf, Node(l, r) => Node(mirror(r), mirror(l)) }
+pub fn either(x: Number) = if x > 0 then "yes" else 0`;
     const prog = compile(src);
     const plan = witPlan(hostContract(prog));
     expect(plan.types).toEqual([]); // recursive: WIT types can't be

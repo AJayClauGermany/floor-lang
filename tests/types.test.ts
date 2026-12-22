@@ -17,10 +17,10 @@ const errors = (src: string): string[] => {
 const warnings = (src: string) => compile(src).warnings.map((w) => w.message);
 
 const story = `
-actor Character(name) {
-  state place = "village"
-  on go(to) { place := to }
-  on learn(secret) { insert knows(self, secret) }
+actor Character(pub name) {
+  pub state place = "village"
+  pub on go(to) { place := to }
+  pub on learn(secret) { insert knows(self, secret) }
 }
 spawn @ana = Character("Ana")
 spawn @ben = Character("Ben")
@@ -63,7 +63,7 @@ describe("certain errors", () => {
     // a column holding numbers and strings
     expect(errors(`fact v(1)\nfact v("a")\nrule small(x) if v(x), x < 3`)).toEqual([]);
     // message arguments can come from the host, so they could be anything
-    expect(errors(`actor A() { on put(x) { insert got(x) } }\nrule big(x) if got(x), x > 1`)).toEqual([]);
+    expect(errors(`actor A() { pub on put(x) { insert got(x) } }\nrule big(x) if got(x), x > 1`)).toEqual([]);
     // a relation nothing ever fills: the code never runs, so nothing is reported
     expect(errors(`relation r(x)\nrule s(y) if r(x), y = x - "a"`)).toEqual([]);
     // sum of a list of strings is fine when the list is empty
@@ -146,7 +146,7 @@ describe("inferred types", () => {
 
   it("raise no errors in the examples", () => {
     const dir = new URL("../examples/", import.meta.url);
-    for (const f of readdirSync(dir)) {
+    for (const f of readdirSync(dir).filter((f) => f.endsWith(".floor"))) {
       const p = compile(readFileSync(new URL(f, dir), "utf8"));
       for (const r of p.rels.keys()) expect(columnTypes(p, r).length).toBe(p.rels.get(r)!.arity);
     }

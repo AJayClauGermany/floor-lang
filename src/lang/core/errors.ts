@@ -6,6 +6,7 @@ export interface Loc {
   col: number; // 1-based
   offset: number; // 0-based character offset
   end: number; // offset just past the node
+  file?: string; // the imported file it is in; absent in the program's own file
 }
 
 export class FloorError extends Error {
@@ -17,9 +18,16 @@ export class FloorError extends Error {
     super(message);
   }
   describe(): string {
-    return this.loc ? `${this.loc.line}:${this.loc.col}: ${this.message}` : this.message;
+    return this.loc ? `${this.loc.file ? `${this.loc.file}:` : ""}${this.loc.line}:${this.loc.col}: ${this.message}` : this.message;
   }
 }
+
+/** A place in words, for messages: `line 3`, or `line 3 of dice.floor` in an imported file. */
+export const lineOf = (loc: Loc) => `line ${loc.line}${loc.file ? ` of ${loc.file}` : ""}`;
+
+/** Places in reading order: the program's own file first, then each imported one. */
+export const byPlace = (a?: Loc, b?: Loc) =>
+  (a?.file ?? "") < (b?.file ?? "") ? -1 : (a?.file ?? "") > (b?.file ?? "") ? 1 : (a?.offset ?? 0) - (b?.offset ?? 0);
 
 /** A span for nodes built by tools rather than parsed from text. */
 export const NOWHERE: Loc = { line: 0, col: 0, offset: 0, end: 0 };

@@ -1,0 +1,22 @@
+// Who plays, and what their throws add up to.
+from "dice.floor" use throw, points
+
+relation scored(name: String, round: Number, n: Number)
+pub relation bonus(name: String, n: Number)
+
+pub actor Player(pub name: String) {
+  pub on turn() {
+    let t is throw([now, name])
+    insert scored(name, now, points(t))
+    emit print("{name} throws {t} for {points(t)}")
+  }
+}
+
+rule extra(name, b) if Player.name(_, name), b = sum([n for bonus(name, n)])
+pub rule standing(name, n) if extra(name, b), n = b + sum([s for scored(name, round, s)])
+pub rule leader(name) if standing(name, n), n = max([m for standing(_, m)])
+
+// This runs only when this file is the program. Importing from it doesn't bring it along.
+spawn @tester is Player("Tester")
+at 1 { @tester <- turn() }
+watch standing(name, n)
