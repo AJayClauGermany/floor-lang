@@ -111,7 +111,7 @@ function savedPages(id: string): Page[] | null {
     const j = JSON.parse(raw) as { text: string; syntax: SyntaxOptions; pages?: Page[] };
     if (j && typeof j.text === "string") {
       text = j.text;
-      words = j.syntax.words;
+      words = j.syntax.words ?? {};
       from = new Syntax({ ...CLASSIC, ...j.syntax, words: { ...CLASSIC.words, ...j.syntax.words } });
       others = j.pages?.filter((p) => typeof p?.name === "string" && typeof p.text === "string");
     }
