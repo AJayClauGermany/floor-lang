@@ -411,7 +411,7 @@ actor Character(name) {
 
 ```floor
 actor Logger(target) {
-  on _(m) { emit print("forwarding {m}")  target <- m }
+  pub on _(m) { emit print("forwarding {m}")  target <- m }
 }
 ```
 

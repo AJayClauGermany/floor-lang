@@ -4,6 +4,7 @@ import { renderFlow, watchLabel } from "./dataflow.ts";
 import { renderWhy, type WhyTarget } from "./why.ts";
 import { guideHtml } from "./guide.ts";
 import { setupLayout } from "./layout.ts";
+import { markPublic } from "./saved.ts";
 import { LESSONS, answerText, inSyntax, makeCtx, type Lesson } from "./lessons.ts";
 import { LESSON_PREFIX, allDone, lessonProgramId, taskStates, tutorialHtml, updateTasks } from "./tutorial.ts";
 import {
@@ -105,18 +106,31 @@ function savedPages(id: string): Page[] | null {
   const raw = store.get(`floor:src:${id}`);
   if (raw === null) return null;
   let text = raw, from = CLASSIC_SYNTAX, others: Page[] | undefined;
+  let words: Record<string, string> = {}; // as saved: without a word for pub, it is from before there was one
   try {
     const j = JSON.parse(raw) as { text: string; syntax: SyntaxOptions; pages?: Page[] };
     if (j && typeof j.text === "string") {
       text = j.text;
+      words = j.syntax.words;
       from = new Syntax({ ...CLASSIC, ...j.syntax, words: { ...CLASSIC.words, ...j.syntax.words } });
       others = j.pages?.filter((p) => typeof p?.name === "string" && typeof p.text === "string");
     }
   } catch { /* an older, plain-text save in classic Floor */ }
-  const own = PROGRAMS.find((e) => e.id === id)?.pages?.map((p) => ({ ...p, text: rewritten(p.text, DEFAULT_SYNTAX) }));
-  return [{ name: MAIN, text: rewritten(text, from) }, ...(others?.map((p) => ({ ...p, text: rewritten(p.text, from) })) ?? own ?? [])];
+  const current = (t: string) => rewritten("pub" in words ? t : markPublic(t, from, words.private), from);
+  return [{ name: MAIN, text: current(text) }, ...(others?.map((p) => ({ ...p, text: current(p.text) })) ?? originalPages(id).slice(1))];
 }
+/** A program's files as Floor ships them, in the chosen syntax. */
+function originalPages(id: string): Page[] {
+  const ex = PROGRAMS.find((e) => e.id === id)!;
+  return [{ name: MAIN, text: ex.src }, ...(ex.pages ?? [])].map((p) => ({ ...p, text: rewritten(p.text, DEFAULT_SYNTAX) }));
+}
+const isOriginal = () => {
+  const own = originalPages(exampleId);
+  return own.length === pages.length && own.every((p, i) => p.name === pages[i].name && p.text === pages[i].text);
+};
+/** Save the files if they were changed. A saved copy hides later versions of the example, so there is none without a reason. */
 function savePages() {
+  if (isOriginal()) { store.del(`floor:src:${exampleId}`); return; }
   store.set(`floor:src:${exampleId}`, JSON.stringify({ text: pages[0].text, syntax: syntax.options, pages: pages.slice(1) }));
 }
 const sameSyntax = (a: Syntax, b: Syntax) => JSON.stringify(a.options) === JSON.stringify(b.options);
@@ -292,7 +306,7 @@ function loadExample(id: string, fresh = true) {
   const ex = PROGRAMS.find((e) => e.id === id) ?? EXAMPLES.find((e) => e.id === DEFAULT)!;
   exampleId = ex.id;
   ($("example") as HTMLSelectElement).value = ex.id;
-  pages = savedPages(ex.id) ?? [{ name: MAIN, text: ex.src }, ...(ex.pages ?? [])].map((p) => ({ ...p, text: rewritten(p.text, DEFAULT_SYNTAX) }));
+  pages = savedPages(ex.id) ?? originalPages(ex.id);
   naming = null;
   deleting = -1;
   errors = [];
@@ -665,6 +679,7 @@ function setSyntax(next: SyntaxOptions) {
       return;
     }
   }
+  const untouched = isOriginal();
   convertInputs(from, to);
   syntax = to;
   store.set("floor:syntax", JSON.stringify(next));
@@ -673,9 +688,10 @@ function setSyntax(next: SyntaxOptions) {
     : { ok: false, text: "The rewritten code reads back as a different program. This is a bug in the printer; please report it." };
   updatePlaceholder();
   renderTutorial();
-  pages.forEach((p, i) => { p.text = texts[i]; });
+  if (untouched) pages = originalPages(exampleId);
+  else pages.forEach((p, i) => { p.text = texts[i]; });
   editor.setSyntax(page === 0 ? syntax : pageSyntax(pages[page]));
-  editor.setDoc(texts[page]);
+  editor.setDoc(pages[page].text);
   savePages();
   clearTimeout(timer);
   runProgram(false);

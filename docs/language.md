@@ -526,7 +526,7 @@ Named scenes enforce ownership throughout the program. Without scenes, use `--ac
 ```floor
 relation note(who key, topic key, text)
 actor Reader() {
-  state edits is 0
+  pub state edits is 0
   pub on remember(topic, text) ! emits {
     edits := edits + 1
     insert note(self, topic, text)
