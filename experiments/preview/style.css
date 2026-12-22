@@ -1,0 +1,41 @@
+/* The page around the editors. The colours and the editor's own look come from the playground. */
+html, body { height: auto; }
+body { display: block; font-size: 16px; line-height: 1.55; }
+header, main { width: min(1240px, 100%); margin: 0 auto; padding-inline: 16px; }
+header { padding-top: clamp(24px, 4vw, 44px); }
+h1 { margin: 0; font-size: clamp(30px, 5vw, 42px); line-height: 1.05; letter-spacing: -0.02em; }
+h2 { margin: 0 0 6px; font-size: 22px; line-height: 1.2; letter-spacing: -0.01em; }
+p { margin: 8px 0 14px; max-width: 70ch; }
+code { background: var(--panel); border-radius: 4px; padding: 1px 5px; overflow-wrap: anywhere; }
+section { padding: clamp(22px, 3vw, 34px) 0; border-bottom: 1px solid var(--line); }
+section:last-child { border-bottom: 0; }
+.pane { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.code .cm-editor { height: auto; }
+.code .cm-scroller { overflow-x: auto; }
+.try { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 16px; align-items: start; }
+figure { margin: 0; min-width: 0; }
+figcaption { font-weight: 600; margin-bottom: 6px; }
+figcaption span { font-weight: 400; color: var(--muted); font-size: 14px; margin-left: 6px; }
+.three h3 { margin: 0; font-size: 17px; }
+.three p { margin: 4px 0 10px; font-size: 15px; }
+.answers table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.answers th, .answers td { text-align: left; vertical-align: top; padding: 5px 10px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.answers th { font-family: Inter, system-ui, sans-serif; color: var(--muted); font-weight: 500; }
+.answers td { white-space: pre-wrap; font-family: var(--mono); overflow-wrap: anywhere; }
+.answers th:first-child { width: 3.5em; }
+.answers td:first-child { color: var(--muted); }
+.answers tr.differs { background: var(--add); }
+.answers tr.differs td:nth-child(3) { font-weight: 600; }
+.answers .problem { color: var(--err); font-family: Inter, system-ui, sans-serif; }
+.cue { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; max-width: 75ch; min-height: 44px; }
+.cue input { width: 20px; height: 20px; min-height: 0; margin: 2px 0 0; flex: none; accent-color: var(--fun); }
+.fun { color: var(--fun); } .logic { color: var(--logic); }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.tabs button { min-height: 44px; font-size: 15px; }
+.tabs button[aria-pressed="true"] { border-color: var(--obj); background: var(--obj-bg); }
+.cm-was { background: var(--del) !important; }
+.cm-becomes { background: var(--add) !important; }
+.cm-over-list, .cm-over-list * { color: var(--fun) !important; }
+@media (max-width: 860px) { .try, .pair, .three { grid-template-columns: minmax(0, 1fr); } }

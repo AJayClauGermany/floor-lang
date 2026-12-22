@@ -46,7 +46,7 @@ test "a comprehension over a list" {
 
 That is right for a query over a relation, which has no order or repeats. The reference says "distinct solution" but doesn't mention sorting, and its "Over lists" example hides both. The first `sum-of-multiples` here counted 15 twice, for the last reason. The first `perfect-numbers` relied on repeats going away, called 6 abundant, and still passed the tests in its file.
 
-The solutions use `map` and `filter` wherever order or repeats matter. *To decide:* keep lists in order with repeats when every source is a list, warn, or give the two meanings two notations.
+The solutions use `map` and `filter` wherever order or repeats matter. *To decide:* see [the proposal](list-comprehensions.md), which keeps a list's order and repeats, and compares that with a warning and with two notations.
 
 ### 2. Text is awkward
 
