@@ -334,10 +334,10 @@ The challenge: every keyword must be exactly two ASCII letters, and every operat
 Here is a handler and a reaction from the story example:
 
 ```
-ac Character(name) {
-  st mood = Calm
-  st place = "village"
-  on go(to) {
+ac Character(pb name) {
+  pb st mood = Calm
+  pb st place = "village"
+  pb on go(to) {
     place = to;
     +went(me, to, nw)
     io narrate("{name} goes to the {to}.")

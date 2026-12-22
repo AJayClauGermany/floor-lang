@@ -46,7 +46,7 @@ fn feel(mood, event) is match event {
 
 // Actors own transitions. Reports are immutable values.
 actor Character(pub name) {
-  state mood is Calm
+  pub state mood is Calm
   pub state place is "village"
   pub on go(to) { place := to  insert went(self, to, now) }
   pub on experience(event) => { mood: feel(mood, event) }
