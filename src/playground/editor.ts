@@ -21,7 +21,7 @@ type Group = "funTag" | "logicTag" | "objTag" | "reactTag";
 const GROUPS: Record<Group, Concept[]> = {
   funTag: ["type", "fn", "let", "then", "else", "match", "case", "show", "true", "false"],
   logicTag: ["rel", "fact", "rule", "never", "warn", "watch", "not", "and", "or", "for"],
-  objTag: ["actor", "interface", "implements", "spawn", "state", "on", "private", "self", "insert", "retract", "emit"],
+  objTag: ["actor", "interface", "implements", "spawn", "state", "on", "pub", "self", "insert", "retract", "emit"],
   reactTag: ["when", "now"],
 };
 

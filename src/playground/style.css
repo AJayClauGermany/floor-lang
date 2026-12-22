@@ -78,9 +78,10 @@ code, .mono { font-family: var(--mono); font-size: 13px; }
 .page.bad button:first-child { color: var(--err); }
 .page .del { padding: 4px 10px 4px 0; }
 .pages .add { flex: none; }
-.pages input { width: 15ch; margin: 4px 8px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-family: var(--mono); font-size: 12.5px; }
+.pages .env { display: flex; flex: none; align-items: center; gap: 6px; margin-left: auto; padding: 0 12px; color: var(--muted); font-size: 13px; white-space: nowrap; cursor: pointer; }
+.pages #page-name { width: 15ch; margin: 4px 8px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-family: var(--mono); font-size: 12.5px; }
 .pages .note { align-self: center; padding: 0 10px; font-size: 13px; color: var(--err); white-space: nowrap; }
-@media (max-width: 899px) { .pages input { font-size: 16px; } .pages button { min-height: 44px; } }
+@media (max-width: 899px) { .pages #page-name { font-size: 16px; } .pages button { min-height: 44px; } }
 
 /* the bars between panels */
 .split { flex: none; background: var(--line); position: relative; touch-action: none; }

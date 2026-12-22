@@ -117,14 +117,14 @@ describe("logic core", () => {
 describe("actors and time", () => {
   const counter = `
     actor Counter() {
-      state n = 0
-      on inc() { n := n + 1 }
-      on twice() { n := n + 1; n := n + 1 }
-      on ask(who) { who <- told(n) }
+      pub state n = 0
+      pub on inc() { n := n + 1 }
+      pub on twice() { n := n + 1; n := n + 1 }
+      pub on ask(who) { who <- told(n) }
     }
     actor Listener() {
-      state heard = []
-      on told(v) { heard := heard ++ [v] }
+      pub state heard = []
+      pub on told(v) { heard := heard ++ [v] }
     }
     spawn @c = Counter()
     spawn @l = Listener()
@@ -132,7 +132,7 @@ describe("actors and time", () => {
   it("buffers changes until the end of the tick, but an actor sees its own updates", () => {
     const rt = new Runtime(compile(counter + `
       rule count(v) :- Counter.n(_, v)
-      actor Probe() { on look() { emit saw([v | count(v)]) } }
+      actor Probe() { pub on look() { emit saw([v | count(v)]) } }
       spawn @p = Probe()
       at 1 { @c <- twice()  @p <- look() }
       at 2 { @p <- look() }
@@ -152,7 +152,7 @@ describe("actors and time", () => {
   });
   it("rolls back a tick that breaks a never-check", () => {
     const rt = run(`
-      actor Acct() { state bal = 10  on take(x) { bal := bal - x } }
+      actor Acct() { pub state bal = 10  pub on take(x) { bal := bal - x } }
       spawn @a = Acct()
       never "overdrawn {b}" :- Acct.bal(_, b), b < 0
       at 1 { @a <- take(3) }
@@ -165,7 +165,7 @@ describe("actors and time", () => {
   });
   it("fires when-reactions on edges only", () => {
     const rt = run(`
-      actor T() { state v = 0  on set(x) { v := x } }
+      actor T() { pub state v = 0  pub on set(x) { v := x } }
       spawn @t = T()
       when T.v(_, x), x > 5 { emit high(x) }
       at 1 { @t <- set(7) }
@@ -183,14 +183,14 @@ describe("actors and time", () => {
   it("supports retract with wildcards, dynamic spawn and interfaces", () => {
     const rt = run(`
       interface Named { rename(n) }
-      actor P(name) : Named {
-        on rename(n) { emit renamed(n) }
-        on clone() { let c = spawn P(name ++ "'")  c <- rename("copy") }
+      actor P(pub name) : Named {
+        pub on rename(n) { emit renamed(n) }
+        pub on clone() { let c = spawn P(name ++ "'")  c <- rename("copy") }
       }
       spawn @a = P("a")
       rel tag(who, t)
       fact tag(@a, 1), tag(@a, 2), tag(@a, 3)
-      actor Cleaner() { on clean(w) { retract tag(w, _) } }
+      actor Cleaner() { pub on clean(w) { retract tag(w, _) } }
       spawn @cl = Cleaner()
       at 1 { @a <- clone()  @cl <- clean(@a) }
     `);
@@ -200,14 +200,14 @@ describe("actors and time", () => {
     expect(rt.history[2].messages[0]).toMatchObject({ name: "rename", status: "handled" });
   });
   it("enforces encapsulation and the rules of when-blocks", () => {
-    expect(compileError(`actor A() { state x = 1 }\nspawn @a = A()\nwhen A(a) { insert foo(a) }`)).toMatch(/rules only request actions/);
-    expect(compileError(`actor A(name) { on f() { name := "x" } }`)).toMatch(/can't change/);
-    expect(compileError(`rel foo(x)\nat 1 { insert A.x(1, 2) }\nactor A() { state x = 1 }`)).toMatch(/actor state/);
-    const rt = run(`actor A() { state x = 1 }\nspawn @a = A()\nactor B() { on peek(o) { emit v(o.x) } }\nspawn @b = B()\nat 1 { @b <- peek(@a) }`);
+    expect(compileError(`actor A() { pub state x = 1 }\nspawn @a = A()\nwhen A(a) { insert foo(a) }`)).toMatch(/rules only request actions/);
+    expect(compileError(`actor A(pub name) { pub on f() { name := "x" } }`)).toMatch(/can't change/);
+    expect(compileError(`rel foo(x)\nat 1 { insert A.x(1, 2) }\nactor A() { pub state x = 1 }`)).toMatch(/actor state/);
+    const rt = run(`actor A() { pub state x = 1 }\nspawn @a = A()\nactor B() { pub on peek(o) { emit v(o.x) } }\nspawn @b = B()\nat 1 { @b <- peek(@a) }`);
     expect(rt.history[1].messages[0].error).toMatch(/encapsulated/);
   });
   it("checks interfaces", () => {
-    expect(compileError(`interface I { f(x) }\nactor A() : I { on g() { } }`)).toMatch(/no handler for f\(x\)/);
+    expect(compileError(`interface I { f(x) }\nactor A() : I { pub on g() { } }`)).toMatch(/no handler for f\(x\)/);
   });
   it("supports a host API: send, step, watch, effects", () => {
     const out: string[] = [];
@@ -228,7 +228,7 @@ describe("actors and time", () => {
     expect(show(rt.evalExpr(`len([v | total(v)])`))).toBe("1");
   });
   it("stops runaway message loops", () => {
-    const rt = run(`actor P() { on ping() { self <- ping() } }\nspawn @p = P()\nat 1 { @p <- ping() }`);
+    const rt = run(`actor P() { pub on ping() { self <- ping() } }\nspawn @p = P()\nat 1 { @p <- ping() }`);
     expect(rt.history.length).toBeGreaterThan(100);
     expect(rt.history[rt.history.length - 1].errors[0].message).toMatch(/message loop/);
   });

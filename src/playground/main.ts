@@ -162,6 +162,9 @@ function openPage(i: number) {
 let deleting = -1; // the file whose × was pressed once
 let naming: { note: string; value: string } | null = null; // the name box, while a file is being added
 
+/** Runs with nothing in scope but the prelude, so imports matter. */
+let bare = store.get("floor:bare") === "1";
+
 function renderPages() {
   const bad = new Set(errors.flatMap((e) => (e.loc ? [pageOf(e.loc)] : [])));
   $("pages").innerHTML = pages.map((p, i) =>
@@ -169,7 +172,8 @@ function renderPages() {
     `${i ? `<button class="del" data-del="${i}" aria-label="Delete ${esc(p.name)}" title="Delete this file">${i === deleting ? "Delete?" : "×"}</button>` : ""}</div>`).join("") +
     (naming
       ? `<input id="page-name" aria-label="Name of the new file" placeholder="dice.floor" spellcheck="false" value="${esc(naming.value)}">${naming.note ? `<span class="note" role="alert">${esc(naming.note)}</span>` : ""}`
-      : `<button class="add" data-add title="Add a file to import from">+ File</button>`);
+      : `<button class="add" data-add title="Add a file to import from">+ File</button>`) +
+    `<label class="env" title="Run without the libraries this playground brings into scope, so a program must import what it uses beyond the prelude"><input type="checkbox" data-bare${bare ? " checked" : ""}> Prelude only</label>`;
 }
 
 const importLine = (file: string, name: string) => inSyntax(syntax, `from "${file}" use ${name}`, "program");
@@ -180,7 +184,7 @@ function addPage(typed: string) {
     : pages.some((p) => p.name === name) ? `There is already a ${name}` : "";
   if (note) { naming = { note, value: typed }; renderPages(); $("page-name").focus(); return; }
   naming = null;
-  const text = inSyntax(syntax, `// ${MAIN} can use what is defined here, once it asks for it by name:\n//   ${importLine(name, "double")}\nfn double(x) is x * 2`, "program");
+  const text = inSyntax(syntax, `// ${MAIN} can use what is defined here, once it asks for it by name:\n//   ${importLine(name, "double")}\npub fn double(x) is x * 2`, "program");
   pages.push({ name, text: text.trimEnd() + "\n" });
   savePages();
   openPage(pages.length - 1);
@@ -201,6 +205,13 @@ $("pages").addEventListener("click", (e) => {
     openPage(i === page ? i - 1 : page > i ? page - 1 : page);
     schedule();
   } else { naming = { note: "", value: "" }; renderPages(); $("page-name").focus(); }
+});
+$("pages").addEventListener("change", (e) => {
+  const box = e.target as HTMLInputElement;
+  if (box.dataset.bare === undefined) return;
+  bare = box.checked;
+  store.set("floor:bare", bare ? "1" : "");
+  runProgram(false);
 });
 $("pages").addEventListener("keydown", (e) => {
   if ((e.target as HTMLElement).id !== "page-name") return;
@@ -240,7 +251,7 @@ function fingerprint(rec: TickRecord): string {
 function runProgram(fresh: boolean) {
   const t0 = performance.now();
   try {
-    prog = compile(pages[0].text, { syntax, file: MAIN, read: (path) => pages.find((p) => p.name === path)?.text });
+    prog = compile(pages[0].text, { syntax, file: MAIN, ...(bare ? { env: [] } : {}), read: (path) => pages.find((p) => p.name === path)?.text });
     errors = [];
   } catch (e) {
     if (e instanceof CompileErrors) {
@@ -504,9 +515,9 @@ function stateView(rec: TickRecord, prev: TickRecord | null): string {
       const before = prev?.actors.get(a.id);
       h += `<div class="actor"><div class="hd"><span class="id">@${esc(a.id)}</span><span class="cls">${esc(a.cls)}${rec.spawned.includes(a.id) && rec.tick > 0 ? " · new" : ""}</span></div><dl>`;
       for (const [k, v] of a.fields) {
-        const priv = cls.state.find((s) => s.name === k)?.priv;
+        const pub = cls.shown.has(k);
         const changed = before && key(before.fields.get(k)!) !== key(v);
-        h += `<dt class="${priv ? "priv" : ""}">${esc(k)}${priv ? " (private)" : ""}</dt><dd class="${changed ? "changed" : ""}">${val(v)}</dd>`;
+        h += `<dt class="${pub ? "" : "priv"}"${pub ? "" : ` title="Private: rules can't read it"`}>${pub ? "pub " : ""}${esc(k)}</dt><dd class="${changed ? "changed" : ""}">${val(v)}</dd>`;
       }
       h += `</dl></div>`;
     }

@@ -99,7 +99,7 @@ describe("law: messages to different actors commute", () => {
   const twoWriters = (body: string) => `
     relation p(x)
     relation slot(k key, v)
-    actor W() { on go(n) { ${body} } }
+    actor W() { pub on go(n) { ${body} } }
     spawn @a = W()
     spawn @b = W()
     at 1 { @a <- go(1)  @b <- go(2) }
@@ -145,11 +145,11 @@ describe("law: a tick is atomic", () => {
 describe("law: reads see the start of the tick", () => {
   const src = `
     relation p(x)
-    actor Writer() { on go() { insert p(1) } }
+    actor Writer() { pub on go() { insert p(1) } }
     actor Reader() {
       state n = 0
-      on look() { emit saw(len([x for p(x)])) }
-      on twice() { n := n + 1  n := n + 1 }
+      pub on look() { emit saw(len([x for p(x)])) }
+      pub on twice() { n := n + 1  n := n + 1 }
     }
     spawn @w = Writer()
     spawn @r = Reader()
@@ -172,8 +172,8 @@ describe("law: feedback is delayed", () => {
   const src = `
     relation lit(x)
     actor Lamp() {
-      on on() { insert lit(self) }
-      on ping(n) { if n < 3 { self <- ping(n + 1) } }
+      pub on on() { insert lit(self) }
+      pub on ping(n) { if n < 3 { self <- ping(n + 1) } }
     }
     spawn @l = Lamp()
     when lit(x) { x <- ping(0) }
@@ -195,7 +195,7 @@ describe("law: rule evaluation terminates, or the tick fails", () => {
     fn forever(x) = forever(x + 1)
     fn down(n) = if n == 0 then 0 else 1 + down(n - 1)
     relation n(x)
-    actor A() { on go(x) { insert n(x) } }
+    actor A() { pub on go(x) { insert n(x) } }
     spawn @a = A()
     rule m(y) if n(x), x > 1, y = forever(x)
     rule ok(y) if n(x), y = down(x * 100)
@@ -212,7 +212,7 @@ describe("law: rule evaluation terminates, or the tick fails", () => {
   it("a looping function in a handler fails that handler only", () => {
     const rt = Floor.run(`
       fn forever(x) = forever(x + 1)
-      actor A() { state n = 0  on go() { n := forever(1) }  on inc() { n := n + 1 } }
+      actor A() { state n = 0  pub on go() { n := forever(1) }  pub on inc() { n := n + 1 } }
       spawn @a = A()
       spawn @b = A()
       at 1 { @a <- go()  @b <- inc() }
@@ -241,7 +241,7 @@ describe("law: pure functions mean the same everywhere", () => {
       fn f(x) = [x, x * 2].map(y => y + 1).sum()
       fact seed(3)
       rule r(y) if seed(x), y = f(x)
-      actor A() { state v = 0  on go() { v := f(3) } }
+      actor A() { state v = 0  pub on go() { v := f(3) } }
       spawn @a = A()
       when r(y) { emit got(f(3), y) }
       at 1 { @a <- go() }
@@ -264,7 +264,7 @@ describe("law: reactions are edge-triggered", () => {
   it("fires on rising edges only", () => {
     const rt = Floor.run(`
       relation on_(x)
-      actor S() { on set(b) { if b { insert on_(1) } else { delete on_(1) } } }
+      actor S() { pub on set(b) { if b { insert on_(1) } else { delete on_(1) } } }
       spawn @s = S()
       when on_(x) { emit rose(x) }
       at 1 { @s <- set(true) }

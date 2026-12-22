@@ -23,12 +23,12 @@ import { Runtime, type RuntimeOptions } from "./semantics/runtime.ts";
 import { runTests, type TestOptions, type TestResult } from "./semantics/testing.ts";
 import { FloorError } from "./core/errors.ts";
 import { DEFAULT_SYNTAX, Syntax, readSource } from "./syntax/index.ts";
-import { relationsLibrary } from "./library.ts";
 import { link, type ReadFile } from "./modules.ts";
 export { hasImports, resolvePath, stdNames } from "./modules.ts";
 export type { ReadFile } from "./modules.ts";
-export { STD } from "./std/index.ts";
-export { RELATIONS_LIBRARY, relationsLibrary } from "./library.ts";
+export { BUILTIN_NAMES } from "./semantics/builtins.ts";
+export { JS_ENV, PRELUDE, STD } from "./std/index.ts";
+export { RELATIONS_LIBRARY, relationsLibrary } from "./std/relations.ts";
 
 export { compileProgram, CompileErrors, columnTypes, relLabel } from "./semantics/checker.ts";
 export { printType } from "./semantics/types.ts";
@@ -64,7 +64,7 @@ export { Syntax, CLASSIC_SYNTAX, DEFAULT_SYNTAX, convert, PRESETS, FEATURES, VOC
 export { readSource, frontMatterFor, parseFrontMatter, printFrontMatter, isDefault, SYNTAX_VERSIONS, SYNTAX_VERSION } from "./syntax/index.ts";
 export type { SyntaxOptions, Preset, Feature, Word, Group, Source, ConvertOptions, FrontMatter, FrontMatterOptions } from "./syntax/index.ts";
 
-export interface CompileOptions extends CheckOptions {
+export interface CompileOptions extends Pick<CheckOptions, "actorOnly"> {
   /**
    * The notation the source is written in, if it has no front matter that says
    * (default: the latest default syntax). Front matter always wins.
@@ -77,6 +77,11 @@ export interface CompileOptions extends CheckOptions {
    * or null if there is none. Without it a program can only import from the standard library.
    */
   read?: ReadFile;
+  /**
+   * The environment: libraries in scope without an import, by name (default: JS_ENV). With
+   * `[]` a program has only the prelude, and what it imports.
+   */
+  env?: readonly string[];
 }
 
 /** Parse source text in its syntax, link the files it imports from, then check it. Throws CompileErrors. */
@@ -90,15 +95,13 @@ export function compile(src: string, opts: CompileOptions = {}): CompiledProgram
     if (e instanceof FloorError) throw new CompileErrors([e]);
     throw e;
   }
-  const { file, read, syntax: _, ...rest } = opts;
-  const options = { library: relationsLibrary(), ...rest };
   const errors: FloorError[] = [];
-  const linked = link(ast, { file, read, syntax, library: options.library }, (e) => errors.push(e));
+  const linked = link(ast, { file: opts.file, read: opts.read, env: opts.env, syntax }, (e) => errors.push(e));
   if (errors.length) throw new CompileErrors(errors);
   // an imported file's private names, dice/helper, are not how it writes them
   const tidy = (e: FloorError) => { if (e.loc?.file) e.message = linked.clean(e.message); return e; };
   try {
-    const prog = compileProgram(linked.ast, syntax, { ...options, offer: linked.offer });
+    const prog = compileProgram(linked.ast, syntax, { actorOnly: opts.actorOnly, library: linked.library, builtins: linked.builtins, offer: linked.offer });
     prog.warnings.forEach(tidy);
     prog.hints.forEach(tidy);
     return prog;

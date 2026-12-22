@@ -19,10 +19,11 @@ fact target("hall", 20), target("study", 21)
 type Band is Cold | Cool | Comfortable | Warm
 type Power is Off | On(pct: Number)
 
-// pure: compiles to WebAssembly that imports nothing at all.
-fn fahrenheit(c: Number): Number is round(c * 9 / 5 + 32)
-fn demand(have: Number, want: Number): Number is clamp(round((want - have) * 25), 0, 100)
-fn band(c: Number): Band is match floor(c / 5) {
+// pure: compiles to WebAssembly that imports nothing at all. `pub` offers a function to the
+// host; one without it is the program's own business.
+pub fn fahrenheit(c: Number): Number is round(c * 9 / 5 + 32)
+pub fn demand(have: Number, want: Number): Number is clamp(round((want - have) * 25), 0, 100)
+pub fn band(c: Number): Band is match floor(c / 5) {
   3 => Cool,
   4 => Comfortable,
   n if n > 4 => Warm,
@@ -30,7 +31,7 @@ fn band(c: Number): Band is match floor(c / 5) {
 }
 
 // A record crosses as a WIT record, named after what it is: here the result of advice.
-fn advice(have: Number, want: Number) is {
+pub fn advice(have: Number, want: Number) is {
   band: band(have),
   power: if demand(have, want) > 0 then On(demand(have, want)) else Off,
 }
@@ -51,8 +52,8 @@ when reading(room, _), not heat(room, _) { emit heater(room, Off) }
 when busy(n) { emit notify("{n} rooms are heating") }
 
 actor Room(name) {
-  on reading(c: Number) { insert reading(name, c) }
-  on set_target(c: Number) {
+  pub on reading(c: Number) { insert reading(name, c) }
+  pub on set_target(c: Number) {
     insert target(name, c)
     emit notify("{name}: {c}°C ({fahrenheit(c)}°F)")
   }

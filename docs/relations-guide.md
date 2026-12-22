@@ -124,7 +124,7 @@ test "properties and their gaps" {
 
 - Each property comes with a `_gap` relation listing what breaks it. `transitive(trusts)` says no. `transitivity_gap(trusts, a, b, c)` says who: Ana trusts Ben, Ben trusts Cara, Ana doesn't trust Cara. A gap works anywhere a relation does: in a `warn`, a `watch` or a `never`.
 - A property never repairs anything. Adding the missing pairs is what `closure` does.
-- You declared none of these. The program borrows only the definitions it names, plus what those use. Your own definition of the same name (say, your own `closure`) wins, and Floor shows a hint, not an error: `'closure' is also the name of a library definition, closure(r, x, y). Here 'closure' means this program's own; rename it to use the library's.`
+- You declared none of these. They come from the library `unstable_relations`, which is in scope here without an import (`from unstable_relations use closure` also works, and is needed where the [environment](language.md#the-standard-library) leaves it out). The program borrows only the definitions it names, plus what those use. Your own definition of the same name (say, your own `closure`) wins, and Floor shows a hint, not an error: `'closure' is also the name of a library definition, closure(r, x, y). Here 'closure' means this program's own; rename it to use the library's.`
 - `--why` through a library rule names it: `by the library's rule closure(r, x, z) if closure(r, x, y), r(y, z), used at line 6`.
 
 The whole library:
@@ -139,7 +139,7 @@ The whole library:
 | Worlds | `possibly(valid, holds)`, `necessarily(valid, holds)`, `satisfiable(valid)` |
 | Evidence and weights | `noisy_or(cause)`, `normalize(weight)`, `normalize_by(weight)`, `weight_gap(weight)`, `no_support(weight)`, `no_support_by(weight)` |
 
-They're ordinary Floor, in [src/lang/library.ts](../src/lang/library.ts). Read them to see how each is defined.
+They're ordinary Floor, in [src/lang/std/relations.ts](../src/lang/std/relations.ts). Read them to see how each is defined.
 
 ## 4. Domains: properties that depend on who exists
 
@@ -147,8 +147,8 @@ Reflexivity, totality and complement depend on *which* individuals there are, so
 
 ```floor
 actor Person(name) {
-  state likes = None
-  on like(other) => { likes: Some(other) }
+  pub state likes = None
+  pub on like(other) => { likes: Some(other) }
 }
 spawn @ana = Person("Ana")
 spawn @ben = Person("Ben")

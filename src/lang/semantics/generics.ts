@@ -222,8 +222,9 @@ export function relationParams(rules: readonly RuleDecl[], declared: ReadonlyMap
 /**
  * Find the program's generic definitions and replace every use with an instance: an
  * ordinary relation with its own rules. Problems are reported and the use left as it is.
+ * `offer` says where a missing name could come from.
  */
-export function expandGenerics(ast: Program, report: (e: FloorError) => void, library?: Program): Expanded {
+export function expandGenerics(ast: Program, report: (e: FloorError) => void, library?: Program, offer?: (name: string, file?: string) => string | undefined): Expanded {
   const own = ast.decls.filter((d): d is RuleDecl => d.k === "rule");
   // the library's definitions, for the names the program doesn't give anything itself
   const taken = definedNames(ast);
@@ -352,8 +353,8 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
       case "interface": known.add(d.name); fix(d.name, 1); break;
       case "actor":
         known.add(d.name); fix(d.name, 1);
-        for (const p of d.params) { known.add(`${d.name}.${p}`); fix(`${d.name}.${p}`, 2); }
-        for (const s of d.state) if (!s.priv) { known.add(`${d.name}.${s.name}`); fix(`${d.name}.${s.name}`, 2); }
+        for (const p of (d.pubs ?? []).map((i) => d.params[i])) { known.add(`${d.name}.${p}`); fix(`${d.name}.${p}`, 2); }
+        for (const s of d.state) if (s.pub) { known.add(`${d.name}.${s.name}`); fix(`${d.name}.${s.name}`, 2); }
         break;
       case "rule": if (!generics.has(d.head.rel)) { known.add(d.head.rel); fix(d.head.rel, d.head.args.length); } break;
       case "fact": for (const a of d.atoms) { known.add(a.rel); fix(a.rel, a.args.length); } break;
@@ -385,7 +386,7 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
       const p = env.get(e.name);
       if (p) return p;
       if (generics.has(e.name)) throw new FloorError(`'${e.name}' needs ${generics.get(e.name)!.params.length === 1 ? "a relation" : "relations"} of its own here, like ${e.name}(${generics.get(e.name)!.names.join(", ")})`, e.loc);
-      if (!known.has(e.name)) throw new FloorError(`${want()}, but there is no relation '${e.name}'. A relation is chosen when the program is written, not by a query.`, e.loc);
+      if (!known.has(e.name)) throw new FloorError(`${want()}, but there is no relation '${e.name}'. ${offer?.(e.name, e.loc.file) ?? "A relation is chosen when the program is written, not by a query."}`, e.loc);
       return { name: canon(e.name), text: e.name };
     }
     if (e.k === "ctor" && !e.args.length && known.has(e.name)) return { name: e.name, text: e.name };
@@ -395,7 +396,7 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
     if (e.k === "field" && e.obj.k === "ctor" && !e.obj.args.length) {
       const n = `${e.obj.name}.${e.name}`;
       if (known.has(n)) return { name: n, text: n };
-      throw new FloorError(`${want()}, but ${e.obj.name} has no public field '${e.name}'`, e.loc);
+      throw new FloorError(`${want()}, but ${isPrivate(ast, e.obj.name, e.name) ? `'${e.name}' is private to ${e.obj.name}. Write pub before it to let rules read it` : `${e.obj.name} has no field '${e.name}'`}`, e.loc);
     }
     if (e.k === "call" && e.fn.k === "var" && generics.has(e.fn.name)) {
       const h = generics.get(e.fn.name)!;
@@ -406,6 +407,10 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
         const args = e.args.map((a, i) => relArg(a, env, h, h.params[i]));
         return { name: instantiate(h, args, e.loc).name, text: `${h.name}(${args.map((a) => a.text).join(", ")})` };
       }
+    }
+    if (e.k === "call" && e.fn.k === "var" && !known.has(e.fn.name)) {
+      const from = offer?.(e.fn.name, e.loc.file);
+      if (from) throw new FloorError(`${want()}, but there is no relation '${e.fn.name}'. ${from}`, e.loc);
     }
     throw new FloorError(`${want()}: give a relation's name here, like ${g.name}(${withParams(g, g.names, Array(g.arity - g.params.length).fill("…")).join(", ")})`, e.loc);
   };
@@ -479,6 +484,11 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
       // a use of a definition: as an atom, or as a call in an expression
       const callee = isAtom(o) ? o.rel : o.k === "call" && (o.fn as Expr).k === "var" ? (o.fn as Extract<Expr, { k: "var" }>).name : null;
       const g = callee !== null ? generics.get(callee) : undefined;
+      // a relation the program doesn't have, given one: say that, not that its argument isn't a value
+      if (!g && isAtom(o) && !known.has(o.rel) && !env.has(o.rel) && (o.args as Expr[]).some((a) => a.k === "call" && a.fn.k === "var" && generics.get(a.fn.name)?.params.length === a.args.length)) {
+        const from = offer?.(o.rel, (o.loc as Loc).file);
+        if (from) throw new FloorError(`Unknown relation '${o.rel}'. ${from}`, o.loc as Loc);
+      }
       if (g && !bad.has(g.name)) {
         const args = o.args as Expr[];
         const loc = o.loc as Loc;
@@ -602,6 +612,8 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
   const same = decls.length === ast.decls.length && decls.every((d, i) => d === ast.decls[i]);
   return { ast: same ? ast : { ...ast, decls }, generics, instances, written, origin, library: fromLibrary, shadowed };
 }
+
+const isPrivate = (ast: Program, cls: string, field: string) => ast.decls.some((d) => d.k === "actor" && d.name === cls && (d.params.includes(field) || d.state.some((s) => s.name === field)));
 
 /** Where a program first gives `name` a meaning of its own. */
 function definitionLoc(ast: Program, name: string): Loc | undefined {

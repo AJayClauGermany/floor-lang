@@ -38,7 +38,7 @@ describe("once", () => {
   });
   it("works on actor state and kinds", () => {
     const rt = Floor.run(`
-      actor A() { state n = 0  on inc() { n := n + 1 } }
+      actor A() { pub state n = 0  pub on inc() { n := n + 1 } }
       spawn @a = A()
       rule had(v) if once A.n(@a, v)
       rule was_actor(x) if once A(x)
@@ -85,9 +85,9 @@ describe("since", () => {
       relation arrived(c, t)
       relation home(c)
       actor A() {
-        on arrive(c) { insert arrived(c, now)  insert home(c) }
-        on settle(c) { delete arrived(c, _) }
-        on leave(c) { delete home(c) }
+        pub on arrive(c) { insert arrived(c, now)  insert home(c) }
+        pub on settle(c) { delete arrived(c, _) }
+        pub on leave(c) { delete home(c) }
       }
       spawn @a = A()
       rule home_since(c, t) if home(c) since arrived(c, t)

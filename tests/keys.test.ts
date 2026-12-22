@@ -29,8 +29,8 @@ rule priced(item, c) if in_cart(item, _), c = price[item].getOr(0)
 interface Shop { add(item: String, qty: Number) }
 actor Cart(owner: String) : Shop {
   state count: Number = 0
-  state last: Option(String) = None
-  on add(item, qty) {
+  pub state last: Option(String) = None
+  pub on add(item, qty) {
     insert in_cart(item, in_cart[item].getOr(0) + qty)
     count := count + 1
     last := Some(item)
@@ -75,9 +75,9 @@ describe("annotations are checked strictly", () => {
     expect(errors(`fn f(x: Number) = x * 2\nfn g() = f("a")`)).toEqual([`Argument 'x' of f is declared Number, but "a" is String`]);
     expect(errors(`relation r(a: String, b: Number)\nfact r("x", "y")`)).toEqual([`Column 'b' of r is declared Number, but "y" is String`]);
     expect(errors(`type T = P(x: Number)\nfn f() = P("a")`)).toEqual([`Field 'x' of P is declared Number, but "a" is String`]);
-    expect(errors(`actor A { state c: Number = 0\n on go() { c := "x" } }`)).toEqual([`A.c is declared Number, but "x" is String`]);
+    expect(errors(`actor A { state c: Number = 0\n pub on go() { c := "x" } }`)).toEqual([`A.c is declared Number, but "x" is String`]);
     expect(errors(`actor A(n: Number) { }\nspawn @a = A("x")`)).toEqual([`A.n is declared Number, but "x" is String`]);
-    expect(errors(`actor A { on go(n: Number) { } }\nspawn @a = A()\nat 1 { @a <- go("x") }`)).toEqual([
+    expect(errors(`actor A { pub on go(n: Number) { } }\nspawn @a = A()\nat 1 { @a <- go("x") }`)).toEqual([
       `Argument 'n' of A.go is declared Number, but "x" is String`,
     ]);
     expect(errors(`fn f(x: Number | String): String = "{x}"\nfn g() = f(true)`)).toEqual([
@@ -89,18 +89,18 @@ describe("annotations are checked strictly", () => {
   });
 
   it("doesn't let 'could be anything' in, and blames the parameter it came from", () => {
-    expect(errors(`relation r(a: String, b: Number)\nactor A { on go(n) { insert r("x", n) } }`)).toEqual([
+    expect(errors(`relation r(a: String, b: Number)\nactor A { pub on go(n) { insert r("x", n) } }`)).toEqual([
       "Column 'b' of r is declared Number, but the message argument 'n' could be anything: annotate it, like n: Number",
     ]);
-    expect(errors(`relation r(a: String, b: Number)\nactor A { on go(n: Number) { insert r("x", n) } }`)).toEqual([]);
+    expect(errors(`relation r(a: String, b: Number)\nactor A { pub on go(n: Number) { insert r("x", n) } }`)).toEqual([]);
     expect(errors(`fn f(x): Number = x`)).toEqual([
       "The result of f is declared Number, but the argument 'x' could be anything: annotate it, like x: Number",
     ]);
   });
 
   it("uses an interface's parameter types for handlers that leave them out", () => {
-    expect(errors(`relation r(b: Number)\ninterface I { go(n: Number) }\nactor A : I { on go(n) { insert r(n) } }`)).toEqual([]);
-    expect(errors(`interface I { go(n: Number) }\nactor A : I { on go(n: String) { } }`)).toEqual(["A.go says n is String, but I says Number"]);
+    expect(errors(`relation r(b: Number)\ninterface I { go(n: Number) }\nactor A : I { pub on go(n) { insert r(n) } }`)).toEqual([]);
+    expect(errors(`interface I { go(n: Number) }\nactor A : I { pub on go(n: String) { } }`)).toEqual(["A.go says n is String, but I says Number"]);
   });
 
   it("knows which types exist", () => {
@@ -111,7 +111,7 @@ describe("annotations are checked strictly", () => {
   });
 
   it("leaves unannotated code gradual", () => {
-    expect(errors(`relation r(a, b)\nactor A { on go(n) { insert r("x", n) } }\nfn f(x) = x`)).toEqual([]);
+    expect(errors(`relation r(a, b)\nactor A { pub on go(n) { insert r("x", n) } }\nfn f(x) = x`)).toEqual([]);
     expect(compile(annotated).warnings).toEqual([]);
   });
 });
@@ -142,7 +142,7 @@ describe("keys", () => {
   it("the last insert of a key in a tick wins; a delete still deletes", () => {
     const rt = Floor.run(`
       relation r(k key, v)
-      actor A { on go() { insert r(1, "a")  insert r(1, "b")  insert r(2, "c") } on drop() { delete r(1, _) } }
+      actor A { pub on go() { insert r(1, "a")  insert r(1, "b")  insert r(2, "c") } pub on drop() { delete r(1, _) } }
       spawn @a = A()
       at 1 { @a <- go() }
       at 2 { @a <- drop() }
@@ -181,7 +181,7 @@ describe("keys", () => {
       relation best(name key, pts)
       fact score("a", 1), score("b", 2)
       rule best(n, p) if score(n, p)
-      actor A { on go() { insert score("a", 5) } }
+      actor A { pub on go() { insert score("a", 5) } }
       spawn @a = A()
       at 1 { @a <- go() }
     `);

@@ -8,6 +8,7 @@ import { collectAliases, resolveAliases } from "./aliases.ts";
 import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, Stmt, TestItem, TypeExpr } from "../core/model.ts";
 import { Interp, exprRelations, isEmptyCall, isPattern, patVars, prevRel, refs, type Plan } from "./interp.ts";
 import { byPlace, FloorError, lineOf, type Loc } from "../core/errors.ts";
+import { BUILTINS } from "./builtins.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import { Closure, Env, isFn, key, show, tupleKey, type Value } from "./values.ts";
 import { declaredTy, inferTypes, isEmpty, meet, printType, within, type Ty, type TypeInfo } from "./types.ts";
@@ -89,7 +90,11 @@ export interface ActorClass {
   name: string;
   params: string[];
   implements: string[];
-  state: { name: string; init: Expr; priv: boolean }[];
+  state: { name: string; init: Expr; pub?: true }[];
+  /** The parameters and state rules can read, as `Class.name`. The rest only the actor itself can. */
+  shown: ReadonlySet<string>;
+  /** The messages anyone can send. The rest only the actor itself can. */
+  open: ReadonlySet<string>;
   handlers: Map<string, Handler>;
   loc: Loc;
 }
@@ -135,11 +140,16 @@ export interface CheckOptions {
   actorOnly?: boolean;
   /**
    * Definitions with relation parameters a program may use without writing them (Floor's
-   * library of relations, src/lang/library.ts). The program's own names come first.
+   * library of relations, src/lang/std/relations.ts). The program's own names come first.
    */
   library?: Program;
+  /**
+   * The built-in functions the program can name, by the name it has for each (default: all,
+   * by their own). Linking (lang/modules.ts) works it out from the environment and the imports.
+   */
+  builtins?: ReadonlyMap<string, string>;
   /** For a name the program doesn't have: where it could import it from, if somewhere (lang/modules.ts). */
-  offer?: (name: string) => string | undefined;
+  offer?: (name: string, file?: string) => string | undefined;
 }
 
 export interface CompiledProgram {
@@ -170,6 +180,8 @@ export interface CompiledProgram {
   /** run by the test runner (testing.ts), not by the program */
   tests: Extract<Decl, { k: "test" }>[];
   fns: string[];
+  /** Definitions the program makes public: what a host can call, and other files can import. */
+  pubs: ReadonlySet<string>;
   types: Extract<Decl, { k: "type" }>[];
   /** Inferred types of relation columns, actor fields and function results. */
   typing: TypeInfo;
@@ -181,8 +193,9 @@ export interface CompiledProgram {
   effects: EffectResult;
   /** Definitions with relation parameters, and the instances the program uses (semantics/generics.ts). */
   generics: Generics;
-  /** The library it was compiled with, to compile it again the same way. */
+  /** The library and built-in functions it was compiled with, to compile it again the same way. */
   library?: Program;
+  builtins?: ReadonlyMap<string, string>;
 }
 
 /** A relation's name for people: a view is named after its check, reaction or watch. */
@@ -253,11 +266,15 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   const interp = new Interp();
   interp.frontend = frontend;
   interp.offer = opts.offer;
+  if (opts.builtins) {
+    for (const n of BUILTINS.keys()) if (!n.startsWith("%")) interp.globals.delete(n);
+    for (const [n, of] of opts.builtins) interp.globals.set(n, BUILTINS.get(of)!);
+  }
   // aliases are only other names: rewrite them away before anything reads the program
   const aliasError = (e: FloorError) => { e.phase = "check"; errors.push(e); };
   const source = ast;
   // relation parameters: each use of a definition becomes an ordinary relation with its own rules
-  const generic = expandGenerics(ast, aliasError, opts.library);
+  const generic = expandGenerics(ast, aliasError, opts.library, opts.offer);
   const expanded = generic.ast;
   ast = expanded;
   interp.aliases = collectAliases(ast, aliasError);
@@ -340,12 +357,16 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
             if (names.has(n)) throw new FloorError(`${d.name} has two fields called '${n}'`, d.loc);
             names.add(n);
           }
-          actors.set(d.name, { name: d.name, params: d.params, implements: d.implements, state: d.state, handlers, loc: d.loc });
+          const shown = new Set([...(d.pubs ?? []).map((i) => d.params[i]), ...d.state.filter((s) => s.pub).map((s) => s.name)]);
+          // an interface is a promise to others, so its messages are public
+          const open = new Set([...d.handlers.filter((h) => h.pub).map((h) => h.name), ...ast.decls.flatMap((x) => (x.k === "interface" && d.implements.includes(x.name) ? x.msgs.map((m) => m.name) : []))]);
+          for (const n of names) if (!shown.has(n)) interp.hidden.set(`${d.name}.${n}`, d.params.includes(n) ? "parameter" : "state");
+          actors.set(d.name, { name: d.name, params: d.params, implements: d.implements, state: d.state, shown, open, handlers, loc: d.loc });
           interp.kinds.add(d.name);
           addRel({ name: d.name, arity: 1, cols: ["self"], kind: "kind", loc: d.loc });
-          for (const p of d.params) addRel({ name: `${d.name}.${p}`, arity: 2, cols: ["self", p], kind: "state", owner: d.name, loc: d.loc });
+          for (const p of d.params) if (shown.has(p)) addRel({ name: `${d.name}.${p}`, arity: 2, cols: ["self", p], kind: "state", owner: d.name, loc: d.loc });
           for (const s of d.state) {
-            if (!s.priv) addRel({ name: `${d.name}.${s.name}`, arity: 2, cols: ["self", s.name], kind: "state", owner: d.name, loc: s.loc });
+            if (s.pub) addRel({ name: `${d.name}.${s.name}`, arity: 2, cols: ["self", s.name], kind: "state", owner: d.name, loc: s.loc });
           }
           break;
         }
@@ -535,6 +556,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     for (const e of findAll(d, (x) => x.k === "lookup") as Extract<Expr, { k: "lookup" }>[]) {
       attempt(() => {
         const info = interp.catalog.get(e.rel);
+        if (!info && interp.hidden.has(e.rel)) throw new FloorError(interp.unknownRel(e.rel), e.loc);
         if (!info) throw new FloorError(`'${e.rel}[…]' looks up a row by its key, but there is no relation '${e.rel}'. For the n-th element of a list, use nth(list, n).`, e.loc);
         if (!info?.keys) throw new FloorError(`'${e.rel}' has no key columns, so it can't be looked up with ${e.rel}[…]. Mark its key columns with ${q("key")}, like ${e.rel}(${info?.cols[0] ?? "id"} ${frontend ? frontend.word("key") : "key"}, …)`, e.loc);
         if (info.keys.length !== e.keys.length) {
@@ -817,6 +839,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     shows: ast.decls.filter((d): d is Extract<Decl, { k: "show" }> => d.k === "show"),
     tests: ast.decls.filter((d): d is Extract<Decl, { k: "test" }> => d.k === "test"),
     fns, types,
+    pubs: new Set(source.decls.flatMap((d) => (d.pub && "name" in d ? [d.name] : []))),
     typing: { rels: new Map(), fields: new Map(), fns: new Map(), ctorOwner: new Map(), emits: new Map(), ctors: new Map() },
     warnings: [],
     hints: [
@@ -828,6 +851,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     effects,
     generics: { generics: generic.generics, instances: generic.instances },
     ...(opts.library ? { library: opts.library } : {}),
+    ...(opts.builtins ? { builtins: opts.builtins } : {}),
   };
 
   // ---- pass 9: types (reports only errors that will certainly happen) ----

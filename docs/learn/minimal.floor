@@ -152,17 +152,18 @@ nb "Nothing sold yet at tick {t}" if nw(t), t > 0, !sold(_, _, _)
 
 # ── 7. Actors ────────────────────────────────────────────────────
 # An actor owns its state; nobody else can write it. Others send messages,
-# which arrive on the next tick. Rules can read public state as facts.
+# which arrive on the next tick. What an actor has is private until `pub`:
+# rules can read public state, and others can send public messages.
 tr Shop { order(item, qty) }
 
-ac Bakery(name: String) : Shop {
-  st baked = 0  # public: rules see Bakery.baked(b, n)
-  st open = ff
-  pv st ovens = 2  # hidden from rules
+ac Bakery(pb name: String) : Shop {
+  pb st baked = 0  # rules see Bakery.baked(b, n)
+  pb st open = ff
+  st ovens = 2  # private: only this actor sees it
 
   # Several handlers for one message are clauses: the first whose
   # patterns and guard fit runs. `sender` is who sent it (an Option).
-  on order(item, qty) if open & qty > 0 {
+  pb on order(item, qty) if open & qty > 0 {
     mt price[item] {
       Some(cents): {
         baked = baked + qty;  # change our own state
@@ -173,24 +174,24 @@ ac Bakery(name: String) : Shop {
       None: sender ! sorry(item)
     }
   }
-  on order(item, _) { sender ! sorry(item) }
-  on open_up() {
+  pb on order(item, _) { sender ! sorry(item) }
+  pb on open_up() {
     open = tt;
     +opened(me, nw)
   }
-  on close() { open = ff }
-  on discontinue(item) { -price(item, _) }  # remove facts
-  on hire(who: String) {
+  pb on close() { open = ff }
+  pb on discontinue(item) { -price(item, _) }  # remove facts
+  pb on hire(who: String) {
     my helper = mk Customer(who)  # make an actor at the end of the tick
     helper ! want("cake", 1)
   }
 }
 
-ac Customer(name: String) {
-  st spent = 0
-  on want(item, qty) { @bakery ! order(item, qty) }
-  on receipt(item, cents) { spent = spent + cents }
-  on sorry(item) { io print("{name} can't get {item}") }
+ac Customer(pb name: String) {
+  pb st spent = 0
+  pb on want(item, qty) { @bakery ! order(item, qty) }
+  pb on receipt(item, cents) { spent = spent + cents }
+  pb on sorry(item) { io print("{name} can't get {item}") }
 }
 
 # Named actors made at tick 0.
@@ -242,7 +243,7 @@ on just_opened(b) { io print(stamp("Open")) }
 
 # Handlers may declare what they do, and Floor checks it.
 ac Clerk {
-  on note(item: String) ! reads, emits { io print("{item}: {price[item]}") }
+  pb on note(item: String) ! reads, emits { io print("{item}: {price[item]}") }
 }
 mk @clerk = Clerk()
 at 5 { @clerk ! note("cake") }
@@ -276,7 +277,9 @@ ts "the bakery over time" {
 # ── 11. Imports ──────────────────────────────────────────────────
 # `from … use …` lists the names to bring in, from a library (a bare name)
 # or another file (a path in quotes). Functions, relations, types and actor
-# classes can be imported; particular actors, ticks and checks stay behind.
+# classes can be imported once their file marks them `pub`, as in
+#   pub fn balance(till) is …
+# Particular actors, ticks and checks stay behind.
 #   from "till.floor" use Till, balance as takings
 # `unstable_` marks a library that may still change. A random draw depends
 # only on its seed, the last argument, so a run can always be replayed.

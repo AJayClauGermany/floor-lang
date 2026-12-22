@@ -124,7 +124,7 @@ fn loans_of(who) ! reads = len([t for loan(t, who, _)])
 fn due_date() ! time = now + 3
 
 actor Desk() {
-  on lend(title: String, who: String) ! reads, time, writes, emits { … }
+  pub on lend(title: String, who: String) ! reads, time, writes, emits { … }
 }
 ```
 
@@ -155,7 +155,7 @@ A function value never keeps the facts or the clock of the tick it was made in. 
 - a lambda kept in an actor's private state and called ticks later reads that later tick;
 - a lambda sent in a message reads the receiver's tick when the receiver calls it.
 
-Rules read actors' public state, and the engine only tracks what a rule reads *as written*. A function value inside public state could read facts behind the engine's back. So a lambda whose body reads facts or the clock (the checker marks these as it infers effects), or a function declared `! reads` or `! time`, can't be assigned to public state, alone or inside a list, record or constructor. The handler is refused with `'f' is public state, which rules can read, so it can't hold a function that reads facts or the clock. Make it private state, or keep the data instead.` Pure function values can still go anywhere.
+Rules read actors' public state, and the engine only tracks what a rule reads *as written*. A function value inside public state could read facts behind the engine's back. So a lambda whose body reads facts or the clock (the checker marks these as it infers effects), or a function declared `! reads` or `! time`, can't be assigned to public state, alone or inside a list, record or constructor. The handler is refused with `'f' is public state, which rules can read, so it can't hold a function that reads facts or the clock. Leave out 'pub', or keep the data instead.` Pure function values can still go anywhere.
 
 ### Seeing the rows
 
@@ -200,8 +200,8 @@ Writing every context's row in one place made three things visible.
 3. **A bug (fixed): a function value stored in state read an old snapshot.** A lambda made in a handler captured that handler's context (`Closure.ctx`). Stored in a state field and called in a later tick, it still read the database of the tick it was made in:
 
    ```floor
-   on make() { f := (y => len([x for p(x)])) }   // tick 1: p is empty
-   on use() { emit print("{f(0)}") }              // tick 4, p has 2 rows: printed 0
+   pub on make() { f := (y => len([x for p(x)])) }   // tick 1: p is empty
+   pub on use() { emit print("{f(0)}") }              // tick 4, p has 2 rows: printed 0
    ```
 
    In effect terms, the closure's `reads` escaped the context that handled it. The fix follows the effect view: a function value's reads are handled by whoever calls it, and one that reads can't be kept in public state, where rules would call it untracked ([above](#function-values-read-the-callers-tick)). It now prints 2.

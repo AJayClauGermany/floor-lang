@@ -151,7 +151,7 @@ describe("a definition given a relation", () => {
 describe("what a relation argument can be", () => {
   it("reads actor fields at the tick asked for", () => {
     const rt = Floor.run(`
-      actor Person() { state likes = 0  on like(x) { likes := x } }
+      actor Person() { pub state likes = 0  pub on like(x) { likes := x } }
       spawn @a = Person()
       spawn @b = Person()
       relation linked(r, x, y) if r(x, y)
@@ -280,11 +280,11 @@ describe("what a relation parameter can't be", () => {
     ["a relation of another arity", `${P}fact t(1, 2)\nrule q(x) if p(t, x)`, /uses 'r' with 1 column \(line 1\), but 't' has 2/],
     ["a function that can't be listed", `relation sq(n) => n * n\nrelation reach(r, x, y) if r(x, y)\nrule q(y) if reach(sq, 2, y)`, /can't be listed.*\(in reach\(sq\), used on line 3\)/s],
     ["a fact", `${P}fact p(s, 3)`, /can't have facts/],
-    ["written to", `${P}actor A() { on go() { insert p(s, 1) } }`, /can't be changed with an insert/],
+    ["written to", `${P}actor A() { pub on go() { insert p(s, 1) } }`, /can't be changed with an insert/],
     ["used with the wrong number of columns", `${P}rule q(x) if p(s, x, 1)`, /has 2 columns \(r: a relation, …\), but here it has 3/],
     ["a value in another rule", `${P}relation p(r, x) if r(x), r == 3\nrule q(x) if p(s, x)`, /'r' is used as a relation here, so p's first column would take relations, but the rule on line 3 uses that column as a value/],
     ["a constant in another rule", `${P}rule p("s", x) if s(x)\nrule q(x) if p(s, x)`, /must name it there/],
-    ["a private field", `actor A() { private state secret = 1 }\nrelation p(r, a, v) if r(a, v)\nrule q(v) if p(A.secret, a, v)`, /no public field 'secret'/],
+    ["a private field", `actor A() { state secret = 1 }\nrelation p(r, a, v) if r(a, v)\nrule q(v) if p(A.secret, a, v)`, /private to/],
     ["an alias without its relations", `${P}relation named = p`, /an alias must give it: relation named = p\(r\)/],
     ["looked up by key", `${P}rule q(v) if v = p[1]`, /no key columns/],
     ["an expansion that never ends", `relation grow(r, x) if r(x)\nrelation grow(r, x) if grow(wrap(r), x)\nrelation wrap(r, x) if r(x)\nfact s(1)\nrule q(x) if grow(s, x)`, /never ends/],

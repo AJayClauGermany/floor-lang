@@ -12,7 +12,10 @@ import { desugarSelf, desugarSelfExpr, handlerNames } from "./sugar.ts";
 import { Sigils, type Marks } from "./sigils.ts";
 
 /** Words that are keywords only in certain places, so they stay usable as names elsewhere. */
-const CONTEXTUAL: Word[] = ["show", "watch", "state", "private", "on", "implements"];
+const CONTEXTUAL: Word[] = ["show", "watch", "state", "on", "implements"];
+
+/** Declarations another file can import. */
+const PUBLIC: Decl["k"][] = ["fn", "rel", "alias", "fact", "rule", "type", "interface", "actor"];
 
 export function reservedWords(o: SyntaxOptions): Set<string> {
   const out = new Set<string>(["in", "if"]);
@@ -220,14 +223,15 @@ class Parser {
   }
 
   /** `(a: T, b)`: names, and their annotations if any is annotated. `keys`: allow the key modifier. */
-  typedParams(what = "a parameter name", keys = false): { names: string[]; types?: Annotations; keys?: number[]; lattice?: Lattice; marked?: Token } {
+  typedParams(what = "a parameter name", keys = false, pub = false): { names: string[]; types?: Annotations; pubs?: number[]; keys?: number[]; lattice?: Lattice; marked?: Token } {
     this.expectP("(");
     const types: Annotations = [];
-    const keyCols: number[] = [];
+    const keyCols: number[] = [], pubs: number[] = [];
     let lattice: Lattice | undefined;
     let marked: Token | undefined;
     const names = this.commaList(")", () => {
       if (keys && this.marked("?")) marked = this.next();
+      if (pub && this.atPub()) { this.next(); pubs.push(types.length); }
       const n = this.expectIdent(what).value;
       let ty: TypeExpr | null = null;
       if (this.isP(":")) {
@@ -243,7 +247,7 @@ class Parser {
       types.push(ty);
       return n;
     });
-    return { names, marked, ...(types.some((t) => t) ? { types } : {}), ...(keyCols.length ? { keys: keyCols } : {}), ...(lattice ? { lattice } : {}) };
+    return { names, marked, ...(types.some((t) => t) ? { types } : {}), ...(keyCols.length ? { keys: keyCols } : {}), ...(lattice ? { lattice } : {}), ...(pubs.length ? { pubs } : {}) };
   }
 
   /**
@@ -546,6 +550,14 @@ class Parser {
     const bare = o.clauseKeywords === false || o.words.fn === "";
     const ctxWord = (c: Word) => this.isWord(c) && !(bare && this.isP("(", this.peek()));
     if (this.atImport()) return this.importRest(start);
+    if (this.atPub()) {
+      this.next();
+      const d = this.decl();
+      if (!PUBLIC.includes(d.k)) {
+        throw new FloorError(`'${o.words.pub}' lets other files import a definition: a function, relation, type, interface or actor class. There is nothing here to import.`, start, "syntax");
+      }
+      return { ...d, pub: true, loc: this.span(start) };
+    }
     if (this.isFixed(recordWord(o)) && this.peek().kind === "upper") {
       this.next();
       const name = this.next().value;
@@ -701,6 +713,12 @@ class Parser {
     if (this.isWord("from")) return a.kind === "string" || (a.kind === "ident" && (this.isWord("use", b) || !this.isDefinition(a)));
     if (!this.isWord("use")) return false;
     return a.kind === "upper" || a.kind === "ref" || (a.kind === "ident" && (!this.isDefinition(a) || this.isP(",", b) || this.isFixed("as", b) || this.isWord("from", b)));
+  }
+
+  /** `pub` is only a word right before what it makes public, so it can still be a name. */
+  private atPub(): boolean {
+    const t = this.peek();
+    return this.isWord("pub") && !this.isDefinition(t) && (this.marked("$", 1) || ["ident", "upper", "ref"].includes(t.kind) || (t.kind === "kw" && t.value !== "if" && t.value !== "in"));
   }
 
   private importRest(start: Loc): Decl {
@@ -868,7 +886,7 @@ class Parser {
     const start = this.next().loc;
     const o = this.o;
     const name = this.expectUpper("an actor class name").value;
-    const ps = this.isP("(") ? this.typedParams() : { names: [] as string[], types: undefined };
+    const ps = this.isP("(") ? this.typedParams("a parameter name", false, true) : { names: [] as string[], types: undefined, pubs: undefined };
     const params = ps.names;
     const impls: string[] = [];
     const hasImpl = o.implements === "colon" ? this.isP(":") && this.peek().kind === "upper" : this.isWord("implements");
@@ -883,8 +901,11 @@ class Parser {
     type Member = { c?: Trivia; m: StateField | Handler; kind: "s" | "h" };
     const members = this.block<Member>(() => {
       const mstart = this.t.loc;
-      let priv = false;
-      if (this.isWord("private")) { this.next(); priv = true; }
+      if (this.t.kind === "ident" && this.t.value === "private" && this.peek().kind !== "punct" && !this.isDefinition(this.peek())) {
+        this.err(`Everything in an actor is private unless it says '${o.words.pub}', so leave out 'private'`);
+      }
+      const pub = this.atPub() ? { pub: true as const } : {};
+      if (pub.pub) this.next();
       const stateKw = o.words.state ? this.isWord("state") : this.marked("$") || this.t.kind === "ident" && (this.isDefinition(this.peek()) || this.isP(":", this.peek()));
       if (stateKw) {
         if (o.words.state) this.next();
@@ -894,9 +915,8 @@ class Parser {
         if (this.isP(":")) { this.next(); ty = this.typeExpr(); }
         this.expectDefinition("(state fields need an initial value)");
         const init = this.expr();
-        return { kind: "s", m: { name: f, ...(ty ? { ty } : {}), init, priv, loc: this.span(mstart) } };
+        return { kind: "s", m: { name: f, ...(ty ? { ty } : {}), init, ...pub, loc: this.span(mstart) } };
       }
-      if (priv) this.err(`Only state fields can be ${o.words.private}`);
       const onKw = o.words.on ? this.isWord("on") : this.t.kind === "ident";
       if (onKw) {
         if (o.words.on) this.next();
@@ -907,7 +927,7 @@ class Parser {
         if (this.isFixed("if")) { this.next(); guard = this.binary(0); }
         const patch = this.isP("=>") || this.isP("=");
         const body = patch ? this.transition() : this.stmtBlock();
-        return { kind: "h", m: { name: m, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(effects ? { effects } : {}), ...(ps.pats ? { pats: ps.pats } : {}), ...(guard ? { guard } : {}), ...(patch ? { patch: true } : {}), body, loc: this.span(mstart) } };
+        return { kind: "h", m: { ...pub, name: m, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(effects ? { effects } : {}), ...(ps.pats ? { pats: ps.pats } : {}), ...(guard ? { guard } : {}), ...(patch ? { patch: true } : {}), body, loc: this.span(mstart) } };
       }
       const st = o.words.state ? `'${o.words.state}'` : "a field";
       const on = o.words.on ? `'${o.words.on}'` : "a handler";
@@ -927,7 +947,7 @@ class Parser {
         if (h.guard) h.guard = desugarSelfExpr(h.guard, fields, names);
       }
     }
-    return { k: "actor", name, params, ...(ps.types ? { types: ps.types } : {}), implements: impls, state, handlers, order, loc: this.span(start) };
+    return { k: "actor", name, params, ...(ps.pubs ? { pubs: ps.pubs } : {}), ...(ps.types ? { types: ps.types } : {}), implements: impls, state, handlers, order, loc: this.span(start) };
   }
 
   /** Evaluate the entire record before any assignment. '%' cannot occur in a source name. */

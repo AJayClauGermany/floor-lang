@@ -16,13 +16,13 @@ relation book(title: String key, author: String)
 relation loan(title: String key, who: String, due: Number)
 fact book("Dune", "Herbert"), book("Emma", "Austen"), book("Ubik", "Dick")
 
-// pure: the same inputs always give the same output.
-fn fee(days_late: Number): Number is max(0, days_late) * 2
+// pure: the same inputs always give the same output. `pub` offers it to a host.
+pub fn fee(days_late: Number): Number is max(0, days_late) * 2
 
 // reads: a function that reads facts says so. Rules, reactions and handlers
 // can call it; a pure function can't.
 fn loans_of(who) ! reads is len([t for loan(t, who, _)])
-fn available(title) ! reads is book[title] != None and loan[title] = None
+pub fn available(title) ! reads is book[title] != None and loan[title] = None
 
 // time: so does a function that reads the clock. Rules can't call it (they
 // read the clock as a relation, now(t)); handlers and reactions can.
@@ -34,7 +34,7 @@ rule busy_reader(who) if loan(_, who, _), loans_of(who) >= 2
 // changes: only handlers change facts. These say which effects they use;
 // an `insert` in a handler declared `! reads, emits` would be an error.
 actor Desk() {
-  on lend(title: String, who: String) ! reads, time, writes, emits {
+  pub on lend(title: String, who: String) ! reads, time, writes, emits {
     if available(title) {
       insert loan(title, who, due_date())
       emit print("{who} borrows {title}, due at tick {due_date()}")
@@ -42,7 +42,7 @@ actor Desk() {
       emit print("{title} can't be lent to {who} now")
     }
   }
-  on give_back(title: String) ! reads, time, writes, emits {
+  pub on give_back(title: String) ! reads, time, writes, emits {
     for loan(title, who, due) {
       delete loan(title, _, _)
       emit print("{who} returns {title}, fee {fee(now - due)}")

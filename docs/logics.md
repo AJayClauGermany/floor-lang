@@ -115,7 +115,7 @@ This is where Floor's reactive side and its logic meet. A `when` reacts to an an
 ## What to do next, cheapest first
 
 1. ~~Future-time operators in tests~~: **done**, see below.
-2. ~~Generic rules (HiLog)~~: **done** (`semantics/generics.ts`), with a library of relations written in Floor (`src/lang/library.ts`). What is left of group 4 needs relations as values.
+2. ~~Generic rules (HiLog)~~: **done** (`semantics/generics.ts`), with a library of relations written in Floor (`src/lang/std/relations.ts`). What is left of group 4 needs relations as values.
 3. **Hypothetical queries in `why` and the console** (`why not p assuming q`): M. Persistent relations make the assumed database cheap.
 4. **Incremental well-founded evaluation**: M. Groups with undefined facts, and everything downstream of them, are recomputed today. Strata that read a well-founded group but don't depend on its undefined facts could stay incremental.
 5. **More lattices**: S–M per lattice. A `: union` (set) column and a bounded `: or` for booleans would cover more of Flix and Datafun's examples. Probability through recursion stays out, since it is not a lattice.

@@ -115,12 +115,12 @@ rule by_road(x, y, d) if shortest(road, x, y, d)
 
 ### 3. The implicit library, and shadowing
 
-**Current behaviour: the library stays implicit, and the program's own definition wins. Implemented: a hint, and explanations that name the library.**
+**Current behaviour: the library is `unstable_relations`, which can be [imported](language.md#the-standard-library) and which the JavaScript environment also brings into scope. The program's own definition wins. Implemented: a hint, and explanations that name the library.**
 
 - **What it means.** A program that gives a library name a meaning of its own gets a non-blocking hint, in the CLI (`… (hint)`) and the playground: `'total' is also the name of a library definition, total(r, d). Here 'total' means this program's own; rename it to use the library's.` It compiles and runs as before. An explanation through a library rule names that rule at the line that used it (`by the library's rule closure(r, x, z) if closure(r, x, y), r(y, z), used at line 2`), and an error inside one says `(in the library's closure(sq), used on line 2)`.
-- **Reasoning.** Learners shouldn't need an import before the first `closure`. Shadowing must never stop a program, but it shouldn't be silent either.
-- **Alternatives.** An explicit `use relations` now: deferred until there is a module system, rather than building one for this question. A prefix on every name: rejected. A warning: rejected, because shadowing is legitimate.
-- **Longer term (research).** An explicitly importable standard library once Floor has modules, as Python's: relational algebra, sets, integer domains, mathematics, probability and statistics, constraints and solving, written in Floor or natively, with the difference invisible where the observable semantics are the same. The library is already grouped that way (relations, domains, sets, spans, worlds, evidence), so each group can become a module.
+- **Reasoning.** Learners shouldn't need an import before the first `closure`, so the environment has it; a host that wants imports to be explicit passes `env: []`. Shadowing must never stop a program, but it shouldn't be silent either.
+- **Alternatives.** Requiring an import everywhere: possible now that there are modules, and an [open question](design-next.md#modules). A prefix on every name: rejected. A warning: rejected, because shadowing is legitimate.
+- **Longer term (research).** A wider standard library, as Python's: relational algebra, sets, integer domains, mathematics, probability and statistics, constraints and solving, written in Floor or natively, with the difference invisible where the observable semantics are the same. The library is already grouped that way (relations, domains, sets, spans, worlds, evidence), so each group can become a module.
 - **Known effect.** Two learner examples define `total` ([00-learn](../examples/00-learn.floor), [03-reactive](../examples/03-reactive.floor)) and now show the hint. See [open question 8](#open-questions).
 - **Tests.** [library tests](../tests/library.test.ts).
 
@@ -171,7 +171,7 @@ rule by_road(x, y, d) if shortest(road, x, y, d)
 | Verification 1: experiments A to E as fixtures | **Implemented.** The tests read the `floor` blocks of this document, and compare every result with an independent calculation in JavaScript (bit-mask census, brute-force reduct, root enumeration, Bayes' rule per tick). | [roadmap tests](../tests/roadmap.test.ts) |
 | 1. Relation references | **Implemented**, as compile-time specialization, with optional `Relation` annotations and signatures. | [generics.ts](../src/lang/semantics/generics.ts), [generic tests](../tests/generics.test.ts) |
 | Verification 2: one vertical slice, measured | **Implemented** (below). | |
-| 2. Relational algebra | **Implemented**, as a library written in Floor; no new primitive operators. | [library.ts](../src/lang/library.ts), [library tests](../tests/library.test.ts) |
+| 2. Relational algebra | **Implemented**, as a library written in Floor; no new primitive operators. | [relations.ts](../src/lang/std/relations.ts), [library tests](../tests/library.test.ts) |
 | 3. Explicit domains | **Implemented** for domains given as relations, tests and integer spans, with set operations. Unbounded and real intervals are **research**. | [library tests](../tests/library.test.ts) |
 | 3a. Parallel values | **Research and prototype**; recommendation recorded. [Array programming comparison](#array-programming-comparison) still open. No syntax. | [parallel values](parallel-values.md), [experiments](../experiments/README.md), [alternatives tests](../tests/alternatives.test.ts) |
 | 4. Hypothetical worlds | **Implemented**: `possibly`, `necessarily`, `satisfiable` as library definitions, matching the baselines (two-colouring of a path, a triangle with none, a unique solution, an unsupported positive loop, experiment C). Enumerating stable models is **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
@@ -215,7 +215,7 @@ The generic form does exactly the handwritten work; run times differ by noise. T
 
 ### What stages 2 and 3 became
 
-The library is ordinary Floor: [library.ts](../src/lang/library.ts) holds 61 definitions in 69 rules, which a program uses without declaring them. Only the definitions a program names, and what they use, are expanded, and a program's own definition of a name wins, with a hint. Each property is paired with its counterexamples (`transitive(r)` and `transitivity_gap(r, x, y, z)`), as this report recommended. Experiment A rewritten with it:
+The library is ordinary Floor: [relations.ts](../src/lang/std/relations.ts) holds 61 definitions in 69 rules, which a program uses without declaring them. Only the definitions a program names, and what they use, are expanded, and a program's own definition of a name wins, with a hint. Each property is paired with its counterexamples (`transitive(r)` and `transitivity_gap(r, x, y, z)`), as this report recommended. Experiment A rewritten with it:
 
 ```text
 relation same = identity(person)
@@ -404,8 +404,8 @@ This finite example uses ordinary Floor relations, not a new probability type. A
 
 ```floor
 actor Observer() {
-  on observe(event) { insert seen(self, event) }
-  on withdraw(event) { delete seen(self, event) }
+  pub on observe(event) { insert seen(self, event) }
+  pub on withdraw(event) { delete seen(self, event) }
 }
 spawn @ana = Observer()
 spawn @ben = Observer()

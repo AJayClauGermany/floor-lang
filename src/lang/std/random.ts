@@ -15,20 +15,20 @@ export const RANDOM = `---
 syntax: 2
 ---
 // A number from 0 up to, but not including, 1.
-fn uniform(seed) = draw(["uniform", seed])
+pub fn uniform(seed) = draw(["uniform", seed])
 
 // True with probability p.
-fn chance(p: Number, seed) = draw(["chance", seed]) < p
+pub fn chance(p: Number, seed) = draw(["chance", seed]) < p
 
 // A whole number from lo to hi, both included.
-fn between(lo: Number, hi: Number, seed) = ceil(lo) + floor(draw(["between", seed]) * (floor(hi) - ceil(lo) + 1))
+pub fn between(lo: Number, hi: Number, seed) = ceil(lo) + floor(draw(["between", seed]) * (floor(hi) - ceil(lo) + 1))
 
 // One roll of a die: from 1 to sides.
-fn roll(sides: Number, seed) = between(1, sides, ["roll", seed])
+pub fn roll(sides: Number, seed) = between(1, sides, ["roll", seed])
 
 // Some(x) for one element of a list, None if it is empty.
-fn pick(xs: [Any], seed) = xs.nth(floor(draw(["pick", seed]) * len(xs)))
+pub fn pick(xs: [Any], seed) = xs.nth(floor(draw(["pick", seed]) * len(xs)))
 
 // The list in a random order.
-fn shuffle(xs: [Any], seed) = range(0, len(xs)).sortBy(i => draw(["shuffle", seed, i])).map(i => xs.drop(i).take(1)).flatten()
+pub fn shuffle(xs: [Any], seed) = range(0, len(xs)).sortBy(i => draw(["shuffle", seed, i])).map(i => xs.drop(i).take(1)).flatten()
 `;

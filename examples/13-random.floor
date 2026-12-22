@@ -17,7 +17,7 @@ fact run(1)
 
 actor Player(name: String) {
   state score is 0
-  on turn() {
+  pub on turn() {
     for run(r) {
       let n is roll(6, [r, now, name])
       score := score + n

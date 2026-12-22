@@ -305,7 +305,7 @@ The challenge: every keyword must be exactly two ASCII letters, and every operat
 | watch | `lo` | "lo and behold" |
 | for | `ea` | **ea**ch |
 | actor, interface, implements | `ac`, `tr`, `is` | **tr**ait |
-| state, private | `st`, `pv` | |
+| state, pub | `st`, `pb` | everything is private until `pb` |
 | on (handler), when | `on`, `on` | the same word: handlers only occur inside actors, reactions only at the top level |
 | spawn, self | `mk`, `me` | **m**a**k**e |
 | insert, retract | (signs) | `+fact`, `-fact`, as in LogiQL |

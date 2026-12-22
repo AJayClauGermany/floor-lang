@@ -81,11 +81,11 @@ describe("function clauses", () => {
 const walker = `
   type Place = Home | Shop(name) | Cave
   actor Walker() {
-    state at = Home
-    state log = []
-    on go(Home) { at := Home  log := log ++ ["home"] }
-    on go(Shop(n)) if n != "closed" { at := Shop(n)  log := log ++ ["shop " ++ n] }
-    on go(Shop(n)) { log := log ++ ["closed " ++ n] }
+    pub state at = Home
+    pub state log = []
+    pub on go(Home) { at := Home  log := log ++ ["home"] }
+    pub on go(Shop(n)) if n != "closed" { at := Shop(n)  log := log ++ ["shop " ++ n] }
+    pub on go(Shop(n)) { log := log ++ ["closed " ++ n] }
   }
   spawn @w = Walker()
 `;
@@ -111,13 +111,13 @@ describe("clauses", () => {
   it("match several arguments, and guards read the actor's state", () => {
     const rt = Floor.run(`
       actor Counter() {
-        state n = 0
-        on add(0, _) { }
-        on add(k, "up") if n + k <= 3 { n := n + k }
-        on add(k, "down") { n := n - k }
-        on add(_, _) { n := 100 }
-        on reset() if n > 50 { n := 0 }
-        on reset() { }
+        pub state n = 0
+        pub on add(0, _) { }
+        pub on add(k, "up") if n + k <= 3 { n := n + k }
+        pub on add(k, "down") { n := n - k }
+        pub on add(_, _) { n := 100 }
+        pub on reset() if n > 50 { n := 0 }
+        pub on reset() { }
       }
       spawn @c = Counter()
       at 1 { @c <- add(2, "up") }
@@ -131,9 +131,9 @@ describe("clauses", () => {
   it("can use a typed name, and the type is checked at the boundary", () => {
     const rt = Floor.run(`
       actor A() {
-        state seen = []
-        on take(n: Number) if n > 10 { seen := seen ++ ["big"] }
-        on take(n) { seen := seen ++ ["small"] }
+        pub state seen = []
+        pub on take(n: Number) if n > 10 { seen := seen ++ ["big"] }
+        pub on take(n) { seen := seen ++ ["small"] }
       }
       spawn @a = A()
       at 1 { @a <- take(20)  @a <- take(3) }
@@ -146,32 +146,32 @@ describe("clauses", () => {
       interface Door { open(who) }
       actor D() : Door {
         state shut = true
-        on open(@admin) { shut := false }
-        on open(_) { emit refused() }
+        pub on open(@admin) { shut := false }
+        pub on open(_) { emit refused() }
       }
     `);
     expect(prog.effects.rows.filter((r) => r.context === "handler").map((r) => `${r.label}: ${r.effects.join(", ")}`)).toEqual(["on D.open: state, emits"]);
   });
   it("report clauses that can't be merged", () => {
-    expect(errors(`actor A() { on f(1) { } on f(x, y) { } }`)[0]).toMatch(/Every clause of A.f must take the same number of arguments: this one takes 2, the first takes 1/);
-    expect(errors(`actor A() { on f(x) { } on f(1) { } }`)[0]).toMatch(/This clause of A.f never runs: the clause at line 1 handles every f message/);
-    expect(errors(`actor A() { on f(_, y) { } on f(1, 2) { } }`)[0]).toMatch(/never runs/);
-    expect(errors(`actor A() { on f(x, x) { } on f(1, 2) { } }`)).toEqual([]);
-    expect(errors(`actor A() { on f(1) ! emits { emit a() } on f(x) { } }`)[0]).toMatch(/Declare effects \(!\) on every clause of A.f, or on none/);
-    expect(errors(`actor A() { on f(x: Number) if x > 1 { } on f(x: String) { } }`)[0]).toMatch(/give x different types/);
+    expect(errors(`actor A() { pub on f(1) { } pub on f(x, y) { } }`)[0]).toMatch(/Every clause of A.f must take the same number of arguments: this one takes 2, the first takes 1/);
+    expect(errors(`actor A() { pub on f(x) { } pub on f(1) { } }`)[0]).toMatch(/This clause of A.f never runs: the clause at line 1 handles every f message/);
+    expect(errors(`actor A() { pub on f(_, y) { } pub on f(1, 2) { } }`)[0]).toMatch(/never runs/);
+    expect(errors(`actor A() { pub on f(x, x) { } pub on f(1, 2) { } }`)).toEqual([]);
+    expect(errors(`actor A() { pub on f(1) ! emits { emit a() } pub on f(x) { } }`)[0]).toMatch(/Declare effects \(!\) on every clause of A.f, or on none/);
+    expect(errors(`actor A() { pub on f(x: Number) if x > 1 { } pub on f(x: String) { } }`)[0]).toMatch(/give x different types/);
   });
   it("warn about messages no clause handles", () => {
     const warnings = (src: string) => compile(src).warnings.map((w) => w.message);
     expect(warnings(walker)).toEqual(["No clause of 'go' handles go(Cave)"]);
-    expect(warnings(`type T = A | B\nactor X() { on f(A, 1) { } on f(B, _) { } }`)).toEqual(["No clause of 'f' handles f(A, _)"]);
-    expect(warnings(`actor X() { state n = 0  on f() if n > 1 { } }`)[0]).toMatch(/Every clause of 'f' has a guard/);
-    expect(warnings(`type T = A | B\nactor X() { on f(A) { } on f(B) { } }`)).toEqual([]);
+    expect(warnings(`type T = A | B\nactor X() { pub on f(A, 1) { } pub on f(B, _) { } }`)).toEqual(["No clause of 'f' handles f(A, _)"]);
+    expect(warnings(`actor X() { pub state n = 0  pub on f() if n > 1 { } }`)[0]).toMatch(/Every clause of 'f' has a guard/);
+    expect(warnings(`type T = A | B\nactor X() { pub on f(A) { } pub on f(B) { } }`)).toEqual([]);
     // a clause that takes every message, after a guarded one, leaves nothing out
-    expect(warnings(`actor X() { on f(a, n) if n > 0 { } on f(a, _) { } }`)).toEqual([]);
-    expect(warnings(`actor X() { on f(n) if n > 0 { } on f(_) { } }`)).toEqual([]);
+    expect(warnings(`actor X() { pub on f(a, n) if n > 0 { } pub on f(a, _) { } }`)).toEqual([]);
+    expect(warnings(`actor X() { pub on f(n) if n > 0 { } pub on f(_) { } }`)).toEqual([]);
   });
   it("leave a single handler as it was", () => {
-    const src = `actor A() { state n = 0  on f(x) { n := x } }`;
+    const src = `actor A() { pub state n = 0  pub on f(x) { n := x } }`;
     const prog = compile(src);
     expect(prog.ast).toBe(prog.source);
   });
@@ -180,11 +180,11 @@ describe("clauses", () => {
 describe("sender", () => {
   it("is the actor that sent the message, so a handler can reply", () => {
     const rt = Floor.run(`
-      actor Server() { on ping() { sender <- pong(self) } }
+      actor Server() { pub on ping() { sender <- pong(self) } }
       actor Client() {
-        state got = []
-        on start(s) { s <- ping() }
-        on pong(s) { got := got ++ [s] }
+        pub state got = []
+        pub on start(s) { s <- ping() }
+        pub on pong(s) { got := got ++ [s] }
       }
       spawn @s = Server()
       spawn @c = Client()
@@ -195,8 +195,8 @@ describe("sender", () => {
   it("is None for a message from outside any actor, and sending to None does nothing", () => {
     const rt = Floor.run(`
       actor Server() {
-        state asked = []
-        on ping() { asked := asked ++ [sender]  sender <- pong() }
+        pub state asked = []
+        pub on ping() { asked := asked ++ [sender]  sender <- pong() }
       }
       spawn @s = Server()
       at 1 { @s <- ping() }
@@ -207,8 +207,8 @@ describe("sender", () => {
   });
   it("is hidden by a field or parameter of that name", () => {
     const rt = Floor.run(`
-      actor A() { state sender = "me"  state got = ""  on f() { got := sender } }
-      actor B() { state got = 0  on f(sender) { got := sender } }
+      actor A() { state sender = "me"  pub state got = ""  pub on f() { got := sender } }
+      actor B() { pub state got = 0  pub on f(sender) { got := sender } }
       spawn @a = A()  spawn @b = B()
       at 1 { @a <- f()  @b <- f(7) }
     `);
@@ -216,9 +216,9 @@ describe("sender", () => {
     expect(rows(rt, "B.got(@b, g)")).toEqual(["7"]);
   });
   it("is an Option to the type checker", () => {
-    const prog = compile(`actor A() { state last = None  on f() { last := sender  sender <- f() } }`);
+    const prog = compile(`actor A() { state last = None  pub on f() { last := sender  sender <- f() } }`);
     expect(prog.warnings.map((w) => w.message)).toEqual([]);
-    expect(errors(`actor A() { on f() { emit e(sender + 1) } }`)[0]).toMatch(/Can't add Some or None and number/);
+    expect(errors(`actor A() { pub on f() { emit e(sender + 1) } }`)[0]).toMatch(/Can't add Some or None and number/);
   });
 });
 
@@ -226,10 +226,10 @@ describe("notation", () => {
   const src = `${walker}
   actor Guarded() {
     state limit = 3
-    state n = 0
-    on bump(k) if k < limit { n := n + k }
-    on bump(k: Number) { n := limit }
-    on reply() { sender <- bump(1) }
+    pub state n = 0
+    pub on bump(k) if k < limit { n := n + k }
+    pub on bump(k: Number) { n := limit }
+    pub on reply() { sender <- bump(1) }
   }
   spawn @g = Guarded()
   at 1 { @w <- go(Shop("bakery"))  @g <- bump(2) }

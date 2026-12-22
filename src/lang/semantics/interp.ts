@@ -9,8 +9,7 @@ import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import type { TupleSet } from "./tuples.ts";
 import {
-  Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type Value,
-} from "./values.ts";
+  Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type Value, ownName } from "./values.ts";
 import { Solver } from "./solve.ts";
 import { RelationCatalog } from "./relations.ts";
 
@@ -180,14 +179,16 @@ export function exprRelations(
 // ---------- the interpreter ----------
 
 export class Interp {
+  /** The private parameters and state of actor classes, as `Class.name`: no relation, so a query can't read them. */
+  readonly hidden = new Map<string, "parameter" | "state">();
   readonly globals = new Map<string, Value>(BUILTINS);
   /** For a name the program doesn't have: where it could import it from, if somewhere (lang/modules.ts). */
-  offer?: (name: string) => string | undefined;
+  offer?: (name: string, file?: string) => string | undefined;
 
   /** What to say about an unknown name: where to import it from, or else `rest`. */
   unknown(what: string, name: string, loc: Loc | undefined, rest = ""): string {
-    const from = loc?.file ? undefined : this.offer?.(name);
-    return `Unknown ${what} '${name}'${from ? `. ${from}` : rest}`;
+    const from = this.offer?.(name, loc?.file);
+    return `Unknown ${what} '${ownName(name)}'${from ? `. ${from}` : rest}`;
   }
   /** constructor name -> field names */
   readonly ctors = new Map<string, string[]>([["Some", ["value"]], ["None", []]]);
@@ -360,7 +361,7 @@ export class Interp {
       }
       case "lookup": {
         const k = this.catalog.get(e.rel);
-        if (!k?.keys) throw new FloorError(`'${e.rel}' has no key columns`, e.loc);
+        if (!k?.keys) throw new FloorError(this.hidden.has(e.rel) ? this.unknownRel(e.rel) : `'${e.rel}' has no key columns`, e.loc);
         if (e.keys.length !== k.keys.length) throw new FloorError(`'${e.rel}' needs ${k.keys.length} key value(s)`, e.loc);
         const vals = e.keys.map((x) => this.eval(x, env, ctx));
         if (k.kind === "computed") return new Ctor("Some", [this.call(this.globals.get(k.name)!, vals, e.loc, ctx)]);
@@ -563,6 +564,12 @@ export class Interp {
   }
 
   unknownRel(name: string, loc?: Loc): string {
+    const hidden = this.hidden.get(name);
+    if (hidden) {
+      const [cls, field] = name.split(".");
+      const pub = this.frontend?.word("pub") ?? "pub", state = this.frontend?.word("state") ?? "state";
+      return `'${field}' is private to ${cls}: only the actor itself can read it. To let rules and queries read it, write ${pub} before it: ${hidden === "state" ? [pub, state, field].filter(Boolean).join(" ") : `${this.frontend?.word("actor") ?? "actor"} ${cls}(${pub} ${field})`}`;
+    }
     const near = [...this.relations.keys(), ...this.aliases.keys()]
       .filter((r) => !r.startsWith("%")) // hidden views of checks, reactions and watches
       .map((r) => [r, editDistance(r, name)] as const)

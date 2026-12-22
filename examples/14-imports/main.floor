@@ -1,8 +1,8 @@
 // Imports: one game in three files.
 //
 // A file in quotes is another file; a bare name is a library. Only the names in the list
-// come in, and each brings what it needs. `side` and `Double` stay in dice.floor: try one
-// here, and Floor says where it is. `points` gets another name on the way in.
+// come in, and each brings what it needs. `side` is private to dice.floor, which didn't mark
+// it `pub`: try it here, and Floor says so. `points` gets another name on the way in.
 from "players.floor" use Player, standing, leader, bonus
 from "dice.floor" use throw, points as worth
 from unstable_random use pick

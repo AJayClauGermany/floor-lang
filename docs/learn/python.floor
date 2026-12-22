@@ -149,17 +149,18 @@ warn "Nothing sold yet at tick {t}" if now(t), t > 0, not sold(_, _, _)
 
 # ── 7. Actors ────────────────────────────────────────────────────
 # An actor owns its state; nobody else can write it. Others send messages,
-# which arrive on the next tick. Rules can read public state as facts.
+# which arrive on the next tick. What an actor has is private until `pub`:
+# rules can read public state, and others can send public messages.
 protocol Shop: order(item, qty)
 
-class Bakery(name: String) implements Shop:
-    baked = 0  # public: rules see Bakery.baked(b, n)
-    open = false
-    private ovens = 2  # hidden from rules
+class Bakery(public name: String) implements Shop:
+    public baked = 0  # rules see Bakery.baked(b, n)
+    public open = false
+    ovens = 2  # private: only this actor sees it
 
     # Several handlers for one message are clauses: the first whose
     # patterns and guard fit runs. `sender` is who sent it (an Option).
-    def order(item, qty) if self.open and qty > 0:
+    public def order(item, qty) if self.open and qty > 0:
         match price[item]:
             case Some(cents):
                 self.baked = self.baked + qty  # change our own state
@@ -167,21 +168,21 @@ class Bakery(name: String) implements Shop:
                 sender.receipt(item, qty * cents)  # a message, delivered next tick
                 emit print("{self.name} sells {qty} {item}")  # an effect for the outside world
             case None: sender.sorry(item)
-    def order(item, _): sender.sorry(item)
-    def open_up():
+    public def order(item, _): sender.sorry(item)
+    public def open_up():
         self.open = true
         insert opened(self, now)
-    def close(): self.open = false
-    def discontinue(item): retract price(item, _)  # remove facts
-    def hire(who: String):
+    public def close(): self.open = false
+    public def discontinue(item): retract price(item, _)  # remove facts
+    public def hire(who: String):
         helper = spawn Customer(who)  # make an actor at the end of the tick
         helper.want("cake", 1)
 
-class Customer(name: String):
-    spent = 0
-    def want(item, qty): @bakery.order(item, qty)
-    def receipt(item, cents): self.spent = self.spent + cents
-    def sorry(item): emit print("{self.name} can't get {item}")
+class Customer(public name: String):
+    public spent = 0
+    public def want(item, qty): @bakery.order(item, qty)
+    public def receipt(item, cents): self.spent = self.spent + cents
+    public def sorry(item): emit print("{self.name} can't get {item}")
 
 # Named actors made at tick 0.
 spawn @bakery = Bakery("Crumb")
@@ -229,7 +230,7 @@ when just_opened(b): emit print(stamp("Open"))
 
 # Handlers may declare what they do, and Floor checks it.
 class Clerk:
-    def note(item: String) ! reads, emits: emit print("{item}: {price[item]}")
+    public def note(item: String) ! reads, emits: emit print("{item}: {price[item]}")
 spawn @clerk = Clerk()
 at 5: @clerk.note("cake")
 
@@ -259,7 +260,9 @@ test "the bakery over time":
 # ── 11. Imports ──────────────────────────────────────────────────
 # `from … use …` lists the names to bring in, from a library (a bare name)
 # or another file (a path in quotes). Functions, relations, types and actor
-# classes can be imported; particular actors, ticks and checks stay behind.
+# classes can be imported once their file marks them `pub`, as in
+#   pub fn balance(till) is …
+# Particular actors, ticks and checks stay behind.
 #   from "till.floor" use Till, balance as takings
 # `unstable_` marks a library that may still change. A random draw depends
 # only on its seed, the last argument, so a run can always be replayed.

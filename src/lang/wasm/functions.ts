@@ -278,7 +278,7 @@ class Inference {
           return fixed("fn");
         }
         const b = this.interp.globals.get(e.name);
-        if (b instanceof Builtin && BUILTIN_VALUES[e.name]) {
+        if (b instanceof Builtin && b.name === e.name && BUILTIN_VALUES[e.name]) {
           this.arities.add(BUILTIN_VALUES[e.name]);
           return fixed("fn");
         }
@@ -362,6 +362,8 @@ class Inference {
           if (this.interp.relations.has(name)) return this.test(name, e.args, scope, f);
           throw new Skip(`calls ${name}`);
         }
+        // compiled by name: one an import renamed stays with the interpreter
+        if ((this.interp.globals.get(name) as Builtin).name !== name) throw new Skip(`calls ${name}, an imported name for ${(this.interp.globals.get(name) as Builtin).name}`);
         if (NUM1.has(name) && e.args.length === 1) { e.args.forEach((a) => want(a, "num")); return fixed("num"); }
         if ((name === "min" || name === "max") && e.args.length >= 2) { e.args.forEach((a) => want(a, "num")); return fixed("num"); }
         if (name === "pow" && e.args.length === 2) { e.args.forEach((a) => want(a, "num")); return fixed("num"); }

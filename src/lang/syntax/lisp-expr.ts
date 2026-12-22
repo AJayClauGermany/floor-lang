@@ -23,9 +23,14 @@ function entries(fs: Form[]): [Form, Form?][] {
   return out;
 }
 
-export function params(f: Form, patterns = false): { params: string[]; types?: Annotations; pats?: Expr[] } {
-  const params: string[] = [], types: Annotations = [], pats: Expr[] = [];
-  for (const [key, ty] of entries(list(f, "["))) {
+export function params(f: Form, patterns = false, pub = false): { params: string[]; types?: Annotations; pats?: Expr[]; pubs?: number[] } {
+  const params: string[] = [], types: Annotations = [], pats: Expr[] = [], pubs: number[] = [];
+  for (let [key, ty] of entries(list(f, "["))) {
+    if (pub && key.text === "(" && head(key) === "pub") {
+      check(key, 2);
+      pubs.push(params.length);
+      key = key.items[1];
+    }
     if (patterns) {
       const p = pattern(key);
       if (ty && p.k !== "var") fail(key, "Only a named parameter can have a type");
@@ -34,13 +39,13 @@ export function params(f: Form, patterns = false): { params: string[]; types?: A
     } else params.push(simple(key));
     types.push(ty ? typeExpr(ty) : null);
   }
-  return { params, ...(types.some(Boolean) ? { types } : {}), ...(pats.some(p => p.k !== "var") ? { pats } : {}) };
+  return { params, ...(types.some(Boolean) ? { types } : {}), ...(pats.some(p => p.k !== "var") ? { pats } : {}), ...(pubs.length ? { pubs } : {}) };
 }
 
-export function paramsText(ps: string[], types?: Annotations, pats?: Expr[]): string {
+export function paramsText(ps: string[], types?: Annotations, pats?: Expr[], pubs?: number[]): string {
   return `[${ps.map((p, i) => {
     const ty = types?.[i];
-    return (pats ? pat(pats[i]) : p) + (ty ? `: ${typeText(ty)}` : "");
+    return (pats ? pat(pats[i]) : pubs?.includes(i) ? `(pub ${p})` : p) + (ty ? `: ${typeText(ty)}` : "");
   }).join(" ")}]`;
 }
 

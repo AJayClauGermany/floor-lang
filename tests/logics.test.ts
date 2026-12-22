@@ -133,7 +133,7 @@ describe("logics Floor expresses", () => {
 
   it("the event calculus: fluents that start, hold and stop over ticks", () => {
     const rt = Floor.run(`
-      actor Lamp() { state lit = false  on switch() { lit := not lit } }
+      actor Lamp() { pub state lit = false  pub on switch() { lit := not lit } }
       spawn @lamp = Lamp()
       rule started(t) if Lamp.lit(@lamp, true), not prev Lamp.lit(@lamp, true), now(t)
       rule lit_since(t) if Lamp.lit(@lamp, true) since started(t)
@@ -146,9 +146,9 @@ describe("logics Floor expresses", () => {
   it("future-time temporal logic, over a run, in tests: always, eventually, response and precedence", () => {
     const res = Floor.test(`
       actor Door() {
-        state open = false
-        on knock() { open := true  self <- close() }
-        on close() { open := false }
+        pub state open = false
+        pub on knock() { open := true  self <- close() }
+        pub on close() { open := false }
       }
       spawn @door = Door()
       relation knocked(t)

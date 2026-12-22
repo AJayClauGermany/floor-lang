@@ -163,6 +163,8 @@ export type Stmt = (
  * holds runs. The checker merges them into one handler (semantics/clauses.ts).
  */
 export interface Handler {
+  /** Anyone can send it. Without it, only the actor itself can, unless an interface it implements lists it. */
+  pub?: true;
   /** Print hint: a simultaneous next-state record, lowered to let and assign. */
   patch?: true;
   name: string;
@@ -184,7 +186,8 @@ export interface StateField {
   name: string;
   ty?: TypeExpr;
   init: Expr;
-  priv: boolean;
+  /** Rules, watches and queries can read it, as `Class.name(actor, value)`. Without it only the actor can. */
+  pub?: true;
   loc: Loc;
   c?: Trivia;
 }
@@ -227,6 +230,8 @@ export type Decl = (
       k: "actor";
       name: string;
       params: string[];
+      /** The indexes of the public parameters, which can be read like public state. */
+      pubs?: number[];
       types?: Annotations;
       implements: string[];
       state: StateField[];
@@ -247,7 +252,8 @@ export type Decl = (
   | { k: "import"; from: string; lib?: true; items: ImportItem[]; loc: Loc }
   /** Assertions about the program's timeline, run by the test runner, not by the program. */
   | { k: "test"; name: string; items: TestItem[]; loc: Loc }
-) & { c?: Trivia };
+  /** `pub`: other files can import it, and a host can use it. One of a relation's facts or rules is enough. */
+) & { c?: Trivia; pub?: true };
 
 /** One name an import brings in: `roll`, or `roll as throw_die`. */
 export interface ImportItem { name: string; as?: string; loc: Loc }

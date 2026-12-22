@@ -45,12 +45,12 @@ fn feel(mood, event) is match event {
 }
 
 // Actors own transitions. Reports are immutable values.
-actor Character(name) {
+actor Character(pub name) {
   state mood is Calm
-  state place is "village"
-  on go(to) { place := to  insert went(self, to, now) }
-  on experience(event) => { mood: feel(mood, event) }
-  on learn(secret, teller, p: Number) { insert evidence(self, secret, Report(p, now)) }
+  pub state place is "village"
+  pub on go(to) { place := to  insert went(self, to, now) }
+  pub on experience(event) => { mood: feel(mood, event) }
+  pub on learn(secret, teller, p: Number) { insert evidence(self, secret, Report(p, now)) }
 }
 
 // Logic: derived facts. Actor state is visible to rules, read-only.
@@ -82,7 +82,7 @@ The [round-trip side story](examples/10-roundtrip.floor) uses `sender <- acknowl
 
 For host-driven programs without scenes, `Floor.start(source, { actorOnly: true })` enforces the same rule. A handler can change its own fields and rows starting with `self`. Other actors see only the published snapshot. See [actor-only checking](docs/language.md#actor-only-checking).
 
-Definitions can come [from other files, and from a standard library](docs/language.md#imports-and-libraries) that is only there when imported. `unstable_` marks a library that may still change:
+Definitions can come [from other files, and from a standard library](docs/language.md#imports-and-libraries) [Every program has a small prelude; the host decides which libraries are in scope without an import.](docs/language.md#the-standard-library) A definition is private to its file, and an actor's state and messages to the actor, until `pub` makes them public. `unstable_` marks a library that may still change:
 
 ```floor
 from "players.floor" use Player, standing
@@ -93,6 +93,12 @@ show roll(6, "a seed")    // the same seed always gives the same roll
 
 ```bash
 npm run floor -- examples/14-imports/main.floor
+```
+
+Run a program with nothing in scope but the prelude, so that it must import the rest:
+
+```bash
+npm run floor -- examples/14-imports/main.floor --env none
 ```
 
 To see the whole language at a glance, read **[Learn X in Y minutes, where X = Floor](docs/learn.md)**: every part of Floor in one commented program that runs, and the same program in every other syntax.
@@ -111,7 +117,7 @@ New to Floor? Click **Tutorial** at the top of the playground. It's a walkthroug
 
 You can resize the panels by dragging the bars between them, or with the arrow keys once a bar has focus. Double-click a bar to put it back. **Write** gives you a big editor, **Run** a big inspector and output, and **Balanced** splits them evenly. The playground remembers your sizes.
 
-**A program can have several files.** They are the tabs above the editor: `main.floor` is the program, and **+ File** adds one for it to import from. An error in another file links to its line there. Start with the **Imports** and **Random** examples.
+**A program can have several files.** They are the tabs above the editor: `main.floor` is the program, and **+ File** adds one for it to import from. **Prelude only** runs it without the libraries that are otherwise in scope. An error in another file links to its line there. Start with the **Imports** and **Random** examples.
 
 The playground has an editor coloured by paradigm, a timeline of ticks you can scrub or play, and an inspector with eight tabs:
 
@@ -252,7 +258,7 @@ npm test
 | `src/lang/core/` | The semantic model (`model.ts`), errors, the `Frontend` interface the semantics uses to read and print code, and structural comparison |
 | `src/lang/semantics/values.ts`, `builtins.ts` | Immutable values and the pure standard library |
 | `src/lang/semantics/relations.ts` | The relation catalog shared by tables, derived views, actor fields and computed graphs |
-| `src/lang/semantics/generics.ts`, `src/lang/library.ts` | Rules that take relations, each use expanded into an ordinary relation before checking; and Floor's library of relations (closure, inverse, transitivity_gap, reflexive, sets, integer spans, possible worlds, evidence and weights), written that way in Floor |
+| `src/lang/semantics/generics.ts`, `src/lang/std/relations.ts` | Rules that take relations, each use expanded into an ordinary relation before checking; and Floor's library of relations (closure, inverse, transitivity_gap, reflexive, sets, integer spans, possible worlds, evidence and weights), written that way in Floor |
 | `src/lang/semantics/interp.ts` | Expressions, patterns, and the query planner/solver shared by every part of the language |
 | `src/lang/semantics/solve.ts` | Running functions backwards in queries: `square(x) = 16` gives x = -4 and x = 4, checked forwards; what can't be solved is a planning error |
 | `src/lang/semantics/checker.ts` | Checker: names, arities, safety, stratification |
@@ -261,7 +267,7 @@ npm test
 | `src/lang/semantics/engine.ts` | Reactive core: semi-naive, incremental Datalog evaluation |
 | `src/lang/semantics/runtime.ts` | Ticks, actors, messages, checks, reactions, effects, history |
 | `src/lang/syntax/` | Notations: options and presets, front matter and the versions of the default syntax (`frontmatter.ts`), lexer, parser (desugars), printer (re-sugars, keeps comments) |
-| `src/lang/modules.ts`, `src/lang/std/` | Imports: definitions from other files and from the standard library, linked into one program before checking; and that library (`unstable_random`) |
+| `src/lang/modules.ts`, `src/lang/std/` | Imports: definitions from other files and from the standard library, linked into one program before checking; and those libraries, the prelude and the environment (`std/index.ts`) |
 | `src/lang/host/` | Embedding: the host contract (`contract.ts`: what a program needs and offers, as text or a WIT world), its implementation for a typed component (`typed.ts`), and tick drivers (`drive.ts`) |
 | `src/lang/wasm/` | Functions compiled to WebAssembly: a binary encoder, and a compiler whose imports are the functions' effects |
 | `component/` | The whole runtime as a WebAssembly component (its WIT world and glue), and a Python host for a program's typed component; built by `scripts/component.ts` |

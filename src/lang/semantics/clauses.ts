@@ -81,7 +81,7 @@ export function mergeClauses(ast: Program, report: (e: FloorError) => void): { a
       const { subject, arms, fail, ...signature } = merge<Stmt[]>(d.name, g, report);
       const loc = h.loc;
       arms.push({ pat: { k: "wild", loc }, body: [{ k: "let", pat: { k: "wild", loc }, e: fail, loc }] });
-      handlers.push({ ...signature, body: [{ k: "match", e: subject, arms, loc }] });
+      handlers.push({ ...signature, ...(g.some((c) => c.pub) ? { pub: true as const } : {}), body: [{ k: "match", e: subject, arms, loc }] });
     }
     const out: Decl = { ...d, handlers, order: d.order && dropRepeats(d.order, d.handlers) };
     written.set(out, d);

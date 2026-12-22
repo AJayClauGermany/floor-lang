@@ -5,11 +5,11 @@ fn payoff(mine, theirs) is
   else (if theirs = "C" then 5 else 1)
 
 actor Player(opening) {
-  state move is opening
-  state score is 0
+  pub state move is opening
+  pub state score is 0
   state played is 0
 
-  on play(other, remaining) {
+  pub on play(other, remaining) {
     // Read the committed move, even if the other player ran first.
     for Player.move(other, seen), remaining > 0 {
       score := score + payoff(move, seen)

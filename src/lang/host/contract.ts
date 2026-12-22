@@ -69,13 +69,13 @@ export function hostContract(prog: CompiledProgram): HostContract {
 
   // inputs: each actor spawned by the program, then classes only spawned at run time
   const inputs: HostContract["inputs"] = [];
-  const messagesOf = (cls: string) => [...prog.actors.get(cls)!.handlers.values()].map((h) => {
+  const messagesOf = (cls: string) => [...prog.actors.get(cls)!.handlers.values()].filter((h) => prog.actors.get(cls)!.open.has(h.name)).map((h) => {
     const types = msgTypes.get(`${cls}.${h.name}`);
     return { name: h.name, params: h.params.map((p, i) => declared(p, types?.[i])) };
   });
   for (const s of prog.spawns) inputs.push({ actor: s.name, cls: s.cls, messages: messagesOf(s.cls) });
   const spawned = new Set(prog.spawns.map((s) => s.cls));
-  for (const cls of prog.actors.keys()) if (!spawned.has(cls) && prog.actors.get(cls)!.handlers.size) inputs.push({ actor: null, cls, messages: messagesOf(cls) });
+  for (const cls of prog.actors.keys()) if (!spawned.has(cls) && prog.actors.get(cls)!.open.size) inputs.push({ actor: null, cls, messages: messagesOf(cls) });
 
   // effects: every emit, wherever it is written; argument types are inferred (types.ts),
   // and an argument is named after what is passed, if every emit passes the same one
@@ -109,7 +109,7 @@ export function hostContract(prog: CompiledProgram): HostContract {
 
   const rows = new Map(prog.effects.rows.filter((r) => r.context === "fn").map((r) => [r.label.slice(3), r.effects]));
   const functions = ast.decls.flatMap((d) => {
-    if (d.k !== "fn" || d.name.includes("/")) return []; // a private one of an imported file isn't offered
+    if (d.k !== "fn" || !prog.pubs.has(d.name)) return [];
     const r = d.ret ? declared("result", d.ret) : inferred("result", prog.typing.fns.get(d.name));
     return [{ name: d.name, params: d.params.map((p, i) => declared(p, d.types?.[i])), result: r.type, resultTy: r.ty, effects: rows.get(d.name) ?? [] }];
   });

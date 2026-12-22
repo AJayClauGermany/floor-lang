@@ -1,2 +1,2 @@
 // Read by tests/imports.test.ts: line 2 has a type error.
-fn f(x) is 1 * "a"
+pub fn f(x) is 1 * "a"

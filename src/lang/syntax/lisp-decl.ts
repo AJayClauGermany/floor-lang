@@ -54,6 +54,12 @@ function parseDecl(f: Form, src?: string): Decl {
   const xs = list(f), loc = f.loc;
   const k = head(f);
   switch (k) {
+    case "pub": {
+      check(f, 2);
+      const d = parseDecl(xs[1], src);
+      if (!["fn", "rel", "alias", "fact", "rule", "type", "interface", "actor"].includes(d.k)) fail(f, "pub lets other files import a definition, and there is nothing here to import");
+      return { ...d, pub: true, loc };
+    }
     case "type": {
       check(f, 3, Infinity);
       const ctors = xs.slice(2).map(c => c.text === "(" ? fields(c) : { name: name(c), fields: [] });
@@ -190,25 +196,28 @@ function actor(f: Form, src?: string): Decl {
   const [, id, ps, ...members] = f.items;
   const order: ("s" | "h")[] = [];
   const d: Extract<Decl, { k: "actor" }> = {
-    k: "actor", name: name(id), ...params(ps), implements: [], state: [], handlers: [], order, loc: f.loc,
+    k: "actor", name: name(id), ...params(ps, false, true), implements: [], state: [], handlers: [], order, loc: f.loc,
   };
   let end = ps.loc.end;
-  for (const m of members) {
+  for (const outer of members) {
+    const pub = head(outer) === "pub" ? { pub: true as const } : {};
+    if (pub.pub) check(outer, 2);
+    const m = pub.pub ? list(outer)[1] : outer;
     const xs = list(m), k = head(m);
-    const c = src && /\n\s*\n/.test(src.slice(end, m.loc.offset)) ? { before: [null] } : undefined;
-    end = m.loc.end;
+    const c = src && /\n\s*\n/.test(src.slice(end, outer.loc.offset)) ? { before: [null] } : undefined;
+    end = outer.loc.end;
     if (k === "implements") {
       check(m, 2, Infinity);
       d.implements.push(...xs.slice(1).map(name));
-    } else if (k === "state" || k === "private") {
+    } else if (k === "state") {
       const typed = xs[2]?.text === ":";
       check(m, typed ? 5 : 3);
       const ty = typed ? typeExpr(xs[3]) : undefined;
-      d.state.push({ name: name(xs[1]), ty, init: expr(xs[xs.length - 1]), priv: k === "private", loc: m.loc, c });
+      d.state.push({ name: name(xs[1]), ty, init: expr(xs[xs.length - 1]), ...pub, loc: outer.loc, c });
       order.push("s");
     } else if (k === "on") {
       check(m, 3, Infinity);
-      const h: Handler = { name: name(xs[1]), ...params(xs[2], true), body: [], loc: m.loc, c };
+      const h: Handler = { ...pub, name: name(xs[1]), ...params(xs[2], true), body: [], loc: m.loc, c };
       let i = 3;
       if (xs[i] && head(xs[i]) === "!") h.effects = effects(xs[i++]);
       if (xs[i] && head(xs[i]) === "guard") {
@@ -222,7 +231,7 @@ function actor(f: Form, src?: string): Decl {
       } else h.body = xs.slice(i).map(stmt);
       d.handlers.push(h);
       order.push("h");
-    } else fail(m, "Expected implements, state, private or on inside an actor");
+    } else fail(m, "Expected implements, state or on inside an actor, or one of the last two inside (pub ...)");
   }
   return d;
 }
@@ -305,7 +314,7 @@ function effectText(fx?: EffectKind[]): string {
 
 function start(d: Extract<Decl, { k: "actor" | "interface" | "at" | "test" | "when" | "check" }>): string {
   switch (d.k) {
-    case "actor": return `(actor ${d.name} ${paramsText(d.params, d.types)}`;
+    case "actor": return `(actor ${d.name} ${paramsText(d.params, d.types, undefined, d.pubs)}`;
     case "interface": return `(interface ${d.name}`;
     case "at": {
       const label = d.label !== undefined ? ` ${JSON.stringify(d.label)}` : "";
@@ -327,14 +336,16 @@ function actorText(d: Extract<Decl, { k: "actor" }>): string {
       const s = d.state[si++];
       if (s.c?.before?.includes(null)) lines.push("");
       const ty = s.ty ? `: ${typeText(s.ty)}` : "";
-      lines.push(compact(`(${s.priv ? "private" : "state"} ${s.name}${ty}`, [ex(s.init)]));
+      const text = compact(`(state ${s.name}${ty}`, [ex(s.init)]);
+      lines.push(s.pub ? `(pub ${text})` : text);
     } else {
       const h = d.handlers[hi++];
       if (h.c?.before?.includes(null)) lines.push("");
       const guard = h.guard ? ` (guard ${ex(h.guard)})` : "";
       const signature = `(on ${h.name} ${paramsText(h.params, h.types, h.pats)}${effectText(h.effects)}${guard}`;
       const patch = h.patch && h.body[0]?.k === "let" && h.body[0].e;
-      lines.push(block(signature, patch ? [`(patch ${ex(patch)})`] : h.body.map(statement)));
+      const text = block(signature, patch ? [`(patch ${ex(patch)})`] : h.body.map(statement));
+      lines.push(h.pub ? `(pub ${text})` : text);
     }
   }
   return block(start(d), lines).replaceAll("\n  \n", "\n\n");
@@ -359,6 +370,7 @@ function testText(it: TestItem): string {
 }
 
 export function declaration(d: Decl): string {
+  if (d.pub) return `(pub ${declaration({ ...d, pub: undefined })})`;
   switch (d.k) {
     case "type": {
       if (d.asRecord) return `(record ${d.name} ${paramsText(d.ctors[0].fields, d.ctors[0].types)})`;
@@ -403,6 +415,7 @@ export function declaration(d: Decl): string {
 
 /** One line for diagnostics and the playground, omitting statement blocks. */
 export function header(d: Decl): string {
+  if (d.pub) return header({ ...d, pub: undefined });
   switch (d.k) {
     case "test": case "when": case "check": case "actor": case "at": case "interface":
       return start(d).replace(/\n */g, " ") + ")";

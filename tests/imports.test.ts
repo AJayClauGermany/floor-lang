@@ -17,10 +17,10 @@ const problems = (src: string, files: Files = {}): string => {
 };
 
 const DICE = `fn side(seed) is 3
-fn roll(seed) is side(seed) + 1
+pub fn roll(seed) is side(seed) + 1
 fn first(xs) is "dice's own"
-fn lucky(xs) is first(xs)
-fn ends(xs) is [last(xs), len(xs)]`;
+pub fn lucky(xs) is first(xs)
+pub fn ends(xs) is [last(xs), len(xs)]`;
 
 describe("import syntax", () => {
   const SRC = `from unstable_random use roll, shuffle as mix
@@ -66,7 +66,7 @@ rule back(from, use) if route(use, from), not use(from), from(from)
 rule us(use) if use(use)
 relation also = use
 relation use_of(from, use) = route(use, from)
-actor A(from) { state use is from\n on from(use) { self <- use(from), let from is use, insert use(from) } }
+actor A(from) { state use is from\n pub on from(use) { self <- use(from), let from is use, insert use(from) } }
 when use(from) { @a <- from(from) }
 spawn @a is A(1)
 never "{from}" if use(from), from(from)
@@ -103,7 +103,7 @@ describe("importing from files", () => {
 
   it("brings nothing else into the program's names, and says where it is", () => {
     const [r] = shows(`from "dice.floor" use roll\nshow side(1)`, { "dice.floor": DICE });
-    expect(r).toContain(`It is in dice.floor. To import it: from "dice.floor" use side`);
+    expect(r).toContain(`'side' is private to dice.floor. To let other files import it, write 'pub' before its definition there`);
     const prog = compile(`from "dice.floor" use roll`, from({ "dice.floor": DICE }));
     expect(prog.fns.sort()).toEqual(["dice/side", "roll"]);
   });
@@ -118,19 +118,19 @@ show [roll(1), lucky([1]), ends([1]), side(1), last([1])]`;
   });
 
   it("does not confuse local names with definitions", () => {
-    const file = `fn n(x) is 1000
-fn item(x) is 1000
-relation has(item: Number, n: Number)
-fact has(1, 10), has(2, 20)
-fn f(n) is [n, n + 1].map(item => item * n)
-fn g(x) is let n = x + 1 in match [n] { [item] => item + n, _ => 0 }
-rule big(item, n) if has(item, n), n > 10
-rule sums(s) if s = sum([n for has(item, n)])
-rule either(item) if has(item, 10) or has(item, 20)
-fn h(x) is n(x) + item(x)
-actor Box(item) {
+    const file = `pub fn n(x) is 1000
+pub fn item(x) is 1000
+pub relation has(item: Number, n: Number)
+pub fact has(1, 10), has(2, 20)
+pub fn f(n) is [n, n + 1].map(item => item * n)
+pub fn g(x) is let n = x + 1 in match [n] { [item] => item + n, _ => 0 }
+pub rule big(item, n) if has(item, n), n > 10
+pub rule sums(s) if s = sum([n for has(item, n)])
+pub rule either(item) if has(item, 10) or has(item, 20)
+pub fn h(x) is n(x) + item(x)
+pub actor Box(item) {
   state n is 0
-  on add(x) { n := n + x + item, emit out(n) }
+  pub on add(x) { n := n + x + item, emit out(n) }
 }`;
     const main = `from "m.floor" use f, g, h, big, sums, either, Box\nshow [f(2), g(1), h(0)]\nspawn @b is Box(5)\nat 1 { @b <- add(1) }\nat 2 { @b <- add(1) }`;
     const rt = run(main, { "m.floor": file });
@@ -143,12 +143,12 @@ actor Box(item) {
   });
 
   it("imports types with their constructors, interfaces and actor classes", () => {
-    const file = `type Mood is Calm | Angry(at: Critter)
-record Note(text: String)
-interface Critter { poke(n) }
-actor Cat(name: String) : Critter {
-  state mood: Mood is Calm
-  on poke(n) { mood := Angry(self), emit note(Note("ow {n}").text) }
+    const file = `pub type Mood is Calm | Angry(at: Critter)
+pub record Note(text: String)
+pub interface Critter { poke(n) }
+pub actor Cat(name: String) : Critter {
+  pub state mood: Mood is Calm
+  pub on poke(n) { mood := Angry(self), emit note(Note("ow {n}").text) }
 }`;
     const main = `from "zoo.floor" use Mood, Note as Memo, Cat as Pet, Critter
 fn calm(m: Mood) is match m { Calm => true, Angry(_) => false }
@@ -165,7 +165,7 @@ at 1 { @tom <- poke(2) }`;
   });
 
   it("keeps constructors of types it didn't list private, shown by their own name", () => {
-    const file = `type Face is Heads | Tails\nfn flip(x) is if x then Heads else Tails\nfn heads(f) is f = Heads`;
+    const file = `pub type Face is Heads | Tails\npub fn flip(x) is if x then Heads else Tails\npub fn heads(f) is f = Heads`;
     const main = `from "coin.floor" use flip, heads\ntype Side is Heads | Edge\nshow [flip(true), heads(flip(true)), flip(true) = Heads]`;
     expect(shows(main, { "coin.floor": file })).toEqual(["[Heads, true, false]"]);
     expect(problems(`from "coin.floor" use Heads`, { "coin.floor": file })).toContain(`Heads is a constructor of Face. Import the type, and its constructors come with it: from "coin.floor" use Face`);
@@ -174,30 +174,30 @@ at 1 { @tom <- poke(2) }`;
 
   it("is one relation wherever it is imported: facts, rules and inserts add to it", () => {
     const files = {
-      "map.floor": `relation road(a: String, b: String)\nfact road("A", "B")\nrule route(a, b) if road(a, b)\nrule route(a, c) if route(a, b), road(b, c)`,
-      "more.floor": `from "map.floor" use road\nfact road("B", "C")\nfn unrelated(x) is x`,
+      "map.floor": `pub relation road(a: String, b: String)\npub fact road("A", "B")\npub rule route(a, b) if road(a, b)\npub rule route(a, c) if route(a, b), road(b, c)`,
+      "more.floor": `from "map.floor" use road\npub fact road("B", "C")\npub fn unrelated(x) is x`,
     };
     const main = `from "map.floor" use road, route as way\nfrom "more.floor" use unrelated\nfact road("C", "D")\nrule way(a, a) if road(a, _)\nat 1 { insert road("D", "E") }`;
     expect(rows(main, `way("A", x)`, files)).toEqual(['"A"', '"B"', '"C"', '"D"', '"E"'].map((x) => x));
   });
 
   it("brings facts that share a declaration with others, but only the ones asked for", () => {
-    const prog = compile(`from "a.floor" use p`, from({ "a.floor": "fact p(1), q(2), p(3)" }));
+    const prog = compile(`from "a.floor" use p`, from({ "a.floor": "pub fact p(1), q(2), p(3)" }));
     expect(prog.facts.map((f) => [f.rel, f.tuple[0]])).toEqual([["p", 1], ["p", 3]]);
   });
 
   it("links aliases, keyed relations, lookups and relation parameters", () => {
-    const file = `relation price(item: String key, p: Number)
-fact price("pie", 3)
-fn cost(i) ! reads is price[i]
-relation edge(a, b)
-fact edge(1, 2), edge(2, 3)
-relation link = edge
-relation back(b, a) = edge(a, b)
-relation reach(r: Relation, x, y) if r(x, y)
-relation reach(r, x, z) if reach(r, x, y), r(y, z)
-rule far(edge, y) if reach(link, edge, y)
-rule closed(a, b) if closure(edge, a, b)`;
+    const file = `pub relation price(item: String key, p: Number)
+pub fact price("pie", 3)
+pub fn cost(i) ! reads is price[i]
+pub relation edge(a, b)
+pub fact edge(1, 2), edge(2, 3)
+pub relation link = edge
+pub relation back(b, a) = edge(a, b)
+pub relation reach(r: Relation, x, y) if r(x, y)
+pub relation reach(r, x, z) if reach(r, x, y), r(y, z)
+pub rule far(edge, y) if reach(link, edge, y)
+pub rule closed(a, b) if closure(edge, a, b)`;
     const main = `from "g.floor" use price, reach, back, far, closed
 relation closure(x) if own(x)
 fact own(1), own(2)
@@ -216,18 +216,18 @@ rule chain(a, b) if reach(next, a, b)`;
 
   it("follows imports of imports, circles and files in folders", () => {
     const files = {
-      "lib/a.floor": `from "b.floor" use odd\nfrom "../top.floor" use base\nfn even(n) is if n = base() then true else odd(n - 1)`,
-      "lib/b.floor": `from "./a.floor" use even\nfn odd(n) is if n = 0 then false else even(n - 1)`,
-      "top.floor": `from "main.floor" use zero\nfn base() is zero()`,
+      "lib/a.floor": `from "b.floor" use odd\nfrom "../top.floor" use base\npub fn even(n) is if n = base() then true else odd(n - 1)`,
+      "lib/b.floor": `from "./a.floor" use even\npub fn odd(n) is if n = 0 then false else even(n - 1)`,
+      "top.floor": `from "main.floor" use zero\npub fn base() is zero()`,
     };
-    const main = `from "./lib/a.floor" use even\nfrom "lib/b.floor" use odd\nfn zero() is 0\nshow [even(10), odd(7), even(3)]`;
+    const main = `from "./lib/a.floor" use even\nfrom "lib/b.floor" use odd\npub fn zero() is 0\nshow [even(10), odd(7), even(3)]`;
     expect(shows(main, files)).toEqual(["[true, true, false]"]);
     expect([resolvePath("./x.floor", "a/b.floor"), resolvePath("../x.floor", "a/b.floor"), resolvePath("../x.floor", "/a/b.floor"), resolvePath("../x.floor")])
       .toEqual(["a/x.floor", "x.floor", "/x.floor", "../x.floor"]);
   });
 
   it("gives two files with the same name different private names", () => {
-    const files = { "a/u.floor": "fn h(x) is 1\nfn f(x) is h(x)", "b/u.floor": "fn h(x) is 2\nfn g(x) is h(x)" };
+    const files = { "a/u.floor": "pub fn h(x) is 1\npub fn f(x) is h(x)", "b/u.floor": "pub fn h(x) is 2\npub fn g(x) is h(x)" };
     expect(shows(`from "a/u.floor" use f\nfrom "b/u.floor" use g\nshow [f(0), g(0)]`, files)).toEqual(["[1, 2]"]);
   });
 
@@ -238,7 +238,7 @@ rule chain(a, b) if reach(next, a, b)`;
   });
 
   it("runs only the program: an import never brings actors, ticks, reactions, checks or tests", () => {
-    const file = `fn f(x) is x\nactor A() { on go() { emit print("no") } }\nspawn @a is A()\nat 1 { @a <- go() }\nshow 1\nrelation p(x)\nfact p(1)\nnever "no" if p(1)\nwhen p(x) { emit print("no") }\nwatch p(x)\ntest "t" { expect p(2) }`;
+    const file = `pub fn f(x) is x\npub actor A() { pub on go() { emit print("no") } }\nspawn @a is A()\nat 1 { @a <- go() }\nshow 1\npub relation p(x)\npub fact p(1)\nnever "no" if p(1)\nwhen p(x) { emit print("no") }\nwatch p(x)\ntest "t" { expect p(2) }`;
     const rt = run(`from "a.floor" use f, A, p`, { "a.floor": file });
     expect(rt.shows).toEqual([]);
     expect(rt.history.flatMap((r) => [...r.effects, ...r.violations])).toEqual([]);
@@ -253,7 +253,7 @@ rule chain(a, b) if reach(next, a, b)`;
 });
 
 describe("problems with imports", () => {
-  const files = { "dice.floor": DICE, "via.floor": `from "dice.floor" use roll\nfn twice(x) is roll(x) * 2`, "cast.floor": `actor A(n) {}\nspawn @ana is A(1)\nrelation likes(a, b)\nfact likes(@ana, 1)\nfn f(x) is x` };
+  const files = { "dice.floor": DICE, "via.floor": `from "dice.floor" use roll\npub fn twice(x) is roll(x) * 2`, "cast.floor": `pub actor A(n) {}\nspawn @ana is A(1)\npub relation likes(a, b)\npub fact likes(@ana, 1)\npub fn f(x) is x` };
   it.each([
     [`from "nope.floor" use x`, "1:1: There is no file nope.floor"],
     [`from "dice" use roll`, `Did you mean "dice.floor"?`],
@@ -261,15 +261,15 @@ describe("problems with imports", () => {
     [`from "unstable_random" use roll`, "A library's name has no quotes: from unstable_random use roll"],
     [`from dice use roll`, `A file's name goes in quotes: from "dice.floor" use roll`],
     [`from "dice.floor" use rol`, "dice.floor doesn't define 'rol'. Did you mean 'roll'?"],
-    [`from "dice.floor" use zzzzzz`, "It defines side, roll, first, lucky, ends."],
+    [`from "dice.floor" use zzzzzz`, "What it makes public is roll, lucky, ends."],
     [`from "via.floor" use roll`, "'roll' isn't defined in via.floor, which imports it itself. Import it from dice.floor"],
     [`from "dice.floor" use roll\nfn roll(x) is x`, `2:1: 'roll' is imported from dice.floor on line 1, so it can't be defined here too. Import it under another name: from "dice.floor" use roll as other_roll`],
     [`from "dice.floor" use roll\nfact roll(1)`, "can't be defined here too"],
-    [`from "dice.floor" use roll, roll`, "'roll' is imported twice (the other is on line 1)"],
-    [`from "dice.floor" use roll\nfrom "dice.floor" use side as roll`, "Give one of them another name"],
+    [`from "dice.floor" use roll, lucky as roll`, "'roll' is imported twice, as different things (the other is on line 1)"],
+    [`from "dice.floor" use roll\nfrom "dice.floor" use ends as roll`, "Give one of them another name"],
     [`from "dice.floor" use roll, roll as r`, "already imported, as 'roll'"],
     [`from "main.floor" use f\nfn f(x) is x`, "A file can't import from itself"],
-    [`from "cast.floor" use likes`, "cast.floor:4:12: This mentions @ana, a particular actor"],
+    [`from "cast.floor" use likes`, "cast.floor:4:16: This mentions @ana, a particular actor"],
     [`from "cast.floor" use ana`, "'ana' is a particular actor"],
   ])("%s", (src, message) => expect(problems(src, files)).toContain(message));
 
@@ -279,17 +279,17 @@ describe("problems with imports", () => {
   });
 
   it("places an error in the file it is in, in that file's words", () => {
-    const bad = { "bad.floor": "fn f(x) is helper(x)\nfn helper(x) is 1 * \"a\"\n" };
+    const bad = { "bad.floor": "pub fn f(x) is helper(x)\npub fn helper(x) is 1 * \"a\"\n" };
     const main = `from "bad.floor" use f\nshow 1`;
     expect(problems(main, bad)).toMatch(/^bad\.floor:2:\d+: /);
     expect(problems(main, bad)).not.toContain("bad/");
-    expect(problems(`from "syn.floor" use f`, { "syn.floor": "\nfn f(x is 1" })).toMatch(/^syn\.floor:2:/);
+    expect(problems(`from "syn.floor" use f`, { "syn.floor": "\npub fn f(x is 1" })).toMatch(/^syn\.floor:2:/);
     // the same place in two files is two errors
-    expect(problems(`from "one.floor" use f\nfrom "two.floor" use g`, { "one.floor": `fn f(x) is 1 * "a"`, "two.floor": `fn g(x) is 1 * "a"` }).split("\n").length).toBe(2);
+    expect(problems(`from "one.floor" use f\nfrom "two.floor" use g`, { "one.floor": `pub fn f(x) is 1 * "a"`, "two.floor": `pub fn g(x) is 1 * "a"` }).split("\n").length).toBe(2);
   });
 
   it("names a file in explanations", () => {
-    const rt = run(`from "m.floor" use r`, { "m.floor": "fact p(1)\nrule r(x) if p(x)" });
+    const rt = run(`from "m.floor" use r`, { "m.floor": "pub fact p(1)\npub rule r(x) if p(x)" });
     expect(rt.why("r(1)").map((w) => formatWhy(w)).join("\n")).toContain("by the rule at line 2 of m.floor");
   });
 
@@ -354,7 +354,7 @@ rule mean(m) if m = range(0, 8000).map(i => uniform(i)).avg()`);
   });
 
   it("takes any value as a seed but a function, whatever its file was called", () => {
-    const file = `${R}type Coin is Penny\nfn toss(x) is roll(1000000, Penny)`;
+    const file = `${R}pub type Coin is Penny\npub fn toss(x) is roll(1000000, Penny)`;
     expect(shows(`from "a.floor" use toss\nshow toss(1)`, { "a.floor": file })).toEqual(shows(`from "b.floor" use toss, Coin\nshow toss(1)`, { "b.floor": file }));
     expect(shows(`${R}show roll(6, [1, x => x])`)[0]).toContain("A seed can't be or hold a function");
   });
@@ -375,6 +375,14 @@ describe("the examples and tools", () => {
     expect(cli("examples/14-imports/players.floor")).toContain("Tester throws");
   });
 
+  it("runs with the libraries --env names in scope", () => {
+    const game = "examples/14-imports/main.floor";
+    expect(cli(game, "--env", "none")).toBe(cli(game));
+    expect(cli("examples/11-relations.floor", "--env", "none")).toContain("To import it: from unstable_relations use");
+    expect(cli("--env", "unstable_relations,unstable_lists,unstable_math", "examples/11-relations.floor")).toBe(cli("examples/11-relations.floor"));
+    expect(cli(game, "--env", "nope")).toContain("which is not a library");
+  });
+
   it.each(PRESETS.map((p) => [p.id, p] as const))("plays the same game written in %s", (_, p) => {
     const read = (f: string) => readFileSync(`${root}examples/14-imports/${f}`, "utf8");
     const seen = (src: string, files: Files, syntax?: Syntax) => {
@@ -393,9 +401,9 @@ describe("the examples and tools", () => {
     expect(cli("tests/fixtures/broken-import.floor")).toMatch(/^tests\/fixtures\/broken\.floor:2:\d+: /);
   });
 
-  it("offers a host the names a program lists, not a file's private ones", () => {
-    const c = hostContract(compile(`from "dice.floor" use roll`, from({ "dice.floor": DICE })));
-    expect(c.functions.map((f) => f.name)).toEqual(["roll"]);
+  it("offers a host what the program itself makes public, not what it imports", () => {
+    const c = hostContract(compile(`from "dice.floor" use roll\npub fn twice(x) is roll(x) * 2\nfn own(x) is x`, from({ "dice.floor": DICE })));
+    expect(c.functions.map((f) => f.name)).toEqual(["twice"]);
   });
 
   it("does the same with functions compiled to WebAssembly", () => {

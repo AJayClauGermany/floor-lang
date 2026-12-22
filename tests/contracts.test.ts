@@ -8,12 +8,12 @@ const bank = `
 type Coin = Gold(weight: Number) | Copper
 interface Account { deposit(amount: Number) }
 actor Savings(owner: String) : Account {
-  state balance: Number = 0
-  on deposit(amount) { balance := balance + amount }
-  on pay(c: Coin, to: Account, tags: [String], meta: {note: String}, maybe: Option(Number), f: Fn) { }
-  on poke(x) { }
+  pub state balance: Number = 0
+  pub on deposit(amount) { balance := balance + amount }
+  pub on pay(c: Coin, to: Account, tags: [String], meta: {note: String}, maybe: Option(Number), f: Fn) { }
+  pub on poke(x) { }
 }
-actor Fwd { on fwd(target, v) { target <- deposit(v) } }
+actor Fwd { pub on fwd(target, v) { target <- deposit(v) } }
 spawn @acct = Savings("ann")
 spawn @f = Fwd()
 `;
@@ -72,7 +72,7 @@ describe("messages are checked when they are delivered", () => {
   });
 
   it("accepts any alternative of a union", () => {
-    const rt = Floor.run(`actor A { on go(x: Number | String) { } }\nspawn @a = A()`);
+    const rt = Floor.run(`actor A { pub on go(x: Number | String) { } }\nspawn @a = A()`);
     for (const [v, want] of [[1, "handled"], ["s", "handled"], [true, "refused"]] as const) {
       rt.send("@a", "go", [v]);
       expect(rt.step().messages[0].status).toBe(want);

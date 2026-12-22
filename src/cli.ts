@@ -4,6 +4,8 @@
 // --sigils chooses binding markers for --convert output, or for unpinned input when running.
 // --types prints the type of every relation column (declared or inferred), and marks key and min/max columns.
 // --effects prints what each declaration can do besides compute a value, from pure to changes.
+// --env none runs with only the prelude in scope, so all else has to be imported; --env a,b names
+// the libraries to have in scope instead (default: what the JavaScript runtime has).
 // --actor-only restricts mutation to actors and their own rows.
 // --why explains, at the last tick, why a fact holds or why nothing matches it.
 // --convert prints the program in another notation instead of running it, starting with front
@@ -20,7 +22,7 @@ import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, conver
 
 const args = process.argv.slice(2);
 const opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--sigils", "--why", "--wasm-out"].includes(args[i - 1]));
+const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--sigils", "--env", "--why", "--wasm-out"].includes(args[i - 1]));
 const verbose = args.includes("--ticks");
 const presetSyntax = (id: string | undefined) => {
   if (id === undefined) return new Syntax();
@@ -32,7 +34,7 @@ const presetSyntax = (id: string | undefined) => {
   return new Syntax(p.options);
 };
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--actor-only] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
+  console.error("usage: npm run floor -- <file.floor> [--env none|<library,...>] [--actor-only] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
   process.exit(2);
 }
 const src = readFileSync(file, "utf8");
@@ -63,7 +65,7 @@ if (opt("--convert")) {
 }
 let prog;
 try {
-  prog = compile(src, { syntax, actorOnly: args.includes("--actor-only"), file, read });
+  prog = compile(src, { syntax, actorOnly: args.includes("--actor-only"), file, read, ...(args.includes("--env") ? { env: (opt("--env") ?? "").split(",").filter((x) => x && x !== "none") } : {}) });
 } catch (e) {
   if (e instanceof CompileErrors) {
     for (const err of e.errors) console.error(place(err));

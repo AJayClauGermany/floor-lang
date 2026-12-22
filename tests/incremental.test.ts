@@ -198,7 +198,7 @@ describe("incremental evaluation", () => {
       fact w(1, 100), w(2, 100), w(3, 50)
       rule top(x) if w(x, v), v == max([u for w(_, u)])
       rule n(c) if c = len([u for w(_, u)])
-      actor A() { on drop(x) { delete w(x, _) } }
+      actor A() { pub on drop(x) { delete w(x, _) } }
       spawn @a = A()
     `);
     rt.send("@a", "drop", [1]);
@@ -212,7 +212,7 @@ describe("incremental evaluation", () => {
       relation w(x, v)
       fact w(1, 0.1), w(2, 0.2), w(3, 0.3)
       rule tot(t) if t = sum([v for w(_, v)])
-      actor A() { on add(x, v) { insert w(x, v) } }
+      actor A() { pub on add(x, v) { insert w(x, v) } }
       spawn @a = A()
     `);
     rt.send("@a", "add", [4, 0.4]);
@@ -229,7 +229,7 @@ describe("checks, reactions and watches as views", () => {
     warn "{r} is lit" if lit(r)
     when lit(r) { emit turned_on(r) }
     watch lit(r)
-    actor Switch() { on set(r, v) { delete light(r, _)  insert light(r, v) } }
+    actor Switch() { pub on set(r, v) { delete light(r, _)  insert light(r, v) } }
     spawn @s = Switch()
   `;
 
@@ -284,7 +284,7 @@ describe("checks, reactions and watches as views", () => {
     const rt = Floor.start(`
       relation v(x)
       warn "odd {x}" if v(x), x % 2 == 1
-      actor A() { on put(x) { insert v(x) } on drop(x) { delete v(x) } }
+      actor A() { pub on put(x) { insert v(x) } pub on drop(x) { delete v(x) } }
       spawn @a = A()
     `);
     rt.send("@a", "put", ["s"]); // "s" % 2 fails

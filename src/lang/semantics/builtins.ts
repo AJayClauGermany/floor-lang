@@ -155,5 +155,8 @@ export const BUILTINS = new Map<string, Builtin>(defs.map(([n, a, f]) => [n, new
 // means by `first` when the program that imports it has a `first` of its own.
 for (const [n, b] of [...BUILTINS]) if (!n.startsWith("%") && !BUILTINS.has(`%${n}`)) BUILTINS.set(`%${n}`, b);
 
+/** Every built-in function a program can be given, by name (std/index.ts says which are where). */
+export const BUILTIN_NAMES: readonly string[] = defs.map(([n]) => n).filter((n) => !n.startsWith("%"));
+
 /** Constructors every program can use without declaring them. */
 export const BUILTIN_CTORS: Record<string, string[]> = { Some: ["value"], None: [] };

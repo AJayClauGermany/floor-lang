@@ -119,8 +119,8 @@ export class Printer {
   }
 
   /** `(a: T, b)`, with the key modifier on key columns. */
-  private params(names: string[], types?: Annotations, keys?: number[], lattice?: Lattice): string {
-    return `(${names.map((n, i) => `${n}${lattice?.col === i ? `: ${lattice.fn}` : types?.[i] ? `: ${this.type(types[i]!)}` : ""}${keys?.includes(i) ? ` ${this.w.key}` : ""}`).join(", ")})`;
+  private params(names: string[], types?: Annotations, keys?: number[], lattice?: Lattice, pubs?: number[]): string {
+    return `(${names.map((n, i) => `${pubs?.includes(i) ? `${this.w.pub} ` : ""}${n}${lattice?.col === i ? `: ${lattice.fn}` : types?.[i] ? `: ${this.type(types[i]!)}` : ""}${keys?.includes(i) ? ` ${this.w.key}` : ""}`).join(", ")})`;
   }
 
   private clauseParams(h: Pick<Handler, "params" | "types" | "pats">, lvl: number): string {
@@ -134,6 +134,10 @@ export class Printer {
     const p = this.pad(lvl);
     const o = this.o;
     const w = this.w;
+    if (d.pub) {
+      const [first, ...rest] = this.decl({ ...d, pub: undefined }, lvl);
+      return [`${p}${w.pub} ${first.slice(p.length)}`, ...rest];
+    }
     switch (d.k) {
       case "type":
         if (d.asRecord) return [`${p}${recordWord(o)} ${d.name}${this.params(d.ctors[0].fields, d.ctors[0].types)}`];
@@ -209,6 +213,7 @@ export class Printer {
 
   header(d: Decl): string {
     const w = this.w;
+    if (d.pub) return this.header({ ...d, pub: undefined });
     switch (d.k) {
       case "when": return `${w.when} ${this.query(d.body, 0, true)}`;
       case "watch": return `${w.watch} ${this.query(d.body, 0, true)}`;
@@ -224,7 +229,7 @@ export class Printer {
   private actor(d: Extract<Decl, { k: "actor" }>, lvl: number): string[] {
     const o = this.o;
     const w = this.w;
-    let header = `${w.actor} ${d.name}${d.params.length ? this.params(d.params, d.types) : ""}`;
+    let header = `${w.actor} ${d.name}${d.params.length ? this.params(d.params, d.types, undefined, undefined, d.pubs) : ""}`;
     if (d.implements.length) header += o.implements === "colon" ? ` : ${d.implements.join(", ")}` : ` ${w.implements} ${d.implements.join(", ")}`;
     const fields = new Set([...d.params, ...d.state.map((s) => s.name)]);
     type M = { c?: Trivia; s?: StateField; h?: Handler };
@@ -239,7 +244,7 @@ export class Printer {
       const p = this.pad(lvl + 1);
       if (m.s) {
         const s = m.s;
-        const kw = [s.priv ? w.private : "", w.state].filter(Boolean).join(" ");
+        const kw = [s.pub ? w.pub : "", w.state].filter(Boolean).join(" ");
         return [`${p}${kw ? kw + " " : ""}${this.stateName(s.name)}${s.ty ? `: ${this.type(s.ty)}` : ""} ${this.definition} ${this.ex(s.init, { lvl: lvl + 1, min: 0, tail: true, oneLine: false })}`];
       }
       const h = m.h!;
@@ -248,7 +253,7 @@ export class Printer {
       const params = this.clauseParams(h, lvl);
       const g = h.guard && (o.assign === "self" ? sugarSelfExpr(h.guard, fields, names) : h.guard);
       const guard = g ? ` if ${this.ex(g, { lvl, min: 1, tail: false, oneLine: false })}` : "";
-      const signature = this.kw(w.on, `${h.name}${params}${effectList(h.effects)}${guard}`);
+      const signature = this.kw(h.pub ? w.pub : "", "") + this.kw(w.on, `${h.name}${params}${effectList(h.effects)}${guard}`);
       if (h.patch && body[0]?.k === "let" && body[0].e.k === "record") {
         const patch = body[0].e;
         const fields = patch.fields.map(f => ({ ...f, name: this.stateName(f.name) }));
