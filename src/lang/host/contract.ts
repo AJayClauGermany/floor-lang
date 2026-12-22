@@ -109,7 +109,7 @@ export function hostContract(prog: CompiledProgram): HostContract {
 
   const rows = new Map(prog.effects.rows.filter((r) => r.context === "fn").map((r) => [r.label.slice(3), r.effects]));
   const functions = ast.decls.flatMap((d) => {
-    if (d.k !== "fn") return [];
+    if (d.k !== "fn" || d.name.includes("/")) return []; // a private one of an imported file isn't offered
     const r = d.ret ? declared("result", d.ret) : inferred("result", prog.typing.fns.get(d.name));
     return [{ name: d.name, params: d.params.map((p, i) => declared(p, d.types?.[i])), result: r.type, resultTy: r.ty, effects: rows.get(d.name) ?? [] }];
   });

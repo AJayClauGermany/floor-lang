@@ -21,6 +21,8 @@ The language is split so that its meaning doesn't depend on how it's written:
 | semantics | `src/lang/semantics/` | Checker, interpreter, incremental engine, runtime, values | core |
 | syntax | `src/lang/syntax/` | Options and presets, lexer, parser, printer | core |
 
+Imports are resolved between syntax and semantics. `src/lang/modules.ts` parses each file a program imports from, renames its definitions so that no two files' names meet, and adds the ones that are needed to the program's model. The checker and the engine therefore only ever see one program. `src/lang/std/` holds the libraries, written in Floor. A place in another file carries that file's name (`Loc.file`), so errors and explanations point to it.
+
 The semantics never parses or prints text itself. When it needs to (the runtime reads a query typed into the console, or the checker quotes a keyword in an error message), it goes through the `Frontend` interface, which the `Syntax` class implements. A test enforces that `core/` and `semantics/` never import `syntax/`.
 
 The model keeps only what a program *means*. Notation is desugared by the parser and re-sugared by the printer:

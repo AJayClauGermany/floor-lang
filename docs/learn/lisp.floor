@@ -335,7 +335,18 @@ syntax: lisp
   (expect (just_opened b) leads-to (sold _ _ _) within 1)
   (expect (sold _ _ _) only-after (opened @bakery _)))
 
-; ── 11. Syntax and front matter ──────────────────────────────────
+; ── 11. Imports ──────────────────────────────────────────────────
+; `from … use …` lists the names to bring in, from a library (a bare name)
+; or another file (a path in quotes). Functions, relations, types and actor
+; classes can be imported; particular actors, ticks and checks stay behind.
+;   from "till.floor" use Till, balance as takings
+; `unstable_` marks a library that may still change. A random draw depends
+; only on its seed, the last argument, so a run can always be replayed.
+(use unstable_random roll shuffle)
+(show [(roll 6 "a") (roll 6 "a") (roll 6 "b")])  ; [2, 2, 4]
+(show (shuffle ["pie" "cake" "bun"] "today"))
+
+; ── 12. Syntax and front matter ──────────────────────────────────
 ; Floor's meaning is kept apart from how it is written. A file can start
 ; with front matter that says which syntax it uses, as a preset and any
 ; single options:

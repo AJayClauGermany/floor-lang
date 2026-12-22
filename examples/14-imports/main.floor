@@ -1,0 +1,25 @@
+// Imports: one game in three files.
+//
+// A file in quotes is another file; a bare name is a library. Only the names in the list
+// come in, and each brings what it needs. `side` and `Double` stay in dice.floor: try one
+// here, and Floor says where it is. `points` gets another name on the way in.
+from "players.floor" use Player, standing, leader, bonus
+from "dice.floor" use throw, points as worth
+from unstable_random use pick
+
+show worth(throw("a test throw"))
+
+spawn @ana is Player("Ana")
+spawn @ben is Player("Ben")
+spawn @cy is Player("Cy")
+
+at 1 { @ana <- turn(), @ben <- turn(), @cy <- turn() }
+at 2 { @ana <- turn(), @ben <- turn(), @cy <- turn() }
+
+// An imported relation is the same relation here. A fact or a rule can add to it.
+fact bonus("Cy", 2)
+
+watch standing(name, n)
+watch leader(name)
+
+at 3 { emit print(match pick(["Good game!", "Again?"], now) { Some(line) => line, None => "" }) }

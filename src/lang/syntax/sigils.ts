@@ -15,13 +15,17 @@ export class Sigils {
   private params = new Map<string, number[]>();
   private defined = new Set<string>();
   private relNames = new Set<Expr>();
+  /** Imported names. The file doesn't say what each one is, so one used as a value is taken to be a function. */
+  private imported = new Set<string>();
 
   constructor(private explicit: boolean, decls?: Decl[], private marks: Marks = new Map()) {
     for (const d of decls ?? []) if (d.k === "fn") this.functions.add(d.name);
+    for (const d of decls ?? []) if (d.k === "import") for (const i of d.items) this.imported.add(i.as ?? i.name);
     if (decls) {
       const rules = decls.filter((d): d is Extract<Decl, { k: "rule" }> => d.k === "rule");
       this.params = relationParams(rules, declaredParams(decls)).params;
       this.defined = definedNames({ decls });
+      for (const n of this.imported) this.defined.add(n);
       for (const r of rules) if (!this.params.has(r.head.rel)) this.defined.add(r.head.rel);
     }
     // Console fragments rely on the running program to resolve user functions.
@@ -37,7 +41,7 @@ export class Sigils {
       if (e.k !== "var" || locals.has(e.name) || this.relNames.has(e)) return null;
       const name = e.name;
       const prefix = fields.has(name) ? (this.explicit ? "$" : "")
-        : logical?.has(name) ? "?" : this.functions.has(name) ? "&" : logical ? "?" : "";
+        : logical?.has(name) ? "?" : this.functions.has(name) || this.imported.has(name) ? "&" : logical ? "?" : "";
       if (this.marks.get(e.loc.offset)?.mark === prefix) this.marks.delete(e.loc.offset);
       return prefix ? { ...e, name: prefix + name } : null;
     };

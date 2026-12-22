@@ -146,7 +146,7 @@ describe("inferred types", () => {
 
   it("raise no errors in the examples", () => {
     const dir = new URL("../examples/", import.meta.url);
-    for (const f of readdirSync(dir)) {
+    for (const f of readdirSync(dir).filter((f) => f.endsWith(".floor"))) {
       const p = compile(readFileSync(new URL(f, dir), "utf8"));
       for (const r of p.rels.keys()) expect(columnTypes(p, r).length).toBe(p.rels.get(r)!.arity);
     }

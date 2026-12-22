@@ -159,6 +159,19 @@ function parseDecl(f: Form, src?: string): Decl {
       if (scene && !label?.trim()) fail(xs[1], "A scene needs a non-empty name");
       return { k: "at", tick: n, label, scene: scene || undefined, block: xs.slice(!scene && label !== undefined ? 3 : 2).map(stmt), loc };
     }
+    case "use": {
+      check(f, 3, Infinity);
+      const lib = !xs[1].text.startsWith('"');
+      const items = xs.slice(2).map((x) => {
+        if (x.text !== "(") return { name: name(x), loc: x.loc };
+        check(x, 3);
+        if (head(x) !== "as") fail(x, "Expected a name, or (as name new-name)");
+        const [from, to] = [name(x.items[1]), name(x.items[2])];
+        if (/^[A-Z]/.test(from) !== /^[A-Z]/.test(to)) fail(x, `'${to}' and '${from}' must both start with a capital, or neither`);
+        return { name: from, ...(from !== to ? { as: to } : {}), loc: x.loc };
+      });
+      return { k: "import", from: lib ? name(xs[1]) : str(xs[1]), ...(lib ? { lib: true as const } : {}), items, loc };
+    }
     case "show":
       check(f, 2);
       return { k, e: expr(xs[1]), loc };
@@ -381,6 +394,7 @@ export function declaration(d: Decl): string {
     case "interface": return block(start(d), d.msgs.map(m => `(${m.name} ${paramsText(m.params, m.types)})`));
     case "actor": return actorText(d);
     case "spawn": return compact(`(spawn @${d.name}`, [atomText({ rel: d.cls, args: d.args, loc: d.loc })]);
+    case "import": return compact(`(use ${d.lib ? d.from : JSON.stringify(d.from)}`, d.items.map(i => i.as ? `(as ${i.name} ${i.as})` : i.name));
     case "show": return compact("(show", [ex(d.e)]);
     case "watch": return compact("(watch", goals(d.body));
     case "test": return block(start(d), d.items.map(testText));

@@ -5,7 +5,7 @@
 // `<=`, `!=`, `self.field`) becomes plain model nodes.
 
 import { EFFECTS, isRelationType } from "../core/model.ts";
-import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, EffectKind, Expr, Handler, Lattice, MessageSig, Past, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
+import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, EffectKind, Expr, Handler, ImportItem, Lattice, MessageSig, Past, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
 import { lex, FloorError, type Lexed, type Loc, type Token } from "./lexer.ts";
 import { activeWords, computedArrow, recordWord, type SyntaxOptions, type Word } from "./options.ts";
 import { desugarSelf, desugarSelfExpr, handlerNames } from "./sugar.ts";
@@ -545,6 +545,7 @@ class Parser {
     const o = this.o;
     const bare = o.clauseKeywords === false || o.words.fn === "";
     const ctxWord = (c: Word) => this.isWord(c) && !(bare && this.isP("(", this.peek()));
+    if (this.atImport()) return this.importRest(start);
     if (this.isFixed(recordWord(o)) && this.peek().kind === "upper") {
       this.next();
       const name = this.next().value;
@@ -687,8 +688,70 @@ class Parser {
       if (!o.clauseKeywords) return this.isNeck(after) ? this.ruleRest(start) : this.factRest(start);
     }
     const kinds = [o.words.fn, o.words.type, o.words.rel, o.clauseKeywords ? o.words.fact : "", o.clauseKeywords ? o.words.rule : "",
-      o.words.never, o.words.warn, o.words.when, o.words.actor, o.words.interface, o.words.spawn, "at", o.words.show, o.words.watch].filter(Boolean);
+      o.words.never, o.words.warn, o.words.when, o.words.actor, o.words.interface, o.words.spawn, "at", o.words.show, o.words.watch, o.words.from].filter(Boolean);
     this.err(`Expected a declaration (${kinds.join(", ")}) but found ${this.describe(t)}`);
+  }
+
+  /**
+   * `from` and `use` are only words here, so both can still be names. Either order is read
+   * in every syntax: `from "dice.floor" use roll`, `use roll from "dice.floor"`.
+   */
+  private atImport(): boolean {
+    const a = this.peek(), b = this.peek(2);
+    if (this.isWord("from")) return a.kind === "string" || (a.kind === "ident" && (this.isWord("use", b) || !this.isDefinition(a)));
+    if (!this.isWord("use")) return false;
+    return a.kind === "upper" || a.kind === "ref" || (a.kind === "ident" && (!this.isDefinition(a) || this.isP(",", b) || this.isFixed("as", b) || this.isWord("from", b)));
+  }
+
+  private importRest(start: Loc): Decl {
+    const { from, use } = this.o.words;
+    let source: { from: string; lib?: true };
+    let items: ImportItem[];
+    if (this.isWord("from")) {
+      this.next();
+      source = this.importSource();
+      if (!this.isWord("use")) this.err(`Expected '${use}' and the names to import, like ${from} "dice.floor" ${use} roll, but found ${this.describe(this.t)}`);
+      this.next();
+      items = this.importItems();
+    } else {
+      this.next();
+      items = this.importItems();
+      if (!this.isWord("from")) this.err(`Expected '${from}' and where the names are defined, like ${use} roll ${from} "dice.floor", but found ${this.describe(this.t)}`);
+      this.next();
+      source = this.importSource();
+    }
+    return { k: "import", ...source, items, loc: this.span(start) };
+  }
+
+  /** A file in quotes, or the bare name of a standard library. */
+  private importSource(): { from: string; lib?: true } {
+    if (this.t.kind !== "string") return { from: this.expectIdent("a file in quotes or the name of a library").value, lib: true };
+    const parts = this.t.parts!;
+    if (parts.length !== 1 || typeof parts[0] !== "string" || !parts[0].trim()) this.err(`Give the file's path as a plain string, like "dice.floor"`);
+    this.next();
+    return { from: parts[0] as string };
+  }
+
+  private importItems(): ImportItem[] {
+    const items: ImportItem[] = [];
+    const name = (): string => {
+      if (this.t.kind === "ref") this.err(`@${this.t.value} is a particular actor, which belongs to the program that spawns it. Import its class and spawn one here.`);
+      return this.t.kind === "upper" ? this.next().value : this.expectIdent("the name of a definition to import").value;
+    };
+    while (true) {
+      const loc = this.t.loc;
+      const n = name();
+      let as: string | undefined;
+      if (this.isFixed("as")) {
+        this.next();
+        const tok = this.t;
+        as = name();
+        if (/^[A-Z]/.test(as) !== /^[A-Z]/.test(n)) this.err(`'${as}' and '${n}' must both start with a capital, or neither: capitals mark types, actor classes and interfaces`, tok);
+      }
+      items.push({ name: n, ...(as !== undefined && as !== n ? { as } : {}), loc: this.span(loc) });
+      if (!this.isP(",")) return items;
+      this.next();
+    }
   }
 
   /** A whole tick number of 1 or more, after `at` or `by`. */

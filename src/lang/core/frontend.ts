@@ -18,6 +18,7 @@ export type Concept =
   | "actor" | "interface" | "implements" | "state" | "private" | "on" | "spawn" | "self"
   | "insert" | "retract" | "emit" | "when" | "now" | "key" | "prev" | "test" | "expect" | "without"
   | "once" | "historically" | "since" | "forall" | "always" | "eventually" | "leads_to" | "within" | "only_after"
+  | "from" | "use"
   // operators and notation
   | "not" | "and" | "or" | "assign" | "send" | "neck" | "spread" | "concat" | "eq" | "wild";
 
@@ -47,7 +48,7 @@ export const REFERENCE_WORDS: Record<Concept, string> = {
   state: "state", private: "private", on: "on", spawn: "spawn", self: "self", insert: "insert",
   retract: "retract", emit: "emit", when: "when", now: "now", key: "key", prev: "prev", test: "test", expect: "expect",
   without: "without", once: "once", historically: "historically", since: "since", forall: "forall",
-  always: "always", eventually: "eventually", leads_to: "leads to", within: "within", only_after: "only after", not: "not", and: "and", or: "or",
+  always: "always", eventually: "eventually", leads_to: "leads to", within: "within", only_after: "only after", from: "from", use: "use", not: "not", and: "and", or: "or",
   assign: ":=", send: "<-", neck: ":-", spread: "...", concat: "++", eq: "==", wild: "_",
 };
 

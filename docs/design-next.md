@@ -392,7 +392,13 @@ Making global names explicit (`spawn shared @bank`) and passing other references
 
 ### Modules
 
-Elm, Gleam and Flix modules would let larger programs, or a story split into chapters, be composed. Interfaces are the natural export of a module.
+Files can import named definitions from each other and from a standard library: see [Imports and libraries](language.md#imports-and-libraries). This is a first version, to find out how it feels. Open questions:
+
+- **The library of relations** (`closure`, `transitive`, …) and the built-in functions are still in every program. They could move behind an import, now that there is one.
+- **Private definitions.** Everything with a name can be imported. A file has no way to mark a helper as its own.
+- **Checks.** A file can't pass on its `never` and `warn` checks, because they have no names.
+- **Whole-file imports.** `from "dice.floor"` with no list, or under a prefix as in Elm and Gleam, would shorten long lists but hide where names come from.
+- **Packages.** There is no way to import from another project, or to say which version.
 
 ## Suggested order
 

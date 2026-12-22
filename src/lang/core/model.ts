@@ -16,6 +16,7 @@
 //   logic:      rel, alias, fact, rule, check (never/warn), watch
 //   objects:    interface, actor, spawn
 //   reactive:   when, at   (plus the tick-by-tick evaluation of everything above)
+// `import` belongs to none: it names definitions in another file, and is gone once linked.
 
 import type { Loc } from "./errors.ts";
 
@@ -238,9 +239,18 @@ export type Decl = (
   | { k: "at"; tick: number; label?: string; scene?: true; block: Stmt[]; loc: Loc }
   | { k: "show"; e: Expr; loc: Loc }
   | { k: "watch"; body: BodyItem[]; loc: Loc }
+  /**
+   * `from unstable_random use roll`: definitions from the standard library (`lib`), or from
+   * another file, whose path is written in quotes. Linking (lang/modules.ts) replaces it
+   * with the definitions, so the checker never sees one.
+   */
+  | { k: "import"; from: string; lib?: true; items: ImportItem[]; loc: Loc }
   /** Assertions about the program's timeline, run by the test runner, not by the program. */
   | { k: "test"; name: string; items: TestItem[]; loc: Loc }
 ) & { c?: Trivia };
+
+/** One name an import brings in: `roll`, or `roll as throw_die`. */
+export interface ImportItem { name: string; as?: string; loc: Loc }
 
 /**
  * `expect q` holds at the last tick; `expect q at 3` at tick 3; `expect q by 6` at some

@@ -93,6 +93,63 @@ Lists: `len count empty contains map filter fold any all find first last nth res
 Records: `keys get has`. Options: `getOr`. Other: `typeOf`.
 `min` and `max` take a list or several arguments. `first`, `last`, `nth` and `find` return `Some(x)` or `None`.
 
+## Imports and libraries
+
+```floor
+from unstable_random use roll, shuffle        // a library: a bare name
+from "dice.floor" use Throw, points as worth  // a file: a path in quotes
+use pick from unstable_random                 // either order can be read
+```
+
+**An import lists names, and only those come in.** A definition brings whatever it needs with it, but the program can't name those helpers. In the State tab, `--types` and explanations, a private name shows the file it belongs to, like `dice/side`. `as` gives a definition another name, which must keep its capital or lack of one.
+
+A path is relative to the file that writes it. An imported file can import too, from libraries or from other files, circles included. It can have its own front matter; without it, it is read in the program's syntax.
+
+| Can be imported | Stays in its file |
+|---|---|
+| Functions | Particular actors (`spawn @ana`), and definitions that mention one |
+| Relations, with their facts and rules, and aliases | `at` and scenes |
+| Types and records, with their constructors | `when`, `never`, `warn` |
+| Interfaces and actor classes | `watch`, `show`, `test` |
+
+So importing from a file never runs it, and a file can have its own actors and tests for when it is the program. **Checks aren't imported either**: a `never` has no name to list, so a program that wants a file's invariant has to state it. Importing the relation of its counterexamples helps.
+
+An imported relation is one relation, shared by every file that imports it. A fact, a rule or an `insert` for it in any of the program's files adds to it. Anything else of the same name, such as a function or a second signature, is an error that suggests `as`.
+
+Names inside an imported file keep their meaning. If the program has its own `first` or `closure`, the file still gets the built-in one.
+
+These are errors, each saying what to do: a missing file or name, the same name imported twice, a constructor without its type, a name that the other file itself imports (import it from where it is defined), and `@ana` in a list. A file's definitions that nothing asks for are read but not checked. Run or test the file by itself to check all of it.
+
+### The standard library
+
+A library's names mean nothing until they are imported, so a program can use any of them for itself. **Names starting with `unstable_` can change or go in any version.** A library loses the prefix when it is finished. Built-in functions and the [library of relations](#relations-that-take-relations) are older and need no import.
+
+**`unstable_random`** makes choices that look random:
+
+| Function | Gives |
+|---|---|
+| `uniform(seed)` | A number from 0 up to, but not including, 1 |
+| `chance(p, seed)` | `true` with probability `p` |
+| `between(lo, hi, seed)` | A whole number, both ends included |
+| `roll(sides, seed)` | One roll of a die, `1` to `sides` |
+| `pick(xs, seed)` | `Some(x)` for one element of a list, `None` if it is empty |
+| `shuffle(xs, seed)` | The list in a random order |
+
+**The seed is always the last argument, and the same seed always gives the same answer.** So these are ordinary pure functions: a run can be replayed and tested, and a rule can use them. A seed is any value except a function. Put in it whatever should make this draw different from the others:
+
+```floor
+on attack(other) {
+  let hit is chance(0.6, [now, self, "hit"])
+  let damage is roll(8, [now, self, "damage"])
+}
+```
+
+Two calls with the same function and seed are the same draw: an actor that rolls twice in one tick needs something else in the seed, such as a counter. Different functions given one seed don't move together. `now` can't be used in a rule's expression; bind it with `now(t)`.
+
+Every run of the program is the same until a seed changes. For a different run each time, the host sends one: see [embedding.md](embedding.md#the-boundary-language-and-host). These draws are for games and simulations, not for secrets.
+
+[13-random.floor](../examples/13-random.floor) and [14-imports](../examples/14-imports/main.floor) are examples to change.
+
 ## Logic
 
 ```floor
@@ -605,6 +662,6 @@ Any fact can be explained at any tick: in the playground's Why tab, with `why fa
 
 ## Reserved words
 
-`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor; `key` only after a relation column; `prev`, `once` and `historically` only before a relation in a query, `since` only between two, and `forall` only before a query; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test, and `always`, `eventually`, `leads to`, `within` and `only after` only inside an expectation. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`) can't be used for your own types.
+`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state`, `on` and `private` only inside an actor; `key` only after a relation column; `prev`, `once` and `historically` only before a relation in a query, `since` only between two, and `forall` only before a query; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test, and `always`, `eventually`, `leads to`, `within` and `only after` only inside an expectation. `from` and `use` are keywords only at the start of an import and between its parts, and `as` only after a name in its list. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`) can't be used for your own types.
 
 These are the default syntax's reserved words. Other syntaxes reserve their own spellings (`rel` and `retract` in classic Floor, `def` and `class` in the Python-like preset), and converting a program into a syntax where one of its names is a keyword is refused with a message naming it.

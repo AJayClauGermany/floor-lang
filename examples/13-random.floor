@@ -1,0 +1,48 @@
+// Random: chance that can be replayed.
+//
+// Nothing in a library can be used until it is imported by name. `unstable_` means what it
+// says: this library may change in any version. Delete a name from the list below and see
+// what Floor says.
+from unstable_random use roll, chance, pick, shuffle
+
+// A draw is a function of its seed, the last argument. The same seed always gives the same
+// answer, so a run can be replayed and tested. Change "a" for another roll.
+show [roll(6, "a"), roll(6, "a"), roll(6, "b")]
+show ["ace", "king", "queen", "jack"].shuffle("deal 1")
+
+// Put in the seed whatever should make this draw different from the others: here, the run,
+// the time and who is rolling. `fact run(2)` plays another game with the same rules.
+relation run(seed: Number)
+fact run(1)
+
+actor Player(name: String) {
+  state score is 0
+  on turn() {
+    for run(r) {
+      let n is roll(6, [r, now, name])
+      score := score + n
+      insert rolled(now, name, n)
+      emit print("{name} rolls {n}, {score} in all")
+    }
+  }
+}
+spawn @ana is Player("Ana")
+spawn @ben is Player("Ben")
+
+at 1 { @ana <- turn(), @ben <- turn() }
+at 2 { @ana <- turn(), @ben <- turn() }
+at 3 { @ana <- turn(), @ben <- turn() }
+
+// Rules can use chance too. A rule is asked again whenever its facts change, and has to
+// give the same answer, which it does: the day is the seed.
+rule rains(day) if run(r), day in range(1, 15), chance(0.3, [r, day])
+watch rains(day)
+
+rule prize(p) if run(r), Some(p) = pick(["a cake", "a kite", "a goat"], r)
+watch prize(p)
+
+rule off_the_die(n) if rolled(_, _, n), n < 1 or n > 6
+test "a roll is on the die" {
+  expect rolled(1, "Ana", _)
+  expect not off_the_die(_)
+}

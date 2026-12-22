@@ -18,7 +18,7 @@
 // a string), a relation written to (rules derive only their own head), or a private field.
 
 import { isRelationType, type Atom, type Decl, type Expr, type Program, type TypeExpr } from "../core/model.ts";
-import { FloorError, type Loc } from "../core/errors.ts";
+import { FloorError, lineOf, type Loc } from "../core/errors.ts";
 
 type RuleDecl = Extract<Decl, { k: "rule" }>;
 type AliasDecl = Extract<Decl, { k: "alias" }>;
@@ -298,7 +298,7 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
       const other = rules.find((o) => o.head.rel === r.head.rel && (() => { const v = headVar(o, i); return v !== null && uses([o.body, o.head.args.filter((_, j) => j !== i)], v, params, heads).value; })());
       if (!other) return;
       mixed.add(`${r.head.rel}/${i}`);
-      fail(`'${a.name}' is used as a relation here, so ${r.head.rel}'s ${ordinal(i)} column would take relations, but the rule on line ${other.loc.line} uses that column as a value`, a.loc);
+      fail(`'${a.name}' is used as a relation here, so ${r.head.rel}'s ${ordinal(i)} column would take relations, but the rule on ${lineOf(other.loc)} uses that column as a value`, a.loc);
     });
   }
   if (!params.size) return empty;
@@ -316,9 +316,9 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
       ...(own.some((r) => borrowed.has(r)) ? { library: true as const } : {}),
     };
     g.names = ps.map((i) => { const a = own[0].head.args[i]; return a.k === "var" ? a.name : `#${i + 1}`; });
-    if (sig && sig.cols.length !== g.arity) { fail(`'${name}' has ${sig.cols.length} columns in its signature, but ${g.arity} in its rules (line ${own[0].loc.line})`, sig.loc); bad.add(name); }
+    if (sig && sig.cols.length !== g.arity) { fail(`'${name}' has ${sig.cols.length} columns in its signature, but ${g.arity} in its rules (${lineOf(own[0].loc)})`, sig.loc); bad.add(name); }
     if (sig) ps.forEach((i, j) => {
-      if (!isRelationType(sig.types?.[i])) { fail(`${name}'s ${ordinal(i)} column takes relations (it is used as one on line ${own[0].loc.line}), so the signature must mark it: ${sig.cols[i]}: Relation`, sig.loc); bad.add(name); }
+      if (!isRelationType(sig.types?.[i])) { fail(`${name}'s ${ordinal(i)} column takes relations (it is used as one on ${lineOf(own[0].loc)}), so the signature must mark it: ${sig.cols[i]}: Relation`, sig.loc); bad.add(name); }
       else if (sig.keys?.includes(i) || sig.lattice?.col === i) { fail(`'${g.names[j]}' takes relations, so it can't be a key or a min or max column`, sig.loc); bad.add(name); }
     });
     for (const r of own) {
@@ -326,7 +326,7 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
       for (const i of ps) {
         const a = r.head.args[i];
         const label = `${name}'s ${ordinal(i)} column`;
-        if (a?.k !== "var") { fail(`${label} is a relation (it is used as one on line ${own.find((o) => o.head.args[i]?.k === "var")!.loc.line}), so every rule for '${name}' must name it there`, (a ?? r.head).loc); bad.add(name); continue; }
+        if (a?.k !== "var") { fail(`${label} is a relation (it is used as one on ${lineOf(own.find((o) => o.head.args[i]?.k === "var")!.loc)}), so every rule for '${name}' must name it there`, (a ?? r.head).loc); bad.add(name); continue; }
         if (names.includes(a.name)) { fail(`'${a.name}' names two relation parameters of '${name}': give each its own name`, a.loc); bad.add(name); }
         names.push(a.name);
         const u = uses([r.body, r.head.args.filter((_, j) => j !== i)], a.name, params, heads);
@@ -442,7 +442,7 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
         if (n === undefined) return;
         walk(r.body, (o) => {
           if (!isAtom(o) || o.rel !== p.name || o.args.length === n || o.args.length === tests.get(args[j].name)) return;
-          throw new FloorError(`${g.name}(…) uses '${p.name}' with ${o.args.length} column${o.args.length === 1 ? "" : "s"} (line ${o.loc.line}), but '${args[j].text}' has ${n}`, loc);
+          throw new FloorError(`${g.name}(…) uses '${p.name}' with ${o.args.length} column${o.args.length === 1 ? "" : "s"} (${lineOf(o.loc)}), but '${args[j].text}' has ${n}`, loc);
         });
       });
     }

@@ -19,7 +19,7 @@
 
 import { SENDER } from "./clauses.ts";
 import type { BodyItem, Expr, Stmt, TypeExpr } from "../core/model.ts";
-import { FloorError, type Loc } from "../core/errors.ts";
+import { byPlace, FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept } from "../core/frontend.ts";
 import type { ActorClass, CompiledProgram } from "./checker.ts";
 import { editDistance, isPattern, patVars, refs, type Plan, type Step } from "./interp.ts";
@@ -319,7 +319,7 @@ const SIGS: Record<string, { args: Arg[]; ret: (a: Ty[], fnRet: Ty) => Ty; lambd
   upper: { args: ["s"], ret: () => STR }, lower: { args: ["s"], ret: () => STR }, trim: { args: ["s"], ret: () => STR },
   split: { args: ["s", "s"], ret: () => listOf(STR) }, join: { args: ["l", "s"], ret: () => STR },
   startsWith: { args: ["s", "s"], ret: () => BOOL },
-  len: { args: ["sl"], ret: () => NUM }, count: { args: ["l"], ret: () => NUM, lambda: 1 }, empty: { args: ["l"], ret: () => BOOL }, "%empty": { args: ["l"], ret: () => BOOL }, "%noclause": { args: ["s", "l"], ret: () => BOT },
+  len: { args: ["sl"], ret: () => NUM }, count: { args: ["l"], ret: () => NUM, lambda: 1 }, empty: { args: ["l"], ret: () => BOOL }, "%empty": { args: ["l"], ret: () => BOOL }, "%noclause": { args: ["s", "l"], ret: () => BOT }, "%random": { args: ["*"], ret: () => NUM },
   contains: { args: ["sl"], ret: () => BOOL },
   map: { args: ["l"], ret: (_, f) => listOf(f), lambda: 1 },
   filter: { args: ["l"], ret: (a) => sameList(a[0]), lambda: 1 },
@@ -608,7 +608,7 @@ class Typer {
     this.final = true;
     this.pass();
     this.exhaustiveness();
-    const byLoc = (a: FloorError, b: FloorError) => (a.loc?.offset ?? 0) - (b.loc?.offset ?? 0);
+    const byLoc = (a: FloorError, b: FloorError) => byPlace(a.loc, b.loc);
     return {
       info: { rels: this.rels, fields: this.fields, fns: this.fns, ctorOwner: this.ctorOwner, emits: this.emits, ctors: this.ctors },
       errors: [...this.errors.values()].sort(byLoc),
@@ -620,13 +620,13 @@ class Typer {
 
   private err(msg: string, loc: Loc | undefined) {
     if (!this.final) return;
-    const k = `${loc?.offset}:${msg}`;
+    const k = `${loc?.file}:${loc?.offset}:${msg}`;
     if (!this.errors.has(k)) this.errors.set(k, new FloorError(msg, loc, "check"));
   }
 
   private warn(msg: string, loc: Loc | undefined) {
     if (!this.final) return;
-    const k = `${loc?.offset}:${msg}`;
+    const k = `${loc?.file}:${loc?.offset}:${msg}`;
     if (!this.warnings.has(k)) this.warnings.set(k, new FloorError(msg, loc, "check"));
   }
 
@@ -1078,7 +1078,7 @@ class Typer {
       for (const a of e.args) this.expr(a, c);
       return this.p.interp.relations.has(name) ? BOOL : ANY;
     }
-    const sig = name && !this.fnParams.has(name) ? SIGS[name] : undefined;
+    const sig = name && !this.fnParams.has(name) ? SIGS[name] ?? SIGS[name.replace(/^%/, "")] : undefined;
     // an inline lambda given to a list builtin is only ever called with the list's elements
     const inline = sig?.lambda !== undefined && e.args[sig.lambda]?.k === "lambda" ? e.args[sig.lambda] as Extract<Expr, { k: "lambda" }> : null;
     const args = e.args.map((a) => (a === inline ? FN : this.expr(a, c)));

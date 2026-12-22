@@ -179,6 +179,11 @@ export class Printer {
         return [`${p}${w.show} ${this.ex(d.e, { lvl, min: 0, tail: true, oneLine: false })}`];
       case "watch":
         return [`${p}${w.watch} ${this.query(d.body, lvl)}`];
+      case "import": {
+        const from = `${w.from} ${d.lib ? d.from : this.strLit(d.from)}`;
+        const use = `${w.use} ${d.items.map((i) => (i.as ? `${i.name} as ${i.as}` : i.name)).join(", ")}`;
+        return [p + (o.imports === "from" ? `${from} ${use}` : `${use} ${from}`)];
+      }
       case "test":
         return this.block(`${w.test} ${this.strLit(d.name)}`, this.testItems(d.items, lvl + 1), lvl, false);
     }

@@ -7,7 +7,7 @@
 import { collectAliases, resolveAliases } from "./aliases.ts";
 import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, Stmt, TestItem, TypeExpr } from "../core/model.ts";
 import { Interp, exprRelations, isEmptyCall, isPattern, patVars, prevRel, refs, type Plan } from "./interp.ts";
-import { FloorError, type Loc } from "../core/errors.ts";
+import { byPlace, FloorError, lineOf, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import { Closure, Env, isFn, key, show, tupleKey, type Value } from "./values.ts";
 import { declaredTy, inferTypes, isEmpty, meet, printType, within, type Ty, type TypeInfo } from "./types.ts";
@@ -138,6 +138,8 @@ export interface CheckOptions {
    * library of relations, src/lang/library.ts). The program's own names come first.
    */
   library?: Program;
+  /** For a name the program doesn't have: where it could import it from, if somewhere (lang/modules.ts). */
+  offer?: (name: string) => string | undefined;
 }
 
 export interface CompiledProgram {
@@ -250,6 +252,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   };
   const interp = new Interp();
   interp.frontend = frontend;
+  interp.offer = opts.offer;
   // aliases are only other names: rewrite them away before anything reads the program
   const aliasError = (e: FloorError) => { e.phase = "check"; errors.push(e); };
   const source = ast;
@@ -304,6 +307,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   for (const d of ast.decls) {
     attempt(() => {
       switch (d.k) {
+        case "import": throw new FloorError("Imports must be linked before a program is checked: compile it from its source", d.loc);
         case "type":
           types.push(d);
           for (const c of d.ctors) {
@@ -374,7 +378,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     attempt(() => {
       for (const i of a.implements) {
         const iface = interfaces.get(i);
-        if (!iface) throw new FloorError(`Unknown interface '${i}'`, a.loc);
+        if (!iface) throw new FloorError(interp.unknown("interface", i, a.loc), a.loc);
         for (const m of iface.msgs) {
           const h = a.handlers.get(m.name);
           if (!h) throw new FloorError(`${a.name} says it implements ${i} but has no handler for ${m.name}(${m.params.join(", ")})`, a.loc);
@@ -400,7 +404,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
         case "tname": {
           const n = BUILTIN_TYPES.get(t.name);
           if (n === undefined && !typeNames.has(t.name)) {
-            throw new FloorError(`Unknown type '${t.name}'. Types are Number, String, Bool, Any, Fn, Option(T), [T], {field: T}, and the names of your types, actor classes and interfaces.`, t.loc);
+            throw new FloorError(interp.unknown("type", t.name, t.loc, ". Types are Number, String, Bool, Any, Fn, Option(T), [T], {field: T}, and the names of your types, actor classes and interfaces."), t.loc);
           }
           if ((n ?? 0) !== t.args.length) {
             throw new FloorError(n ? `${t.name} needs ${n} type argument${n === 1 ? "" : "s"}, like ${t.name}(Number)` : `'${t.name}' takes no type arguments`, t.loc);
@@ -519,7 +523,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     for (const it of findAll(d, (x) => ((x.k as string) === "atom" || (x.k as string) === "not") && !!(x as unknown as { prev?: true }).prev) as unknown as { atom: Atom; prev: true }[]) {
       attempt(() => {
         const info = rels.get(it.atom.rel);
-        if (!info) throw new FloorError(interp.unknownRel(it.atom.rel), it.atom.loc);
+        if (!info) throw new FloorError(interp.unknownRel(it.atom.rel, it.atom.loc), it.atom.loc);
         if (info.view || info.kind === "prev") throw new FloorError(`'${it.atom.rel}' can't be read with ${q("prev")}`, it.atom.loc);
         if (!rels.has(prevRel(info.name))) addRel({ name: prevRel(info.name), arity: info.arity, cols: info.cols, kind: "prev", loc: it.atom.loc, of: info.name });
       });
@@ -610,7 +614,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
         // a function given as a relation can test a value, not list them
         const fn = inst.args.find((a) => fns.includes(a));
         if (fn && /never bound|Unknown name/.test(e.message) && !e.message.includes(`'${fn}' is a function`)) e.message += ` '${fn}' is a function: it can test a value it is given, but not list the values it holds.`;
-        e.message += ` (in ${inst.library ? "the library's " : ""}${inst.of}(${inst.shown.join(", ")}), used on line ${inst.loc.line})`;
+        e.message += ` (in ${inst.library ? "the library's " : ""}${inst.of}(${inst.shown.join(", ")}), used on ${lineOf(inst.loc)})`;
       }
       throw e;
     }
@@ -643,7 +647,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
           const other = byKey.get(k);
           if (other) {
             if (tupleKey(other.tuple) === tupleKey(tuple)) return; // the same row twice: a set holds it once
-            throw new FloorError(`'${a.rel}' has one row per ${keys.map((i) => rels.get(a.rel)!.cols[i]).join(" and ")}, but this fact repeats the key of the fact on line ${other.loc.line}`, a.loc);
+            throw new FloorError(`'${a.rel}' has one row per ${keys.map((i) => rels.get(a.rel)!.cols[i]).join(" and ")}, but this fact repeats the key of the fact on ${lineOf(other.loc)}`, a.loc);
           }
           byKey.set(k, { tuple, loc: a.loc });
         }
@@ -675,7 +679,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     for (const d of ast.decls) {
       if (d.k !== "test") continue;
       const other = names.get(d.name);
-      attempt(() => { if (other) throw new FloorError(`There are two tests called "${d.name}" (the other is on line ${other.line})`, d.loc); });
+      attempt(() => { if (other) throw new FloorError(`There are two tests called "${d.name}" (the other is on ${lineOf(other)})`, d.loc); });
       names.set(d.name, d.loc);
     }
   }
@@ -746,7 +750,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
           break;
         case "spawn": {
           const cls = actors.get(s.cls);
-          if (!cls) throw new FloorError(`Unknown actor class '${s.cls}'`, s.loc);
+          if (!cls) throw new FloorError(interp.unknown("actor class", s.cls, s.loc), s.loc);
           if (cls.params.length !== s.args.length) throw new FloorError(`${s.cls} takes ${cls.params.length} arguments but got ${s.args.length}`, s.loc);
           vars.add(s.name);
           break;
@@ -769,7 +773,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
       if (d.k === "at") checkStmts(d.block, { where: "at", vars: new Set() });
       if (d.k === "spawn") {
         const cls = actors.get(d.cls);
-        if (!cls) throw new FloorError(`Unknown actor class '${d.cls}'`, d.loc);
+        if (!cls) throw new FloorError(interp.unknown("actor class", d.cls, d.loc), d.loc);
         if (cls.params.length !== d.args.length) throw new FloorError(`${d.cls} takes ${cls.params.length} arguments but got ${d.args.length}`, d.loc);
       }
     });
@@ -785,7 +789,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   }
 
   if (errors.length) {
-    errors.sort((a, b) => (a.loc?.offset ?? 0) - (b.loc?.offset ?? 0));
+    errors.sort((a, b) => byPlace(a.loc, b.loc));
     throw new CompileErrors(dedupe(errors));
   }
 
@@ -820,7 +824,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
         `'${x.name}' is also the name of a library definition, ${x.name}(${x.lib.head.args.map((a) => (a.k === "var" ? a.name : "…")).join(", ")}). ` +
           `Here '${x.name}' means this program's own; rename it to use the library's.`, x.loc, "check")),
       ...comprehensionHints(source, frontend),
-    ].sort((a, b) => (a.loc?.offset ?? 0) - (b.loc?.offset ?? 0)),
+    ].sort((a, b) => byPlace(a.loc, b.loc)),
     effects,
     generics: { generics: generic.generics, instances: generic.instances },
     ...(opts.library ? { library: opts.library } : {}),
@@ -875,22 +879,25 @@ const ordinalWord = (i: number) => ["first", "second", "third", "fourth", "fifth
  * from: the definition is only checked as each use made it.
  */
 function inDefinition(e: FloorError, g: { generics: Map<string, Generic>; instances: Map<string, Instance> }): FloorError {
-  const at = e.loc?.offset;
-  if (at === undefined || / \(in [^)]*\), used on line \d+\)$/.test(e.message)) return e;
+  const at = e.loc;
+  if (!at || USED_ON.test(e.message)) return e;
   // a library definition's rules have places in the library's text: its errors are placed where it is used
-  const def = [...g.generics.values()].find((d) => !d.library && d.rules.some((r) => r.loc.offset <= at && at < r.loc.end));
+  const def = [...g.generics.values()].find((d) => !d.library && d.rules.some((r) => r.loc.file === at.file && r.loc.offset <= at.offset && at.offset < r.loc.end));
   if (!def) return e;
   const uses = [...g.instances.values()].filter((i) => i.of === def.name);
-  if (uses.length === 1) e.message += ` (in ${def.name}(${uses[0].shown.join(", ")}), used on line ${uses[0].loc.line})`;
-  else if (uses.length) e.message += ` (in ${def.name}, as one of ${uses.map((i) => `${def.name}(${i.shown.join(", ")}) on line ${i.loc.line}`).join(", ")})`;
+  if (uses.length === 1) e.message += ` (in ${def.name}(${uses[0].shown.join(", ")}), used on ${lineOf(uses[0].loc)})`;
+  else if (uses.length) e.message += ` (in ${def.name}, as one of ${uses.map((i) => `${def.name}(${i.shown.join(", ")}) on ${lineOf(i.loc)}`).join(", ")})`;
   return e;
 }
+
+/** What `inDefinition` and the rules of an instance add to a message. */
+const USED_ON = / \(in [^)]*\), used on line \d+(?: of [^)]*)?\)$/;
 
 /** One error per message and place: a definition used twice can fail the same way twice. */
 function dedupe(errors: FloorError[]): FloorError[] {
   const seen = new Set<string>();
   return errors.filter((e) => {
-    const k = `${e.loc?.offset ?? -1}\u0001${e.message.replace(/ \(in [^)]*\), used on line \d+\)$/, "")}`;
+    const k = `${e.loc?.file ?? ""}\u0001${e.loc?.offset ?? -1}\u0001${e.message.replace(USED_ON, "")}`;
     if (seen.has(k)) return false;
     seen.add(k);
     return true;

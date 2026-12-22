@@ -224,6 +224,17 @@ Dedalus and Bloom confirm Floor's model: updates take effect at the next tick, a
 
 **Options** `updates`: words, signs (`+fact`, `-fact`). **Vocabulary**: insert (`insert`, `assert`), retract (`retract`, `delete`), emit (`emit`, `effect`, `output`), when (`when`, `whenever`, `upon`), watch (`watch`, `signal`, `observe`). Relations can be `rel`, `relation` or `table`, and types `type`, `data` or `enum`.
 
+### Imports
+
+| Notation | Languages |
+|---|---|
+| `from random import choice` | Python |
+| `import { choice } from "random"` | JavaScript, TypeScript |
+| `use random::choice` | Rust, PHP |
+| `import random (choice)` | Haskell |
+
+**Option** `imports`: from (the file first), names (the names first). Both orders can be read in every syntax; the option picks the one that is printed. **Vocabulary**: use (`use`, `import`)
+
 ## What changed: the Recommended preset (the default)
 
 The **Recommended** preset builds on classic Floor. The survey suggested familiar ways to write rules and calls. The [equation solver](equations.md) also gave us a reason to distinguish definitions from equality:
@@ -300,6 +311,7 @@ The challenge: every keyword must be exactly two ASCII letters, and every operat
 | insert, retract | (signs) | `+fact`, `-fact`, as in LogiQL |
 | emit | `io` | input/output |
 | now | `nw` | |
+| from, use (imports) | `fr`, `us` | |
 | fixed words | `if`, `in`, `at`, `of`, `do` | already two letters |
 
 ### Operators

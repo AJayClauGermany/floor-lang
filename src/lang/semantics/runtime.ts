@@ -30,7 +30,7 @@ import type { Frontend } from "../core/frontend.ts";
 import type { ActorClass, CompiledProgram } from "./checker.ts";
 import type { Relation } from "./relations.ts";
 import { TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
-import { Closure, Ctor, Env, Rec, Ref, display, isFn, key, show, tupleKey, type Value } from "./values.ts";
+import { Closure, Ctor, Env, Rec, Ref, display, isFn, key, ownName, show, tupleKey, type Value } from "./values.ts";
 
 export interface Message {
   to: Ref;
@@ -688,7 +688,7 @@ export class Runtime {
         case "spawn": {
           const cls = this.prog.actors.get(s.cls)!;
           let id: string;
-          do { id = `${s.cls.toLowerCase()}${++buf.spawnCount}`; } while (this.actors.has(id));
+          do { id = `${ownName(s.cls).toLowerCase()}${++buf.spawnCount}`; } while (this.actors.has(id));
           buf.spawns.push({ id, cls: cls.name, args: s.args.map((a) => I.eval(a, env, ctx)) });
           env = env.with(s.name, new Ref(id));
           break;

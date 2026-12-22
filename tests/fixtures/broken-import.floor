@@ -1,0 +1,2 @@
+from "broken.floor" use f
+show f(1)

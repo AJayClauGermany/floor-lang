@@ -63,7 +63,8 @@ And the language makes five promises to every host, whatever the program:
 Some things are deliberately **not** in the language, because only the host knows them:
 
 - **Wall-clock time.** `now` is a tick count, not a time of day. A host that needs real time sends it in a message (`@thermostat <- reading(19.5, 1734300000)`), so it is an input like any other, recorded in the history and replayable. Making it an implicit effect would break promise 4.
-- **Randomness.** Same reason: a host that wants dice sends the roll, or a seed.
+- **Randomness.** Same reason: a host that wants dice sends a seed, in a message or as a fact. [`unstable_random`](language.md#the-standard-library) turns seeds into rolls, picks and shuffles, and the same seed gives the same ones, so a run with a seed in it can be replayed. The host decides where the seed comes from.
+- **Where files are.** A program can [import from other files](language.md#imports-and-libraries), but Floor reads none itself. The host passes `compile`, `start` or `run` a `read(path)` that gives a file's text or `null`, and the program's own path as `file`, which imports are relative to. Without `read`, only libraries can be imported. The component build takes one file's text, so it can't import from other files yet.
 - **I/O of any kind.** Floor programs `emit` requests; the host decides what `print`, `heater` or `save` mean. In a test the host can simply record them.
 - **How long history is kept.** The runtime keeps every tick, which the playground and `why` need. A long-running service would keep a window, or write ticks to storage (ticks are already an event log). That is a budget the host should set.
 

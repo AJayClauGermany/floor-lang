@@ -13,7 +13,7 @@
 // that leaves no candidates, with the reason: no matching row, a `not` whose fact holds,
 // a condition that is false, an error.
 
-import { FloorError, type Loc } from "../core/errors.ts";
+import { FloorError, lineOf, type Loc } from "../core/errors.ts";
 import type { BodyItem, Expr } from "../core/model.ts";
 import { withParams } from "./generics.ts";
 import { columnTypes, relLabel, type CompiledProgram, type RuleInfo, type Stratum } from "./checker.ts";
@@ -535,7 +535,7 @@ export function formatWhy(w: Why, indent = ""): string {
   const how = w.how;
   const head = `${indent}${w.text}`;
   switch (how.k) {
-    case "fact": lines.push(`${head}  — a fact (line ${how.loc.line})`); break;
+    case "fact": lines.push(`${head}  — a fact (${lineOf(how.loc)})`); break;
     case "clock": lines.push(`${head}  — the clock`); break;
     case "prev":
       lines.push(`${head}  — it held at the end of tick ${how.tick}`);
@@ -546,7 +546,7 @@ export function formatWhy(w: Why, indent = ""): string {
     case "input": lines.push(`${head}  — inserted at tick ${how.since}${how.by ? ` by ${how.by.from}` : ""}`); break;
     case "unknown": lines.push(`${head}  — ${how.reason}`); break;
     case "rule": {
-      const by = how.view ? `its query holds at line ${how.loc.line}` : how.library ? `by the library's rule \`${how.library}\`, used at line ${how.loc.line}` : `by the rule at line ${how.loc.line}`;
+      const by = how.view ? `its query holds at ${lineOf(how.loc)}` : how.library ? `by the library's rule \`${how.library}\`, used at ${lineOf(how.loc)}` : `by the rule at ${lineOf(how.loc)}`;
       lines.push(`${head}  — ${by}${how.bindings.length ? `, with ${how.bindings.map(([n, v]) => `${n} = ${show(v)}`).join(", ")}` : ""}`);
       for (const p of how.premises) {
         if (p.k === "fact") lines.push(p.why ? formatWhy(p.why, indent + "  ") : `${indent}  ${p.text}`);
@@ -578,6 +578,6 @@ export function formatWhyNot(w: WhyNot): string {
     return `${w.text} does not hold: ${w.rel} keeps the ${b.fn === "min" ? "smallest" : "largest"} ${b.col}, and ${w.rel}(${b.tuple.map(show).join(", ")}) has a ${b.fn === "min" ? "smaller" : "larger"} one`;
   }
   if (!w.rules.length) return `${w.text}: no rule gives ${w.rel}`;
-  const where = (m: Miss) => (m.rule < 0 ? "" : m.library ? `the library's rule \`${m.library}\`, used at line ${m.loc.line}: ` : `rule at line ${m.loc.line}: `);
+  const where = (m: Miss) => (m.rule < 0 ? "" : m.library ? `the library's rule \`${m.library}\`, used at ${lineOf(m.loc)}: ` : `rule at ${lineOf(m.loc)}: `);
   return [`${w.text} does not hold:`, ...w.rules.map((m) => `  ${where(m)}${m.item ? `${m.item} — ` : ""}${m.reason}`)].join("\n");
 }
