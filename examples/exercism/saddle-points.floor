@@ -1,10 +1,8 @@
 // Saddle Points: the good trees for a tree house, tallest in their row and shortest in their column.
 
-fn numbered(xs) is zip(range(1, len(xs) + 1), xs)
-
 relation grid(name, rows)
 rule tree(g, row, column, height) if
-  grid(g, rows), [row, heights] in numbered(rows), [column, height] in numbered(heights)
+  grid(g, rows), [row, heights] in rows.numbered(1), [column, height] in heights.numbered(1)
 
 rule good_tree(g, row, column) if
   tree(g, row, column, height),

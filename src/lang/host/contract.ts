@@ -17,6 +17,7 @@
 // would describe itself to a host written in any language.
 
 import type { Stmt, TypeExpr } from "../core/model.ts";
+import { BUILTIN_CTORS } from "../semantics/builtins.ts";
 import { columnTys, type CompiledProgram } from "../semantics/checker.ts";
 import { ANY, declaredTy, isEmpty, printType, type Ty } from "../semantics/types.ts";
 import { messageTypes, printTypeExpr } from "../semantics/contracts.ts";
@@ -186,6 +187,7 @@ export type WitType =
   | "f64" | "string" | "bool" | "actor" | "value"
   | { list: WitType }
   | { option: WitType }
+  | { result: { ok: WitType; error: WitType } }
   | { tuple: WitType[] }
   /** a declared type or a record, by its name in the world */
   | { def: string };
@@ -238,6 +240,7 @@ export function printWit(t: WitType): string {
   if (typeof t === "string") return t;
   if ("list" in t) return `list<${printWit(t.list)}>`;
   if ("option" in t) return `option<${printWit(t.option)}>`;
+  if ("result" in t) return `result<${printWit(t.result.ok)}, ${printWit(t.result.error)}>`;
   if ("tuple" in t) return `tuple<${t.tuple.map(printWit).join(", ")}>`;
   return t.def;
 }
@@ -250,7 +253,7 @@ const kinds = (t: Ty) => [t.num, t.str, t.bool, t.fn, t.list, t.rec, t.ctors?.si
  * themselves (`type Tree = Leaf | Node(Tree, Tree)`): WIT types can't be recursive.
  */
 function witTypes(declared: DeclaredType[], taken: Set<string>) {
-  const owner = new Map<string, string>([["Some", "Option"], ["None", "Option"]]);
+  const owner = new Map<string, string>(Object.entries(BUILTIN_CTORS).map(([n, c]) => [n, c.type]));
   for (const t of declared) for (const c of t.ctors) owner.set(c.name, t.name);
   const byName = new Map(declared.map((t) => [t.name, t]));
 
@@ -258,7 +261,7 @@ function witTypes(declared: DeclaredType[], taken: Set<string>) {
   const mentions = (t: Ty, out: Set<string>): Set<string> => {
     if (t.list) mentions(t.list, out);
     for (const f of t.rec?.fields.values() ?? []) mentions(f, out);
-    for (const [c, args] of t.ctors ?? []) { const o = owner.get(c); if (o && o !== "Option") out.add(o); for (const a of args) mentions(a, out); }
+    for (const [c, args] of t.ctors ?? []) { const o = owner.get(c); if (o && !(c in BUILTIN_CTORS)) out.add(o); for (const a of args) mentions(a, out); }
     for (const n of t.named?.keys() ?? []) out.add(n);
     return out;
   };
@@ -310,6 +313,11 @@ function witTypes(declared: DeclaredType[], taken: Set<string>) {
     if (t.str) return "string";
     if (t.bool) return "bool";
     if (t.refs) return "actor";
+    // a list of two or more that aren't alike is a tuple; [x, y] of two numbers is as good as a list
+    if (t.items && t.items.length > 1) {
+      const items = t.items.map((x) => wit(x, `${hint}-item`));
+      if (new Set(items.map(printWit)).size > 1) return { tuple: items };
+    }
     if (t.list) return { list: wit(t.list, `${hint}-item`) };
     if (t.rec) return record(t.rec, hint);
     if (t.ctors || t.named) {
@@ -317,6 +325,7 @@ function witTypes(declared: DeclaredType[], taken: Set<string>) {
       for (const n of t.named?.keys() ?? []) owners.add(n);
       const [o] = owners;
       if (owners.size !== 1 || !o) return "value";
+      if (o === "Result") return { result: { ok: wit(t.ctors?.get("Ok")?.[0] ?? ANY), error: wit(t.ctors?.get("Error")?.[0] ?? ANY) } };
       if (o !== "Option") return def(o);
       const some = wit(t.ctors?.get("Some")?.[0] ?? ANY);
       // option<option<T>> has no single shape in JavaScript bindings
@@ -375,6 +384,7 @@ export function toWit(c: HostContract, name = "program"): string {
       if (typeof t === "string") { if (t === "value" || t === "actor") used.add(t); }
       else if ("list" in t) walk(t.list);
       else if ("option" in t) walk(t.option);
+      else if ("result" in t) { walk(t.result.ok); walk(t.result.error); }
       else if ("tuple" in t) t.tuple.forEach(walk);
       else used.add(t.def);
     };

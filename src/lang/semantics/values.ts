@@ -6,8 +6,11 @@ import type { Expr } from "../core/model.ts";
 export const ownName = (name: string) => name.slice(name.lastIndexOf("/") + 1);
 
 export class Ctor {
-  constructor(public readonly name: string, public readonly args: readonly Value[]) {}
+  /** `place`: where its declaration puts it, for `compare`. Equal values have equal ones, whatever made them. */
+  constructor(public readonly name: string, public readonly args: readonly Value[], public readonly place?: CtorPlace) {}
 }
+/** A constructor's type, and its position in the declaration of it. */
+export interface CtorPlace { type: string; at: number }
 
 export class Ref {
   constructor(public readonly id: string) {}
@@ -28,6 +31,8 @@ export class Closure {
   ) {}
   /** Reads facts or the clock (a function declared `! reads`/`! time`, or such a lambda). */
   open = false;
+  /** For a constant: its value, once it has been worked out, and whether it is being worked out. */
+  constant?: { value?: Value; busy?: true };
 }
 
 export class Builtin {
@@ -122,8 +127,12 @@ export function compare(a: Value, b: Value): number {
   if (a instanceof Ref) return a.id < (b as Ref).id ? -1 : a.id > (b as Ref).id ? 1 : 0;
   if (a instanceof Ctor) {
     const B = b as Ctor;
-    if (a.name !== B.name) return a.name < B.name ? -1 : 1;
-    return compareLists(a.args, B.args);
+    if (a.name === B.name) return compareLists(a.args, B.args);
+    // in the order the type declares them, and one type's before another's
+    const p = a.place, q = B.place;
+    if (p && q && p.type === q.type) return p.at - q.at;
+    const s = p?.type ?? a.name, t = q?.type ?? B.name;
+    return s !== t ? (s < t ? -1 : 1) : a.name < B.name ? -1 : 1;
   }
   if (Array.isArray(a)) return compareLists(a, b as Value[]);
   const ka = key(a), kb = key(b);
@@ -138,11 +147,15 @@ export function compareLists(a: readonly Value[], b: readonly Value[]): number {
   return a.length - b.length;
 }
 
+/** Text in quotes, with escapes as Floor writes them. */
+const showText = (s: string) => JSON.stringify(s).replace(/\\(\\|"|b|f|u[0-9a-f]{4})/g, (m, e: string) =>
+  e === "b" ? "\\u{8}" : e === "f" ? "\\u{c}" : e[0] === "u" ? `\\u{${parseInt(e.slice(1), 16).toString(16)}}` : m);
+
 /** Human-readable rendering, in Floor syntax. */
 export function show(v: Value): string {
   switch (typeof v) {
     case "number": return Number.isInteger(v) ? String(v) : String(Math.round(v * 1e6) / 1e6);
-    case "string": return JSON.stringify(v);
+    case "string": return showText(v);
     case "boolean": return String(v);
   }
   if (Array.isArray(v)) return "[" + v.map(show).join(", ") + "]";

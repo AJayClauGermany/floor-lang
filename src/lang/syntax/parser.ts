@@ -8,14 +8,15 @@ import { EFFECTS, isRelationType } from "../core/model.ts";
 import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, EffectKind, Expr, Handler, ImportItem, Lattice, MessageSig, Past, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
 import { lex, FloorError, type Lexed, type Loc, type Token } from "./lexer.ts";
 import { activeWords, computedArrow, recordWord, type SyntaxOptions, type Word } from "./options.ts";
-import { desugarSelf, desugarSelfExpr, handlerNames } from "./sugar.ts";
+import { handlerNames } from "../core/rewrite.ts";
+import { desugarSelf, desugarSelfExpr } from "./sugar.ts";
 import { Sigils, type Marks } from "./sigils.ts";
 
 /** Words that are keywords only in certain places, so they stay usable as names elsewhere. */
 const CONTEXTUAL: Word[] = ["show", "watch", "state", "on", "implements"];
 
-/** Declarations another file can import. */
-const PUBLIC: Decl["k"][] = ["fn", "rel", "alias", "fact", "rule", "type", "interface", "actor"];
+/** Declarations another file can import, and an import that passes on what it brings. */
+const PUBLIC: Decl["k"][] = ["fn", "rel", "alias", "fact", "rule", "type", "interface", "actor", "import"];
 
 export function reservedWords(o: SyntaxOptions): Set<string> {
   const out = new Set<string>(["in", "if"]);
@@ -217,10 +218,6 @@ class Parser {
       this.nest--;
     }
   }
-  params(): string[] {
-    this.expectP("(");
-    return this.commaList(")", () => this.expectIdent("a parameter name").value);
-  }
 
   /** `(a: T, b)`: names, and their annotations if any is annotated. `keys`: allow the key modifier. */
   typedParams(what = "a parameter name", keys = false, pub = false): { names: string[]; types?: Annotations; pubs?: number[]; keys?: number[]; lattice?: Lattice; marked?: Token } {
@@ -260,7 +257,7 @@ class Parser {
     const pats: Expr[] = [];
     const names = this.commaList(")", () => {
       if (computed && this.marked("?")) this.err("Use '?' in a rule, not in a column or parameter declaration");
-      const p = this.pattern();
+      const p = this.pattern("either");
       let ty: TypeExpr | null = null;
       if (this.isP(":")) {
         if (p.k !== "var") this.err("Only a named parameter can have a type");
@@ -277,7 +274,7 @@ class Parser {
     return { names, ...(types.some((t) => t) ? { types } : {}), ...(plain ? {} : { pats }) };
   }
 
-  /** A type: `Number`, `[String]`, `{name: String}`, `Option(Number)`, `Shape | Number`. */
+  /** A type: `Number`, `[String]`, `[Number, String]`, `{name: String}`, `Option(Number)`, `Shape | Number`. */
   typeExpr(): TypeExpr {
     const start = this.t.loc;
     const first = this.typeAtom();
@@ -292,10 +289,15 @@ class Parser {
     if (this.isP("[")) {
       this.next();
       this.nest++;
-      const elem = this.typeExpr();
+      const elem = this.typeExpr(), items = [elem];
+      while (this.isP(",")) {
+        this.next();
+        if (this.isP("]")) break;
+        items.push(this.typeExpr());
+      }
       this.nest--;
       this.expectP("]");
-      return { k: "tlist", elem, loc: this.span(start) };
+      return items.length > 1 ? { k: "tfixed", items, loc: this.span(start) } : { k: "tlist", elem, loc: this.span(start) };
     }
     if (this.isP("{")) {
       this.next();
@@ -504,16 +506,19 @@ class Parser {
 
   /** Index of the token following `name(...)`. */
   afterParens(): number {
-    let j = this.i + 1;
-    if (!this.isP("(", this.toks[j])) return j;
+    return this.isP("(", this.peek()) ? this.closing(this.i + 1) + 1 : this.i + 1;
+  }
+
+  /** The bracket that closes the one at `j`, or the end. */
+  private closing(j: number): number {
     let depth = 0;
     for (; j < this.toks.length; j++) {
       const tk = this.toks[j];
       if (tk.kind === "punct" && (tk.value === "(" || tk.value === "[" || tk.value === "{")) depth++;
-      if (tk.kind === "punct" && (tk.value === ")" || tk.value === "]" || tk.value === "}")) { depth--; if (depth === 0) return j + 1; }
+      if (tk.kind === "punct" && (tk.value === ")" || tk.value === "]" || tk.value === "}")) { depth--; if (depth === 0) return j; }
       if (tk.kind === "eof") break;
     }
-    return this.toks.length - 1;
+    return this.toks.length - 2;
   }
 
   /** `if` also starts a rule. Probe just one guard, without claiming comments or sigils. */
@@ -582,6 +587,14 @@ class Parser {
     if (o.words.fn && this.isWord("fn")) {
       this.next();
       return this.fnRest(start);
+    }
+    if (this.isWord("let")) {
+      this.next();
+      const name = this.expectIdent("the name of a constant").value;
+      let ret: TypeExpr | undefined;
+      if (this.isP(":")) { this.next(); ret = this.typeExpr(); }
+      this.expectDefinition("(a constant needs a value)");
+      return { k: "fn", name, params: [], constant: true, ...(ret ? { ret } : {}), body: this.expr(), loc: this.span(start) };
     }
     // Only aliases without a column list are unambiguous without 'relation'.
     const bareAlias = o.subjectFirst && t.kind === "ident" && this.isDefinition(this.peek());
@@ -699,7 +712,7 @@ class Parser {
       if (!o.words.fn && (this.isDefinition(sep) || annotated)) return this.fnRest(start);
       if (!o.clauseKeywords) return this.isNeck(after) ? this.ruleRest(start) : this.factRest(start);
     }
-    const kinds = [o.words.fn, o.words.type, o.words.rel, o.clauseKeywords ? o.words.fact : "", o.clauseKeywords ? o.words.rule : "",
+    const kinds = [o.words.fn, o.words.let, o.words.type, o.words.rel, o.clauseKeywords ? o.words.fact : "", o.clauseKeywords ? o.words.rule : "",
       o.words.never, o.words.warn, o.words.when, o.words.actor, o.words.interface, o.words.spawn, "at", o.words.show, o.words.watch, o.words.from].filter(Boolean);
     this.err(`Expected a declaration (${kinds.join(", ")}) but found ${this.describe(t)}`);
   }
@@ -1044,7 +1057,7 @@ class Parser {
     const start = this.t.loc;
     // `forall cond { then }`: contextual, so `forall` followed by `(` or an operator is a name
     const n = this.peek();
-    if (this.t.kind === "ident" && this.t.value === this.o.words.forall && (n.kind === "ident" || n.kind === "upper" || n.kind === "ref" || this.isWord("self", n) || this.isNot(n) || this.marked("?", 1) || this.marked("$", 1))) {
+    if (this.t.kind === "ident" && this.t.value === this.o.words.forall && (n.kind === "ident" || n.kind === "upper" || n.kind === "ref" || this.isWord("self", n) || this.isNot(n) || (this.isP("[", n) && n.loc.offset > this.t.loc.end) || this.marked("?", 1) || this.marked("$", 1))) {
       this.next();
       const cond = this.body();
       if (!this.isP("{")) this.err(`Expected '{' after the query of '${this.o.words.forall}', like ${this.o.words.forall} friend(a, f) { knows(f, s) }`);
@@ -1230,7 +1243,7 @@ class Parser {
     if (!conditions) {
       if (!this.isFixed("is")) return { e };
       this.next();
-      if (!this.isP(":")) return { e, pat: this.pattern() };
+      if (!this.isP(":")) return { e, pat: this.pattern("either") };
       if (this.o.blocks !== "indent") this.next();
     }
     let fallback = false;
@@ -1267,7 +1280,7 @@ class Parser {
       pat = { k: "var", name: this.c.subject, loc };
       guard = this.mkBinary(op, { ...pat }, this.binary(CMP));
     } else {
-      pat = this.pattern();
+      pat = this.pattern("either");
       if (this.isFixed("if")) { this.next(); guard = this.binary(0); }
     }
     if (mode !== "match" || o.match === "rust" || o.match === "if") this.expectP("=>");
@@ -1276,7 +1289,36 @@ class Parser {
     return { pat, guard, body: body() };
   }
 
-  pattern(): Expr { return this.binary(CMP); }
+  /** How '|' is read: between patterns, as nothing (in a pattern without alternatives), or as the notation has it. */
+  private bar: "either" | "none" | undefined;
+
+  /** A pattern: `either`, where it can be `1 | 2`, is in a match arm or a clause, which can run for each. */
+  pattern(bar: "either" | "none" = "none"): Expr {
+    return this.reading(bar, () => this.either(() => this.binary(CMP)));
+  }
+
+  private reading<T>(bar: Parser["bar"], f: () => T): T {
+    const saved = this.bar;
+    this.bar = bar;
+    try { return f(); } finally { this.bar = saved; }
+  }
+
+  private either(one: () => Expr): Expr {
+    const start = this.t.loc;
+    const first = one();
+    if (this.bar !== "either" || !this.isP("|")) return first;
+    const alts = [first];
+    while (this.isP("|")) { this.next(); alts.push(one()); }
+    return { k: "alt", alts: alts.flatMap((a) => (a.k === "alt" ? a.alts : [a])), loc: this.span(start) };
+  }
+
+  /** What a constructor or a list holds: a pattern, inside one. */
+  private part(): Expr { return this.either(() => this.expr()); }
+
+  /** The parameters of a lambda: names, `_` or patterns. */
+  private lambdaParams(pats: Expr[]): { params: string[]; pats?: Expr[] } {
+    return { params: pats.map((p) => (p.k === "var" ? p.name : "_")), ...(pats.every((p) => p.k === "var") ? {} : { pats }) };
+  }
 
   // ----- expressions -----
   expr(): Expr {
@@ -1285,46 +1327,48 @@ class Parser {
     const o = this.o;
     // lambdas
     if (o.lambda === "arrow") {
-      if (t.kind === "ident" && this.isP("=>", this.peek())) {
-        this.next(); this.next();
-        return { k: "lambda", params: [t.value], body: this.expr(), loc: this.span(start) };
+      if ((t.kind === "ident" || this.isP("_")) && this.isP("=>", this.peek())) {
+        const ps = this.lambdaParams([this.primary()]);
+        this.next();
+        return { k: "lambda", ...ps, body: this.expr(), loc: this.span(start) };
       }
-      if (this.isP("(") && this.looksLikeParams()) {
-        const params = this.params();
+      if (this.isP("(") && this.isP("=>", this.toks[this.closing(this.i) + 1])) {
+        this.next();
+        const ps = this.lambdaParams(this.commaList(")", () => this.pattern()));
         this.expectP("=>");
-        return { k: "lambda", params, body: this.expr(), loc: this.span(start) };
+        return { k: "lambda", ...ps, body: this.expr(), loc: this.span(start) };
       }
     }
     if (o.lambda === "backslash" && this.isP("\\")) {
       this.next();
-      const params: string[] = [];
+      const pats: Expr[] = [];
       if (this.isP("(") && this.isP(")", this.peek())) { this.next(); this.next(); }
-      else while (this.t.kind === "ident") params.push(this.next().value);
+      else while (this.t.kind !== "eof" && !this.isP("->")) pats.push(this.reading("none", () => this.primary()));
       this.expectP("->");
-      return { k: "lambda", params, body: this.expr(), loc: this.span(start) };
+      return { k: "lambda", ...this.lambdaParams(pats), body: this.expr(), loc: this.span(start) };
     }
     if (o.lambda === "python" && this.isFixed("lambda")) {
       this.next();
-      const params: string[] = [];
-      while (this.t.kind === "ident") {
-        params.push(this.next().value);
+      const pats: Expr[] = [];
+      while (!this.isP(":")) {
+        pats.push(this.pattern());
         if (this.isP(",")) this.next(); else break;
       }
       this.expectP(":");
-      return { k: "lambda", params, body: this.expr(), loc: this.span(start) };
+      return { k: "lambda", ...this.lambdaParams(pats), body: this.expr(), loc: this.span(start) };
     }
     if (o.lambda === "bars" && (this.isP("|") || this.isP("||"))) {
-      const params: string[] = [];
+      const pats: Expr[] = [];
       if (this.isP("||")) this.next();
       else {
         this.next();
-        while (this.t.kind === "ident") {
-          params.push(this.next().value);
+        while (!this.isP("|")) {
+          pats.push(this.pattern());
           if (this.isP(",")) this.next(); else break;
         }
         this.expectP("|", "after the parameters");
       }
-      return { k: "lambda", params, body: this.expr(), loc: this.span(start) };
+      return { k: "lambda", ...this.lambdaParams(pats), body: this.expr(), loc: this.span(start) };
     }
     if (this.isFixed("if")) {
       this.next();
@@ -1377,19 +1421,6 @@ class Parser {
     return e;
   }
 
-  looksLikeParams(): boolean {
-    let j = this.i + 1;
-    while (true) {
-      const tk = this.toks[j];
-      if (this.isP(")", tk)) return this.isP("=>", this.toks[j + 1]);
-      if (tk.kind !== "ident") return false;
-      j++;
-      if (this.isP(",", this.toks[j])) { j++; continue; }
-      if (this.isP(")", this.toks[j])) return this.isP("=>", this.toks[j + 1]);
-      return false;
-    }
-  }
-
   binOp(): OpInfo | null {
     const t = this.t;
     const o = this.o;
@@ -1402,7 +1433,7 @@ class Parser {
       case "|>": return { op: "|>", prec: 1 };
       case "||": return o.logicOps === "c" ? { op: "or", prec: 2 } : null;
       case "&&": return o.logicOps === "c" ? { op: "and", prec: 3 } : null;
-      case "|": return o.logicOps === "single" ? { op: "or", prec: 2 } : null;
+      case "|": return o.logicOps === "single" && !this.bar ? { op: "or", prec: 2 } : null;
       case "&": return o.logicOps === "single" ? { op: "and", prec: 3 } : null;
       case "==": return { op: "==", prec: CMP };
       case "=": return o.equality === "single" && this.nest !== this.definitionAt ? { op: "==", prec: CMP } : null;
@@ -1473,7 +1504,7 @@ class Parser {
     while (true) {
       if (this.isP("(")) {
         this.next();
-        const args = this.commaList(")", () => this.expr());
+        const args = this.reading(undefined, () => this.commaList(")", () => this.expr()));
         e = { k: "call", fn: e, args, loc: { ...e.loc, end: this.prevReal()!.loc.end } };
         continue;
       }
@@ -1482,7 +1513,7 @@ class Parser {
         const nameTok = this.next();
         if (this.o.chains === "method" && this.isP("(")) {
           this.next();
-          const args = this.commaList(")", () => this.expr());
+          const args = this.reading(undefined, () => this.commaList(")", () => this.expr()));
           const call: Expr = { k: "call", fn: { k: "var", name: nameTok.value, loc: nameTok.loc }, args: [e, ...args], loc: { ...e.loc, end: this.prevReal()!.loc.end } };
           this.methods.add(call);
           e = call;
@@ -1543,7 +1574,7 @@ class Parser {
           return { k: "qcall", cls: t.value, name: f, args, loc: this.span(start) };
         }
         let args: Expr[] = [];
-        if (this.isP("(")) { this.next(); args = this.commaList(")", () => this.expr()); }
+        if (this.isP("(")) { this.next(); args = this.commaList(")", () => this.part()); }
         return { k: "ctor", name: t.value, args, loc: this.span(start) };
       }
       case "kw":
@@ -1567,7 +1598,7 @@ class Parser {
         if (t.value === "(") {
           this.next();
           this.nest++;
-          const e = this.expr();
+          const e = this.part();
           this.nest--;
           this.expectP(")");
           this.parens.add(e);
@@ -1590,8 +1621,8 @@ class Parser {
     this.nest++;
     try {
       if (this.isP("]")) { this.next(); return { k: "list", items: [], loc: this.span(start) }; }
-      const first = o.comprehension === "bar" && o.logicOps === "single" ? this.binary(2) : this.expr();
-      if (o.comprehension === "bar" && this.isP("|")) {
+      const first = this.bar === "either" ? this.part() : o.comprehension === "bar" && o.logicOps === "single" ? this.binary(2) : this.expr();
+      if (o.comprehension === "bar" && !this.bar && this.isP("|")) {
         this.next();
         const body = this.body();
         this.expectP("]", "to close the comprehension");
@@ -1615,7 +1646,7 @@ class Parser {
         this.next();
         if (this.isP("]")) break;
         if (this.isSpread()) { this.next(); rest = this.expr(); break; }
-        items.push(this.expr());
+        items.push(this.part());
       }
       this.expectP("]");
       return { k: "list", items, rest, loc: this.span(start) };

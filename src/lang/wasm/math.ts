@@ -43,8 +43,9 @@ function binary(body: (f: { x: X; y: X; local: (type?: ValType) => { get: X; set
 }
 
 /**
- * `x % y`, exactly: |y| doubled while it fits in what is left of |x|, then taken away at
- * each size on the way back down. Every step is exact, since r is less than twice t.
+ * `x % y`, with the sign of y (core/divide.ts): |y| doubled while it fits in what is left of
+ * |x|, then taken away at each size on the way back down. Every step is exact, since r is
+ * less than twice t, up to the last, which goes to the side of 0 where y is.
  */
 export function remFunc(): Func {
   return binary(({ x, y, local, when, answer, c }) => {
@@ -52,17 +53,20 @@ export function remFunc(): Func {
     r.set(abs(x)); ay.set(abs(y));
     // an infinite x, a NaN, or y = 0 has no remainder
     answer(or(not(lt(r.get, num(Infinity))), not(gt(ay.get, num(0)))), num(NaN));
-    answer(lt(r.get, ay.get), x);
-    t.set(ay.get);
-    c.begin("block").begin("loop");
-    gt(t.get, mul(r.get, num(0.5)))(c); c.brIf(1);
-    t.set(add(t.get, t.get));
-    c.br(0).op(OP.end, OP.end);
-    c.begin("loop");
-    when(ge(r.get, t.get), () => r.set(sub(r.get, t.get)));
-    t.set(mul(t.get, num(0.5)));
-    ge(t.get, ay.get)(c); c.brIf(0).op(OP.end);
-    sign(r.get, x)(c);
+    when(ge(r.get, ay.get), () => {
+      t.set(ay.get);
+      c.begin("block").begin("loop");
+      gt(t.get, mul(r.get, num(0.5)))(c); c.brIf(1);
+      t.set(add(t.get, t.get));
+      c.br(0).op(OP.end, OP.end);
+      c.begin("loop");
+      when(ge(r.get, t.get), () => r.set(sub(r.get, t.get)));
+      t.set(mul(t.get, num(0.5)));
+      ge(t.get, ay.get)(c); c.brIf(0).op(OP.end);
+    });
+    answer(eq(r.get, num(0)), num(0));
+    r.set(sign(r.get, x));
+    pick(same(lt(r.get, num(0)), lt(y, num(0))), r.get, add(r.get, y))(c);
   });
 }
 

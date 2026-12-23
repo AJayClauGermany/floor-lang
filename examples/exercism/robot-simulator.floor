@@ -22,7 +22,7 @@ actor Robot(start_x, start_y, start_facing) {
   on step("L") => {facing: facing.left()}
   on step("A") => {x: x + facing.ahead().x, y: y + facing.ahead().y}
   pub on follow(instructions) {
-    for letter in instructions.split("") { self <- step(letter) }
+    for letter in instructions.chars() { self <- step(letter) }
   }
 }
 

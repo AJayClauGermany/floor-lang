@@ -18,6 +18,7 @@
 // It also warns about `match` expressions that don't handle every case.
 
 import { SENDER } from "./clauses.ts";
+import { BUILTIN_CTORS } from "./builtins.ts";
 import { Builtin } from "./values.ts";
 import type { BodyItem, Expr, Stmt, TypeExpr } from "../core/model.ts";
 import { byPlace, FloorError, type Loc } from "../core/errors.ts";
@@ -37,6 +38,8 @@ export interface Ty {
   fn?: true;
   /** lists whose elements are in this type (the empty list is always included) */
   list?: Ty;
+  /** with `list`: the lists have exactly these elements, in this order (`list` is any of them) */
+  items?: Ty[];
   /** records: the fields they may have; `open` if they may have others */
   rec?: { fields: Map<string, Ty>; open: boolean };
   /** constructor values: name -> argument types */
@@ -73,6 +76,17 @@ const STR: Ty = { str: true };
 const BOOL: Ty = { bool: true };
 const FN: Ty = { fn: true };
 const listOf = (t: Ty): Ty => ({ list: t });
+/** Lists of exactly these elements. Of a long list, only what any element can be is kept. */
+const fixedList = (items: Ty[]): Ty => ({ list: items.reduce(join, BOT), ...(items.length <= MOST_ITEMS ? { items } : {}) });
+const MOST_ITEMS = 16;
+const result = (value: Ty, error: Ty): Ty => ({ ctors: new Map([["Ok", [value]], ["Error", [error]]]) });
+/** What `map` and `and_then` go into: a list's elements, the value of an Option or a Result. */
+const inside = (t: Ty): Ty => (t.any ? ANY : [t.list, t.ctors?.get("Some")?.[0], t.ctors?.get("Ok")?.[0]].reduce<Ty>((a, x) => (x ? join(a, x) : a), BOT));
+/** The same Option or Result as `t`, with `x` as the value it may hold. */
+const holding = (t: Ty, x: Ty): Ty => {
+  const kept = [...(t.ctors ?? [])].filter(([n]) => n in BUILTIN_CTORS).map(([n, a]): [string, Ty[]] => [n, n === "Some" || n === "Ok" ? [x] : a]);
+  return kept.length ? { ctors: new Map(kept) } : BOT;
+};
 const option = (t: Ty): Ty => ({ ctors: new Map([["Some", [t]], ["None", []]]) });
 const refsOf = (...cls: string[]): Ty => ({ refs: new Set(cls) });
 
@@ -89,7 +103,12 @@ export function join(a: Ty, b: Ty): Ty {
   if (a.str || b.str) out.str = true;
   if (a.bool || b.bool) out.bool = true;
   if (a.fn || b.fn) out.fn = true;
-  if (a.list || b.list) out.list = a.list && b.list ? join(a.list, b.list) : (a.list ?? b.list);
+  if (a.list || b.list) {
+    out.list = a.list && b.list ? join(a.list, b.list) : (a.list ?? b.list);
+    const items = !b.list ? a.items : !a.list ? b.items
+      : a.items && b.items?.length === a.items.length ? a.items.map((x, i) => join(x, b.items![i])) : undefined;
+    if (items) out.items = items;
+  }
   if (a.rec || b.rec) {
     const fields = new Map(a.rec?.fields);
     for (const [k, v] of b.rec?.fields ?? []) fields.set(k, fields.has(k) ? join(fields.get(k)!, v) : v);
@@ -139,7 +158,13 @@ export function meet(a: Ty, b: Ty): Ty {
   if (a.str && b.str) out.str = true;
   if (a.bool && b.bool) out.bool = true;
   if (a.fn && b.fn) out.fn = true;
-  if (a.list && b.list) out.list = meet(a.list, b.list);
+  if (a.list && b.list) {
+    if (!a.items && !b.items) out.list = meet(a.list, b.list);
+    else if (!a.items || !b.items || a.items.length === b.items.length) {
+      const items = (a.items ?? b.items)!.map((_, i) => meet(a.items?.[i] ?? a.list!, b.items?.[i] ?? b.list!));
+      if (!items.some(isEmpty)) Object.assign(out, fixedList(items));
+    }
+  }
   if (a.rec && b.rec) out.rec = a.rec;
   if (a.ctors && b.ctors) {
     const ctors = new Map<string, Ty[]>();
@@ -180,7 +205,8 @@ export function within(a: Ty, b: Ty): boolean {
   }
   if (b.named?.size) b = open(b);
   if ((a.num && !b.num) || (a.str && !b.str) || (a.bool && !b.bool) || (a.fn && !b.fn)) return false;
-  if (a.list && !(b.list && within(a.list, b.list))) return false;
+  if (a.list && !b.list) return false;
+  if (a.list && b.items ? a.items?.length !== b.items.length || !a.items.every((x, i) => within(x, b.items![i])) : a.list && !within(a.list, b.list!)) return false;
   if (a.rec) {
     if (!b.rec || (a.rec.open && !b.rec.open)) return false;
     for (const [k, v] of a.rec.fields) {
@@ -204,6 +230,7 @@ function cap(t: Ty, depth: number): Ty {
   if (depth <= 0) return ANY;
   const out: Ty = { ...t };
   if (t.list) out.list = cap(t.list, depth - 1);
+  if (t.items) out.items = t.items.map((x) => cap(x, depth - 1));
   if (t.rec) out.rec = { fields: new Map([...t.rec.fields].map(([k, v]) => [k, cap(v, depth - 1)])), open: t.rec.open };
   if (t.ctors) out.ctors = new Map([...t.ctors].map(([k, a]) => [k, a.map((x) => cap(x, depth - 1))]));
   return out;
@@ -217,7 +244,7 @@ function tkey(t: Ty): string {
   if (t.str) p.push("s");
   if (t.bool) p.push("b");
   if (t.fn) p.push("f");
-  if (t.list) p.push(`[${tkey(t.list)}]`);
+  if (t.list) p.push(t.items ? `[${t.items.map(tkey).join(",")};]` : `[${tkey(t.list)}]`);
   if (t.rec) p.push(`{${[...t.rec.fields].sort().map(([k, v]) => `${k}:${tkey(v)}`).join(",")}${t.rec.open ? ",.." : ""}}`);
   for (const [k, a] of [...(t.ctors ?? [])].sort()) p.push(`${k}(${a.map(tkey).join(",")})`);
   if (t.refs?.size) p.push(`@${[...t.refs].sort().join("|")}`);
@@ -248,11 +275,11 @@ function typeNames(ctorOwner: Map<string, string>, ctors: Map<string, Ty[]>, sho
   const seen = new Set<string>();
   for (const [c, args] of ctors) {
     const owner = ctorOwner.get(c);
-    if (owner === "Option") {
-      if (seen.has("Option")) continue;
-      seen.add("Option");
-      const some = ctors.get("Some");
-      out.push(some ? `Option(${show(some[0])})` : "Option");
+    if (owner === "Option" || owner === "Result") {
+      if (seen.has(owner)) continue;
+      seen.add(owner);
+      const holds = (owner === "Option" ? ["Some"] : ["Ok", "Error"]).map((n) => ctors.get(n));
+      out.push(holds.every((x) => !x) ? owner : `${owner}(${holds.map((x) => (x ? show(x[0]) : "Nothing")).join(", ")})`);
     } else if (owner) {
       if (!seen.has(owner)) { seen.add(owner); out.push(owner); }
     } else out.push(args.length ? `${c}(${args.map(show).join(", ")})` : c);
@@ -260,14 +287,16 @@ function typeNames(ctorOwner: Map<string, string>, ctors: Map<string, Ty[]>, sho
   return out;
 }
 
-export function printType(t: Ty, ctorOwner: Map<string, string> = new Map()): string {
-  const show = (x: Ty): string => printType(x, ctorOwner);
+/** `exact`: also say how long a list is when all of its elements are alike: `[Number, Number]`, not `[Number]`. */
+export function printType(t: Ty, ctorOwner: Map<string, string> = new Map(), exact = false): string {
+  const show = (x: Ty): string => printType(x, ctorOwner, exact);
   if (t.any) return "Any";
   const p: string[] = [];
   if (t.num) p.push("Number");
   if (t.str) p.push("String");
   if (t.bool) p.push("Bool");
-  if (t.list) p.push(`[${isEmpty(t.list) ? "" : show(t.list)}]`);
+  if (t.items && t.items.length > 1 && (exact || new Set(t.items.map(tkey)).size > 1)) p.push(`[${t.items.map(show).join(", ")}]`);
+  else if (t.list) p.push(`[${isEmpty(t.list) ? "" : show(t.list)}]`);
   if (t.rec) p.push(`{${[...t.rec.fields].map(([k, v]) => `${k}: ${show(v)}`).join(", ")}${t.rec.open ? (t.rec.fields.size ? ", ..." : "...") : ""}}`);
   if (t.ctors) p.push(...typeNames(ctorOwner, t.ctors, show));
   if (t.refs?.size) p.push(...[...t.refs].map((c) => (c === "*" ? "Actor" : c)));
@@ -299,16 +328,18 @@ function singular(t: Ty): string {
 
 // ---------------------------------------------------------------- builtins
 
-type Arg = "n" | "s" | "l" | "r" | "sl" | "*";
-const KIND_WORD: Record<Arg, string> = { n: "a number", s: "a string", l: "a list", r: "a record", sl: "a string or a list", "*": "" };
+type Arg = "n" | "s" | "l" | "r" | "sl" | "lo" | "o" | "*";
+const KIND_WORD: Record<Arg, string> = { n: "a number", s: "a string", l: "a list", r: "a record", sl: "a string or a list", lo: "a list, an Option or a Result", o: "an Option or a Result", "*": "" };
+const wraps = (t: Ty) => Object.keys(BUILTIN_CTORS).some((n) => t.ctors?.has(n));
 const fits = (t: Ty, k: Arg) =>
   k === "*" || t.any || isEmpty(t) ||
-  (k === "n" && !!t.num) || (k === "s" && !!t.str) || (k === "l" && !!t.list) || (k === "r" && !!t.rec) || (k === "sl" && !!(t.str || t.list));
+  (k === "n" && !!t.num) || (k === "s" && !!t.str) || (k === "l" && !!t.list) || (k === "r" && !!t.rec) || (k === "sl" && !!(t.str || t.list)) ||
+  (k === "lo" && !!(t.list || wraps(t))) || (k === "o" && wraps(t));
 const elem = (t: Ty): Ty => (t.any ? ANY : t.list ?? BOT);
 const sameList = (t: Ty): Ty => (t.any ? listOf(ANY) : t.list ? listOf(t.list) : BOT);
 
 /** Argument kinds each builtin checks before doing anything, and its result. */
-const SIGS: Record<string, { args: Arg[]; ret: (a: Ty[], fnRet: Ty) => Ty; lambda?: number }> = {
+const SIGS: Record<string, { args: Arg[]; ret: (a: Ty[], fnRet: Ty, written: Expr[]) => Ty; lambda?: number }> = {
   abs: { args: ["n"], ret: () => NUM }, floor: { args: ["n"], ret: () => NUM }, ceil: { args: ["n"], ret: () => NUM },
   round: { args: ["n"], ret: () => NUM }, sqrt: { args: ["n"], ret: () => NUM }, pow: { args: ["n", "n"], ret: () => NUM },
   clamp: { args: ["n", "n", "n"], ret: () => NUM },
@@ -316,12 +347,20 @@ const SIGS: Record<string, { args: Arg[]; ret: (a: Ty[], fnRet: Ty) => Ty; lambd
   max: { args: [], ret: (a) => (a.length === 1 ? elem(a[0]) : a.reduce(join, BOT)) },
   sum: { args: ["l"], ret: () => NUM }, avg: { args: ["l"], ret: () => NUM }, number: { args: ["s"], ret: () => NUM },
   str: { args: ["*"], ret: () => STR }, show: { args: ["*"], ret: () => STR },
+  div: { args: ["n", "n"], ret: () => NUM },
+  chars: { args: ["s"], ret: () => listOf(STR) }, digit: { args: ["s"], ret: () => option(NUM) }, replace: { args: ["s", "s", "s"], ret: () => STR },
+  repeat: { args: ["s", "n"], ret: () => STR }, pad_left: { args: ["s", "n", "s"], ret: () => STR }, pad_right: { args: ["s", "n", "s"], ret: () => STR },
+  numbered: { args: ["l", "n"], ret: (a) => listOf(fixedList([NUM, elem(a[0])])) },
+  // of a size that is written out, how long each one is
+  windows: { args: ["l", "n"], ret: (a, _, [, size]) => listOf(size?.k === "num" && size.v >= 1 && size.v <= MOST_ITEMS ? fixedList(new Array<Ty>(size.v).fill(elem(a[0]))) : sameList(a[0])) },
   upper: { args: ["s"], ret: () => STR }, lower: { args: ["s"], ret: () => STR }, trim: { args: ["s"], ret: () => STR },
   split: { args: ["s", "s"], ret: () => listOf(STR) }, join: { args: ["l", "s"], ret: () => STR },
   startsWith: { args: ["s", "s"], ret: () => BOOL },
   len: { args: ["sl"], ret: () => NUM }, count: { args: ["l"], ret: () => NUM, lambda: 1 }, empty: { args: ["l"], ret: () => BOOL }, "%empty": { args: ["l"], ret: () => BOOL }, "%noclause": { args: ["s", "l"], ret: () => BOT }, "%random": { args: ["*"], ret: () => NUM }, "%log": { args: ["n"], ret: () => NUM }, "%exp": { args: ["n"], ret: () => NUM },
   contains: { args: ["sl"], ret: () => BOOL },
-  map: { args: ["l"], ret: (_, f) => listOf(f), lambda: 1 },
+  map: { args: ["lo"], ret: (a, f) => (a[0].any ? ANY : join(a[0].list ? listOf(f) : BOT, holding(a[0], f))), lambda: 1 },
+  // what holds no value stays as it is; a value goes on to whatever the step gives
+  and_then: { args: ["o"], ret: (a, f) => (a[0].any ? ANY : [...(a[0].ctors ?? [])].reduce((t, [n, x]) => (n === "None" || n === "Error" ? join(t, { ctors: new Map([[n, x]]) }) : t), f)), lambda: 1 },
   filter: { args: ["l"], ret: (a) => sameList(a[0]), lambda: 1 },
   fold: { args: ["l"], ret: () => ANY },
   any: { args: ["l"], ret: () => BOOL, lambda: 1 }, all: { args: ["l"], ret: () => BOOL, lambda: 1 },
@@ -334,10 +373,10 @@ const SIGS: Record<string, { args: Arg[]; ret: (a: Ty[], fnRet: Ty) => Ty; lambd
   unique: { args: ["l"], ret: (a) => sameList(a[0]) },
   range: { args: ["n", "n"], ret: () => listOf(NUM) },
   flatten: { args: ["l"], ret: (a) => { const e = elem(a[0]); return e.any ? listOf(ANY) : listOf(e.list ?? BOT); } },
-  zip: { args: ["l", "l"], ret: (a) => listOf(listOf(join(elem(a[0]), elem(a[1])))) },
+  zip: { args: ["l", "l"], ret: (a) => listOf(fixedList([elem(a[0]), elem(a[1])])) },
   keys: { args: ["r"], ret: () => listOf(STR) },
   get: { args: ["r", "s"], ret: () => ANY }, has: { args: ["r", "s"], ret: () => BOOL },
-  getOr: { args: ["*", "*"], ret: (a) => (a[0].ctors?.has("Some") && !a[0].any ? join(a[0].ctors.get("Some")![0], a[1]) : ANY) },
+  getOr: { args: ["o", "*"], ret: (a) => (a[0].any ? ANY : join(inside({ ctors: a[0].ctors }), a[1])) },
   typeOf: { args: ["*"], ret: () => STR },
 };
 
@@ -372,8 +411,10 @@ function toPat(e: Expr, seen = new Set<string>()): Pat {
  * A value no row of the pattern matrix matches, as a vector of patterns, or null if
  * the rows cover everything (Maranget's usefulness algorithm, returning a witness).
  */
-function missing(rows: Pat[][], n: number, family: (c: string) => { name: string; arity: number }[] | null): Pat[] | null {
+function missing(rows: Pat[][], n: number, family: (c: string) => { name: string; arity: number }[] | null, tys: (Ty | undefined)[] = []): Pat[] | null {
   if (n === 0) return rows.length ? null : [];
+  // a list known to have certain elements is only ever one of the two shapes
+  const items = tys[0]?.items;
   const heads = new Map<string, number>();
   let lits = false;
   for (const r of rows) {
@@ -381,7 +422,11 @@ function missing(rows: Pat[][], n: number, family: (c: string) => { name: string
     if (h.k === "c") heads.set(h.name, h.args.length);
     if (h.k === "lit") lits = true;
   }
-  const fam = heads.size ? family([...heads.keys()][0]) : null;
+  let fam = heads.size ? family([...heads.keys()][0]) : null;
+  if (fam && items && !lits && (heads.has("[]") || heads.has("::"))) fam = fam.filter((c) => c.name === (items.length ? "::" : "[]"));
+  const parts = (c: { name: string; arity: number }): (Ty | undefined)[] =>
+    c.name === "::" ? [items?.[0] ?? tys[0]?.list, items ? fixedList(items.slice(1)) : undefined]
+      : Array.from({ length: c.arity }, (_, i) => tys[0]?.ctors?.get(c.name)?.[i]);
   const complete = !!fam && !lits && fam.every((c) => heads.has(c.name));
   if (complete) {
     for (const c of fam!) {
@@ -391,12 +436,12 @@ function missing(rows: Pat[][], n: number, family: (c: string) => { name: string
         if (h.k === "_") spec.push([...new Array<Pat>(c.arity).fill(WILD), ...r.slice(1)]);
         else if (h.k === "c" && h.name === c.name) spec.push([...h.args, ...r.slice(1)]);
       }
-      const w = missing(spec, c.arity + n - 1, family);
+      const w = missing(spec, c.arity + n - 1, family, [...parts(c), ...tys.slice(1)]);
       if (w) return [{ k: "c", name: c.name, args: w.slice(0, c.arity) }, ...w.slice(c.arity)];
     }
     return null;
   }
-  const rest = missing(rows.filter((r) => r[0].k === "_").map((r) => r.slice(1)), n - 1, family);
+  const rest = missing(rows.filter((r) => r[0].k === "_").map((r) => r.slice(1)), n - 1, family, tys.slice(1));
   if (!rest) return null;
   const absent = fam?.find((c) => !heads.has(c.name));
   const head: Pat = absent && !lits ? { k: "c", name: absent.name, args: new Array<Pat>(absent.arity).fill(WILD) } : WILD;
@@ -470,6 +515,7 @@ export function declaredTy(p: CompiledProgram, t: TypeExpr, depth = DEPTH): Ty {
   const sub = (x: TypeExpr) => (depth > 0 ? declaredTy(p, x, depth - 1) : x.k !== "tname" ? ANY : p.types.some((d) => d.name === x.name) ? named(p, x.name) : declaredTy(p, x, 0));
   switch (t.k) {
     case "tlist": return listOf(sub(t.elem));
+    case "tfixed": return fixedList(t.items.map(sub));
     case "trec": return { rec: { fields: new Map(t.fields.map((f) => [f.name, sub(f.ty)])), open: false } };
     case "tunion": return t.alts.reduce((a, x) => join(a, declaredTy(p, x, depth)), BOT);
     case "tname":
@@ -480,6 +526,7 @@ export function declaredTy(p: CompiledProgram, t: TypeExpr, depth = DEPTH): Ty {
         case "Any": return ANY;
         case "Fn": return FN;
         case "Option": return option(t.args[0] ? sub(t.args[0]) : ANY);
+        case "Result": return result(t.args[0] ? sub(t.args[0]) : ANY, t.args[1] ? sub(t.args[1]) : ANY);
       }
       {
         const adt = p.types.find((x) => x.name === t.name);
@@ -508,7 +555,7 @@ class Typer {
   private final = false;
   private errors = new Map<string, FloorError>();
   private warnings = new Map<string, FloorError>();
-  private ctorOwner = new Map<string, string>([["Some", "Option"], ["None", "Option"]]);
+  private ctorOwner = new Map<string, string>(Object.entries(BUILTIN_CTORS).map(([n, c]) => [n, c.type]));
   private families = new Map<string, { name: string; arity: number }[]>();
   /** top-level spawned actors: name -> class */
   private spawned = new Map<string, string>();
@@ -533,6 +580,8 @@ class Typer {
     }
     const opt = [{ name: "Some", arity: 1 }, { name: "None", arity: 0 }];
     this.families.set("Some", opt).set("None", opt);
+    const res = [{ name: "Ok", arity: 1 }, { name: "Error", arity: 1 }];
+    this.families.set("Ok", res).set("Error", res);
     const bools = [{ name: "true", arity: 0 }, { name: "false", arity: 0 }];
     this.families.set("true", bools).set("false", bools);
     const lists = [{ name: "[]", arity: 0 }, { name: "::", arity: 2 }];
@@ -584,17 +633,21 @@ class Typer {
     if (!this.final || within(t, decl)) return;
     let shown = e ? `${this.print(e)} ` : "this ";
     const never = !t.any && isEmpty(meet(t, decl));
+    // where the declaration says how long a list is, say it of the value too
+    const exact = this.show(decl) !== this.showExact(decl) || /, /.test(this.show(decl));
+    const show = exact ? this.showExact : this.show;
     let tail = "";
     if (t.any && e?.k === "var" && c) {
       // blame the unannotated parameter the value came from
       const from = c.env.get(e.name)?.from ?? "";
-      if (from.startsWith("the ")) { shown = `${from} `; tail = `: annotate it, like ${e.name}: ${this.show(decl)}`; }
+      if (from.startsWith("the ")) { shown = `${from} `; tail = `: annotate it, like ${e.name}: ${show(decl)}`; }
     }
-    const what2 = t.any ? "could be anything" : `${never ? "is" : "could be"} ${this.show(t)}`;
-    this.err(`${what} is declared ${this.show(decl)}, but ${shown}${what2}${tail}`, loc);
+    const what2 = t.any ? "could be anything" : `${never ? "is" : "could be"} ${show(t)}`;
+    this.err(`${what} is declared ${show(decl)}, but ${shown}${what2}${tail}`, loc);
   }
 
   private show = (t: Ty) => printType(t, this.ctorOwner);
+  private showExact = (t: Ty) => printType(t, this.ctorOwner, true);
 
   run(): TypeReport {
     let converged = false;
@@ -830,7 +883,7 @@ class Typer {
    * Bind a pattern to a value of type `t`. Returns the new environment, or a reason
    * why no value of that type ever matches. `fresh`: names shadow (let, match).
    */
-  private bind(p: Expr, t: Ty, env: Env, fresh: boolean, from: string, positions?: Ty[]): Env | string {
+  private bind(p: Expr, t: Ty, env: Env, fresh: boolean, from: string): Env | string {
     if (p.k !== "var" && p.k !== "wild") t = open(t);
     if (isEmpty(t)) {
       // unreachable: bind everything to the empty type so nothing downstream is reported
@@ -876,14 +929,20 @@ class Typer {
       case "list": {
         if (!t.any && !t.list) return `${holds()}, never lists`;
         const e = elem(t);
+        const n = t.items?.length;
+        if (n !== undefined && (p.rest ? n < p.items.length : n !== p.items.length)) {
+          // how long lists are is data as often as it is a mistake, so a query just finds none
+          if (!fresh) return this.bind(p, BOT, env, fresh, from);
+          return `${from || "the value"} is a list of ${n}, never of ${p.items.length}${p.rest ? " or more" : ""}`;
+        }
         let out: Env = env;
         for (const [i, it] of p.items.entries()) {
-          const r = this.bind(it, positions?.[i] ?? e, out, fresh, from && `${from} (an element)`);
+          const r = this.bind(it, t.items?.[i] ?? e, out, fresh, from && `${from} (an element)`);
           if (typeof r === "string") return r;
           out = r;
         }
         if (p.rest) {
-          const r = this.bind(p.rest, t.any ? listOf(ANY) : t, out, fresh, from);
+          const r = this.bind(p.rest, t.any ? listOf(ANY) : t.items ? fixedList(t.items.slice(p.items.length)) : { list: t.list }, out, fresh, from);
           if (typeof r === "string") return r;
           out = r;
         }
@@ -917,7 +976,7 @@ class Typer {
       }
       case "self": return c.cls ? refsOf(c.cls.name) : BOT;
       case "now": return NUM;
-      case "wild": return ANY;
+      case "wild": case "alt": return ANY;
       case "var": {
         const v = c.env.get(e.name);
         if (v) return v.ty;
@@ -937,8 +996,9 @@ class Typer {
         return { ctors: new Map([[e.name, held ? args.map((a, i) => held[i] ?? a) : args]]) };
       }
       case "list": {
-        let el = BOT;
-        for (const it of e.items) el = join(el, this.expr(it, c));
+        const items = e.items.map((it) => this.expr(it, c));
+        if (!e.rest) return fixedList(items);
+        let el = items.reduce(join, BOT);
         if (e.rest) {
           const r = this.expr(e.rest, c);
           if (isEmpty(r)) return BOT;
@@ -992,12 +1052,10 @@ class Typer {
       case "match": {
         const v = this.expr(e.e, c);
         if (isEmpty(v)) return BOT;
-        // The synthetic list in a clause match is a tuple of separately typed arguments.
-        const positions = e.e.k === "list" && noClause(e.arms.at(-1)?.body)
-          ? e.e.items.map((a) => a.k === "var" ? c.env.get(a.name)?.ty ?? ANY : ANY) : undefined;
+        this.matched(e, v);
         let out = BOT;
         for (const arm of e.arms) {
-          const r = this.bind(arm.pat, v, c.env, true, "", positions);
+          const r = this.bind(arm.pat, v, c.env, true, "");
           if (typeof r === "string") continue;
           if (arm.guard) this.truth(this.expr(arm.guard, { ...c, env: r }), arm.guard.loc, "match guard");
           out = join(out, this.expr(arm.body, { ...c, env: r }));
@@ -1119,10 +1177,10 @@ class Typer {
       let fnRet: Ty = ANY;
       if (inline) {
         const env = new Map(c.env);
-        inline.params.forEach((pn, i) => env.set(pn, { ty: i === 0 ? elem(args[0]) : ANY, from: "" }));
+        inline.params.forEach((pn, i) => env.set(pn, { ty: i === 0 ? inside(args[0]) : ANY, from: "" }));
         fnRet = this.expr(inline.body, { ...c, env });
       }
-      return sig.ret(args, fnRet);
+      return sig.ret(args, fnRet, e.args);
     }
     const f = this.expr(e.fn, c);
     if (isEmpty(f)) return BOT;
@@ -1165,8 +1223,14 @@ class Typer {
         return NUM;
       case "<": case ">": {
         if (!any) {
-          const lk = compareKinds(l);
-          if (![...compareKinds(r)].some((k) => lk.has(k))) { this.err(`Can't compare ${singular(l)} with ${singular(r)}`, e.loc); return BOT; }
+          // constructors without fields are in the order of their type's declaration, so any two have one
+          const kinds = (t: Ty) => {
+            const k = compareKinds(t);
+            for (const [n, args] of open(t).ctors ?? []) if (!args.length && this.p.interp.ctorPlaces.has(n)) k.add(`/${this.ctorOwner.get(n)}`);
+            return k;
+          };
+          const lk = kinds(l);
+          if (![...kinds(r)].some((k) => lk.has(k))) { this.err(`Can't compare ${singular(l)} with ${singular(r)}`, e.loc); return BOT; }
         }
         return BOOL;
       }
@@ -1231,6 +1295,7 @@ class Typer {
       case "match": {
         const v = this.expr(s.e, c);
         if (isEmpty(v)) return;
+        this.matched(s, v);
         for (const arm of s.arms) {
           const r = this.bind(arm.pat, v, c.env, true, "");
           if (typeof r === "string") continue;
@@ -1294,19 +1359,23 @@ class Typer {
 
   // ----- exhaustiveness -----
 
+  /** What each match looks at, once types have settled. */
+  private subjects = new Map<object, Ty>();
+  private matched(m: object, t: Ty) { if (this.final) this.subjects.set(m, join(this.subjects.get(m) ?? BOT, t)); }
+
   /** Warn about every match, wherever it is, that some value falls through. */
   private exhaustiveness() {
     const visit = (x: unknown) => {
       if (!x || typeof x !== "object") return;
       if (Array.isArray(x)) { x.forEach(visit); return; }
       const o = x as Record<string, unknown>;
-      if (o.k === "match" && Array.isArray(o.arms) && "loc" in o) this.exhaustiveArms(o.arms as { pat: Expr; guard?: Expr }[], o.loc as Loc);
+      if (o.k === "match" && Array.isArray(o.arms) && "loc" in o) this.exhaustiveArms(o.arms as { pat: Expr; guard?: Expr }[], o.loc as Loc, this.subjects.get(o));
       for (const [k, v] of Object.entries(o)) if (k !== "loc" && k !== "c") visit(v);
     };
     visit(this.p.ast.decls);
   }
 
-  private exhaustiveArms(arms: { pat: Expr; guard?: Expr; body?: unknown }[], loc: Loc) {
+  private exhaustiveArms(arms: { pat: Expr; guard?: Expr; body?: unknown }[], loc: Loc, subject?: Ty) {
     // Merged clauses (semantics/clauses.ts) end in an arm that fails.
     const fails = arms.map((a) => noClause(a.body)).find((x) => x);
     const wild = this.p.frontend?.word("wild") || "_";
@@ -1318,14 +1387,14 @@ class Typer {
         return k === 1 ? [toPat(p)] : p.k === "list" ? p.items.map((a) => toPat(a, seen)) : [];
       };
       const rows = arms.filter((a) => !a.guard && !noClause(a.body)).map((a) => cols(a.pat));
-      const w = missing(rows, k, (n) => this.families.get(n) ?? null);
+      const w = missing(rows, k, (n) => this.families.get(n) ?? null, k === 1 ? [subject] : subject?.items);
       if (!w) return;
       if (w.every((p) => p.k === "_") && !rows.length) { this.warn(`Every clause of '${name}' has a guard, so a ${name} ${Array.isArray(arms[0].body) ? "message" : "call"} that fails them all is an error: add a clause without one`, loc); return; }
       this.warn(`No clause of '${name}' handles ${name}(${w.map((p) => printPat(p, wild)).join(", ")})`, loc);
       return;
     }
     const rows = arms.filter((a) => !a.guard).map((a) => [toPat(a.pat)]);
-    const w = missing(rows, 1, (name) => this.families.get(name) ?? null);
+    const w = missing(rows, 1, (name) => this.families.get(name) ?? null, [subject]);
     if (!w) return;
     const what = w[0].k === "_" ? `every value: add an arm for ${wild}` : printPat(w[0], wild);
     this.warn(`This match doesn't handle ${what}`, loc);

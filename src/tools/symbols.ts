@@ -167,6 +167,18 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
       case "var": local(scope, p.name, find(p.name, p.loc), kind); break;
       case "ctor": upper(p.name, find(p.name, p.loc), "constructor"); p.args.forEach((a) => bindPattern(a, scope, kind)); break;
       case "list": p.items.forEach((a) => bindPattern(a, scope, kind)); if (p.rest) bindPattern(p.rest, scope, kind); break;
+      // every alternative binds the same names: one of each, wherever it is written
+      case "alt":
+        p.alts.forEach((a, i) => {
+          if (!i) { bindPattern(a, scope, kind); return; }
+          const again = new Scope(scope);
+          bindPattern(a, again, kind);
+          for (const [n, id] of again.names) {
+            const s = symbols.get(id), first = symbols.get(scope.names.get(n) ?? "");
+            if (s && first) { first.uses.push(...s.uses); symbols.delete(id); }
+          }
+        });
+        break;
       default: expr(p, scope);
     }
   };
@@ -228,12 +240,14 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
         break;
       case "lambda": {
         const inner = new Scope(scope);
-        names(e.params, e.loc, e.loc.offset, inner);
+        if (e.pats) e.pats.forEach((p) => bindPattern(p, inner, "parameter"));
+        else names(e.params, e.loc, e.loc.offset, inner);
         expr(e.body, inner);
         break;
       }
       case "comp": { const inner = query(e.body, scope); expr(e.head, inner); break; }
       case "lookup": relation(e.rel, scope, e.loc); e.keys.forEach(go); break;
+      case "alt": e.alts.forEach(go); break;
     }
   }
 
@@ -290,6 +304,7 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
     switch (t.k) {
       case "tname": upper(t.name, find(t.name, t.loc)); t.args.forEach(type); break;
       case "tlist": type(t.elem); break;
+      case "tfixed": t.items.forEach(type); break;
       case "trec": t.fields.forEach((f) => type(f.ty)); break;
       case "tunion": t.alts.forEach(type); break;
     }

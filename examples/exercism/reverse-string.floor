@@ -1,6 +1,6 @@
 // Reverse String.
 
-fn reversed(s) is s.split("").reverse().join()
+fn reversed(s) is s.chars().reverse().join()
 
 test "reversed" {
   expect reversed("") = ""

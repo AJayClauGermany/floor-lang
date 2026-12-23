@@ -12,7 +12,7 @@ actor Game(pub word) {
 }
 
 fn masked(word, guessed) is
-  word.split("").map(c => if guessed.contains(c) then c else "_").join()
+  word.chars().map(c => if guessed.contains(c) then c else "_").join()
 
 fn outcome(word, guessed, mistakes) is
   if masked(word, guessed) = word then Win else if mistakes = 10 then Lose else Ongoing

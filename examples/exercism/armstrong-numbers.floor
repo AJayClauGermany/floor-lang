@@ -1,6 +1,6 @@
 // Armstrong Numbers: is the number the sum of its digits, each raised to the number of digits?
 
-fn digits(n) is str(n).split("").map(number)
+fn digits(n) is str(n).chars().map(number)
 
 fn armstrong(n) is
   let ds is digits(n) in

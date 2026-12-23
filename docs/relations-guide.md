@@ -133,7 +133,7 @@ The whole library:
 |---|---|
 | Transformations | `inverse(r)`, `compose(r, s)`, `union(r, s)`, `intersection(r, s)`, `difference(r, s)`, `closure(r)`, `symmetric_closure(r)` |
 | Properties, with gaps | `transitive` / `transitivity_gap`, `symmetric` / `symmetry_gap`, `antisymmetric` / `antisymmetry_gap`, `functional` / `functional_gap`, `subset(r, s)` / `subset_gap`, `equal(r, s)` |
-| Relative to a domain `d` | `identity(d)`, `restrict(r, d)`, `domain_gap(r, d)`, `reflexive(r, d)` / `reflexivity_gap`, `irreflexive` / `irreflexivity_gap`, `connex(r, d)` / `connexity_gap` (any two are related, one way or the other), `complement(r, d)`, `reflexive_closure(r, d)`, `preorder(r, d)`, `partial_order(r, d)`, `equivalence(r, d)` |
+| Relative to a domain `d` | `identity(d)`, `restrict(r, d)`, `domain_gap(r, d)`, `reflexive(r, d)` / `reflexivity_gap`, `irreflexive` / `irreflexivity_gap`, `comparable(r, d)` / `comparable_gap` (any two are related, one way or the other), `complement(r, d)`, `reflexive_closure(r, d)`, `preorder(r, d)`, `partial_order(r, d)`, `equivalence(r, d)` |
 | Sets (one column) | `set_union(a, b)`, `set_intersection`, `set_difference`, `set_complement(a, d)`, `set_product(a, b)`, `set_image(r, a)`, `set_subset` / `set_subset_gap`, `set_equal`, `set_disjoint` |
 | Spans of integers `s(lo, hi)` | `span_values(s)`, `span_restrict(s, c)`, `span_gap(s, c)`, `span_union(a, b)`, `span_intersection`, `span_difference`, `span_normal(s)`, `span_size(s)` |
 | Worlds | `possibly(valid, holds)`, `necessarily(valid, holds)`, `satisfiable(valid)` |

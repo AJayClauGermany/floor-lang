@@ -16,6 +16,7 @@ import { SENDER } from "./clauses.ts";
 import { NONE, SOME } from "./builtins.ts";
 import { checkInputEffects } from "./effects.ts";
 import { reorder, resolveAliases } from "./aliases.ts";
+import { lowerInput } from "./lower.ts";
 import { instanceNamed, resolveInstances } from "./generics.ts";
 import { resolvePast } from "./temporal.ts";
 import { resolveFormulas } from "./formulas.ts";
@@ -150,7 +151,7 @@ const newBuffer = (spawnCount = 0): Buffer => ({ spawnCount, ops: [], sends: [],
 function copyData(v: Value): Value {
   if (Array.isArray(v)) return v.map(copyData);
   if (v instanceof Ref) return new Ref(v.id);
-  if (v instanceof Ctor) return new Ctor(v.name, v.args.map(copyData));
+  if (v instanceof Ctor) return new Ctor(v.name, v.args.map(copyData), v.place);
   if (v instanceof Rec) return new Rec(Object.fromEntries(Object.entries(v.fields).map(([k, x]) => [k, copyData(x)])));
   return v;
 }
@@ -347,7 +348,7 @@ export class Runtime {
   /** Queue a message from the host; it is delivered on the next tick. */
   send(to: string | Ref, name: string, args: Value[] = [], from = "host") {
     if (this.stopped !== undefined) throw new FloorError(this.stopped);
-    this.pending.push({ to: new Ref(typeof to === "string" ? to.replace(/^@/, "") : to.id), name, args: copyRow(args), from });
+    this.pending.push({ to: new Ref(typeof to === "string" ? to.replace(/^@/, "") : to.id), name, args: copyRow(args).map((v) => this.interp.adopt(v)), from });
   }
 
   /** Run one tick. */
@@ -882,7 +883,7 @@ export class Runtime {
     if (!r) {
       const aliases = this.prog.interp.aliases;
       const interp = this.prog.interp;
-      r = resolveInstances(x, this.prog.generics, this.alias);
+      r = resolveInstances(lowerInput(x, interp.constants), this.prog.generics, this.alias);
       r = resolvePast(aliases.size ? resolveAliases(r, aliases) : r, this.hidden, (w) => this.prog.frontend?.word(w) ?? w) as T;
       r = resolveFormulas(r, { isRel: (n) => interp.relations.has(n), isFn: (n) => interp.globals.has(n), isKind: (n) => interp.kinds.has(n) });
       this.resolved.set(x, r);
@@ -910,7 +911,7 @@ export class Runtime {
     body = this.resolve(body);
     const r = this.record(tick);
     const db = this.view(r.base, r.derived);
-    const env = new Env(new Map(bound ?? []));
+    const env = new Env(new Map([...(bound ?? [])].map(([n, v]) => [n, this.interp.adopt(v)])));
     this.interp.allow(this.opts.searchLimit);
     return this.asRows(body, this.interp.solutions(body, env, { db, now: r.tick }), bound);
   }
@@ -1077,7 +1078,7 @@ export class Runtime {
     const bound = new Map<string, Value>();
     const args = pattern.map((v, i) => {
       const column = `%column${i}`;
-      if (v !== null) bound.set(column, v);
+      if (v !== null) bound.set(column, this.interp.adopt(v));
       return { k: "var" as const, name: column, loc: NOWHERE };
     });
     const r = this.record(tick);

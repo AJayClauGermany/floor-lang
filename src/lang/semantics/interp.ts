@@ -4,14 +4,15 @@
 
 import type { Alias } from "./aliases.ts";
 import type { Atom, BinOp, BodyItem, Expr } from "../core/model.ts";
-import { BUILTINS } from "./builtins.ts";
+import { BUILTINS, BUILTIN_CTORS } from "./builtins.ts";
+import { mod } from "../core/divide.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import type { Demand } from "./demand.ts";
 import { Elimination } from "./eliminate.ts";
 import { LazySet, type Tuple, type TupleSet } from "./tuples.ts";
 import {
-  Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type Value, ownName } from "./values.ts";
+  Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type CtorPlace, type Value, ownName } from "./values.ts";
 import { Solver } from "./solve.ts";
 import { RelationCatalog } from "./relations.ts";
 import { RANGE, Search, type Bounds } from "./search.ts";
@@ -230,6 +231,10 @@ export function exprRelations(
 /** The most function calls that can be inside each other. The compiled module counts the same (wasm). */
 export const MAX_CALLS = 3000;
 
+/** Two constructors without fields of one type, like Low and High: they have an order, the one of their declaration. */
+const sameChoice = (a: Value, b: Value) =>
+  a instanceof Ctor && b instanceof Ctor && !a.args.length && !b.args.length && !!a.place && a.place.type === b.place?.type;
+
 export class Interp {
   /** The private parameters and state of actor classes, as `Class.name`: no relation, so a query can't read them. */
   readonly hidden = new Map<string, "parameter" | "state">();
@@ -249,13 +254,24 @@ export class Interp {
     return fields.length === e.args.length ? null : new FloorError(`${e.name} takes ${fields.length} argument${fields.length === 1 ? "" : "s"} but got ${e.args.length}`, e.loc);
   }
   /** constructor name -> field names */
-  readonly ctors = new Map<string, string[]>([["Some", ["value"]], ["None", []]]);
+  readonly ctors = new Map<string, string[]>(Object.entries(BUILTIN_CTORS).map(([n, c]) => [n, c.fields]));
+  /** constructor name -> where its type's declaration puts it (see `compare`) */
+  readonly ctorPlaces = new Map<string, CtorPlace>();
+  /** A value from outside the program, ordered as the program orders its own. */
+  adopt(v: Value): Value {
+    if (Array.isArray(v)) return v.map((x) => this.adopt(x));
+    if (v instanceof Ctor) return new Ctor(v.name, v.args.map((x) => this.adopt(x)), this.ctorPlaces.get(v.name));
+    if (v instanceof Rec) return new Rec(Object.fromEntries(Object.entries(v.fields).map(([k, x]) => [k, this.adopt(x)])));
+    return v;
+  }
   readonly catalog = new RelationCatalog();
   readonly relations = this.catalog.tables;
   /** actor class and interface names, usable as unary membership relations */
   readonly kinds = new Set<string>();
   /** alias -> the relation it stands for (see aliases.ts) */
   aliases = new Map<string, Alias>();
+  /** The program's constants, which a query from the host can name too (see lower.ts). */
+  constants: ReadonlySet<string> = new Set();
   /** Lambdas whose bodies read facts or the clock (see effects.ts): they can't be kept in public state. */
   readonly openLambdas = new WeakSet<Expr>();
   /** Functions declared `! reads` -> every relation they read (see effects.ts). */
@@ -341,6 +357,7 @@ export class Interp {
         return s;
       }
       case "ref": return new Ref(e.name);
+      case "alt": throw new FloorError("'|' between patterns can only be in a match arm or a clause", e.loc);
       case "self":
         if (!ctx.self) throw new FloorError(`${this.q("self")} only exists inside an actor's handlers`, e.loc);
         return ctx.self;
@@ -362,7 +379,7 @@ export class Interp {
         if (this.kinds.has(e.name)) return this.atomTest({ rel: e.name, args: e.args, loc: e.loc }, env, ctx);
         const wrong = this.wrongCtor(e);
         if (wrong) throw wrong;
-        return new Ctor(e.name, e.args.map((a) => this.eval(a, env, ctx)));
+        return new Ctor(e.name, e.args.map((a) => this.eval(a, env, ctx)), this.ctorPlaces.get(e.name));
       }
       case "list": {
         const items = e.items.map((a) => this.eval(a, env, ctx));
@@ -502,11 +519,11 @@ export class Interp {
       case "-": case "*": case "/": case "%": {
         if (typeof a !== "number" || typeof b !== "number") throw new FloorError(`'${op}' needs numbers, not ${typeName(a)} and ${typeName(b)}`, loc);
         if ((op === "/" || op === "%") && b === 0) throw new FloorError("Division by zero", loc);
-        return op === "-" ? a - b : op === "*" ? a * b : op === "/" ? a / b : a % b;
+        return op === "-" ? a - b : op === "*" ? a * b : op === "/" ? a / b : mod(a, b);
       }
       case "<": case ">": {
         // <=, >= and != are notation: the parser writes a <= b as not (a > b).
-        if (typeName(a) !== typeName(b)) throw new FloorError(`Can't compare ${typeName(a)} with ${typeName(b)}`, loc);
+        if (typeName(a) !== typeName(b) && !sameChoice(a, b)) throw new FloorError(`Can't compare ${typeName(a)} with ${typeName(b)}`, loc);
         const c = compare(a, b);
         return op === "<" ? c < 0 : c > 0;
       }
@@ -530,6 +547,13 @@ export class Interp {
         if (err instanceof FloorError && !err.loc) err.loc = loc;
         throw err;
       }
+    }
+    if (f instanceof Closure && f.constant) {
+      const c = f.constant;
+      if (c.value !== undefined) return c.value;
+      if (c.busy) throw new FloorError(`'${f.name}' is defined in terms of itself`, loc);
+      c.busy = true;
+      try { return c.value = this.eval(f.body, f.env, ctx); } finally { delete c.busy; }
     }
     if (f instanceof Closure) {
       if (args.length !== f.params.length) {

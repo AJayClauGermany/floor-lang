@@ -5,10 +5,11 @@
 // aggregation are only applied to relations that are already complete.
 
 import { collectAliases, resolveAliases } from "./aliases.ts";
+import { lower } from "./lower.ts";
 import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, Stmt, TestItem, TypeExpr } from "../core/model.ts";
 import { Interp, boundBy, exprRelations, isEmptyCall, isPattern, patVars, prevRel, refs, type Plan } from "./interp.ts";
 import { byPlace, FloorError, lineOf, type Loc } from "../core/errors.ts";
-import { BUILTINS } from "./builtins.ts";
+import { BUILTINS, BUILTIN_CTORS } from "./builtins.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import { Closure, Env, isFn, key, show, tupleKey, type Value } from "./values.ts";
 import { declaredTy, inferTypes, isEmpty, meet, printType, within, type Ty, type TypeInfo } from "./types.ts";
@@ -50,7 +51,7 @@ export interface RelInfo {
 }
 
 /** Type names every program has. A declared type, class or interface can't reuse them. */
-export const BUILTIN_TYPES = new Map<string, number>([["Number", 0], ["String", 0], ["Bool", 0], ["Any", 0], ["Fn", 0], ["Option", 1]]);
+export const BUILTIN_TYPES = new Map<string, number>([["Number", 0], ["String", 0], ["Bool", 0], ["Any", 0], ["Fn", 0], ["Option", 1], ["Result", 2]]);
 
 export interface RuleInfo {
   id: number;
@@ -287,6 +288,10 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   // aliases are only other names: rewrite them away before anything reads the program
   const aliasError = (e: FloorError) => { e.phase = "check"; errors.push(e); };
   const source = ast;
+  // shorter ways to write something else, written out
+  const lowered = lower(ast, aliasError);
+  ast = lowered.ast;
+  interp.constants = lowered.constants;
   // relation parameters: each use of a definition becomes an ordinary relation with its own rules
   const generic = expandGenerics(ast, aliasError, opts.library, opts.offer);
   const expanded = generic.ast;
@@ -312,6 +317,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   for (const [d, w] of temporal.written) written.set(d, written.get(w) ?? w);
   for (const [d, w] of formulas.written) written.set(d, written.get(w) ?? w);
   for (const [d, w] of clauses.written) written.set(d, written.get(w) ?? w);
+  for (const d of ast.decls) { const w = lowered.written.get(written.get(d) ?? d); if (w) written.set(d, w); }
   const rels = interp.catalog.tables;
   const actors = new Map<string, ActorClass>();
   const interfaces = new Map<string, { name: string; msgs: { name: string; params: string[] }[] }>();
@@ -342,15 +348,19 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
         case "type":
           types.push(d);
           for (const c of d.ctors) {
+            if (Object.hasOwn(BUILTIN_CTORS, c.name)) throw new FloorError(`${c.name} is built in: it is a constructor of ${BUILTIN_CTORS[c.name].type}. Use that type, or give this constructor another name.`, d.loc);
             if (interp.ctors.has(c.name)) throw new FloorError(`Constructor '${c.name}' is defined twice`, d.loc);
             interp.ctors.set(c.name, c.fields);
+            interp.ctorPlaces.set(c.name, { type: d.name, at: d.ctors.indexOf(c) });
           }
           break;
         case "fn":
           if (rels.has(d.name)) throw new FloorError(`'${d.name}' is already a table, so it can't also be a function`, d.loc);
           if (interp.globals.has(d.name) && fns.includes(d.name)) throw new FloorError(`Function '${d.name}' is defined twice`, d.loc);
           interp.catalog.define(d);
-          interp.globals.set(d.name, new Closure(d.name, d.params, d.body, globalEnv));
+          { const f = new Closure(d.name, d.params, d.body, globalEnv);
+            if (d.constant) f.constant = {};
+            interp.globals.set(d.name, f); }
           fns.push(d.name);
           break;
         case "interface":
@@ -439,14 +449,15 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
         case "tname": {
           const n = BUILTIN_TYPES.get(t.name);
           if (n === undefined && !typeNames.has(t.name)) {
-            throw new FloorError(interp.unknown("type", t.name, t.loc, ". Types are Number, String, Bool, Any, Fn, Option(T), [T], {field: T}, and the names of your types, actor classes and interfaces."), t.loc);
+            throw new FloorError(interp.unknown("type", t.name, t.loc, ". Types are Number, String, Bool, Any, Fn, Option(T), Result(T, E), [T], [T, U], {field: T}, and the names of your types, actor classes and interfaces."), t.loc);
           }
           if ((n ?? 0) !== t.args.length) {
-            throw new FloorError(n ? `${t.name} needs ${n} type argument${n === 1 ? "" : "s"}, like ${t.name}(Number)` : `'${t.name}' takes no type arguments`, t.loc);
+            throw new FloorError(n ? `${t.name} needs ${n} type argument${n === 1 ? "" : "s"}, like ${t.name}(${n === 1 ? "Number" : "Number, String"})` : `'${t.name}' takes no type arguments`, t.loc);
           }
           break;
         }
         case "tlist": checkType(t.elem); break;
+        case "tfixed": t.items.forEach(checkType); break;
         case "trec": t.fields.forEach((f) => checkType(f.ty)); break;
         case "tunion": t.alts.forEach(checkType); break;
       }

@@ -1,7 +1,7 @@
 // Bob: a teenager who has five answers to anything you say.
 
 fn silent(said) is trim(said) = ""
-fn question(said) is trim(said).split("").last() = Some("?")
+fn question(said) is trim(said).chars().last() = Some("?")
 fn shouting(said) is upper(said) = said and lower(said) != said
 
 fn bob(said) if silent(said) is "Fine. Be that way!"

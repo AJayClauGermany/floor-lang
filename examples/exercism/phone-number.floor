@@ -1,11 +1,9 @@
 // Phone Number: clean up a North American number, or say what is wrong with it.
 
-type Cleaned is Ok(digits) | Error(why)
-
 fn clean(phrase) is
-  let cs is phrase.split("").filter(c => not "+()-. ".contains(c)) in
+  let cs is phrase.chars().filter(c => not "+()-. ".contains(c)) in
   if cs.any(c => "abcdefghijklmnopqrstuvwxyz".contains(lower(c))) then Error("letters not permitted")
-  else if cs.any(c => not "0123456789".contains(c)) then Error("punctuations not permitted")
+  else if cs.any(c => c.digit() = None) then Error("punctuations not permitted")
   else without_country(cs)
 
 fn without_country(ds) if len(ds) < 10 is Error("must not be fewer than 10 digits")

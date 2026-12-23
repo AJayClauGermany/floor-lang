@@ -1,15 +1,13 @@
 // Word Search: where do words start and end in a grid of letters, in any of eight directions?
 
-fn indexed(xs) is zip(range(0, len(xs)), xs)
-
 relation puzzle(name, lines, words)
 rule letter(p, x + 1, y + 1, c) if
-  puzzle(p, lines, _), [y, line] in indexed(lines), [x, c] in indexed(line.split(""))
+  puzzle(p, lines, _), [y, line] in lines.numbered(0), [x, c] in line.chars().numbered(0)
 
 rule direction(dx, dy) if dx in [-1, 0, 1], dy in [-1, 0, 1], dx != 0 or dy != 0
 
 rule spelling(p, word, i, c) if
-  puzzle(p, _, words), word in words, [i, c] in indexed(word.split(""))
+  puzzle(p, _, words), word in words, [i, c] in word.chars().numbered(0)
 
 rule found(p, word, [x, y], [x + dx * last, y + dy * last]) if
   spelling(p, word, 0, initial), letter(p, x, y, initial),

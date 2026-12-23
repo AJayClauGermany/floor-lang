@@ -4,7 +4,7 @@ fn find_in(xs, x) is search(xs, x, 0, len(xs) - 1)
 
 fn search(_, _, low, high) if low > high is None
 fn search(xs, x, low, high) is
-  let middle is floor((low + high) / 2) in
+  let middle is div(low + high, 2) in
   match nth(xs, middle) {
     Some(y) if x < y => search(xs, x, low, middle - 1),
     Some(y) if x > y => search(xs, x, middle + 1, high),

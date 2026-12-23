@@ -6,7 +6,7 @@
 
 import type { Program, Trivia } from "./model.ts";
 
-const METADATA = new Set(["loc", "c", "order", "dot", "written", "asRelation", "asRecord", "patch", "sceneName"]);
+const METADATA = new Set(["loc", "c", "order", "dot", "written", "asRelation", "asRecord", "patch", "sceneName", "bare"]);
 
 /** A canonical JSON string of a model value, without spans, comments or print hints. */
 export function canonical(x: unknown): string {

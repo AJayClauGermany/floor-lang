@@ -13,6 +13,7 @@
 //
 // The shapes are the ones componentize-js and jco use for WIT values: a list is an
 // array, `option<T>` is the value or `undefined`, an enum case is its name ("calm"), a
+// `result<T, E>` is `{ tag: "ok", val }` or `{ tag: "err", val }`, a
 // variant case is `{ tag: "angry", val }` (a tuple, as an array, if the constructor has
 // several arguments), a record is an object whose keys are its fields' WIT names in
 // lowerCamelCase, and an actor is its id ("ana").
@@ -54,6 +55,7 @@ export function witCodec(types: WitDef[] = []): WitCodec {
     if (typeof t === "string") return x as Value;
     if ("list" in t) return Array.from(x as ArrayLike<unknown>, (e) => into(e, t.list));
     if ("option" in t) return x === undefined || x === null ? new Ctor("None", []) : new Ctor("Some", [into(x, t.option)]);
+    if ("result" in t) { const r = x as { tag: "ok" | "err"; val: unknown }; return r.tag === "ok" ? new Ctor("Ok", [into(r.val, t.result.ok)]) : new Ctor("Error", [into(r.val, t.result.error)]); }
     if ("tuple" in t) return (x as unknown[]).map((e, i) => into(e, t.tuple[i]));
     const d = defs.get(t.def)!;
     if (d.record) {
@@ -80,7 +82,11 @@ export function witCodec(types: WitDef[] = []): WitCodec {
       if (!(v instanceof Ctor) || !(v.name === "None" || v.name === "Some")) return wrong();
       return v.name === "None" ? undefined : out(v.args[0], t.option, what);
     }
-    if ("tuple" in t) return Array.isArray(v) ? v.map((e, i) => out(e, t.tuple[i], what)) : wrong();
+    if ("result" in t) {
+      if (!(v instanceof Ctor) || !(v.name === "Ok" || v.name === "Error")) return wrong();
+      return v.name === "Ok" ? { tag: "ok", val: out(v.args[0], t.result.ok, what) } : { tag: "err", val: out(v.args[0], t.result.error, what) };
+    }
+    if ("tuple" in t) return Array.isArray(v) && v.length === t.tuple.length ? v.map((e, i) => out(e, t.tuple[i], what)) : wrong();
     const d = defs.get(t.def)!;
     if (d.record) {
       // exactly the fields the type has: one more would be lost at the boundary
@@ -155,7 +161,7 @@ export function typedExports(prog: CompiledProgram, effects: Record<string, Fn>,
     functions[camel(f.name)] = (...args) => {
       const fn = prog.interp.globals.get(f.fn) as Closure;
       try {
-        return out(prog.interp.call(fn, args.map((a, k) => into(a, f.params[k].type))), f.result, `${f.fn}'s result`);
+        return out(prog.interp.call(fn, args.map((a, k) => prog.interp.adopt(into(a, f.params[k].type)))), f.result, `${f.fn}'s result`);
       } catch (e) {
         if (e instanceof FloorError) throw e.message;
         throw e instanceof Error ? e.message : e;

@@ -52,8 +52,8 @@ export function paramsText(ps: string[], types?: Annotations, pats?: Expr[], pub
 export function typeExpr(f: Form): TypeExpr {
   const { text, items, loc } = f;
   if (text === "[") {
-    check(f, 1);
-    return { k: "tlist", elem: typeExpr(items[0]), loc };
+    check(f, 1, Infinity);
+    return items.length > 1 ? { k: "tfixed", items: items.map(typeExpr), loc } : { k: "tlist", elem: typeExpr(items[0]), loc };
   }
   if (text === "{") {
     const open = items.at(-1)?.text === "...";
@@ -83,6 +83,7 @@ export function typeText(t: TypeExpr): string {
   switch (t.k) {
     case "tname": return t.args.length ? form(t.name, t.args.map(typeText)) : t.name;
     case "tlist": return `[${typeText(t.elem)}]`;
+    case "tfixed": return `[${t.items.map(typeText).join(" ")}]`;
     case "trec": {
       const fields = t.fields.map(x => `${x.name}: ${typeText(x.ty)}`);
       if (t.open) fields.push("...");
@@ -108,7 +109,7 @@ function arm(f: Form): Arm<Expr> {
 }
 
 const binary = new Set<string>(["or", "and", "==", "<", ">", "++", "+", "-", "*", "/", "%"] satisfies BinOp[]);
-const forms = new Set(["not", "=", "!=", "<=", ">=", "|>", "fn", "if", "let", "match", "lookup", "comp", "interpolate", ".", "var", "call"]);
+const forms = new Set(["not", "=", "!=", "<=", ">=", "|>", "fn", "if", "let", "match", "lookup", "comp", "interpolate", ".", "var", "call", "|"]);
 
 /** Also used by the query reader to distinguish goals from conditions. */
 export function special(s: string): boolean { return binary.has(s) || forms.has(s); }
@@ -137,9 +138,15 @@ function application(f: Form): Expr {
       const x = expr(a), r = expr(b);
       return r.k === "call" ? { ...r, args: [x, ...r.args], loc } : { k: "call", fn: r, args: [x], loc };
     }
-    case "fn":
+    case "fn": {
       check(f, 3);
-      return { k: "lambda", params: list(a, "[").map(simple), body: expr(b), loc };
+      const { params: names, pats, types } = params(a, true);
+      if (types) fail(a, "A lambda's parameters have no types");
+      return { k: "lambda", params: names, ...(pats ? { pats } : {}), body: expr(b), loc };
+    }
+    case "|":
+      check(f, 3, Infinity);
+      return { k: "alt", alts: items.slice(1).map(pattern).flatMap(p => p.k === "alt" ? p.alts : [p]), loc };
     case "if":
       check(f, 4);
       return { k: "if", cond: expr(a), t: expr(b), e: expr(c), loc };
@@ -248,7 +255,9 @@ export function ex(e: Expr): string {
     }
     case "ctor": return e.args.length ? form(e.name, e.args.map(ex)) : e.name;
     case "qcall": return form(`${e.cls}.${e.name}`, e.args.map(ex));
+    case "alt": return form("|", e.alts.map(ex));
     case "call": {
+      if (e.bare && e.fn.k === "var") return ex(e.fn);
       const fn = ex(e.fn);
       // A literal constructor or Class.field in head position would change the node kind.
       return form(special(fn) || /^[A-Z]/.test(fn) ? `call ${fn}` : fn, e.args.map(ex));
@@ -263,7 +272,7 @@ export function ex(e: Expr): string {
     case "binary": return `(${e.op} ${ex(e.l)} ${ex(e.r)})`;
     case "if": return `(if ${ex(e.cond)} ${ex(e.t)} ${ex(e.e)})`;
     case "let": return `(let ${pat(e.pat)} ${ex(e.value)} ${ex(e.body)})`;
-    case "lambda": return `(fn ${paramsText(e.params)} ${ex(e.body)})`;
+    case "lambda": return `(fn ${paramsText(e.params, undefined, e.pats)} ${ex(e.body)})`;
     case "match": {
       const subject = ex(e.e);
       const arms = e.arms.map(a => `[${pat(a.pat)}${a.guard ? ` (guard ${ex(a.guard)})` : ""} ${ex(a.body)}]`);

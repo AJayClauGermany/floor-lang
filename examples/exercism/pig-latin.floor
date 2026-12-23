@@ -3,10 +3,10 @@
 fn vowel(c) is "aeiou".contains(c)
 
 fn starts_with_vowel_sound(word) is
-  vowel(word.split("").first().getOr("")) or word.startsWith("xr") or word.startsWith("yt")
+  vowel(word.chars().first().getOr("")) or word.startsWith("xr") or word.startsWith("yt")
 
 fn pig(word) if starts_with_vowel_sound(word) is word ++ "ay"
-fn pig(word) is move_consonants([], word.split("")).join() ++ "ay"
+fn pig(word) is move_consonants([], word.chars()).join() ++ "ay"
 
 // Consonants move to the end up to the first vowel. "qu" moves whole, and y is a vowel unless it comes first.
 fn move_consonants(moved, ["q", "u", ...rest]) is rest ++ moved ++ ["q", "u"]

@@ -1,19 +1,17 @@
 // Kindergarten Garden: each child has two cups next to each other, in both rows.
 
-fn numbered(xs) is zip(range(1, len(xs) + 1), xs)
-
 fact seed("G", "grass"), seed("C", "clover"), seed("R", "radishes"), seed("V", "violets")
 
-rule child(n, name) if [n, name] in numbered([
+rule child(n, name) if [n, name] in [
   "Alice", "Bob", "Charlie", "David", "Eve", "Fred",
   "Ginny", "Harriet", "Ileana", "Joseph", "Kincaid", "Larry",
-])
+].numbered(1)
 
 relation garden(name, diagram)
 rule cup(g, row, column, plant) if
   garden(g, diagram),
-  [row, line] in numbered(diagram.split("\n")),
-  [column, letter] in numbered(line.split("")),
+  [row, line] in diagram.split("\n").numbered(1),
+  [column, letter] in line.chars().numbered(1),
   seed(letter, plant)
 
 rule grows(g, name, row, column, plant) if

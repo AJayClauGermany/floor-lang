@@ -1,10 +1,8 @@
 // Wordy: work out "What is 5 plus 13?", from left to right.
 
-type Answer is Ok(value) | Error(why)
-
 fn numeral(word) is
-  let ds is (if word.startsWith("-") then word.split("").rest() else word.split("")) in
-  ds != [] and ds.all(d => "0123456789".contains(d))
+  let ds is (if word.startsWith("-") then word.chars().rest() else word.chars()) in
+  ds != [] and ds.all(d => d.digit() != None)
 
 fn answer(question) is match question.split("?").join().split(" ") {
   ["What", "is", n, ...rest] if numeral(n) => work_out(number(n), rest),

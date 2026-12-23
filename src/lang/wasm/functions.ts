@@ -65,7 +65,7 @@ import type { CompiledProgram } from "../semantics/checker.ts";
 import { MAX_CALLS, refs, type Ctx, type Interp } from "../semantics/interp.ts";
 import type { Ty } from "../semantics/types.ts";
 import { BUILTINS } from "../semantics/builtins.ts";
-import { Builtin, Closure, Ctor, Env, Rec, Ref, tupleKey, type Value } from "../semantics/values.ts";
+import { Builtin, Closure, Ctor, Env, Rec, Ref, compare, tupleKey, type CtorPlace, type Value } from "../semantics/values.ts";
 import { assemble, Code, GC, OP, sleb, uleb, type Func, type FuncType, type FuncTypeDef, type Global, type Import, type ArrayType, type StructType, type ValType } from "./encode.ts";
 
 /**
@@ -108,7 +108,7 @@ export interface WasmBuild {
   /** @internal how to answer each `floor:reads` import */
   reads: { field: string; rel: string; kinds: (Kind | null)[] }[];
   /** constructors, by tag; empty if no compiled function uses a constructor, list or record */
-  ctors: { name: string; arity: number; fields: string[] }[];
+  ctors: { name: string; arity: number; fields: string[]; place?: CtorPlace }[];
   /** what each closure the module makes is: a lambda, with the variables it captures, or a named function */
   closures: ClosureSource[];
 }
@@ -170,7 +170,7 @@ function kindOfTy(t: Ty | undefined): Kind | null {
 }
 function kindOfAnnotation(t: TypeExpr | null | undefined, declared: Set<string>, classes: Set<string>): Kind | null | undefined {
   if (!t) return undefined;
-  if (t.k === "tlist") return "list";
+  if (t.k === "tlist" || t.k === "tfixed") return "list";
   if (t.k === "trec") return "rec";
   if (t.k !== "tname") return null;
   if (declared.has(t.name) || t.name === "Option") return "ctor";
@@ -183,7 +183,7 @@ const NUM1 = new Set(["abs", "floor", "ceil", "sqrt", "round"]);
 /** Builtins that take a function, by their number of arguments; the function is the last, and each call of it takes one argument (fold's, two). */
 const HOF: Record<string, number> = { map: 2, filter: 2, fold: 3, count: 2, any: 2, all: 2, find: 2, sortBy: 2 };
 /** Builtins that can be values, by their number of arguments: those with a WebAssembly version and a fixed number. */
-const BUILTIN_VALUES: Record<string, number> = { abs: 1, floor: 1, ceil: 1, sqrt: 1, round: 1, len: 1, pow: 2, clamp: 3 };
+const BUILTIN_VALUES: Record<string, number> = { abs: 1, floor: 1, ceil: 1, sqrt: 1, round: 1, len: 1, pow: 2, div: 2, clamp: 3 };
 /** A closure's fields: its source's id, its name, the values it captured, whether it is a builtin, then (by number of parameters) its code. */
 const C_SRC = 0, C_NAME = 1, C_ENV = 2, C_BUILTIN = 3, C_CODE = 4;
 
@@ -262,6 +262,7 @@ class Inference {
   private infer(e: Expr, scope: Map<string, K>, f: FnInfo): K {
     const want = (x: Expr, k: Kind) => unify(this.expr(x, scope, f), fixed(k));
     switch (e.k) {
+      case "alt": throw new Skip("has patterns that were not written out");
       case "num": return fixed("num");
       case "bool": return fixed("bool");
       case "str":
@@ -367,7 +368,7 @@ class Inference {
         if ((this.interp.globals.get(name) as Builtin).name !== name) throw new Skip(`calls ${name}, an imported name for ${(this.interp.globals.get(name) as Builtin).name}`);
         if (NUM1.has(name) && e.args.length === 1) { e.args.forEach((a) => want(a, "num")); return fixed("num"); }
         if ((name === "min" || name === "max") && e.args.length >= 2) { e.args.forEach((a) => want(a, "num")); return fixed("num"); }
-        if (name === "pow" && e.args.length === 2) { e.args.forEach((a) => want(a, "num")); return fixed("num"); }
+        if ((name === "pow" || name === "div") && e.args.length === 2) { e.args.forEach((a) => want(a, "num")); return fixed("num"); }
         if (name === "clamp" && e.args.length === 3) { e.args.forEach((a) => want(a, "num")); return fixed("num"); }
         if (name === "len" && e.args.length === 1 && e.args[0].k === "comp") { this.count(e.args[0], scope, f); return fixed("num"); }
         if (name === "len" && e.args.length === 1) {
@@ -499,7 +500,7 @@ class Inference {
 const G_DEPTH = 0, G_FUEL = 1, G_TRAP = 2, G_FIRST_TEXT = 3;
 /** Helpers only the module's own code calls; the others are for its host. */
 const INTERNAL = new Set([
-  "floor:rem", "floor:pow", "floor:text-eq", "floor:text-cmp", "floor:text-cat", "floor:join", "floor:num-text", "floor:quote", "floor:show", "floor:display", "floor:find", "floor:eq", "floor:rank", "floor:compare", "floor:concat", "floor:slice", "floor:merge", "floor:get",
+  "floor:rem", "floor:pow", "floor:text-eq", "floor:text-cmp", "floor:text-cat", "floor:text-chars", "floor:join", "floor:num-text", "floor:quote", "floor:show", "floor:display", "floor:find", "floor:eq", "floor:rank", "floor:compare", "floor:concat", "floor:slice", "floor:merge", "floor:get",
   ...Object.keys(HOF).map((n) => `floor:call-${n}`),
 ]);
 /** The struct or array type of a kind's references. */
@@ -639,7 +640,9 @@ class Gen {
     const local = (k: Kind) => { locals.push(VT[k]); return 1 + n + locals.length - 1; };
     const code = new Code();
     if (name === "len") {
-      code.get(1).ref(GC.refCast, "array").gc(GC.arrayLen).op(OP.f64ConvertI32U);
+      code.get(1).ref(GC.refTest, T_STR).begin("if", "i32").get(1).ref(GC.refCast, T_STR);
+      this.callFixup(code, "floor:text-chars");
+      code.op(OP.else).get(1).ref(GC.refCast, "array").gc(GC.arrayLen).op(OP.end, OP.f64ConvertI32U);
     } else {
       const scope = new Map<string, number>();
       const args: Expr[] = [];
@@ -820,6 +823,15 @@ class Gen {
     tcat.get(2).get(0); len(tcat); tcat.get(1).i32(0).get(1); len(tcat); tcat.gc(GC.arrayCopy, T_STR, T_STR);
     tcat.get(2);
     add("floor:text-cat", [S, S], S, tcat, [S]);
+
+    // floor:text-chars(s): how many characters a text has (core/text.ts). From U+0300 on, what
+    // makes one is data the module doesn't have, so it traps and the interpreter counts them.
+    const chars = new Code();
+    loop(chars, 1, () => { chars.get(0); len(chars); }, () => {
+      chars.get(0).get(1).gc(GC.arrayGetU, T_STR).i32(0x300).op(OP.i32GeU).begin("if").op(OP.unreachable, OP.end);
+    });
+    chars.get(0); len(chars);
+    add("floor:text-chars", [S], "i32", chars, ["i32"]);
 
     // floor:join(parts): a list of strings, joined
     const join = new Code();
@@ -1086,7 +1098,7 @@ class Gen {
     rank(2, () => { cast(co, 0, T_STR); cast(co, 1, T_STR); call(co, "floor:text-cmp"); co.op(OP.return); });
     rank(3, () => { cast(co, 0, T_ACTOR).gc(GC.structGet, T_ACTOR, 0); cast(co, 1, T_ACTOR).gc(GC.structGet, T_ACTOR, 0); call(co, "floor:text-cmp"); co.op(OP.return); });
     rank(4, () => {
-      // tags are numbered in order of the constructors' names
+      // tags are numbered in the order of the constructors
       const tagOf = (l: number) => cast(co, l, T_CTOR).gc(GC.structGet, T_CTOR, 0);
       tagOf(0); tagOf(1); co.op(OP.i32Ne); answer(co, () => { co.i32(-1).i32(1); tagOf(0); tagOf(1); co.op(OP.i32LtU, OP.select); });
       this.ctors.forEach((k, id) => {
@@ -1717,6 +1729,15 @@ class Gen {
         go(args[0]); go(args[1]);
         this.callFixup(c, "floor:pow");
         return;
+      case "div": {
+        // as core/divide.ts, where the steps are explained
+        const a = local("num"), b = local("num"), r = local("num");
+        go(args[0]); c.set(a); go(args[1]);
+        c.tee(b).f64(0).op(OP.f64Eq).begin("if").op(OP.unreachable, OP.end);
+        c.get(a).get(b); this.callFixup(c, "floor:rem"); c.set(r);
+        c.get(a).get(r).op(OP.f64Sub).get(b).op(OP.f64Div, OP.f64Nearest).f64(0).op(OP.f64Add);
+        return;
+      }
       case "clamp": {
         // Math.min(hi, Math.max(lo, x)), as builtins.ts
         const x = local("num"), lo = local("num"), hi = local("num");
@@ -1744,7 +1765,12 @@ class Gen {
       }
       case "len": {
         const read = this.inf.reads.get(args[0]);
-        if (!read) { go(args[0]); c.gc(GC.arrayLen).op(OP.f64ConvertI32U); return; }
+        if (!read) {
+          go(args[0]);
+          if (this.kind(args[0]) === "str") this.callFixup(c, "floor:text-chars"); else c.gc(GC.arrayLen);
+          c.op(OP.f64ConvertI32U);
+          return;
+        }
         this.read(read, scope, c, local);
         if (!read.fresh.length) c.f64(0).op(OP.f64Gt, OP.f64ConvertI32S); // no named variables: one answer, or none
         return;
@@ -1840,8 +1866,9 @@ export function compileFunctions(prog: CompiledProgram): WasmBuild {
   // constructors: every one in the program gets a struct, if any compiled code uses one
   const gc = (k: K) => !PLAIN.has(kindOf(k));
   const usesCtors = [...fns.values()].some((f) => [...f.params, f.result].some(gc)) || [...inf!.kinds.values()].some(gc);
-  // in order of their names, so that comparing two tags compares the names, as values.ts compare does
-  const ctors = usesCtors ? [...prog.interp.ctors].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([name, fields]) => ({ name, arity: fields.length, fields })) : [];
+  // in the order values.ts compare gives them, so that comparing two tags compares the constructors
+  const places = prog.interp.ctorPlaces;
+  const ctors = usesCtors ? [...prog.interp.ctors].sort(([a], [b]) => compare(new Ctor(a, [], places.get(a)), new Ctor(b, [], places.get(b)))).map(([name, fields]) => ({ name, arity: fields.length, fields, place: places.get(name) })) : [];
   const gen = new Gen(inf!, order, usesCtors, ctors, (e) => prog.interp.openLambdas.has(e));
   const named = order.map((n) => gen.fn(fns.get(n)!));
   const closures = gen.closureFuncs();
@@ -1972,7 +1999,7 @@ export class WasmFunctions {
       }
       case "ctor": {
         const c = this.build.ctors[ex["floor:tag"](x) as number];
-        return new Ctor(c.name, Array.from({ length: c.arity }, (_, i) => this.decode(ex[`floor:field ${c.arity} ${i}`](x), "any")));
+        return new Ctor(c.name, Array.from({ length: c.arity }, (_, i) => this.decode(ex[`floor:field ${c.arity} ${i}`](x), "any")), c.place);
       }
       case "list": return Array.from({ length: ex["floor:list-len"](x) as number }, (_, i) => this.decode(ex["floor:list-get"](x, i), "any"));
       case "rec": {

@@ -612,7 +612,7 @@ fn shown(f) = "{f} {[abs, f]}"`);
       ];
       for (const [fn, args] of calls) {
         let want: string;
-        try { want = show(prog.interp.call(g.get(fn) as Closure, args)); } catch { want = "error"; }
+        try { want = show(prog.interp.call(g.get(fn) as Closure, args.map((a) => prog.interp.adopt(a)))); } catch { want = "error"; }
         const got = w.call(fn, args, {});
         compared++;
         if (got === undefined && want !== "error") {
@@ -695,6 +695,8 @@ fn who(x) = match x { One(@ana) => "ana", One(@ben) => "ben", One(a) => "{a}", _
     const numbers = (v: Value): number[] =>
       typeof v === "number" ? [v] : Array.isArray(v) ? v.flatMap(numbers) : v instanceof Ctor ? v.args.flatMap(numbers) : v instanceof Rec ? Object.values(v.fields).flatMap(numbers) : [];
     const exact = (n: number) => !Number.isFinite(n) || (Number.isInteger(n) ? Math.abs(n) < 2 ** 53 : Math.abs(Math.round(n * 1e6)) < 1e15);
+    // what makes one character from U+0300 on is data that the module doesn't have
+    const joins = (s: string) => /[^\0-\u02ff]/.test(s);
     const kinds = new Map(w.build.fns.map((f) => [f.name, f.params]));
     expect(Object.fromEntries(kinds)).toEqual({
       say: ["any"], pair: ["any", "any"], plus: ["any", "any"], cat: ["str", "str"], size: ["str"], order: ["str", "str"], same: ["str", "str"], kind: ["str"], who: ["ctor"],
@@ -713,6 +715,7 @@ fn who(x) = match x { One(@ana) => "ana", One(@ben) => "ben", One(a) => "{a}", _
         const what = `${fn}(${args.map(show)})`;
         compared++;
         if (fn === "who" && !(args[0] instanceof Ctor)) { expect(got, what).toBeUndefined(); continue; } // not the kind it was compiled for
+        if (fn === "size" && joins(args[0] as string)) { expect(got, what).toBeUndefined(); traps++; continue; }
         if (want !== "error" && !args.flatMap(numbers).every(exact)) { inexact++; if (got === undefined) { traps++; continue; } }
         else if (want === "error") traps++;
         expect(got === undefined ? "error" : show(got), what).toBe(want);

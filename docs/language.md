@@ -493,7 +493,7 @@ relation back(to, from) is reach(road, from, to)  // and its columns in another 
 |---|---|
 | Transformations | `inverse(r)`, `compose(r, s)`, `union(r, s)`, `intersection(r, s)`, `difference(r, s)`, `closure(r)`, `symmetric_closure(r)` |
 | Properties, and their counterexamples | `transitive(r)` / `transitivity_gap(r, x, y, z)`, `symmetric` / `symmetry_gap`, `antisymmetric` / `antisymmetry_gap`, `functional` / `functional_gap`, `subset(r, s)` / `subset_gap`, `equal(r, s)` |
-| Relative to a domain `d` | `identity(d)`, `restrict(r, d)`, `domain_gap(r, d)`, `reflexive(r, d)` / `reflexivity_gap`, `irreflexive` / `irreflexivity_gap`, `connex(r, d)` / `connexity_gap`, `complement(r, d)`, `reflexive_closure(r, d)`, `preorder(r, d)`, `partial_order(r, d)`, `equivalence(r, d)` |
+| Relative to a domain `d` | `identity(d)`, `restrict(r, d)`, `domain_gap(r, d)`, `reflexive(r, d)` / `reflexivity_gap`, `irreflexive` / `irreflexivity_gap`, `comparable(r, d)` / `comparable_gap`, `complement(r, d)`, `reflexive_closure(r, d)`, `preorder(r, d)`, `partial_order(r, d)`, `equivalence(r, d)` |
 | Sets (one column) | `set_union(a, b, x)`, `set_intersection`, `set_difference`, `set_complement(a, d, x)`, `set_product(a, b, x, y)`, `set_image(r, a, y)`, `set_subset(a, b)` / `set_subset_gap(a, b, x)`, `set_equal`, `set_disjoint` |
 | Spans of integers: `s(lo, hi)` holds `lo` to `hi` inclusive | `span_values(s, x)`, `span_restrict(s, c, x)` / `span_gap(s, c, x)`, `span_union(a, b, lo, hi)`, `span_intersection`, `span_difference`, `span_normal(s, lo, hi)`, `span_size(s, n)` |
 | Worlds, given `valid(w)` and `holds(w, a)` | `possibly(valid, holds, a)`, `necessarily(valid, holds, a)` (false when no world is valid), `satisfiable(valid)` |

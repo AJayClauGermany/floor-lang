@@ -81,6 +81,15 @@ export class Contracts {
         }
         return null;
       }
+      case "tfixed": {
+        if (!Array.isArray(v)) return "";
+        if (v.length !== t.items.length) return `it has ${v.length} element${v.length === 1 ? "" : "s"}, not ${t.items.length}`;
+        for (let i = 0; i < v.length; i++) {
+          const why = inner(v[i], t.items[i], `element ${i + 1}`);
+          if (why !== null) return why;
+        }
+        return null;
+      }
       case "trec": {
         if (!(v instanceof Rec)) return "";
         const want = new Set(t.fields.map((f) => f.name));
@@ -104,6 +113,11 @@ export class Contracts {
             if (v instanceof Ctor && v.name === "None" && v.args.length === 0) return null;
             if (v instanceof Ctor && v.name === "Some" && v.args.length === 1) return t.args[0] ? inner(v.args[0], t.args[0], "its value") : null;
             return "";
+          case "Result": {
+            const at = v instanceof Ctor && v.args.length === 1 ? ["Ok", "Error"].indexOf(v.name) : -1;
+            if (at < 0) return "";
+            return t.args[at] ? inner((v as Ctor).args[0], t.args[at], at ? "its error" : "its value") : null;
+          }
         }
         if (this.types.has(t.name)) {
           if (!(v instanceof Ctor)) return "";
@@ -140,6 +154,7 @@ export function printTypeExpr(t: TypeExpr): string {
   switch (t.k) {
     case "tname": return t.args.length ? `${t.name}(${t.args.map(printTypeExpr).join(", ")})` : t.name;
     case "tlist": return `[${printTypeExpr(t.elem)}]`;
+    case "tfixed": return `[${t.items.map(printTypeExpr).join(", ")}]`;
     case "trec": return `{${t.fields.map((f) => `${f.name}: ${printTypeExpr(f.ty)}`).join(", ")}}`;
     case "tunion": return t.alts.map(printTypeExpr).join(" | ");
   }

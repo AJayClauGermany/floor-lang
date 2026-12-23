@@ -57,7 +57,7 @@ function parseDecl(f: Form, src?: string): Decl {
     case "pub": {
       check(f, 2);
       const d = parseDecl(xs[1], src);
-      if (!["fn", "rel", "alias", "fact", "rule", "type", "interface", "actor"].includes(d.k)) fail(f, "pub lets other files import a definition, and there is nothing here to import");
+      if (!["fn", "rel", "alias", "fact", "rule", "type", "interface", "actor", "import"].includes(d.k)) fail(f, "pub lets other files import a definition, and there is nothing here to import");
       return { ...d, pub: true, loc };
     }
     case "type": {
@@ -85,6 +85,12 @@ function parseDecl(f: Form, src?: string): Decl {
       }
       check(f, i + 1);
       return { k: "fn", name: name(xs[1]), ...params(xs[2], true), ret, effects: fx, guard, body: expr(xs[i]), asRelation: k === "rel-fn" || undefined, loc };
+    }
+    case "let": {
+      check(f, 3, 5);
+      const typed = xs[2].text === ":";
+      check(f, typed ? 5 : 3);
+      return { k: "fn", name: name(xs[1]), params: [], constant: true, ...(typed ? { ret: typeExpr(xs[3]) } : {}), body: expr(xs[xs.length - 1]), loc };
     }
     case "rel": {
       check(f, 3, Infinity);
@@ -379,6 +385,7 @@ export function declaration(d: Decl): string {
     }
     case "fn": {
       const ret = d.ret ? ` : ${typeText(d.ret)}` : "";
+      if (d.constant) return compact(`(let ${d.name}${ret}`, [ex(d.body)]);
       const op = d.asRelation ? "rel-fn" : "fn";
       const guard = d.guard ? ` (guard ${ex(d.guard)})` : "";
       return compact(`(${op} ${d.name} ${paramsText(d.params, d.types, d.pats)}${ret}${effectText(d.effects)}${guard}`, [ex(d.body)]);

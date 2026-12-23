@@ -10,7 +10,7 @@ fn rank(n) is number(n)
 
 // "10H" is Card(10, "H").
 fn card(text) is
-  let [suit, ...digits] is text.split("").reverse() in
+  let [suit, ...digits] is text.chars().reverse() in
   Card(rank(digits.reverse().join()), suit)
 
 // The ranks of a hand, those there are most of first: a full house is [3, 3, 3, 9, 9].

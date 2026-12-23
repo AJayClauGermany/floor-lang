@@ -1,0 +1,181 @@
+// Scope-aware rewriting of a program: replace expressions, knowing which names something
+// nearer hides. The parser, the printer, the linker and the checker's lowering share it,
+// so they agree on what is hidden.
+
+import type { Arm, BodyItem, Decl, Expr, Handler, Stmt, TestItem } from "./model.ts";
+
+export interface Rewrite {
+  (e: Expr, shadowed: ReadonlySet<string>): Expr | null;
+  query?(body: BodyItem[]): Rewrite;
+}
+
+export function patNames(p: Expr, out: Set<string>) {
+  switch (p.k) {
+    case "var": out.add(p.name); break;
+    case "ctor": p.args.forEach((a) => patNames(a, out)); break;
+    case "list": p.items.forEach((a) => patNames(a, out)); if (p.rest) patNames(p.rest, out); break;
+    case "alt": p.alts.forEach((a) => patNames(a, out)); break;
+  }
+}
+
+/** Rewrite what a pattern compares with: `limit() + 1`, but not the names it binds. */
+export function rewritePat(p: Expr, shadow: ReadonlySet<string>, f: Rewrite): Expr {
+  const go = (x: Expr) => rewritePat(x, shadow, f);
+  switch (p.k) {
+    case "var": case "wild": return p;
+    case "ctor": return { ...p, args: p.args.map(go) };
+    case "list": return { ...p, items: p.items.map(go), rest: p.rest && go(p.rest) };
+    case "alt": return { ...p, alts: p.alts.map(go) };
+    default: return rewriteExpr(p, shadow, f);
+  }
+}
+
+/** Rewrite every expression in a handler body. `f` returns a replacement or null to recurse. */
+export function rewriteStmts(stmts: Stmt[], shadow0: ReadonlySet<string>, f: Rewrite): Stmt[] {
+  let shadow = new Set(shadow0);
+  const ex = (e: Expr) => rewriteExpr(e, shadow, f);
+  return stmts.map((s): Stmt => {
+    switch (s.k) {
+      case "assign": return { ...s, e: ex(s.e) };
+      case "let": {
+        const out = { ...s, pat: rewritePat(s.pat, shadow, f), e: ex(s.e) };
+        shadow = new Set(shadow);
+        patNames(s.pat, shadow);
+        return out;
+      }
+      case "spawn": {
+        const out = { ...s, args: s.args.map(ex) };
+        shadow = new Set(shadow);
+        shadow.add(s.name);
+        return out;
+      }
+      case "insert": case "retract": return { ...s, atom: { ...s.atom, args: s.atom.args.map(ex) } };
+      case "send": return { ...s, target: ex(s.target), args: s.args.map(ex) };
+      case "emit": return { ...s, args: s.args.map(ex) };
+      case "if": return { ...s, cond: ex(s.cond), then: rewriteStmts(s.then, shadow, f), else: s.else && rewriteStmts(s.else, shadow, f) };
+      case "for": {
+        const inner = f.query?.(s.body) ?? f;
+        return { ...s, body: rewriteBody(s.body, shadow, inner), block: rewriteStmts(s.block, shadow, inner) };
+      }
+      case "match": return {
+        ...s,
+        e: ex(s.e),
+        arms: s.arms.map((a): Arm<Stmt[]> => {
+          const inner = new Set(shadow);
+          patNames(a.pat, inner);
+          return { ...a, pat: rewritePat(a.pat, shadow, f), guard: a.guard && rewriteExpr(a.guard, inner, f), body: rewriteStmts(a.body, inner, f) };
+        }),
+      };
+    }
+  });
+}
+
+/** Query variables that are already bound are compared, not rebound, so queries don't shadow. */
+export function rewriteBody(body: BodyItem[], shadow: ReadonlySet<string>, f: Rewrite): BodyItem[] {
+  const ex = (e: Expr) => rewriteExpr(e, shadow, f);
+  return body.map((it): BodyItem => {
+    switch (it.k) {
+      case "atom": return { ...it, atom: { ...it.atom, args: it.atom.args.map(ex) }, since: it.since && { ...it.since, args: it.since.args.map(ex) } };
+      case "not": return { ...it, atom: { ...it.atom, args: it.atom.args.map(ex) } };
+      case "bind": case "in": return { ...it, pat: ex(it.pat), e: ex(it.e) };
+      case "guard": return { ...it, e: ex(it.e) };
+      case "forall": {
+        const inner = f.query?.([...it.cond, ...it.then]) ?? f;
+        return { ...it, cond: rewriteBody(it.cond, shadow, inner), then: rewriteBody(it.then, shadow, inner) };
+      }
+    }
+  });
+}
+
+export function rewriteExpr(e: Expr, shadow: ReadonlySet<string>, f: Rewrite): Expr {
+  const r = f(e, shadow);
+  if (r) return r;
+  const ex = (x: Expr) => rewriteExpr(x, shadow, f);
+  switch (e.k) {
+    case "str": return { ...e, parts: e.parts.map((p) => (typeof p === "string" ? p : ex(p))) };
+    case "ctor": return { ...e, args: e.args.map(ex) };
+    case "list": return { ...e, items: e.items.map(ex), rest: e.rest && ex(e.rest) };
+    case "record": return { ...e, spread: e.spread && ex(e.spread), fields: e.fields.map((x) => ({ ...x, value: ex(x.value) })) };
+    case "field": return { ...e, obj: ex(e.obj) };
+    case "call": return { ...e, fn: ex(e.fn), args: e.args.map(ex) };
+    case "qcall": return { ...e, args: e.args.map(ex) };
+    case "unary": return { ...e, e: ex(e.e) };
+    case "binary": return { ...e, l: ex(e.l), r: ex(e.r) };
+    case "if": return { ...e, cond: ex(e.cond), t: ex(e.t), e: ex(e.e) };
+    case "let": {
+      const inner = new Set(shadow);
+      patNames(e.pat, inner);
+      return { ...e, pat: rewritePat(e.pat, shadow, f), value: ex(e.value), body: rewriteExpr(e.body, inner, f) };
+    }
+    case "match": return {
+      ...e,
+      e: ex(e.e),
+      arms: e.arms.map((a) => {
+        const inner = new Set(shadow);
+        patNames(a.pat, inner);
+        return { ...a, pat: rewritePat(a.pat, shadow, f), guard: a.guard && rewriteExpr(a.guard, inner, f), body: rewriteExpr(a.body, inner, f) };
+      }),
+    };
+    case "lambda": {
+      const inner = new Set(shadow);
+      handlerNames(e).forEach((p) => inner.add(p));
+      return { ...e, ...(e.pats ? { pats: e.pats.map((p) => rewritePat(p, shadow, f)) } : {}), body: rewriteExpr(e.body, inner, f) };
+    }
+    case "comp": {
+      const inner = f.query?.(e.body) ?? f;
+      return { ...e, head: rewriteExpr(e.head, shadow, inner), body: rewriteBody(e.body, shadow, inner) };
+    }
+    case "lookup": return { ...e, keys: e.keys.map(ex) };
+    case "alt": return { ...e, alts: e.alts.map(ex) };
+    default: return e;
+  }
+}
+
+/** Rewrite every expression of a declaration. A query's own `f.query`, if there is one, decides what its names are. */
+export function rewriteDecl(d: Decl, f: Rewrite): Decl {
+  const none: ReadonlySet<string> = new Set();
+  const ex = (e: Expr) => rewriteExpr(e, none, f);
+  const query = (body: BodyItem[]) => rewriteBody(body, none, f.query?.(body) ?? f);
+  const clause = <C extends Pick<Handler, "params" | "pats" | "guard">>(c: C, outer: Iterable<string> = []) => {
+    const locals = new Set([...outer, ...handlerNames(c)]);
+    return { locals, clause: { ...c, ...(c.pats ? { pats: c.pats.map((p) => rewritePat(p, new Set(outer), f)) } : {}), ...(c.guard ? { guard: rewriteExpr(c.guard, locals, f) } : {}) } };
+  };
+  switch (d.k) {
+    case "fn": { const c = clause(d); return { ...c.clause, body: rewriteExpr(d.body, c.locals, f) }; }
+    case "show": return { ...d, e: ex(d.e) };
+    case "watch": return { ...d, body: query(d.body) };
+    case "at": return { ...d, block: rewriteStmts(d.block, none, f) };
+    case "spawn": return { ...d, args: d.args.map(ex) };
+    case "fact": return { ...d, atoms: d.atoms.map((a) => ({ ...a, args: a.args.map(ex) })) };
+    case "test": {
+      const item = (it: TestItem): TestItem => (it.k === "without" ? { ...it, items: it.items.map(item) }
+        : { ...it, body: query(it.body), ...(it.after ? { after: query(it.after) } : {}), ...(it.leadsTo ? { leadsTo: { ...it.leadsTo, body: query(it.leadsTo.body) } } : {}) });
+      return { ...d, items: d.items.map(item) };
+    }
+    case "rule": case "when": case "check": {
+      const inner = f.query?.(d.body) ?? f;
+      const body = rewriteBody(d.body, none, inner);
+      if (d.k === "rule") return { ...d, body, head: { ...d.head, args: d.head.args.map((x) => rewriteExpr(x, none, inner)) } };
+      if (d.k === "when") return { ...d, body, block: rewriteStmts(d.block, none, inner) };
+      return { ...d, body, message: rewriteExpr(d.message, none, inner) };
+    }
+    case "actor": {
+      const params = new Set(d.params), fields = [...d.params, ...d.state.map((s) => s.name), "sender"];
+      return {
+        ...d,
+        // a field's first value can use the parameters and the fields above it
+        state: d.state.map((s) => { const init = rewriteExpr(s.init, new Set(params), f); params.add(s.name); return { ...s, init }; }),
+        handlers: d.handlers.map((h) => { const c = clause(h, fields); return { ...c.clause, body: rewriteStmts(h.body, c.locals, f) }; }),
+      };
+    }
+    default: return d;
+  }
+}
+
+/** Names bound in the guard and body of a handler or function clause. */
+export function handlerNames(h: Pick<Handler, "params" | "pats">): string[] {
+  if (!h.pats) return h.params;
+  const out = new Set<string>();
+  h.pats.forEach((p) => patNames(p, out));
+  return [...out];
+}

@@ -53,10 +53,10 @@ pub relation reflexivity_gap(r: Relation, d: Relation, x) if d(x), not r(x, x)
 pub relation reflexive(r: Relation, d: Relation) if not reflexivity_gap(r, d, _)
 pub relation irreflexivity_gap(r: Relation, d: Relation, x) if d(x), r(x, x)
 pub relation irreflexive(r: Relation, d: Relation) if not irreflexivity_gap(r, d, _)
-pub relation connexity_gap(r: Relation, d: Relation, x, y) if d(x), d(y), not r(x, y), not r(y, x)
+pub relation comparable_gap(r: Relation, d: Relation, x, y) if d(x), d(y), not r(x, y), not r(y, x)
 // connex: every two individuals are related, one way round or the other. Not "total", which
 // programs want for a sum.
-pub relation connex(r: Relation, d: Relation) if not connexity_gap(r, d, _, _)
+pub relation comparable(r: Relation, d: Relation) if not comparable_gap(r, d, _, _)
 pub relation complement(r: Relation, d: Relation, x, y) if d(x), d(y), not r(x, y)
 pub relation reflexive_closure(r: Relation, d: Relation, x, y) if r(x, y)
 pub rule reflexive_closure(r, d, x, x) if d(x)

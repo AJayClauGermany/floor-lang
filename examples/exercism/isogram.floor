@@ -1,6 +1,6 @@
 // Isogram: a word or phrase where no letter repeats.
 
-fn letters(phrase) is phrase.lower().split("").filter(c => not " -".contains(c))
+fn letters(phrase) is phrase.lower().chars().filter(c => not " -".contains(c))
 
 fn isogram(phrase) is
   let ls is letters(phrase) in

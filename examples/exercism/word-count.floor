@@ -5,10 +5,10 @@ fn in_word(c) is "abcdefghijklmnopqrstuvwxyz0123456789'".contains(c)
 // An apostrophe belongs to a word, but quotes around it don't.
 fn drop_quotes(["'", ...cs]) is drop_quotes(cs)
 fn drop_quotes(cs) is cs
-fn unquoted(word) is word.split("").drop_quotes().reverse().drop_quotes().reverse().join()
+fn unquoted(word) is word.chars().drop_quotes().reverse().drop_quotes().reverse().join()
 
 fn words(sentence) is
-  let spaced is sentence.lower().split("").map(c => if in_word(c) then c else " ").join() in
+  let spaced is sentence.lower().chars().map(c => if in_word(c) then c else " ").join() in
   spaced.split(" ").map(unquoted).filter(w => w != "")
 
 fn word_count(sentence) is

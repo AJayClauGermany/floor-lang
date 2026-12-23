@@ -5,7 +5,7 @@ fn complement("C") is "G"
 fn complement("T") is "A"
 fn complement("A") is "U"
 
-fn to_rna(dna) is dna.split("").map(complement).join()
+fn to_rna(dna) is dna.chars().map(complement).join()
 
 test "transcription" {
   expect to_rna("") = ""

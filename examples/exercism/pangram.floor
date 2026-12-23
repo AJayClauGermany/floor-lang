@@ -1,8 +1,8 @@
 // Pangram: a sentence that uses every letter of the alphabet.
 
-fn alphabet() is "abcdefghijklmnopqrstuvwxyz".split("")
+let alphabet is "abcdefghijklmnopqrstuvwxyz".chars()
 
-fn pangram(sentence) is alphabet().all(letter => sentence.lower().contains(letter))
+fn pangram(sentence) is alphabet.all(letter => sentence.lower().contains(letter))
 
 test "pangrams" {
   expect pangram("the quick brown fox jumps over the lazy dog")

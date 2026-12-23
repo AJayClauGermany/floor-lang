@@ -6,16 +6,21 @@
 
 import type { Annotations, Arm, Atom, BodyItem, Decl, Expr, Handler, Lattice, Past, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
 import { computedArrow, recordWord, type SyntaxOptions } from "./options.ts";
-import { handlerNames, sugarSelf, sugarSelfExpr } from "./sugar.ts";
+import { handlerNames } from "../core/rewrite.ts";
+import { sugarSelf, sugarSelfExpr } from "./sugar.ts";
 
 /** Builtins printed as methods (`xs.map(f)`) when chains are "method". */
 export const METHOD_NAMES = new Set([
   "map", "filter", "fold", "any", "all", "find", "contains", "sort", "sortBy", "take", "drop", "reverse",
   "unique", "zip", "flatten", "first", "last", "nth", "rest", "split", "join", "upper", "lower", "trim",
-  "startsWith", "getOr", "get", "has", "keys",
+  "startsWith", "getOr", "get", "has", "keys", "and_then",
+  "chars", "digit", "replace", "repeat", "pad_left", "pad_right", "numbered", "windows",
 ]);
 
 const CMP = 5;
+
+/** Characters that don't show in a file, or would end the line: printed as `\u{…}`. */
+const UNSEEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
 
 interface Ctx {
   lvl: number; // indentation level of the current line
@@ -113,6 +118,7 @@ export class Printer {
     switch (t.k) {
       case "tname": return t.args.length ? `${t.name}(${t.args.map((a) => this.type(a)).join(", ")})` : t.name;
       case "tlist": return `[${this.type(t.elem)}]`;
+      case "tfixed": return `[${t.items.map((x) => this.type(x)).join(", ")}]`;
       case "trec": return `{${t.fields.map((f) => `${f.name}: ${this.type(f.ty)}`).join(", ")}}`;
       case "tunion": return t.alts.map((a) => (a.k === "tunion" ? `(${this.type(a)})` : this.type(a))).join(" | ");
     }
@@ -143,6 +149,7 @@ export class Printer {
         if (d.asRecord) return [`${p}${recordWord(o)} ${d.name}${this.params(d.ctors[0].fields, d.ctors[0].types)}`];
         return [`${p}${o.subjectFirst ? "" : w.type + " "}${d.name} ${this.definition} ${d.ctors.map((c) => c.name + (c.fields.length ? this.params(c.fields, c.types) : "")).join(" | ")}`];
       case "fn": {
+        if (d.constant) return [`${p}${w.let} ${d.name}${d.ret ? `: ${this.type(d.ret)}` : ""} ${this.definition} ${this.ex(d.body, { ...this.c0(lvl), tail: true })}`];
         const word = d.asRelation ? (o.subjectFirst ? "" : w.rel) : w.fn;
         const sep = d.asRelation ? computedArrow(o, !!d.guard) : this.definition;
         const ret = d.ret ? `: ${this.type(d.ret)}` : "";
@@ -438,13 +445,13 @@ export class Printer {
   }
 
   private str(s: string, raw = false): string {
-    let out = s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\t/g, "\\t");
+    let out = s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\t/g, "\\t").replace(/\r/g, "\\r");
     if (!raw) {
       if (this.o.interpolation === "brace") out = out.replace(/[{}]/g, (m) => "\\" + m);
       if (this.o.interpolation === "dollar") out = out.replace(/\$/g, "\\$");
       if (this.o.interpolation === "hash") out = out.replace(/#/g, "\\#");
     }
-    return out;
+    return out.replace(UNSEEN, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
   }
 
   /** A string literal without interpolation (labels). */
@@ -496,9 +503,12 @@ export class Printer {
       }
       case "field": return [`${sub(e.obj, 10)}.${e.name}`, 10];
       case "qcall": return [`${e.cls}.${e.name}(${e.args.map(inner).join(", ")})`, 10];
+      // only where it can be: in a match arm or a clause, with nothing on either side of it
+      case "alt": return [e.alts.map((a) => sub(a, CMP + 1)).join(" | "), 10];
       case "call": {
         if (e.fn.k === "var") {
           const name = e.fn.name;
+          if (e.bare) return [name, 10];
           if (o.chains === "method" && METHOD_NAMES.has(name) && e.args.length >= 1) {
             // `None.getOr(1)` would read as a query on a class called None
             const recv = e.args[0].k === "ctor" && !e.args[0].args.length ? `(${inner(e.args[0])})` : sub(e.args[0], 10);
@@ -552,9 +562,10 @@ export class Printer {
         return [`${w.let} ${this.ex(e.pat, { ...c, min: CMP + 1, tail: false })} ${this.definition} ${inner(e.value)} in ${sub(e.body, 0, true)}`, 0];
       case "lambda": {
         const body = sub(e.body, 0, true);
-        const ps = e.params;
+        const plain = !e.pats;
+        const ps = e.pats?.map((p) => this.ex(p, { ...c, min: o.lambda === "backslash" ? 10 : CMP + 1, tail: false })) ?? e.params;
         switch (o.lambda) {
-          case "arrow": return [`${ps.length === 1 ? ps[0] : `(${ps.join(", ")})`} => ${body}`, 0];
+          case "arrow": return [`${ps.length === 1 && (plain || ps[0] === "_") ? ps[0] : `(${ps.join(", ")})`} => ${body}`, 0];
           case "backslash": return [`\\${ps.length ? ps.join(" ") : "()"} -> ${body}`, 0];
           case "python": return [`lambda${ps.length ? " " + ps.join(", ") : ""}: ${body}`, 0];
           case "bars": return [`|${ps.join(", ")}| ${body}`, 0];

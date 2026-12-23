@@ -1,22 +1,20 @@
 // Run-Length Encoding: "WWWB" is "3WB", and back.
 
 fn encode(text) is
-  [if n = 1 then c else "{n}{c}" for [c, n] in text.split("").runs()].join()
+  [if n = 1 then c else "{n}{c}" for [c, n] in text.chars().runs()].join()
 
 // "WWWB" is the runs [["W", 3], ["B", 1]].
 fn runs(letters) is letters.fold([], add_letter).reverse()
 fn add_letter([[c, n], ...before], c) is [[c, n + 1], ...before]
 fn add_letter(before, c) is [[c, 1], ...before]
 
-fn decode(code) is read(code.split(""), "")
+fn decode(code) is read(code.chars(), "")
 
 // The digits seen so far say how many of the next letter there are.
 fn read([], _) is ""
-fn read([c, ...rest], digits) if "0123456789".contains(c) is read(rest, digits ++ c)
+fn read([c, ...rest], digits) if c.digit() != None is read(rest, digits ++ c)
 fn read([c, ...rest], "") is c ++ read(rest, "")
-fn read([c, ...rest], digits) is repeat(c, number(digits)) ++ read(rest, "")
-
-fn repeat(c, n) is range(0, n).map(i => c).join()
+fn read([c, ...rest], digits) is c.repeat(number(digits)) ++ read(rest, "")
 
 test "run-length encoding" {
   expect encode("XYZ") = "XYZ"

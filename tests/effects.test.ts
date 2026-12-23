@@ -40,8 +40,8 @@ describe("one rule for every context", () => {
     expect(compileError(`at 1 { x := 3 }`)).toMatch(/An at block can't change state/);
   });
 
-  it("reports now in a rule before the program runs", () => {
-    expect(compileError(`fact p(1)\nrule q(t) if p(x), t = now`)).toMatch(/A rule can't use 'now': it may only read facts. Rules read the clock as a relation: now\(t\)/);
+  it("reads the clock in a rule as now, or as the relation now(t)", () => {
+    expect(rows(Floor.run(`fact p(1)\nrule q(t) if p(x), t = now`), "q(t)")).toEqual(["0"]);
     expect(() => compile(`fact p(1)\nrule q(t) if p(x), now(t)`)).not.toThrow();
     expect(() => compile(`fact p(1)\nwatch p(x), x < now`)).not.toThrow();
   });

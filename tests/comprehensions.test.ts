@@ -77,14 +77,6 @@ it("aggregates over facts and a list stay right as the facts change", () => {
   }
 });
 
-it("a hint marks sums and counts that may have changed", () => {
-  const hints = (src: string) => compile(src).hints.map((h) => h.message);
-  expect(hints("fn f(xs) is sum([x for x in xs])")).toEqual([
-    "In [x for x in xs], equal elements of xs each count, where they used to count once. If once is meant, go through xs.unique()."]);
-  expect(hints("fn f(xs) is len([1 for [a, b] in xs, a < b])")).toHaveLength(1);
-  expect(hints(`${owns}\nfn f(xs) is [[x for x in xs], sum([x for x in xs.unique()]), sum([x for x in range(0, 3)]), sum([x for x in [1, 2]])]\nrule n(len([1 for owns(w, _), w in ["al", "al"]])) if owns(_, _)`)).toEqual([]);
-});
-
 it("the text and list library passes its own tests", () => {
   const path = "experiments/library/text-and-lists.floor";
   expect(checkFile(readFileSync(new URL(`../${path}`, import.meta.url), "utf8"), path).problems.filter((p) => p.severity === "error")).toEqual([]);

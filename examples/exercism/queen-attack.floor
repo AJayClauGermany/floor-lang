@@ -1,8 +1,6 @@
 // Queen Attack: can two queens on a chessboard attack each other?
 
 record Queen(row, column)
-type Placed is Ok(queen) | Error(why)
-
 fn place(row, _) if row < 0 is Error("row not positive")
 fn place(row, _) if row > 7 is Error("row not on board")
 fn place(_, column) if column < 0 is Error("column not positive")
