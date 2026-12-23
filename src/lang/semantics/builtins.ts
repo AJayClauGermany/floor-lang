@@ -1,5 +1,6 @@
 // Built-in pure functions. Every builtin is pure: same inputs, same output.
 
+import { pow } from "../core/pow.ts";
 import { FloorError } from "../core/errors.ts";
 import { Builtin, Ctor, Rec, compare, display, equals, isFn, key, ownName, show, typeName, type Value } from "./values.ts";
 
@@ -64,7 +65,7 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
   ["ceil", 1, ([x]) => Math.ceil(num(x, "ceil"))],
   ["round", 1, ([x]) => Math.round(num(x, "round"))],
   ["sqrt", 1, ([x]) => Math.sqrt(num(x, "sqrt"))],
-  ["pow", 2, ([x, y]) => Math.pow(num(x, "pow"), num(y, "pow"))],
+  ["pow", 2, ([x, y]) => pow(num(x, "pow"), num(y, "pow"))],
   ["clamp", 3, ([x, lo, hi]) => Math.min(num(hi, "clamp"), Math.max(num(lo, "clamp"), num(x, "clamp")))],
   ["min", [1, 99], (a) => extremum("min", a, -1)],
   ["max", [1, 99], (a) => extremum("max", a, 1)],

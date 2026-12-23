@@ -62,7 +62,7 @@ And the language makes five promises to every host, whatever the program:
 
 Some things are deliberately **not** in the language, because only the host knows them:
 
-- **Wall-clock time.** `now` is a tick count, not a time of day. A host that needs real time sends it in a message (`@thermostat <- reading(19.5, 1734300000)`), so it is an input like any other, recorded in the history and replayable. Making it an implicit effect would break promise 4.
+- **Wall-clock time.** `now` is a tick count, not a time of day. A host that needs real time sends it in a message (`@thermostat <- reading(19.5, 1734300000)`), so it is an input like any other, recorded in the history and replayable ([how](#real-time-and-chance-are-input)). Making it an implicit effect would break promise 4.
 - **Randomness.** Same reason: a host that wants dice sends a seed, in a message or as a fact. [`unstable_random`](language.md#the-standard-library) turns seeds into rolls, picks and shuffles, and the same seed gives the same ones, so a run with a seed in it can be replayed. The host decides where the seed comes from.
 - **What is in scope.** Every program has the [prelude](language.md#the-standard-library). The host decides which libraries are there without an import: `env: []` for none, or a list such as `env: ["unstable_math"]`. The default, `JS_ENV`, is every library but `unstable_random`. Importing something the environment already has changes nothing, so a program that imports all it uses runs in any environment.
 - **Where files are.** A program can [import from other files](language.md#imports-and-libraries), but Floor reads none itself. The host passes `compile`, `start` or `run` a `read(path)` that gives a file's text or `null`, and the program's own path as `file`, which imports are relative to. Without `read`, only libraries can be imported. The component build takes one file's text, so it can't import from other files yet.
@@ -132,6 +132,46 @@ Two choices in `onInput` matter:
 
 `tests/host.test.ts` checks that the same inputs give the same history whether they are stepped by hand or delivered by `onInput`, including a reading of 70°C that a `never` check rejects.
 
+### Real time and chance are input
+
+A program has no clock but the tick count and no dice but [`unstable_random`](language.md#the-standard-library), so the host brings both, as messages. The history then holds everything the program saw, and sending the same messages again gives the same history, however long either run took.
+
+```floor
+from unstable_random use pick
+relation session(user: String key, since: Number)
+relation greeting(user: String key, text: String)
+
+// at: milliseconds since 1970, from the host's clock. seed: anything the host won't repeat.
+actor Door() {
+  pub on arrive(user: String, at: Number, seed: Number) {
+    insert session(user, at)
+    let hello is getOr(pick(["Hello", "Welcome", "Good to see you"], [seed, user]), "Hello")
+    insert greeting(user, "{hello}, {user}")
+  }
+  // the host says what time it is, as often as the program needs to know
+  pub on clock(at: Number) {
+    for session(user, since), at - since > 30 * 60 * 1000 { delete session(user, since) }
+  }
+}
+spawn @door is Door()
+```
+
+```js
+const door = onInput(Floor.start(source)); // batches what arrives together into a tick
+door.send("@door", "arrive", ["ana", Date.now(), crypto.getRandomValues(new Uint32Array(1))[0]]);
+setInterval(() => door.send("@door", "clock", [Date.now()]), 60_000);
+```
+
+What follows from it:
+
+- **Send the time with the event it belongs to**, not in a message of its own: `arrive(user, at, seed)` can't be read with another event's time.
+- **Send a clock message only as often as the program can care**, here once a minute. Each is a tick in the history.
+- **One seed goes a long way.** Put it in a list with what makes a draw different (`[seed, user]`), instead of sending one per draw.
+- **Times can go backwards** when a machine's clock is corrected. A program that must not notice keeps the latest it has seen; a host can do the same before it sends.
+- **To replay a run, keep the messages** and the ticks they arrived at. Nothing else came in.
+
+`tests/host.test.ts` runs this program twice with the same messages and compares the histories.
+
 ## Why WebAssembly fits
 
 WebAssembly (Wasm) is a portable, sandboxed instruction format with engines in browsers, Node, Deno, and standalone runtimes embedded from Rust, C, Go, Python, .NET and more. Five of its properties line up with promises Floor already makes:
@@ -155,7 +195,7 @@ Each construct has a natural place. The "status" column says what the prototype 
 | Pure function | A function in a module with **no imports** | Built, for numbers, booleans, strings, actors, constructors, lists, records and functions |
 | `! time` function | Imports `floor:time now() -> f64`: the coeffect is provided by the host | Built |
 | `! reads` function | Imports `floor:reads count <rel>(bound, counted, args…) -> f64`: the runtime answers from the snapshot | Built for `p(x)`, `rel[k] == None`, `len([x for p(…)])` |
-| Builtins with no instruction (`%`, `pow`) | Imports from `floor:math`: pure, but supplied by the host | Built (and a determinism risk, below) |
+| Builtins with no instruction (`%`, `pow`) | Compiled into the modules that use them, so every host gets the same bits | Built |
 | Recursion limit, termination | A call-depth global matching the interpreter's limit; fuel per call | Built |
 | Constructors, lists, records | WasmGC structs and arrays of `anyref` | Built ([below](#constructors-lists-and-records-as-gc-values)) |
 | Strings, built ones included | WasmGC arrays of UTF-16 code units | Built ([below](#strings-and-actors)) |
@@ -173,7 +213,7 @@ The last row is the point of the design: of Floor's seven effects, only `emits` 
 
 | System | What it does | What Floor can take |
 |---|---|---|
-| **Open Policy Agent** | Compiles Rego (a Datalog-like policy language) to Wasm with `opa build -t wasm`. The module exports entrypoints and an ABI version; built-ins with no Wasm version are imported from the host, which is told at load time which ones a policy needs. Data crosses as JSON in linear memory. | The closest precedent: a declarative logic language compiled to Wasm, with host built-ins as imports. Floor's `floor:reads` and `floor:math` follow the same shape; an ABI version export should too. |
+| **Open Policy Agent** | Compiles Rego (a Datalog-like policy language) to Wasm with `opa build -t wasm`. The module exports entrypoints and an ABI version; built-ins with no Wasm version are imported from the host, which is told at load time which ones a policy needs. Data crosses as JSON in linear memory. | The closest precedent: a declarative logic language compiled to Wasm, with host built-ins as imports. Floor's `floor:reads` follows the same shape, and `floor:abi` exports the ABI version. |
 | **Roc** | An application is pure; a *platform* (written in another language) provides every effect and drives the main loop. | Floor's host contract is a platform: the host provides ticks and effect handlers, the program stays deterministic. |
 | **Elm** | `update` returns commands; ports carry values to and from JavaScript, as JSON. | `emit` is a command; the component's JSON boundary is a port. |
 | **Extism, Shopify Functions, proxy-wasm** | Plugins as Wasm modules with a small host API, run under instruction or time budgets. | Per-call fuel set by the host; a plugin that can only compute and return requests. |
@@ -365,7 +405,7 @@ The Python file knows nothing about Floor, and the component nothing about Pytho
 ## What the prototype exposed
 
 1. **The sandbox can check the effect system.** Imports and inferred effects agree on every example. That makes the effect checker's claims independently checkable: whatever the checker says about a function, a module that imports nothing *cannot* read facts or the clock.
-2. **Host math is a determinism risk.** `%` and `pow` have no Wasm instruction, so the prototype imports them from the host. `%` (fmod) is exact everywhere, but ECMAScript leaves `Math.pow` implementation-approximated, and other hosts' `pow` differ in the last bit. For byte-for-byte determinism across hosts (promise 4, where hosts differ), they should be compiled *into* the module from a fixed implementation rather than imported. The same question applies to `sqrt` (exact in IEEE, so safe) and to `log` and `exp` in `unstable_probability` and any future trigonometry (not exact anywhere).
+2. **Host math is a determinism risk (fixed for `%` and `pow`).** They have no Wasm instruction, so the prototype imported them from the host. `%` (fmod) is exact everywhere, but ECMAScript leaves the last bits of `Math.pow` to the engine: Node's differs from fdlibm's for about 3 in 100 random arguments. Both are now compiled *into* the module (`wasm/math.ts`), and the interpreter uses the same `pow` (`core/pow.ts`) instead of `Math.pow`. `tests/pow.test.ts` compares the two bit for bit. `sqrt` is exact in IEEE, so it is safe. Any future `log`, `exp` or trigonometry needs the same treatment.
 3. **Most real functions need structured values, and function values.** Constructors, lists, records, strings and closures compile now. WasmGC structs and arrays of `anyref` fit Floor's untyped values well, at the cost of boxing numbers in them. Closures fit too: typed function references and `call_ref` are just what a closure needs, and one struct type per number of parameters keeps each call to a cast and an indirect call. Typed fields and items (unboxed `f64`) are a possible optimisation where declarations say what they hold.
 4. **Strings want a better boundary.** Strings are now WasmGC arrays of UTF-16 code units, which build and compare exactly as JavaScript's do, but a JavaScript host copies each one in and out a code unit at a time. JavaScript's string builtins for WebAssembly would remove the copy; another host would use the component model's `string`. Showing a number exactly needed no host help, because Floor's `show` rounds to six decimals: had it printed shortest round-trip digits, as JavaScript does, the module would need an algorithm such as Ryū, or an import from the host, and the import would make printing a host's choice.
 5. **`at` blocks and host-driven time are different things.** In a program driven by input, `at 3` means "after the third burst of input", which is rarely what anyone means. The contract now reports scheduled ticks so a host can see them; a later step could let a program say it is host-driven and warn on `at`.
@@ -405,9 +445,9 @@ The prototype stops here. This is what it leaves open, so later work can pick it
 - Two records can't be ordered in the module (their keys print numbers with JavaScript's formatting), and a number of 2^53 or more can't be shown. Both trap, and the interpreter answers.
 - A lambda's effects count for the function that makes it, so the effect row is an upper bound.
 - A JavaScript host copies strings in and out one code unit at a time (`wasm:js-string` would remove the copy), and numbers in fields and items are boxed. Typed fields, where declarations say what they hold, are an optimisation left out.
-- `%` and `pow` come from the host [2], and the interpreter's own stack can run out before its depth limit, where the module doesn't (finding 12) [8].
+- The interpreter's own stack can run out before its depth limit, where the module doesn't (finding 12) [8].
 
-**Not started:** rules compiled to WebAssembly [9]; declared host effects [6]; history retention as a host budget [7]; guidance on wall-clock time and randomness [3]; a second runtime against the laws [10].
+**Not started:** rules compiled to WebAssembly [9]; declared host effects [6]; history retention as a host budget [7]; a second runtime against the laws [10].
 
 ## Next steps
 
@@ -416,8 +456,8 @@ Smallest first. Each is independent unless it says otherwise.
 | # | What | Gives | Cost |
 |---|---|---|---|
 | 1 ✓ | Report unknown names in function bodies at compile time, and recursive declared types | Fixes the gap found in 6 | S |
-| 2 | Compile `%` and `pow` into the module instead of importing them; export an ABI version global | Determinism across hosts (2); OPA-style versioning | S |
-| 3 | Wall-clock time and randomness as documented inputs, with an example | Clear guidance for hosts | S |
+| 2 ✓ | Compile `%` and `pow` into the module instead of importing them; export an ABI version global (`floor:abi`) | Determinism across hosts (2); OPA-style versioning | S |
+| 3 ✓ | Wall-clock time and randomness as documented inputs, with an example | Clear guidance for hosts | S |
 | 4 ✓ | Per-program typed components: each message, watch, function and effect a typed function | A host in Python gets `room_reading("@hall", 16.0)` instead of `send(...)` | M |
 | 4b ✓ | Declared types as WIT enums and variants; actors as their id; lists and options | Less JSON at the boundary (7) | S–M |
 | 4c ✓ | Records as WIT records; declare the story example's boundary | The rest of the JSON (7) | S |
