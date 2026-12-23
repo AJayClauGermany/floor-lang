@@ -145,7 +145,7 @@ These are errors, each saying what to do: a missing file or name, a private defi
 What a program can name without defining it comes in three layers:
 
 1. **The prelude** is in every program: types such as `Number` and `Option`, `Some` and `None`, `now`, and the [functions](#built-in-functions) programs can hardly be written without. Importing one is an error that says so.
-2. **The environment** is what whoever runs the program brings into scope. The JavaScript one, used by the command line and the playground, brings in every library except `unstable_random`.
+2. **The environment** is what whoever runs the program brings into scope. The JavaScript one, used by the command line and the playground, brings in every library except `unstable_random` and `unstable_probability`.
 3. **Libraries** can be imported in any environment.
 
 | Library | Holds |
@@ -153,6 +153,7 @@ What a program can name without defining it comes in three layers:
 | `unstable_math`, `unstable_strings`, `unstable_lists`, `unstable_values` | [Built-in functions](#built-in-functions) |
 | `unstable_relations` | [The library of relations](#relations-that-take-relations): `closure`, `transitive`, … |
 | `unstable_random` | Choices that look random |
+| `unstable_probability` | [Logarithms and checks](#probability) for probability models |
 
 **Names starting with `unstable_` can change or go in any version.** A library loses the prefix when it is finished.
 
@@ -313,6 +314,8 @@ Floor lists a rule's facts and then reads them, but `sides` has 166 million. A r
 A search can still be too large. A tick may try 10 million candidates, unless its host says otherwise. One that needs more is [rejected](#one-tick): an unfinished search has no answer, and "none found yet" must not become "there is none".
 
 **Aggregation** uses comprehensions: `n = len([c for parent(p, c)])`, `t = sum([cost for line(item, cost)])`, `oldest = min([y for born(_, y)])`. Read `[c for parent(p, c)]` as "every `c`, for each answer to `parent(p, c)`". A comprehension produces one element per distinct solution of its own variables, so name every variable that tells rows apart (`line(item, cost)`, not `line(_, cost)`, or two items with the same cost count once). Variables that also appear outside the comprehension are inputs: they group the result.
+
+**Large sums and counts.** `sum([p * q * r for start(a, p), step(a, b, q), step(b, c, r)])` doesn't have to go through every `a`, `b` and `c`. If that takes long, Floor adds up one variable at a time: `a` first, which leaves one number for each `b`, and so on. So a sum over 60 variables with two values each takes under a second. This works for `sum` of a product, `len` and `count`, where the conditions link only a few variables at a time. Whole numbers give the same answer either way. With fractions the last few digits can differ, because they are rounded in another order.
 
 **Lists and facts.** Facts have no order and no repeats, so a comprehension or `for` block over a relation goes through its rows sorted, each once. A list has both, and keeps them:
 
@@ -499,6 +502,39 @@ relation back(to, from) is reach(road, from, to)  // and its columns in another 
 A property says yes or no; its gap says why not. `transitivity_gap(trusts, a, b, c)` lists each `a` trusting `b` trusting `c` without `a` trusting `c`, so a query can show them, a `watch` follow them and `never` forbid them. Nothing adds the missing pair: that is `closure`. Reflexivity, totality and complement need a domain, because they depend on which individuals exist: spawning an actor with no edges makes `reflexive(knows, Person)` false.
 
 Set operations take one-column relations, so `union` keeps meaning the union of binary relations. Span operations work from the ends: `span_difference` of `[0, 1000000]` and the single days 3 and 5 is three spans, with nothing listed; only `span_values` lists a span's integers. Weights are summed per hypothesis, so two hypotheses of equal weight both count, and a hypothesis derived twice is still one row. `normalize` keeps a zero weight, with probability 0, and gives nothing when every weight is zero, which `no_support` reports.
+
+### Probability
+
+A model with several unknowns needs no type of its own. A **factor** is a relation from an assignment to a weight. Join the factors, multiply, add up over what isn't asked about, and normalize:
+
+```floor
+fact ben("harbour", 0.5), ben("lighthouse", 0.5)
+fact cara("harbour", 0.5), cara("lighthouse", 0.5)
+relation seen(place)
+
+// they are together, and Ben may have been seen
+rule both(b, c, p * q) if ben(b, p), cara(c, q), b = c, forall seen(place) { b = place }
+rule cara_weight(c, sum([w for both(b, c, w)])) if cara(c, _)
+
+at 1 { insert seen("harbour") }
+
+test "seeing Ben says where Cara is" {
+  expect normalize(cara_weight, "harbour", 0.5) at 0
+  expect normalize(cara_weight, "harbour", 1) at 1
+}
+```
+
+Listing the joint relation, `both`, suits a small model. For a larger one put the factors in the sum itself, `sum([p * q * … for ben(b, p), …])`, so that it can be added up [one variable at a time](#queries).
+
+`unstable_probability` has what else a model may need. It has to be imported:
+
+| | |
+|---|---|
+| `log(x)`, `exp(x)` | The natural logarithm, and its inverse. `log(0)` is an error: leave out the row of what can't be |
+| `normalize_log(weight, h, p)`, `normalize_log_by(weight, g, h, p)` | `normalize` and `normalize_by` over logarithms of weights. The product of a few hundred small chances rounds to 0, which looks impossible. The sum of their logarithms doesn't |
+| `distribution_gap(weight, g, z)` | The groups of `weight(g, h, w)` whose weights don't add up to 1 |
+
+[15-probability.floor](../examples/15-probability.floor) has more: competing causes, tracking something that moves, and a lot of evidence.
 
 ### Subject first
 

@@ -205,7 +205,7 @@ Asked as open questions, and answered with the default. Each says what would reo
 | Weights combined along recursive rules | Deferred. A `max` column already finds the best path in a graph with cycles. | A model needs the *sum* over paths. |
 | A form that counts rows | No. Name the column that tells rows apart. | Bags become a type (decision 10). |
 | Marks on relation parameters (`&edge`) | No. `: Relation` is the optional mark. | Readers mistake them for values. |
-| Probability factors as ordinary relations | Yes, after search. Stage 5b can start. | |
+| Probability factors as ordinary relations | Yes: [decision 14](#14-joint-distributions-are-ordinary-rules). | |
 
 ### 13. Conditions narrow a search in another rule
 
@@ -216,6 +216,17 @@ Asked as open questions, and answered with the default. Each says what would reo
 - **When.** Only for a relation that would certainly pass 200,000 facts, which was an error. So no program that worked before is evaluated differently. The checker finds out with a short trial, and gives a hint.
 - **What stays the same.** Answers, their order, errors and explanations are those of listing it. `why triple(200, 375, 425)` still shows `sides(200, 375, 425)`.
 - **What a host sees.** `rt.query` and `rt.select` work, with conditions. `rt.relation("sides")` is an error, because an incomplete list must not look complete.
+
+### 14. Joint distributions are ordinary rules
+
+**Decided:** no new type or syntax. A factor is a relation from an assignment to a weight, a joint distribution is a join of factors, and a question is a sum over the variables it doesn't mention.
+
+- **What was missing.** Only size. Rules gave the right answers from the start, but going through every assignment of 16 two-valued variables took 2.5 s, and of 20 was an error.
+- **What was built.** `sum` of a product, `len` and `count` are worked out one variable at a time when they are large ([eliminate.ts](../src/lang/semantics/eliminate.ts)). It is variable elimination, the exact method for such models, but it is general: it also counts colourings, orderings and paths.
+- **When.** After 5,000 candidates, so a small sum is added up as before and keeps its digits. Neither way is always quicker, and which one is can't be told ahead, so each then gets a share of the candidates in turn.
+- **What can differ.** The last few digits of a sum of fractions. Whole numbers are the same.
+- **When it declines.** If a calculation fails, a number overflows, or a product is too small to be a number, everything is added up after all. So an error means what it always did.
+- **Too small to be a number.** `unstable_probability` works with logarithms, for evidence whose chance would round to 0 and look impossible. It has to be imported, so `log` and `exp` clash with nobody's names.
 
 ## Progress
 
@@ -231,8 +242,8 @@ Asked as open questions, and answered with the default. Each says what would reo
 | 3a. Parallel values | **Research and prototype**; recommendation recorded. [Array programming comparison](#array-programming-comparison) still open. No syntax. | [parallel values](parallel-values.md), [experiments](../experiments/README.md), [alternatives tests](../tests/alternatives.test.ts) |
 | 4. Hypothetical worlds | **Implemented**: `possibly`, `necessarily`, `satisfiable` as library definitions, matching the baselines (two-colouring of a path, a triangle with none, a unique solution, an unsupported positive loop, experiment C). Enumerating stable models is **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
 | 5. Evidence and aggregation | **Implemented**: `noisy_or` over causes keyed by source. Combining along recursive derivations (semirings) is **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
-| 5a. Bayesian refinement | **Implemented**: `normalize`, `normalize_by`, `weight_gap`, `no_support(_by)`, matching experiment E per observer and the weighted roots. Movement models and delayed reports are **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
-| [5b. Joint distributions and inference](#5b-joint-distributions-and-inference) | **Accepted** (factors are relations from assignments to weights), not started. | |
+| 5a. Bayesian refinement | **Implemented**: `normalize`, `normalize_by`, `weight_gap`, `no_support(_by)`, matching experiment E per observer and the weighted roots, and `distribution_gap`. A movement model is in [the example](../examples/15-probability.floor). Delayed reports are **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
+| [5b. Joint distributions and inference](#5b-joint-distributions-and-inference) | **Implemented**, exactly, for a fixed set of variables with finitely many values ([decision 14](#14-joint-distributions-are-ordinary-rules)). Approximate inference and the most likely assignment are **deferred**. | [eliminate.ts](../src/lang/semantics/eliminate.ts), [probability.ts](../src/lang/std/probability.ts), [probability tests](../tests/probability.test.ts), [example](../examples/15-probability.floor) |
 | [6. Constraint propagation](#6-constraint-propagation) | **Implemented** for whole numbers, within a query and [through rules too large to list](#13-conditions-narrow-a-search-in-another-rule). Through functions, and for other domains, it is **research**. | [search.ts](../src/lang/semantics/search.ts), [demand.ts](../src/lang/semantics/demand.ts), [search tests](../tests/search.test.ts), [demand tests](../tests/demand.test.ts) |
 | [6a. Iterative refinement and convergence](#6a-iterative-refinement-and-convergence) | **Implemented** in the host: `rt.runUntil(query)`, `--until`. No syntax. | [until tests](../tests/until.test.ts) |
 | [6b. Interchangeable solvers](#6b-interchangeable-solvers) | **First experiment done**: narrowing against trying everything, in one runtime. Choosing solvers from outside is still **proposed**. | [Solver design](solvers.md#first-experiment), [search tests](../tests/search.test.ts) |
@@ -299,7 +310,7 @@ Domains are unary relations, Boolean tests or integer spans. Spawning an actor w
 
 ## Open questions
 
-The ten questions that stood here are answered: 2 in [decision 8](#8-a-calculation-that-fails), 8 in [decision 11](#11-connex-not-total) (the other library names stay), and the rest in [decision 12](#12-defaults-that-now-stand). Narrowing across rules, raised since, is [decision 13](#13-conditions-narrow-a-search-in-another-rule). These remain. None blocks what is implemented.
+The ten questions that stood here are answered: 2 in [decision 8](#8-a-calculation-that-fails), 8 in [decision 11](#11-connex-not-total) (the other library names stay), and the rest in [decision 12](#12-defaults-that-now-stand). Narrowing across rules, raised since, is [decision 13](#13-conditions-narrow-a-search-in-another-rule), and probability [decision 14](#14-joint-distributions-are-ordinary-rules). These remain. None blocks what is implemented.
 
 1. **Should a relation that can be listed be worked out where it is used too?** Listing 40,000 pairs so that one rule can keep one of them takes about 290 ms, and working them out there 0.3 ms. But listing is done once, and shows the facts in the playground.
    - *Options:* a word on the rule that asks for it; or let the planner decide from how it is used, which makes speed harder to predict.
@@ -310,6 +321,11 @@ The ten questions that stood here are answered: 2 in [decision 8](#8-a-calculati
 3. **Should a failed calculation be undefined instead of rejecting the tick?** See [decision 8](#8-a-calculation-that-fails). *Default now:* reject.
 4. **Is 10 million the right limit?** It takes a few seconds on a laptop, which is long for a user interface and short for a batch job. *Default now:* 10 million, set by the host.
 5. **Is there a better word than `connex`?** See [decision 11](#11-connex-not-total).
+6. **Should a joint relation be put into the sums that use it?** `rule joint(a, b, c, p * q * r) if …` reads best, and each question is then one short sum. But the relation is listed first, so it can't pass 200,000 facts. For a larger model every question has to repeat the factors.
+   - *Options:* put its rule in place where it is used, as decision 13 does for ranges. The difficulty is that its size depends on facts, so it isn't known until the program runs. Or a word on the rule that says not to list it, which would answer question 1 too.
+   - *Default now:* write the factors in the sum.
+7. **Should a model's variables be data?** A chain with one variable for each day, or a network that is itself a set of facts, can't be written as one sum. Over ticks it can be done with `prev`, as in [the example](../examples/15-probability.floor).
+   - *Default now:* no. It needs an algorithm over factors as data, and an example that asks for it.
 
 ## Findings
 
@@ -649,7 +665,7 @@ Use the [round-trip story](../examples/10-roundtrip.floor) to distinguish a tell
 
 ### 5a. Bayesian refinement per actor
 
-**Status: implemented in part.** `normalize(weight, h, p)` and `normalize_by(weight, group, h, p)` reproduce the weighted roots and experiment E's beliefs per observer at every tick, and `no_support_by` reproduces Ben's conflict; `weight_gap` lists duplicate and negative weights (step 1). Movement, delayed reports and full validation of likelihood tables (steps 1 to 4 in full) are **proposed**.
+**Status: implemented in part.** `normalize(weight, h, p)` and `normalize_by(weight, group, h, p)` reproduce the weighted roots and experiment E's beliefs per observer at every tick, and `no_support_by` reproduces Ben's conflict; `weight_gap` lists duplicate and negative weights (step 1). `distribution_gap` finds conditional distributions that don't add up to 1 (step 1), and [the example](../examples/15-probability.floor) tracks something that moves, with ticks where nothing is seen (step 4). Delayed reports, and finding rows that are missing altogether, are **proposed**.
 
 **Goal:** Derive beliefs from actor-owned observations, not by overwriting the world or repeatedly multiplying yesterday's posterior by the entire history. Start with finite, mutually exclusive and exhaustive hypotheses. Group by observer, subject and question, including the time the question refers to. Experiment E fixes all but the observer.
 
@@ -666,7 +682,26 @@ Use the [round-trip story](../examples/10-roundtrip.floor) to distinguish a tell
 
 ### 5b. Joint distributions and inference
 
-**Status: parked**, not started.
+**Status: implemented** for exact answers over a fixed set of variables ([decision 14](#14-joint-distributions-are-ordinary-rules)). The first test below, and the standard alarm network, are in [the example](../examples/15-probability.floor).
+
+| Sum | Added up | One variable at a time |
+|---|---|---|
+| Chain of 16 variables, two values each | 2.5 s | 0.06 s |
+| Chain of 20 | Error, after 26 s | 0.07 s |
+| Chain of 60 | Error | 0.4 s |
+| 4 by 4 grid, which has cycles | 1.9 s | 0.6 s |
+| Colourings of a ring of 14 | 0.33 s | 0.20 s |
+| `a < b < c < d` below 200: 64,684,950 | Error | 0.09 s |
+
+These include the 5,000 candidates that are tried first, and most of the time is spent there.
+
+**Which variable first.** The one that brings the fewest others together. Taking them as written is as good for a chain or a grid, but for a hub with 14 arms that is written first, the largest table has 16,384 rows instead of 2.
+
+**Checked against:** adding everything up, on 2,500 random programs over three ticks (shared causes, conditions, `not`, lists with repeats, groups, disconnected parts, divisions, failures); and independent calculations for the chain, the grid, the alarm, the moving boat and the counts.
+
+**Rescaling or logarithms?** Both. Each table is scaled by a power of two, which is exact, so a long sum doesn't fade out on the way. It doesn't help if the answer itself is too small to be a number, or if a program multiplies a list of chances. That is what `normalize_log` is for.
+
+**Compared with others.** ProbLog gives a fact a probability and derives the probability of a query, also through recursion, by compiling proofs. Floor can't do that through recursion. WebPPL and Anglican sample, which reaches continuous and unbounded models, approximately. Floor stays finite and exact, and its facts don't become likely: a probability is a column.
 
 **Goal:** Represent a factor as a relation from a tuple of variables to a finite nonnegative weight. Join factors on shared variables, multiply compatible factors once, sum over hidden variables and normalize the requested results. Start with explicit joint rows as the correctness reference. Keep a distinction between a Bayesian network's conditional distributions and a general factor graph's weights.
 
@@ -709,7 +744,7 @@ It takes one rule that isn't recursive, with ranges and lists written in the pro
 
 On 4,100 random programs over five ticks, with small relations treated this way too, every fact, effect, error, violation and host query matched listing them. The comparison also found a wrong answer that was there before: a count inside a comprehension that depended on the comprehension's own variable (`[[x, len([y for e(x, y)])] for n(x)]`) counted for every `x` at once. That is fixed.
 
-**What it doesn't do.** Narrow through a function of the program's own or a comprehension's result; remember single values that are ruled out, only bounds (so five queens gains little); choose which variable to try first; or prune by the best answer so far, for `min` and `max`. Weighted search, below, waits for stage 5b.
+**What it doesn't do.** Narrow through a function of the program's own or a comprehension's result; remember single values that are ruled out, only bounds (so five queens gains little); choose which variable to try first; or prune by the best answer so far, for `min` and `max`. Weighted search, below, is untried.
 
 **Goal:** Reduce candidate generation without changing the solution set. Start with finite integer domains, equalities and bounds. Treat general simultaneous equations and continuous models as separate research problems.
 

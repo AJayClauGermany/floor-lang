@@ -281,6 +281,7 @@ npm test
 | `src/lang/semantics/interp.ts` | Expressions, patterns, and the query planner/solver shared by every part of the language |
 | `src/lang/semantics/search.ts` | Narrows a search over whole numbers before values are tried |
 | `src/lang/semantics/demand.ts` | Relations with too many facts to list, worked out where they are used so that the conditions there narrow them |
+| `src/lang/semantics/eliminate.ts` | Large sums of products and counts, worked out one variable at a time |
 | `src/lang/semantics/solve.ts` | Running functions backwards in queries: `square(x) = 16` gives x = -4 and x = 4, checked forwards; what can't be solved is a planning error |
 | `src/lang/semantics/checker.ts` | Checker: names, arities, safety, stratification |
 | `src/lang/semantics/temporal.ts`, `formulas.ts`, `clauses.ts` | Compiled away before checking: `once`, `historically` and `since` to rules over `prev`; `forall`, `or` and `not (…)` to ordinary queries; handler clauses to one handler with a `match` |
@@ -295,7 +296,7 @@ npm test
 | `src/tools/` | What every tool shares, in terms of the semantic model rather than any syntax: programs in Markdown (`literate.ts`), parsing past errors (`parse.ts`), what each name refers to (`symbols.ts`), and checking a file with its tests (`check.ts`) |
 | `src/check.ts`, `src/lsp/`, `editors/vscodium/` | The tools: the checker on the command line, the language server, and the VSCodium extension that starts it ([tooling](docs/tooling.md)) |
 | `src/playground/` | The web playground (`lessons.ts` is the tutorial's content and checks, `tutorial.ts` its pane, `layout.ts` the resizable panels) |
-| `examples/` | The whole language in one program (`00-learn.floor`), then tutorial programs, one per paradigm, then all four together, then effects, then a program driven by its host, then other logics written in Floor's rules, equations, a round-trip story, and rules that take relations (`11-relations.floor`), replayable randomness (`13-random.floor`), and a game in three files (`14-imports/`) |
+| `examples/` | The whole language in one program (`00-learn.floor`), then tutorial programs, one per paradigm, then all four together, then effects, then a program driven by its host, then other logics written in Floor's rules, equations, a round-trip story, and rules that take relations (`11-relations.floor`), replayable randomness (`13-random.floor`), a game in three files (`14-imports/`), and probability models (`15-probability.floor`) |
 | `examples/exercism/`, [docs/exercism.md](docs/exercism.md) | 74 [Exercism](https://github.com/exercism/problem-specifications) exercises solved in Floor, to see how ordinary programs read, and what that showed about the language: what reads well, what gets in the way, and idioms to decide on |
 | `docs/learn.md`, `docs/learn/` | Learn X in Y minutes, where X = Floor: the whole language at a glance, the same program in every syntax, and front matter. `scripts/learn.ts` (`npm run learn`) writes them from `examples/00-learn.floor` |
 | `docs/language.md` | Language reference |

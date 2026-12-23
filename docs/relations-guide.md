@@ -137,7 +137,7 @@ The whole library:
 | Sets (one column) | `set_union(a, b)`, `set_intersection`, `set_difference`, `set_complement(a, d)`, `set_product(a, b)`, `set_image(r, a)`, `set_subset` / `set_subset_gap`, `set_equal`, `set_disjoint` |
 | Spans of integers `s(lo, hi)` | `span_values(s)`, `span_restrict(s, c)`, `span_gap(s, c)`, `span_union(a, b)`, `span_intersection`, `span_difference`, `span_normal(s)`, `span_size(s)` |
 | Worlds | `possibly(valid, holds)`, `necessarily(valid, holds)`, `satisfiable(valid)` |
-| Evidence and weights | `noisy_or(cause)`, `normalize(weight)`, `normalize_by(weight)`, `weight_gap(weight)`, `no_support(weight)`, `no_support_by(weight)` |
+| Evidence and weights | `noisy_or(cause)`, `normalize(weight)`, `normalize_by(weight)`, `weight_gap(weight)`, `no_support(weight)`, `no_support_by(weight)`; more in [`unstable_probability`](language.md#probability) |
 
 They're ordinary Floor, in [src/lang/std/relations.ts](../src/lang/std/relations.ts). Read them to see how each is defined.
 
