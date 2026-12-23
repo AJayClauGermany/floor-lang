@@ -155,6 +155,19 @@ function itemRefs(it: BodyItem, out: Set<string>, shadow: ReadonlySet<string>) {
   }
 }
 
+/**
+ * The variables that a query's items bind by matching. Where one has the name of a function,
+ * it is the variable that the query means, in every item: a step runs once its variables are known.
+ */
+export function boundBy(items: BodyItem[], out = new Set<string>()): Set<string> {
+  for (const it of items) {
+    if (it.k === "atom") it.atom.args.forEach((a) => isPattern(a) && patVars(a, out));
+    else if (it.k === "in") { if (isPattern(it.pat)) patVars(it.pat, out); }
+    else if (it.k === "bind") patVars(isPattern(it.pat) ? it.pat : isPattern(it.e) ? it.e : { k: "wild", loc: it.loc }, out);
+  }
+  return out;
+}
+
 /** Atoms (relation names) mentioned anywhere inside an expression. */
 export function exprRelations(
   e: Expr,
@@ -162,35 +175,52 @@ export function exprRelations(
   out = new Set<string>(),
   /** Functions declared `! reads`, and the relations each one reads: naming one reads them. */
   fnReads?: ReadonlyMap<string, ReadonlySet<string>>,
+  /** Names that mean a variable here, also if a function has the same one. */
+  shadow: ReadonlySet<string> = new Set(),
 ): Set<string> {
-  const walk = (x: Expr) => exprRelations(x, isRel, out, fnReads);
+  const walk = (x: Expr, sh = shadow) => { exprRelations(x, isRel, out, fnReads, sh); };
+  const all = (xs: Expr[]) => xs.forEach((x) => walk(x));
+  const plus = (names: Iterable<string>) => new Set([...shadow, ...names]);
+  const named = (fn: string) => { if (!shadow.has(fn)) fnReads?.get(fn)?.forEach((r) => out.add(r)); };
   switch (e.k) {
-    case "var": fnReads?.get(e.name)?.forEach((r) => out.add(r)); break;
+    case "var": named(e.name); break;
     case "str": e.parts.forEach((p) => typeof p !== "string" && walk(p)); break;
-    case "ctor": if (isRel(e.name)) out.add(e.name); e.args.forEach(walk); break;
-    case "list": e.items.forEach(walk); if (e.rest) walk(e.rest); break;
+    case "ctor": if (isRel(e.name)) out.add(e.name); all(e.args); break;
+    case "list": all(e.items); if (e.rest) walk(e.rest); break;
     case "record": if (e.spread) walk(e.spread); e.fields.forEach((f) => walk(f.value)); break;
     case "field": walk(e.obj); break;
-    case "call": if (e.fn.k === "var" && isRel(e.fn.name)) out.add(e.fn.name); walk(e.fn); e.args.forEach(walk); break;
-    case "qcall": out.add(`${e.cls}.${e.name}`); e.args.forEach(walk); break;
+    case "call": if (e.fn.k === "var" && isRel(e.fn.name)) out.add(e.fn.name); walk(e.fn); all(e.args); break;
+    case "qcall": out.add(`${e.cls}.${e.name}`); all(e.args); break;
     case "unary": walk(e.e); break;
     case "binary": walk(e.l); walk(e.r); break;
     case "if": walk(e.cond); walk(e.t); walk(e.e); break;
-    case "let": walk(e.value); walk(e.body); break;
-    case "match": walk(e.e); e.arms.forEach((a) => { if (a.guard) walk(a.guard); walk(a.body); }); break;
-    case "lambda": walk(e.body); break;
+    case "let": walk(e.value); walk(e.body, plus(patVars(e.pat))); break;
+    case "match":
+      walk(e.e);
+      for (const a of e.arms) {
+        const sh = plus(patVars(a.pat));
+        if (a.guard) walk(a.guard, sh);
+        walk(a.body, sh);
+      }
+      break;
+    case "lambda": walk(e.body, plus(e.params)); break;
     case "lookup":
       if (isRel(e.rel)) out.add(e.rel);
       else fnReads?.get(e.rel)?.forEach((r) => out.add(r));
-      e.keys.forEach(walk); break;
-    case "comp":
-      walk(e.head);
+      all(e.keys); break;
+    case "comp": {
+      const sh = plus(boundBy(e.body));
+      walk(e.head, sh);
       for (const it of e.body) {
-        if (it.k === "atom" || it.k === "not") { if (isRel(itemRel(it))) out.add(itemRel(it)); it.atom.args.forEach(walk); }
-        else if (it.k === "guard") walk(it.e);
-        else if (it.k !== "forall") { walk(it.pat); walk(it.e); }
+        if (it.k === "atom" || it.k === "not") {
+          if (isRel(itemRel(it))) out.add(itemRel(it));
+          else named(it.atom.rel); // a function used as a relation: points(letter, n)
+          it.atom.args.forEach((a) => walk(a, sh));
+        } else if (it.k === "guard") walk(it.e, sh);
+        else if (it.k !== "forall") { walk(it.pat, sh); walk(it.e, sh); }
       }
       break;
+    }
   }
   return out;
 }
@@ -208,6 +238,12 @@ export class Interp {
   unknown(what: string, name: string, loc: Loc | undefined, rest = ""): string {
     const from = this.offer?.(name, loc?.file);
     return `Unknown ${what} '${ownName(name)}'${from ? `. ${from}` : rest}`;
+  }
+  /** What is wrong with making this value, if anything: no such constructor, or one with other fields. */
+  wrongCtor(e: Extract<Expr, { k: "ctor" }>): FloorError | null {
+    const fields = this.ctors.get(e.name);
+    if (!fields) return new FloorError(this.unknown("constructor", e.name, e.loc, `. Declare it with: type T = ${e.name} | ...`), e.loc);
+    return fields.length === e.args.length ? null : new FloorError(`${e.name} takes ${fields.length} argument${fields.length === 1 ? "" : "s"} but got ${e.args.length}`, e.loc);
   }
   /** constructor name -> field names */
   readonly ctors = new Map<string, string[]>([["Some", ["value"]], ["None", []]]);
@@ -321,11 +357,8 @@ export class Interp {
       }
       case "ctor": {
         if (this.kinds.has(e.name)) return this.atomTest({ rel: e.name, args: e.args, loc: e.loc }, env, ctx);
-        const fields = this.ctors.get(e.name);
-        if (!fields) throw new FloorError(this.unknown("constructor", e.name, e.loc, `. Declare it with: type T = ${e.name} | ...`), e.loc);
-        if (fields.length !== e.args.length) {
-          throw new FloorError(`${e.name} takes ${fields.length} argument${fields.length === 1 ? "" : "s"} but got ${e.args.length}`, e.loc);
-        }
+        const wrong = this.wrongCtor(e);
+        if (wrong) throw wrong;
         return new Ctor(e.name, e.args.map((a) => this.eval(a, env, ctx)));
       }
       case "list": {

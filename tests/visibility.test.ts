@@ -71,7 +71,7 @@ describe("the prelude and the environment", () => {
     const lib = "pub fn big(xs) is xs.sort().last()";
     const main = `from "lib.floor" use big\nfrom unstable_lists use sort\nshow big([1])`;
     expect(shows(main, { "lib.floor": lib })).toEqual(["Some(1)"]);
-    expect(shows(main, { "lib.floor": lib }, [])[0]).toContain("To import it: from unstable_lists use last");
+    expect(problems(main, { "lib.floor": lib }, [])).toMatch(/To import it: from unstable_lists use sort[^]*To import it: from unstable_lists use last/);
     expect(shows(main, { "lib.floor": `from unstable_lists use sort, last\n${lib}` }, [])).toEqual(["Some(1)"]);
   });
 

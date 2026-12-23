@@ -6,7 +6,7 @@
 
 import { collectAliases, resolveAliases } from "./aliases.ts";
 import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, Stmt, TestItem, TypeExpr } from "../core/model.ts";
-import { Interp, exprRelations, isEmptyCall, isPattern, patVars, prevRel, refs, type Plan } from "./interp.ts";
+import { Interp, boundBy, exprRelations, isEmptyCall, isPattern, patVars, prevRel, refs, type Plan } from "./interp.ts";
 import { byPlace, FloorError, lineOf, type Loc } from "../core/errors.ts";
 import { BUILTINS } from "./builtins.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
@@ -16,6 +16,7 @@ import { EFFECTS, checkEffects, type EffectResult } from "./effects.ts";
 import { desugarPast, type Hidden } from "./temporal.ts";
 import { desugarFormulas } from "./formulas.ts";
 import { SENDER, mergeClauses } from "./clauses.ts";
+import { Names } from "./names.ts";
 import { expandGenerics, type Generic, type Generics, type Instance } from "./generics.ts";
 import { comprehensionHints } from "./hints.ts";
 import { findDemand } from "./demand.ts";
@@ -607,6 +608,9 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     return g.step === "start" ? `${label}: ${h.from.rel} holds now` : `${label}: ${h.hold.rel} holds now, and the answer held at the last tick (${words("prev")})`;
   };
 
+  // names that nothing defines, in what isn't a rule's own query (semantics/names.ts)
+  const names = new Names(interp, (e) => { e.phase = "check"; errors.push(e); });
+
   // ---- pass 4: rules ----
   const rules: RuleInfo[] = [];
   const ruleDecls = ast.decls.filter((d): d is Extract<Decl, { k: "rule" }> => d.k === "rule" && !effectBad.has(d) && rels.get(d.head.rel)?.kind === "derived");
@@ -617,19 +621,20 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
       const nonPos = new Set<string>();
       const exprReads = new Set<string>();
       const formulaReads = new Set<string>();
+      const vars = boundBy(norm);
       norm.forEach((it, index) => {
         if (it.k === "atom") posAtoms.push({ index, rel: it.atom.rel });
         else if (it.k === "not") nonPos.add(it.atom.rel);
         const exprs = it.k === "atom" ? it.atom.args : it.k === "not" ? it.atom.args : it.k === "guard" ? [it.e] : it.k === "forall" ? [] : [it.pat, it.e];
         for (const e of exprs) {
-          exprRelations(e, interp.isRel, exprReads, interp.fnReads);
+          exprRelations(e, interp.isRel, exprReads, interp.fnReads, vars);
           // `forall` and `not (...)` compile to a guard `%empty(...)`: say so if one is in a cycle
           if (it.k === "guard" && (isEmptyCall(e) || (e.k === "unary" && e.op === "not" && isEmptyCall(e.e)))) {
-            exprRelations(e, interp.isRel, formulaReads, interp.fnReads);
+            exprRelations(e, interp.isRel, formulaReads, interp.fnReads, vars);
           }
         }
       });
-      for (const h of d.head.args) exprRelations(h, interp.isRel, exprReads, interp.fnReads);
+      for (const h of d.head.args) exprRelations(h, interp.isRel, exprReads, interp.fnReads, vars);
       exprReads.forEach((r) => nonPos.add(r));
       return { posAtoms, nonPos, exprReads, formulaReads };
   };
@@ -651,6 +656,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
       }
       const gen = temporal.generated.get(d);
       const lib = libraryOf.get(written.get(d) ?? d);
+      names.inside(d.body, asWritten.locals, d.head.args);
       compiled.push({ d, plan: asWritten });
       rules.push({ id: rules.length, ...linked, src: gen ? generatedSrc(gen) : header(d), ...(lib ? { library: libraryRule(lib, frontend) } : {}) });
   };
@@ -765,6 +771,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
       if (d.k === "when") {
         const plan = interp.plan(d.body, new Set());
         checkStmts(d.block, { where: "when", vars: new Set(plan.locals) });
+        names.stmts(d.block, new Set(plan.locals));
         const id = whens.length;
         whens.push({ id, body: d.body, plan, block: d.block, loc: d.loc, src: header(d), view: makeView("when", id, d.body, plan, d.loc) });
       }
@@ -829,6 +836,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
       }
     });
   }
+  for (const d of ast.decls) if (!effectBad.has(d)) names.decl(d);
   const spawnNames = new Set<string>();
   for (const d of ast.decls) {
     if (d.k === "spawn") {

@@ -127,9 +127,9 @@ This follows from snapshot reads, but nothing at the guard shows it. [grade-scho
 - **`=>` in a handler** needs a record written out, not an `if` or a call that gives one.
 - **`\r`, `\u…` and `1e3`** can't be written.
 
-One is a bug. A rule's *variable* is taken for a function of the same name when the checker looks for cycles. This should compile, and does if the variable is renamed:
+One was a bug, fixed since. A rule's *variable* was taken for a function of the same name when the checker looked for cycles, so this didn't compile:
 
-```floor error
+```floor
 relation worth(letter key, value)
 fn points(letter) ! reads is worth[letter].getOr(0)
 fact tile("A", 1)

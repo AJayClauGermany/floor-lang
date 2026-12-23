@@ -33,7 +33,7 @@ import type { Atom, BodyItem, Decl, Expr } from "../core/model.ts";
 import { FloorError } from "../core/errors.ts";
 import type { RelInfo } from "./checker.ts";
 import { rename } from "./formulas.ts";
-import { exprRelations, itemRel, patVars, refs, type Interp } from "./interp.ts";
+import { boundBy, exprRelations, itemRel, patVars, refs, type Interp } from "./interp.ts";
 import { RANGE, forward, numeric, type Box, type Num } from "./search.ts";
 import { MAX_FACTS } from "./tuples.ts";
 import { Builtin, Env, key } from "./values.ts";
@@ -71,7 +71,8 @@ export class Demand {
       if (!t || done.has(rel)) return;
       done.add(rel);
       const reads = new Set<string>();
-      for (const it of t.body) itemRelations(this.interp, it, reads);
+      const vars = boundBy(t.body);
+      for (const it of t.body) itemRelations(this.interp, it, reads, vars);
       reads.forEach(visit); // a rule it uses is put in place first
       out.add(rel, t.head, out.body(t.body));
       out.given.set(rel, t);
@@ -172,9 +173,9 @@ function simple(e: Expr): boolean {
   }
 }
 
-function itemRelations(interp: Interp, it: BodyItem, out: Set<string>) {
+function itemRelations(interp: Interp, it: BodyItem, out: Set<string>, vars: ReadonlySet<string>) {
   if (it.k === "atom" || it.k === "not") out.add(itemRel(it));
-  for (const e of it.k === "atom" || it.k === "not" ? it.atom.args : it.k === "guard" ? [it.e] : it.k === "forall" ? [] : [it.pat, it.e]) exprRelations(e, interp.isRel, out, interp.fnReads);
+  for (const e of it.k === "atom" || it.k === "not" ? it.atom.args : it.k === "guard" ? [it.e] : it.k === "forall" ? [] : [it.pat, it.e]) exprRelations(e, interp.isRel, out, interp.fnReads, vars);
 }
 
 function itemNames(it: BodyItem, out: Set<string>) {
@@ -203,12 +204,12 @@ export function findDemand(interp: Interp, rules: RuleDecl[], queries: BodyItem[
   const reads = (body: BodyItem[], head: Expr[]) => {
     const all = new Set<string>(), not = new Set<string>();
     try {
-      for (const raw of body) {
-        const it = interp.normalize(raw);
+      const items = body.map((it) => interp.normalize(it)), vars = boundBy(items);
+      for (const it of items) {
         if (it.k === "atom" || it.k === "not") { all.add(it.atom.rel); if (it.k === "not") not.add(it.atom.rel); }
-        itemRelations(interp, it, all);
+        itemRelations(interp, it, all, vars);
       }
-      for (const e of head) exprRelations(e, interp.isRel, all, interp.fnReads);
+      for (const e of head) exprRelations(e, interp.isRel, all, interp.fnReads, vars);
     } catch (e) { if (!(e instanceof FloorError)) throw e; }
     return { all, not };
   };

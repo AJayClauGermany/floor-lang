@@ -22,9 +22,9 @@
 import type { BodyItem, Expr } from "../core/model.ts";
 import { FloorError } from "../core/errors.ts";
 import type { CompiledProgram, RuleInfo } from "./checker.ts";
-import { itemRel, exprRelations, isPattern, patVars, queryNames, refs, type Ctx, type DbView, type Plan } from "./interp.ts";
+import { boundBy, itemRel, exprRelations, isPattern, patVars, queryNames, refs, type Ctx, type DbView, type Plan } from "./interp.ts";
 import * as H from "./hamt.ts";
-import { compare, key, type Env, type Value } from "./values.ts";
+import { Closure, compare, key, type Env, type Value } from "./values.ts";
 
 export type AggFn = "sum" | "len" | "count" | "avg" | "min" | "max";
 const AGG_FNS = new Set<string>(["sum", "len", "count", "avg", "min", "max"]);
@@ -71,6 +71,34 @@ export interface RuleReads {
   sites: AggSite[];
 }
 
+/** A read of a function declared `! reads`: `param` is the parameter that the rows are matched with at column `col`, if one is. */
+interface FnRead { rel: string; param?: number; col?: number }
+
+const fnCache = new WeakMap<ReadonlyMap<string, Value>, Map<string, FnRead[]>>();
+
+/**
+ * What a function declared `! reads` reads, through other functions too. In
+ * `fn loans_of(who) ! reads is len([t for loan(t, who, _)])`, the rows of `loan` are matched
+ * with `who`, so `loans_of(p)` in a rule can only change for a `p` that a changed row names.
+ * `inside`: the functions being looked at. One that calls itself may do so with anything.
+ */
+function functionReads(prog: CompiledProgram, fn: string, inside: ReadonlySet<string>): FnRead[] {
+  const all = () => [...prog.interp.fnReads.get(fn) ?? []].map((rel) => ({ rel }));
+  if (inside.has(fn)) return all();
+  let m = fnCache.get(prog.interp.globals);
+  if (!m) { m = new Map(); fnCache.set(prog.interp.globals, m); }
+  let out = m.get(fn);
+  if (!out) {
+    const f = prog.interp.globals.get(fn);
+    if (!(f instanceof Closure)) return all();
+    const found: Read[] = [];
+    readsIn(prog, f.body, new Set(f.params), new Set(), found, undefined, new Set([...inside, fn]));
+    out = found.map((r) => (r.keyVar === undefined ? { rel: r.rel } : { rel: r.rel, param: f.params.indexOf(r.keyVar), col: r.col }));
+    if (!inside.size) m.set(fn, out);
+  }
+  return out;
+}
+
 interface Group {
   /** number of solutions */
   n: number;
@@ -110,6 +138,7 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
   const sites: AggSite[] = [];
   const reads: Read[] = [];
   const isRel = interp.isRel;
+  const none: ReadonlySet<string> = new Set();
 
   const trySite = (call: Call): AggSite | null => {
     if (call.fn.k !== "var" || !AGG_FNS.has(call.fn.name) || vars.has(call.fn.name) || prog.fns.includes(call.fn.name)) return null;
@@ -118,13 +147,14 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
     let items: BodyItem[];
     try { items = comp.body.map((it) => interp.normalize(it)); } catch { return null; }
     const rels = new Set<string>();
+    const named = boundBy(items, new Set(vars)); // names that are variables here, not functions
     for (const it of items) {
       if (it.k === "not") return null;
       const exprs = it.k === "atom" ? it.atom.args.filter((a) => !isPattern(a)) : it.k === "guard" ? [it.e] : it.k === "forall" ? [] : [it.pat, it.e];
-      if (exprs.some((e) => exprRelations(e, isRel, undefined, interp.fnReads).size)) return null;
+      if (exprs.some((e) => exprRelations(e, isRel, undefined, interp.fnReads, named).size)) return null;
       if (it.k === "atom") rels.add(it.atom.rel);
     }
-    if (exprRelations(comp.head, isRel, undefined, interp.fnReads).size || !rels.size) return null;
+    if (exprRelations(comp.head, isRel, undefined, interp.fnReads, named).size || !rels.size) return null;
     const bodyRefs = new Set<string>();
     for (const it of items) itemRefs(it, bodyRefs);
     const group = [...bodyRefs].filter((n) => vars.has(n)).sort();
@@ -145,92 +175,115 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
     };
   };
 
-  // reads inside an expression; `shadow` holds names bound around it that aren't the rule's:
-  // by lambdas, let and match, and by a comprehension's query
-  const walk = (e: Expr, shadow: ReadonlySet<string>) => {
-    const key = (args: Expr[], rel: string) => {
-      const i = args.findIndex((a) => a.k === "var" && vars.has(a.name) && !shadow.has(a.name));
-      reads.push(i >= 0 ? { rel, keyVar: (args[i] as { name: string }).name, col: i } : { rel });
-    };
-    const plus = (names: Iterable<string>) => new Set([...shadow, ...names]);
-    switch (e.k) {
-      case "call": {
-        // one state per group of the rule's variables: no use if the answer depends on any other
-        if (![...refs(e)].some((n) => shadow.has(n))) {
-          const site = trySite(e);
-          if (site) { sites.push(site); return; }
-        }
-        if (e.fn.k === "var" && isRel(e.fn.name) && !interp.globals.has(e.fn.name)) key(e.args, e.fn.name);
-        else walk(e.fn, shadow);
-        e.args.forEach((a) => walk(a, shadow));
-        return;
-      }
-      case "ctor": if (interp.kinds.has(e.name)) key(e.args, e.name); e.args.forEach((a) => walk(a, shadow)); return;
-      case "qcall": key(e.args, `${e.cls}.${e.name}`); e.args.forEach((a) => walk(a, shadow)); return;
-      case "lookup": {
-        if (prog.catalog.get(e.rel)?.kind === "computed") {
-          interp.fnReads.get(e.rel)?.forEach(rel => reads.push({ rel }));
-          e.keys.forEach(a => walk(a, shadow));
-          return;
-        }
-        // keyed by the first key that is a rule variable, at that key column
-        const info = prog.rels.get(e.rel);
-        const cols = info?.keys ?? [];
-        const args: Expr[] = new Array(info?.arity ?? 0).fill(null).map(() => ({ k: "wild", loc: e.loc }) as Expr);
-        e.keys.forEach((k, i) => { if (cols[i] !== undefined) args[cols[i]] = k; });
-        key(args, e.rel);
-        e.keys.forEach((a) => walk(a, shadow));
-        return;
-      }
-      case "comp": {
-        const sh = plus([...queryNames(e.body)].filter((n) => !vars.has(n)));
-        for (const it of e.body) {
-          if (it.k === "atom" || it.k === "not") {
-            if (isRel(itemRel(it))) key(it.atom.args, itemRel(it));
-            it.atom.args.forEach((a) => walk(a, sh));
-          } else if (it.k === "guard") walk(it.e, sh);
-          else if (it.k !== "forall") { walk(it.pat, sh); walk(it.e, sh); }
-        }
-        walk(e.head, sh);
-        return;
-      }
-      case "str": e.parts.forEach((p) => typeof p !== "string" && walk(p, shadow)); return;
-      case "list": e.items.forEach((a) => walk(a, shadow)); if (e.rest) walk(e.rest, shadow); return;
-      case "record": if (e.spread) walk(e.spread, shadow); e.fields.forEach((f) => walk(f.value, shadow)); return;
-      case "field": walk(e.obj, shadow); return;
-      case "unary": walk(e.e, shadow); return;
-      case "binary": walk(e.l, shadow); walk(e.r, shadow); return;
-      case "if": walk(e.cond, shadow); walk(e.t, shadow); walk(e.e, shadow); return;
-      case "let": walk(e.value, shadow); walk(e.body, plus(patVars(e.pat))); return;
-      case "match":
-        walk(e.e, shadow);
-        for (const a of e.arms) {
-          const sh = plus(patVars(a.pat));
-          if (a.guard) walk(a.guard, sh);
-          walk(a.body, sh);
-        }
-        return;
-      case "lambda": walk(e.body, plus(e.params)); return;
-      case "var":
-        // a function declared `! reads`: what it reads isn't keyed by any rule variable
-        if (!shadow.has(e.name)) interp.fnReads.get(e.name)?.forEach((rel) => reads.push({ rel }));
-        return;
-      default: return;
-    }
-  };
+  const walk = (e: Expr, shadow: ReadonlySet<string>) => readsIn(prog, e, vars, shadow, reads, (call) => {
+    const site = trySite(call);
+    if (site) sites.push(site);
+    return site !== null;
+  });
 
   for (const raw of rule.decl.body) {
     const it = interp.normalize(raw);
     if (it.k === "not") {
       const i = it.atom.args.findIndex((a) => a.k === "var" && vars.has(a.name));
       reads.push(i >= 0 ? { rel: it.atom.rel, keyVar: (it.atom.args[i] as { name: string }).name, col: i } : { rel: it.atom.rel });
-      it.atom.args.forEach((a) => !isPattern(a) && walk(a, new Set()));
-    } else if (it.k === "atom") it.atom.args.forEach((a) => !isPattern(a) && walk(a, new Set()));
-    else if (it.k === "guard") walk(it.e, new Set());
-    else if (it.k !== "forall") { walk(it.pat, new Set()); walk(it.e, new Set()); }
+      it.atom.args.forEach((a) => !isPattern(a) && walk(a, none));
+    } else if (it.k === "atom") it.atom.args.forEach((a) => !isPattern(a) && walk(a, none));
+    else if (it.k === "guard") walk(it.e, none);
+    else if (it.k !== "forall") { walk(it.pat, none); walk(it.e, none); }
   }
-  for (const h of rule.head.args) walk(h, new Set());
+  for (const h of rule.head.args) walk(h, none);
   return { rule, vars, reads, sites };
+}
+
+/**
+ * The relations an expression reads, each with the variable of `vars` that its rows are
+ * matched with, if there is one. `shadow` holds names bound around it that aren't those
+ * variables: by lambdas, let and match, and by a comprehension's query. `site` may take over
+ * a call; what is in it isn't looked at then.
+ */
+function readsIn(prog: CompiledProgram, e: Expr, vars: ReadonlySet<string>, shadow: ReadonlySet<string>, reads: Read[], site?: (call: Call) => boolean, inside: ReadonlySet<string> = new Set()): void {
+  const interp = prog.interp;
+  const isRel = interp.isRel;
+  const variable = (a: Expr | undefined): string | undefined => (a?.k === "var" && vars.has(a.name) && !shadow.has(a.name) ? a.name : undefined);
+  const key = (args: Expr[], rel: string) => {
+    const col = args.findIndex((a) => variable(a) !== undefined);
+    reads.push(col >= 0 ? { rel, keyVar: variable(args[col]), col } : { rel });
+  };
+  /** A function declared `! reads`, called with `args`: its reads, keyed by what it is given. */
+  const called = (fn: string, args: Expr[]) => {
+    for (const r of functionReads(prog, fn, inside)) {
+      const keyVar = r.param === undefined ? undefined : variable(args[r.param]);
+      reads.push(keyVar === undefined ? { rel: r.rel } : { rel: r.rel, keyVar, col: r.col });
+    }
+  };
+  /** Does a name mean a function that reads, rather than a variable? */
+  const reader = (name: string) => interp.fnReads.has(name) && !shadow.has(name) && !vars.has(name);
+  const walk = (x: Expr, sh = shadow) => readsIn(prog, x, vars, sh, reads, site, inside);
+  const all = (xs: Expr[], sh = shadow) => xs.forEach((x) => walk(x, sh));
+  const plus = (names: Iterable<string>) => new Set([...shadow, ...names]);
+  switch (e.k) {
+    case "call":
+      // one state per group of the rule's variables: no use if the answer depends on any other
+      if (site && ![...refs(e)].some((n) => shadow.has(n)) && site(e)) return;
+      if (e.fn.k === "var" && isRel(e.fn.name) && !interp.globals.has(e.fn.name)) key(e.args, e.fn.name);
+      else if (e.fn.k === "var" && reader(e.fn.name)) called(e.fn.name, e.args);
+      else walk(e.fn);
+      all(e.args);
+      return;
+    case "ctor": if (interp.kinds.has(e.name)) key(e.args, e.name); all(e.args); return;
+    case "qcall": key(e.args, `${e.cls}.${e.name}`); all(e.args); return;
+    case "lookup": {
+      if (prog.catalog.get(e.rel)?.kind === "computed") {
+        if (interp.fnReads.has(e.rel)) called(e.rel, e.keys);
+        all(e.keys);
+        return;
+      }
+      // keyed by the first key that is a rule variable, at that key column
+      const info = prog.rels.get(e.rel);
+      const cols = info?.keys ?? [];
+      const args: Expr[] = new Array(info?.arity ?? 0).fill(null).map(() => ({ k: "wild", loc: e.loc }) as Expr);
+      e.keys.forEach((k, i) => { if (cols[i] !== undefined) args[cols[i]] = k; });
+      key(args, e.rel);
+      all(e.keys);
+      return;
+    }
+    case "comp": {
+      const bound = boundBy(e.body); // a function's name is a variable only where the query binds it
+      const sh = plus([...queryNames(e.body)].filter((n) => !vars.has(n) && (bound.has(n) || !interp.globals.has(n))));
+      for (const it of e.body) {
+        if (it.k === "atom" || it.k === "not") {
+          if (isRel(itemRel(it))) key(it.atom.args, itemRel(it));
+          else if (reader(it.atom.rel)) called(it.atom.rel, it.atom.args); // used as a relation: points(letter, n)
+          all(it.atom.args, sh);
+        } else if (it.k === "guard") walk(it.e, sh);
+        else if (it.k !== "forall") { walk(it.pat, sh); walk(it.e, sh); }
+      }
+      walk(e.head, sh);
+      return;
+    }
+    case "str": e.parts.forEach((p) => typeof p !== "string" && walk(p)); return;
+    case "list": all(e.items); if (e.rest) walk(e.rest); return;
+    case "record": if (e.spread) walk(e.spread); e.fields.forEach((f) => walk(f.value)); return;
+    case "field": walk(e.obj); return;
+    case "unary": walk(e.e); return;
+    case "binary": walk(e.l); walk(e.r); return;
+    case "if": walk(e.cond); walk(e.t); walk(e.e); return;
+    case "let": walk(e.value); walk(e.body, plus(patVars(e.pat))); return;
+    case "match":
+      walk(e.e);
+      for (const a of e.arms) {
+        const sh = plus(patVars(a.pat));
+        if (a.guard) walk(a.guard, sh);
+        walk(a.body, sh);
+      }
+      return;
+    case "lambda": walk(e.body, plus(e.params)); return;
+    case "var":
+      // passed on rather than called, so what it reads isn't keyed by any variable
+      if (reader(e.name)) called(e.name, []);
+      return;
+    default: return;
+  }
 }
 
 function itemRefs(it: BodyItem, out: Set<string>) {

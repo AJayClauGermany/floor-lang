@@ -30,7 +30,7 @@ import type { BodyItem, Decl, EffectKind, Expr, Stmt } from "../core/model.ts";
 import { EFFECTS } from "../core/model.ts";
 import { FloorError, NOWHERE, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
-import { itemRel, patVars, type Interp } from "./interp.ts";
+import { boundBy, itemRel, patVars, type Interp } from "./interp.ts";
 
 export { EFFECTS };
 export type { EffectKind };
@@ -314,9 +314,11 @@ class Ctxt {
   /** A query. Adds the variables it binds to `bound`. */
   body(items: BodyItem[], bound: Set<string>): Found[] {
     const out: Found[] = [];
-    for (const raw of items) {
-      let it = raw;
-      try { it = this.interp.normalize(raw); } catch { /* an unknown relation: reported elsewhere */ }
+    const read = items.map((raw) => {
+      try { return this.interp.normalize(raw); } catch { return raw; /* an unknown relation: reported elsewhere */ }
+    });
+    boundBy(read, bound); // whichever order they are written in
+    for (const it of read) {
       switch (it.k) {
         case "atom": case "not":
           out.push(this.reads(itemRel(it), it.atom.loc));

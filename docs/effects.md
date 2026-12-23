@@ -146,7 +146,7 @@ So `map`, `filter` and every user function that takes a function stay pure, with
 A function declared `! reads` or `! time` runs with the facts and clock of the code that calls it, like every function value (below). The engine treats the relations it reads (followed through other reading functions, `EffectResult.fnReads`) as read inside an expression of every rule that names it. So:
 
 - stratification sees them, and a rule that reads its own result through a function is rejected as a cycle;
-- incremental evaluation re-runs the rule when one of them changes, because the read isn't keyed by a rule variable (the Dataflow tab says so). A test drives 25 ticks of random inserts and deletes through rules that use reading functions, including through `map`, and checks every tick against evaluation from scratch.
+- incremental evaluation looks again only at the arguments that a change is about. `loans_of(who)` reads `loan(_, who, _)`, so a new loan of Ana's re-derives a rule that calls it for `who = Ana` alone, also through other functions that pass `who` on. If what is read doesn't follow from an argument (the function is passed to `map`, calls itself, or gets something calculated), the whole rule runs again, and the Dataflow tab says so. Tests drive random inserts and deletes through rules that use reading functions in all these ways, and check every tick against evaluation from scratch.
 
 ### Function values read the caller's tick
 
@@ -223,7 +223,6 @@ Writing every context's row in one place made three things visible.
 
 **Costs and limits.**
 
-- A rule that calls a reading function is re-run whenever a relation the function reads changes, because the read isn't keyed by a rule variable. Keying it by the function's arguments would fix this (below).
 - "Why" explanations don't look inside reading functions: they show the rule's own facts and the function's result as a computed value.
 - Effects are charged lexically, so a higher-order function that is only *passed* a reading function stays pure. That is the point, but it means effects can't be abstracted over: there's no way to write "a function that reads if its argument does". Floor hasn't needed one yet.
 
@@ -232,7 +231,7 @@ Writing every context's row in one place made three things visible.
 Smallest first. Each step is independent.
 
 1. **Let `now` in a rule mean `now(t)`**, removing the clock's second spelling. (Whether `at` blocks may write facts is decided for now: they may. Revisit after more use.)
-2. **Key reads through function arguments.** `loans_of(who)` reads `loan(_, who, _)`: the engine could key that read by the rule variable passed as `who`, as it does for `not` and aggregates, and stop re-running the whole rule.
+2. ~~Key reads through function arguments~~: **done**, see [above](#running-reading-functions).
 3. **Effects in interfaces.** `interface Account { deposit(amount) ! state }` would let a send to *any* account be checked against what accounts may do, as handler parameter types already come from interfaces.
 4. **Declared host effects.** Today any `emit name(...)` is accepted. Declaring them (`effect print(msg: String)`, like Unison's abilities or a Roc platform) would let the checker catch typos and wrong arguments, and let tests and hosts *handle* them: `expect emitted print(_) at 5`, or a host that replaces `print` in a test. This is the first place Floor would gain real algebraic-effect *handlers*, and the most useful one.
 5. **Handlers inside programs, for choice.** [design.md](design.md#open-questions-and-next-steps) lists "find *a* plan" as an open question. A `choose` effect with a handler that backtracks (or one that collects every choice) is the classic algebraic-effects answer, and would fit inside a test or a planning query without touching the tick.
