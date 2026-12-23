@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   CodeLensRequest, CompletionRequest, createMessageConnection, DefinitionRequest, DidChangeTextDocumentNotification, DidCloseTextDocumentNotification, DidOpenTextDocumentNotification,
-  DocumentSymbolRequest, ExitNotification, HoverRequest, InitializedNotification, InitializeRequest, PublishDiagnosticsNotification, ReferencesRequest, SemanticTokensRequest, ShutdownRequest,
+  DocumentSymbolRequest, ExitNotification, HoverRequest, InitializedNotification, InitializeRequest, PrepareRenameRequest, PublishDiagnosticsNotification, ReferencesRequest, RenameRequest, SemanticTokensRequest, ShutdownRequest,
   StreamMessageReader, StreamMessageWriter,
   type CompletionItem, type Diagnostic, type Hover, type Location, type MessageConnection, type PublishDiagnosticsParams,
 } from "vscode-languageserver/node";
@@ -42,7 +42,7 @@ beforeAll(async () => {
   connection = createMessageConnection(new StreamMessageReader(server.stdout!), new StreamMessageWriter(server.stdin!));
   connection.onNotification(PublishDiagnosticsNotification.type, (p) => { published.push(p); arrived(); });
   connection.listen();
-  const { capabilities } = await connection.sendRequest(InitializeRequest.type, { processId: process.pid, rootUri: null, capabilities: {}, initializationOptions: { checkSeconds: 1.5 } });
+  const { capabilities } = await connection.sendRequest(InitializeRequest.type, { processId: process.pid, rootUri: new URL("examples/14-imports", root).href, capabilities: {}, initializationOptions: { checkSeconds: 1.5 } });
   expect(capabilities.hoverProvider).toBe(true);
   await connection.sendNotification(InitializedNotification.type, {});
 });
@@ -98,6 +98,19 @@ describe("the language server", () => {
     const [e] = await diagnostics(main, (d) => d.some((x) => x.severity === 1));
     expect(e.range.start.line).toBe(at(text, item[0]).line);
     expect(e.relatedInformation?.[0].location.uri).toBe(dice);
+    await connection.sendNotification(DidCloseTextDocumentNotification.type, { textDocument: { uri: dice } });
+  });
+
+  it("finds and renames a name in files that aren't open", async () => {
+    const dice = uri("examples/14-imports/dice.floor"), diceText = readFileSync(new URL(dice), "utf8");
+    await open(dice, diceText);
+    const on = { textDocument: { uri: dice }, position: at(diceText, "points(", 1) };
+    const refs = await connection.sendRequest(ReferencesRequest.type, { ...on, context: { includeDeclaration: false } });
+    expect([...new Set(refs?.map((r) => r.uri.split("/").pop()))].sort()).toEqual(["main.floor", "players.floor"]);
+    expect(await connection.sendRequest(PrepareRenameRequest.type, on)).toMatchObject({ start: at(diceText, "points("), end: at(diceText, "points(", 6) });
+    const edit = await connection.sendRequest(RenameRequest.type, { ...on, newName: "value_of" });
+    expect(Object.entries(edit!.changes!).map(([u, e]) => [u.split("/").pop(), e.length, e[0].newText]).sort()).toEqual([["dice.floor", 1, "value_of"], ["main.floor", 1, "value_of"], ["players.floor", 3, "value_of"]]);
+    await expect(connection.sendRequest(RenameRequest.type, { ...on, newName: "throw" })).rejects.toThrow("'throw' already means something");
     await connection.sendNotification(DidCloseTextDocumentNotification.type, { textDocument: { uri: dice } });
   });
 

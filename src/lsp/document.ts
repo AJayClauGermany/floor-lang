@@ -5,7 +5,7 @@
 import { BUILTIN_NAMES, JS_ENV, PRELUDE, RELATIONS_LIBRARY, resolvePath, STD, stdNames, type Loc, type ReadFile, type SourceToken } from "../lang/index.ts";
 import type { Fact } from "../tools/check.ts";
 import { sourcesIn, type FloorSource } from "../tools/literate.ts";
-import { declarationsIn, parseAll } from "../tools/parse.ts";
+import { declarationsIn, parseAll, type Parsed } from "../tools/parse.ts";
 import { indexProgram, isLibraryRelation, libraryOf, type FloorSymbol, type OutlineItem, type Place, type SymbolIndex, type SymbolKind } from "../tools/symbols.ts";
 
 export interface Hover { /** Floor code */ code?: string; /** Markdown */ text: string[]; loc: Loc }
@@ -18,19 +18,23 @@ const KIND_NAMES: Partial<Record<SymbolKind, string>> = { class: "actor class", 
 /** Names are the program's, so one can be `constructor`, which every object has. */
 const factFor = (facts: Record<string, Fact> | undefined, id: string) => (facts && Object.hasOwn(facts, id) ? facts[id] : undefined);
 
+/** Another file, by its full path. */
+export type OpenFile = (path: string) => FloorDocument | null;
+
 export class FloorDocument {
   readonly sources: FloorSource[];
+  private parses: (Parsed | undefined)[] = [];
   private indexes: (SymbolIndex | undefined)[] = [];
 
-  constructor(readonly text: string, readonly path: string | undefined, markdown: boolean) {
+  constructor(readonly text: string, readonly path: string | undefined, readonly markdown: boolean) {
     this.sources = sourcesIn(text, markdown).sources;
   }
 
+  /** Program `i` as far as it can be read, and what can't be. */
+  parsed(i: number): Parsed { return (this.parses[i] ??= parseAll(this.sources[i].text, this.sources[i].syntax)); }
+
   index(i: number): SymbolIndex {
-    return (this.indexes[i] ??= (() => {
-      const s = this.sources[i];
-      return indexProgram(parseAll(s.text, s.syntax).ast, s.text, s.syntax);
-    })());
+    return (this.indexes[i] ??= indexProgram(this.parsed(i).ast, this.sources[i].text, this.sources[i].syntax));
   }
 
   /** The program an offset is in. In a page, blocks of one program are in only one, unless one is an error on purpose. */
@@ -38,7 +42,8 @@ export class FloorDocument {
     return this.sources.findIndex((s) => s.parts.some((p, i) => offset >= p.start && offset <= p.end && (s.kind !== "error" || i === s.parts.length - 1)));
   }
 
-  private find(offset: number) {
+  /** The name at an offset, and the program it is in. */
+  find(offset: number) {
     const i = this.sourceAt(offset);
     const hit = i < 0 ? undefined : this.index(i).at(offset);
     return hit && { ...hit, i };
@@ -55,22 +60,29 @@ export class FloorDocument {
     return hit ? this.targets(hit.symbol, hit.i, read) : [];
   }
 
-  private targets(s: FloorSymbol, i: number, read: ReadFile, seen = new Set<string>()): Target[] {
-    if (s.defs.length && !s.from) return s.defs.map((place) => ({ path: undefined, place }));
+  private targets(s: FloorSymbol, i: number, read: ReadFile): Target[] {
+    const open: OpenFile = (path) => { const text = read(path); return typeof text === "string" ? new FloorDocument(text, path, false) : null; };
+    if (s.kind === "file") {
+      const start: Loc = { line: 1, col: 1, offset: 0, end: 0 }, path = resolvePath(s.from!.path, this.path);
+      return open(path) ? [{ path, place: { loc: start, whole: start } }] : [];
+    }
+    return this.origins(s, i, open).flatMap(({ doc, symbol }) => symbol.defs.map((place) => ({ path: doc === this ? undefined : doc.path, place })));
+  }
+
+  /** The symbols a symbol of program `i` stands for, in the files that define them: itself, unless it is imported. */
+  origins(s: FloorSymbol, i: number, open: OpenFile, seen = new Set<string>()): { doc: FloorDocument; source: number; symbol: FloorSymbol }[] {
+    if (s.defs.length && !s.from) return [{ doc: this, source: i, symbol: s }];
     const imports = (path: string) => {
       const at = resolvePath(path, this.path);
       const key = `${at} ${s.from?.name ?? s.name}`;
       if (seen.has(key)) return null; // files that import from each other
       seen.add(key);
-      const text = read(at);
-      return typeof text === "string" ? new FloorDocument(text, at, false) : null;
+      return open(at);
     };
     if (s.from && !s.from.lib) {
-      const doc = imports(s.from.path);
-      if (!doc) return [];
-      if (s.kind === "file") return [{ path: doc.path, place: { loc: { line: 1, col: 1, offset: 0, end: 0 }, whole: { line: 1, col: 1, offset: 0, end: 0 } } }];
-      const there = doc.index(0).symbols.get(s.from.name);
-      return there ? doc.targets(there, 0, read, seen).map((t) => ({ path: t.path ?? doc.path, place: t.place })) : [];
+      const doc = s.kind === "file" ? null : imports(s.from.path);
+      const there = doc?.index(0).symbols.get(s.from.name);
+      return doc && there ? doc.origins(there, 0, open, seen) : [];
     }
     if (s.from || (s.kind !== "constructor" && s.kind !== "field" && s.kind !== "message")) return [];
     // constructors, state and messages come along with an imported type or class
@@ -79,9 +91,14 @@ export class FloorDocument {
       const doc = imports(x.from.path);
       const id = s.kind === "field" ? s.id.replace(`${x.name}.`, `${x.from.name}.`) : s.id;
       const there = doc?.index(0).symbols.get(id);
-      if (doc && there?.defs.length) return there.defs.map((place) => ({ path: doc.path, place }));
+      if (doc && there?.defs.length) return [{ doc, source: 0, symbol: there }];
     }
     return [];
+  }
+
+  /** The files a program of this file imports from. */
+  importsFrom(): string[] {
+    return this.sources.flatMap((_, i) => [...this.index(i).symbols.values()].flatMap((s) => (s.kind === "file" ? [resolvePath(s.from!.path, this.path)] : [])));
   }
 
   references(offset: number, declaration = true): Loc[] {
