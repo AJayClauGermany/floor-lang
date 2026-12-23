@@ -35,17 +35,10 @@ A test can now have [a setup of its own](language.md#a-setup-of-its-own). These 
 *Options:* keep all nine equal; keep the layer, teach one, and let the others fall behind; remove the others.
 **Suggestion:** the second. New forms would be written the default way in every notation unless someone cares to do better. (S)
 
-**2.2 Who may change a shared fact?** `at "The storm" { … }` makes every handler in the program [keep to its own rows](language.md#actor-only-checking), and may not change facts itself. `at 3 { … }` does neither. Since they are one word now, that is harder to guess than before. In a test, a named block doesn't switch it on.
-*Counted:* 26 programs in the examples, exercises, experiments and docs have a handler that writes facts.
-
-| Rule for every program | Programs that break | Floor's tests that fail |
-|---|---|---|
-| A handler writes only rows that start with `self` | 13 of 26 | 176 of 1,635, and two files that don't load |
-| A relation is written by one actor class | 0 of 26 | 0 of 1,706 |
-
-The 13 aren't careless. In nine, one actor looks after a table, such as a desk its loans. In four, the row starts with something else that names the actor, such as a room's name or the tick.
-*Options:* own rows everywhere; one class for each relation; no rule, unless the host asks for one; or a line in the front matter.
-**Suggestion:** one class for each relation, whatever a block is called, and `at` blocks may set facts up. It answers "who can change this?" with one name. It allows more than the rule for named blocks does: a character could then write another's row, which the story can't do now. `--actor-only` would stay for programs that want that checked. (S)
+**2.2 Who may change a shared fact?** `at "The storm" { … }` makes every handler in the program [keep to its own rows](language.md#actor-only-checking), and may not change facts itself. `at 3 { … }` does neither. Since they are one word now, that is harder to guess than before.
+*Agreed:* an actor changes what is its own, and asks for anything outside it. That bounds how far a change can reach.
+*Options:* give a table a place to belong, inside an actor, as `state` has; only allow rows that start with `self`; or one actor class for each relation. The last two were counted, and [the first was tried](ownership.md) on all 26 programs whose handlers write facts.
+**Suggestion:** tables in actors, with a world that no actor changes. All 26 programs give the same history that way. Actors inside actors can wait for an example. (M)
 
 ## 3. Small ones
 
