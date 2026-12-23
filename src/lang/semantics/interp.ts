@@ -753,21 +753,30 @@ export class Interp {
     if (i === steps.length) { emit(env); return; }
     const s = steps[i];
     switch (s.k) {
-      case "guard":
-        if (this.truth(this.eval(s.e, env, ctx), s.loc, "A condition")) this.run(steps, i + 1, env, ctx, emit);
+      case "guard": {
+        let ok: boolean;
+        try { ok = this.truth(this.eval(s.e, env, ctx), s.loc, "A condition"); } catch (err) { this.failed(err, steps, i, env, ctx); return; }
+        if (ok) this.run(steps, i + 1, env, ctx, emit);
         return;
+      }
       case "bind": {
         if (s.solve) {
-          for (const env2 of this.solver.solve(s.pat, this.eval(s.e, env, ctx), env, ctx)) this.run(steps, i + 1, env2, ctx, emit);
+          let found: Env[];
+          try { found = this.solver.solve(s.pat, this.eval(s.e, env, ctx), env, ctx); } catch (err) { this.failed(err, steps, i, env, ctx); return; }
+          for (const env2 of found) this.run(steps, i + 1, env2, ctx, emit);
           return;
         }
-        const env2 = this.match(s.pat, this.eval(s.e, env, ctx), env);
+        let env2: Env | null;
+        try { env2 = this.match(s.pat, this.eval(s.e, env, ctx), env); } catch (err) { this.failed(err, steps, i, env, ctx); return; }
         if (env2) this.run(steps, i + 1, env2, ctx, emit);
         return;
       }
       case "in": {
-        const xs = this.eval(s.e, env, ctx);
-        if (!Array.isArray(xs)) throw new FloorError(`'in' needs a list but got ${typeName(xs)} ${show(xs)}`, s.e.loc);
+        let xs: Value;
+        try {
+          xs = this.eval(s.e, env, ctx);
+          if (!Array.isArray(xs)) throw new FloorError(`'in' needs a list but got ${typeName(xs)} ${show(xs)}`, s.e.loc);
+        } catch (err) { this.failed(err, steps, i, env, ctx); return; }
         for (const x of xs) {
           const env2 = this.match(s.pat, x, env);
           if (env2) this.run(steps, i + 1, env2, ctx, emit);
@@ -780,12 +789,14 @@ export class Interp {
         const cols: number[] = [];
         const vals: Value[] = [];
         const free: number[] = [];
-        s.args.forEach((a, j) => {
-          if (a.k === "wild") return;
-          if (isPattern(a) && (hasWild(a) || ![...patVars(a)].every((n) => env.has(n)))) { free.push(j); return; }
-          cols.push(j);
-          vals.push(this.eval(a, env, ctx));
-        });
+        try {
+          s.args.forEach((a, j) => {
+            if (a.k === "wild") return;
+            if (isPattern(a) && (hasWild(a) || ![...patVars(a)].every((n) => env.has(n)))) { free.push(j); return; }
+            cols.push(j);
+            vals.push(this.eval(a, env, ctx));
+          });
+        } catch (err) { this.failed(err, steps, i, env, ctx); return; }
         if (s.k === "not") {
           let found = false;
           if (set) {
@@ -808,6 +819,57 @@ export class Interp {
         return;
       }
     }
+  }
+
+  /**
+   * Step `i` failed for these bindings. The failure counts only if the rest of the query
+   * holds for them: `1 / x > 2, x != 0` has no answer for x = 0, whichever condition is
+   * tried first. So run the other steps, leaving out what needs a value the failed step
+   * should have given, and report the failure at the first answer.
+   */
+  private failed(err: unknown, steps: Step[], i: number, env: Env, ctx: Ctx): void {
+    if (!(err instanceof FloorError) || err.fatal) throw err;
+    const s = steps[i];
+    this.nameRow(err, s.k === "atom" || s.k === "not" ? s.args : [s.e], env);
+    const gives = (x: Step): Set<string> => {
+      const out = new Set<string>();
+      if (x.k === "bind" && x.solve) refs(x.pat, out);
+      else if (x.k === "bind" || x.k === "in") patVars(x.pat, out);
+      else if (x.k === "atom") x.args.forEach((a) => isPattern(a) && patVars(a, out));
+      return out;
+    };
+    const needs = (x: Step): Set<string> => {
+      const out = new Set<string>();
+      if (x.k === "atom") x.args.forEach((a) => !isPattern(a) && refs(a, out));
+      else if (x.k === "not") x.args.forEach((a) => refs(a, out));
+      else refs(x.e, out);
+      if (x.k === "bind" && !x.solve && !isPattern(x.pat)) refs(x.pat, out);
+      return out;
+    };
+    const lost = new Set([...gives(s)].filter((n) => !env.has(n) && !(s.k === "bind" && s.solve && this.globals.has(n))));
+    const left = steps.slice(i + 1);
+    const rest: Step[] = [];
+    for (;;) {
+      const j = left.findIndex((x) => ![...needs(x)].some((n) => lost.has(n)));
+      if (j < 0) break;
+      const [x] = left.splice(j, 1);
+      gives(x).forEach((n) => lost.delete(n));
+      rest.push(x);
+    }
+    this.run(rest, 0, env, ctx, () => { throw err; });
+  }
+
+  /** Say which values an expression failed for: `Division by zero, where x = 4`. */
+  nameRow(err: FloorError, exprs: Expr[], env: Env): void {
+    if (err.named) return;
+    err.named = true;
+    const names = new Set<string>();
+    exprs.forEach((e) => refs(e, names));
+    const vals = [...names].filter((n) => env.has(n) && !n.startsWith("_%") && !n.startsWith("%")).slice(0, 4).map((n) => [n, env.get(n)!] as const).filter(([, v]) => !isFn(v));
+    if (!vals.length) return;
+    const short = (v: Value) => { const t = show(v); return t.length > 60 ? `${t.slice(0, 57)}...` : t; };
+    const said = vals.map(([n, v]) => `${ownName(n)} = ${short(v)}`);
+    err.message += `, where ${said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said[said.length - 1]}` : said[0]}`;
   }
 
   /**

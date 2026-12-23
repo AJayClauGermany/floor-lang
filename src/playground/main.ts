@@ -438,7 +438,12 @@ function tickView(rec: TickRecord): string {
   const title = `Tick ${rec.tick}${rec.labels.length ? ` · ${esc(rec.labels.join(" · "))}` : ""}`;
   let h = `<h2>${title}${rec.rejected ? `<span class="badge bad">rolled back</span>` : ""}</h2>`;
   if (rec.tick === 0) h += `<p class="muted">The initial state: facts, spawned actors and everything the rules derive from them.</p>`;
-  if (rec.rejected) h += `<p>A <code>${esc(syntax.word("never"))}</code> check failed, so none of this tick's changes, messages or effects happened. Time still moved on.</p>`;
+  if (rec.rejected) {
+    const why = rec.violations.some((v) => v.level === "never") ? `A <code>${esc(syntax.word("never"))}</code> check failed` : "A calculation failed";
+    h += rt?.stopped !== undefined && rec === rt.history[rt.history.length - 1]
+      ? `<p>${esc(rt.stopped)}. There is no earlier state to go back to, so no tick runs after this one.</p>`
+      : `<p>${why}, so none of this tick's changes, messages or effects happened. Time still moved on.</p>`;
+  }
 
   if (rec.messages.length) {
     h += `<h3>Messages delivered</h3><ul class="rows">` + rec.messages.map((m) =>

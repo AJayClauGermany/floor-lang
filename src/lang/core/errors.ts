@@ -10,6 +10,10 @@ export interface Loc {
 }
 
 export class FloorError extends Error {
+  /** The message already says which values it failed for (interp.ts). */
+  named?: boolean;
+  /** A limit was reached: stop the whole evaluation, whatever the other conditions say. */
+  fatal?: boolean;
   constructor(
     message: string,
     public loc?: Loc,

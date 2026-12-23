@@ -657,6 +657,17 @@ Inside `remember`, `edits` sees the draft, but `Reader.edits[self]` and `note[se
 
 Tick 0 is the initial state: facts, top-level spawns, and their consequences. A program runs until no messages are pending and no `at` blocks remain (the playground stops at 200 ticks).
 
+**When a calculation fails.** `1 / (x - 4)` fails for `x = 4`. What that stops depends on where it is:
+
+| Where | What happens |
+|---|---|
+| A handler | That message is skipped as a whole and logged. |
+| A rule, or the query of a `never` check | The tick is rejected: nothing in it happens, and time moves on. The error names the row: `Division by zero, where x = 4`. |
+| The initial state, or time passing by itself | The program stops there, because it has no good state to go back to. |
+| The query of a `warn`, `when` or `watch` | It is reported. The tick stands. |
+
+A missing row would be worse than a rejected tick: `not q(x)` would become true because of an error. To leave a row out on purpose, say so in the query: `x != 4, y = 1 / (x - 4)`. A failure counts only if the query's other conditions hold, so it doesn't matter which is written first.
+
 ### Tests
 
 <!--

@@ -375,6 +375,20 @@ function aggHook(sites: AggSite[], state: AggState | null): Ctx["agg"] {
   };
 }
 
+/** The fact a rule derives from one solution of its body. */
+function headTuple(prog: CompiledProgram, rule: RuleInfo, env: Env, ctx: Ctx): Tuple {
+  return rule.head.args.map((a) => {
+    try {
+      const v = prog.interp.eval(a, env, ctx);
+      if (isFn(v) && !prog.rels.get(rule.head.rel)!.view) throw new FloorError("Relations can't store functions", a.loc);
+      return v;
+    } catch (e) {
+      if (e instanceof FloorError) prog.interp.nameRow(e, [a], env);
+      throw e;
+    }
+  });
+}
+
 /** Update a non-recursive stratum from what changed in its inputs. */
 function incremental(
   prog: CompiledProgram,
@@ -432,11 +446,7 @@ function incremental(
   const fresh = new Map<string, Map<string, Tuple>>(); // derived now
   let derivations = 0;
   const heads = (rule: RuleInfo, ctx: Ctx, into: Map<string, Map<string, Tuple>>) => (env: Env) => {
-    const t: Tuple = rule.head.args.map((a) => {
-      const v = interp.eval(a, env, ctx);
-      if (isFn(v) && !prog.rels.get(rule.head.rel)!.view) throw new FloorError("Relations can't store functions", a.loc);
-      return v;
-    });
+    const t = headTuple(prog, rule, env, ctx);
     let m = into.get(rule.head.rel);
     if (!m) { m = new Map(); into.set(rule.head.rel, m); }
     m.set(tupleKeyOf(t), t);
@@ -720,11 +730,7 @@ function runStratum(
   };
   const fireRule = (rule: (typeof s.rules)[number], steps: typeof rule.plan.steps, ctx: Ctx, into: Map<string, TupleSet>) => {
     interp.run(steps, 0, env0, ctx, (env) => {
-      const t: Tuple = rule.head.args.map((a) => {
-        const v = interp.eval(a, env, ctx);
-        if (isFn(v) && !prog.rels.get(rule.head.rel)!.view) throw new FloorError("Relations can't store functions", a.loc);
-        return v;
-      });
+      const t = headTuple(prog, rule, env, ctx);
       const set = cur.get(rule.head.rel)!;
       const lat = lattices.get(rule.head.rel);
       if (lat) {

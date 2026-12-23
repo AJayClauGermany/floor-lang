@@ -83,7 +83,7 @@ export function every(rt: Runtime, ms: number, opts: EveryOptions = {}): Driver 
   const timers = opts.timers ?? { setInterval: (f, t) => setInterval(f, t), clearInterval: (h) => clearInterval(h as ReturnType<typeof setInterval>) };
   if (rt.tick < 0) rt.init();
   const handle = timers.setInterval(() => {
-    if (!opts.idleTicks && rt.idle) return;
+    if (rt.stopped !== undefined || (!opts.idleTicks && rt.idle)) return;
     const rec = rt.step(); // not inside `onTick?.(...)`, which would skip the step when there's no onTick
     opts.onTick?.(rec);
   }, ms);

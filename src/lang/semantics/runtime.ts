@@ -130,6 +130,11 @@ interface Buffer {
   spawns: { id: string; cls: string; args: Value[] }[];
 }
 
+const ROLLED_BACK = " (tick rolled back)";
+
+/** Errors that leave a tick without a trustworthy state: in a rule, a `never` check or a starting actor. Others are only reported. */
+const blocks = (e: TickRecord["errors"][number]) => e.from === "rules" || e.from === "never" || e.from === "commit" || e.from.startsWith("spawn ");
+
 const newBuffer = (spawnCount = 0): Buffer => ({ spawnCount, ops: [], sends: [], effects: [], spawns: [] });
 
 // JS callers can reuse mutable arrays and records. Copy data only where it
@@ -164,6 +169,13 @@ export class Runtime {
   private spawnCount = 0;
   private watchers: { body: BodyItem[]; cb: WatchCallback; last?: Map<string, Value[]> }[] = [];
   private maxAt: number;
+
+  /**
+   * Why the program can't go on, if it can't: a rule or a `never` check failed on the
+   * initial state, or on time passing by itself. There is no earlier state to go back to,
+   * so no tick runs after it.
+   */
+  stopped?: string;
 
   private readonly contracts: Contracts;
 
@@ -233,11 +245,16 @@ export class Runtime {
       for (const r of p.rels.values()) if (r.kind === "derived") this.derived.set(r.name, new TupleSet(r.arity));
     }
     this.tick = 0;
-    const violations = [...this.keyViolations(this.derived, changes), ...this.runChecks(this.view(), this.derived, this.viewErrors, errors)];
+    const violations = errors.length ? [] : [...this.keyViolations(this.derived, changes), ...this.runChecks(this.view(), this.derived, this.viewErrors, errors)];
     const effects: Effect[] = [];
-    const reactions = this.runWhens(0, effects, errors, changes);
+    const failure = errors.find(blocks);
+    if (failure) {
+      this.stopped = `The program can't start: ${failure.message}`;
+      this.pending = [];
+    }
+    const reactions = failure ? [] : this.runWhens(0, effects, errors, changes);
     const rec: TickRecord = {
-      tick: 0, labels: ["initial state"], messages: [], effects, violations, rejected: false, errors, stats, changes, origins: new Map(),
+      tick: 0, labels: ["initial state"], messages: [], effects, violations, rejected: !!failure, errors, stats, changes, origins: new Map(),
       base: this.base, derived: this.derived, undef: this.undef, actors: this.actors, reactions, spawned, sent: this.pending.length,
     };
     this.finish(rec);
@@ -274,7 +291,7 @@ export class Runtime {
 
   /** Is there anything left to do? */
   get idle(): boolean {
-    return this.pending.length === 0 && this.tick >= this.maxAt;
+    return this.stopped !== undefined || this.pending.length === 0 && this.tick >= this.maxAt;
   }
 
   /** Run ticks until nothing is scheduled or pending (or the cap is hit). */
@@ -295,11 +312,13 @@ export class Runtime {
 
   /** Queue a message from the host; it is delivered on the next tick. */
   send(to: string | Ref, name: string, args: Value[] = [], from = "host") {
+    if (this.stopped !== undefined) throw new FloorError(this.stopped);
     this.pending.push({ to: new Ref(typeof to === "string" ? to.replace(/^@/, "") : to.id), name, args: copyRow(args), from });
   }
 
   /** Run one tick. */
   step(): TickRecord {
+    if (this.stopped !== undefined) throw new FloorError(this.stopped);
     if (this.tick < 0) return this.init();
     return this.advance();
   }
@@ -395,16 +414,22 @@ export class Runtime {
     let violations: Violation[] = [];
     let attempt = this.commit(t, buf, working, errors);
     if (attempt) {
+      const failed = errors.length;
       violations = [...this.keyViolations(attempt.derived, attempt.changes), ...this.runChecks(this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, errors)];
       if (violations.some((v) => v.level === "never")) rejected = true;
+      // a `never` check that fails can't say that nothing is wrong
+      for (const e of errors.slice(failed)) if (blocks(e)) { rejected = true; e.message += ROLLED_BACK; }
     }
     if (!attempt || rejected) {
       // roll back: the tick happens, but none of its changes do
       buf = newBuffer(this.spawnCount);
       const failedViolations = violations;
-      attempt = this.commit(t, buf, new Map(), errors);
-      if (!attempt) throw new Error("rollback failed");
-      violations = [...failedViolations, ...this.runChecks(this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, errors).filter((v) => v.level === "warn")];
+      const again: TickRecord["errors"] = [];
+      attempt = this.commit(t, buf, new Map(), again);
+      if (!attempt) return this.stop(t, labels, messages, failedViolations, errors);
+      violations = [...failedViolations, ...this.runChecks(this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, again).filter((v) => v.level === "warn")];
+      // what still fails without the tick's changes, once
+      for (const e of again) if (!errors.some((x) => x.loc === e.loc && x.from === e.from)) errors.push(e);
       rejected = true;
     }
     this.base = attempt.base;
@@ -424,6 +449,19 @@ export class Runtime {
     const rec: TickRecord = {
       tick: t, labels, messages, effects, violations, rejected, errors, stats: attempt.stats, changes: attempt.changes, origins: attempt.origins,
       base: this.base, derived: this.derived, undef: this.undef, actors: this.actors, reactions, spawned: attempt.spawned, sent: this.pending.length,
+    };
+    this.finish(rec);
+    return rec;
+  }
+
+  /** Time passing made a rule fail, with or without this tick's changes: keep the last state, and stop. */
+  private stop(t: number, labels: string[], messages: MessageLog[], violations: Violation[], errors: TickRecord["errors"]): TickRecord {
+    this.stopped = `The program stopped at tick ${t}: ${errors.find(blocks)?.message.replace(ROLLED_BACK, "") ?? "a rule failed"}`;
+    this.tick = t;
+    this.pending = [];
+    const rec: TickRecord = {
+      tick: t, labels, messages, effects: [], violations, rejected: true, errors, stats: [], changes: new Map(), origins: new Map(),
+      base: this.base, derived: this.derived, undef: this.undef, actors: this.actors, reactions: [], spawned: [], sent: 0,
     };
     this.finish(rec);
     return rec;
@@ -521,7 +559,7 @@ export class Runtime {
       return { base, derived: res.derived, undef: res.undef, aggs: res.aggs, viewErrors: res.viewErrors, actors, stats: res.stats, changes, spawned, origins };
     } catch (e) {
       if (!(e instanceof FloorError)) throw e;
-      errors.push({ message: `${e.message} (tick rolled back)`, loc: e.loc, from: "commit" });
+      errors.push({ message: `${e.message}${ROLLED_BACK}`, loc: e.loc, from: "commit" });
       return null;
     }
   }

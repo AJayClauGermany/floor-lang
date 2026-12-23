@@ -136,6 +136,7 @@ for (const rec of rt.history) {
   for (const v of rec.violations) console.log(`  ${v.level}: ${v.message}`);
   for (const e of rec.errors) console.log(`  error (${e.from}${e.loc ? " " + (e.loc.file ? e.loc.file + ":" : "") + e.loc.line + ":" + e.loc.col : ""}): ${e.message}`);
 }
+if (rt.stopped !== undefined) console.log(rt.stopped);
 if (wasm) console.log(`WebAssembly ran ${wasm.stats.calls} call${wasm.stats.calls === 1 ? "" : "s"}; ${wasm.stats.fallbacks} went back to the interpreter`);
 for (const w of prog.watches) {
   const r = rt.watchRows(w);
