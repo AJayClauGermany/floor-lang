@@ -143,6 +143,22 @@ describe("explaining", () => {
     expect(not).toMatch(/forall course\(c\) \{ took\(s, c\) \} — It is false for s = @b/);
     expect(not).not.toMatch(/%empty/);
   });
+  it("names a counterexample, and what to ask next", () => {
+    const rt = Floor.run(`
+      fact friend("ann", "bob"), friend("ann", "cy"), saw("bob", 3), saw("cy", 1), quiet("eve")
+      rule knows(p) if saw(p, n), n > 2
+      rule all_know(a) if friend(a, _), forall friend(a, f) { knows(f) }
+      rule all_saw(a) if friend(a, _), forall friend(a, f) { saw(f, n), n > 2 }
+      rule alone(a) if friend(a, _), not (friend(a, f) and saw(f, _))
+      rule silent(a) if friend(a, _), not (quiet("eve") and saw(_, 3))
+    `);
+    const miss = (q: string) => rt.whyNot(q).rules[0];
+    expect(miss('all_know("ann")').reason).toMatch(/^It is false for a = "ann".*\. A counterexample: f = "cy"$/);
+    expect(miss('all_know("ann")').next).toMatchObject({ k: "whyNot", text: 'knows("cy")' });
+    expect(miss('all_saw("ann")').reason).toMatch(/A counterexample: f = "cy"$/);
+    expect(miss('alone("ann")').reason).toMatch(/A counterexample: f = "cy"$/);
+    expect(miss('silent("ann")').reason).not.toMatch(/counterexample/);
+  });
   it("names the side of an or that gave a fact", () => {
     expect(formatWhy(rt.why("c(3)")[0])).toMatch(/q\(3\)  — a fact/);
     expect(formatWhyNot(rt.whyNot("c(4)")).split("\n").length).toBe(3);

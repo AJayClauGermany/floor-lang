@@ -1,0 +1,41 @@
+// A repeated prisoner's dilemma whose host says who plays, how, and for how long
+// (experiments/vary.ts). Each player reads the move the other committed a tick earlier.
+relation turn(player, opponent, round: Number, move: String, seen: String)
+
+fn payoff(mine, theirs) is
+  if mine = "C" then (if theirs = "C" then 3 else 0)
+  else (if theirs = "C" then 5 else 1)
+
+// What a strategy does next, having seen these moves, oldest first.
+fn choose(strategy: String, seen: [String]) is match strategy {
+  "copy" => getOr(last(seen), "C"),
+  "grudge" => if contains(seen, "D") then "D" else "C",
+  "sly" => if len(seen) = 2 then "D" else getOr(last(seen), "C"),
+  "defect" => "D",
+  _ => "C",
+}
+
+actor Player() {
+  pub state move is ""
+  pub state score is 0
+  state strategy is ""
+  state seen is []
+  pub on begin(how: String, opening: String) {
+    strategy := how
+    move := opening
+  }
+  pub on play(other, remaining: Number) {
+    for Player.move(other, theirs), remaining > 0 {
+      insert turn(self, other, len(seen) + 1, move, theirs)
+      score := score + payoff(move, theirs)
+      seen := seen ++ [theirs]
+      move := choose(strategy, seen)
+      self <- play(other, remaining - 1)
+    }
+  }
+}
+spawn @alice is Player()
+spawn @bob is Player()
+
+rule provoked(p, q, r) if turn(p, q, r, _, _), turn(p, q, s, _, "D"), s < r
+rule unprovoked(p, r) if turn(p, q, r, "D", _), not provoked(p, q, r)

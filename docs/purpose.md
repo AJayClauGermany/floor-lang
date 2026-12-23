@@ -46,25 +46,13 @@ Use [Floor's laws](foundations.md#part-5-laws) as the test: replay the same prog
 
 In [the six-round match](../examples/12-dilemma.floor), both players copy the opponent after their opening move. Each reads the same prior snapshot, so neither gains an advantage from message order. **Both score 15. Only Bob defects first.** The score alone cannot tell us whether either player was nice.
 
-Define *nice* here as never defecting unless the opponent defected in a **strictly earlier** round of this match. The example prints the action, but `move` can already hold the next choice by the end of the tick. Record the action with `insert turn(self, other, played, move, seen)` immediately after `played := played + 1` in `on play`, then add these declarations at top level:
+Define *nice* here as never defecting unless the opponent defected in a **strictly earlier** round of this match. [One row for each move](experiments.md#who-defected-first) is enough to find who broke it, and when. Alice's reply in round 2 is allowed. If both open with defection, both violate the property. This is a **measurement**, not a prohibition: rolling the round back would change the game. Give turns a match ID when the same players meet again.
 
-```floor sketch
-rule provoked(p, q, r) if turn(p, q, r, _, _), turn(p, q, s, _, "D"), s < r
-rule niceness_gap(p, q, r) if turn(p, q, r, "D", _), not provoked(p, q, r)
-
-test "who defected first" {
-  expect always not niceness_gap(@alice, _, _)
-  expect niceness_gap(@bob, @alice, 1)
-}
-```
-
-Alice's reply in round 2 is allowed. If both open with defection, both violate the property. This is a **measurement**, not a prohibition: rolling the round back would change the game. Give turns a match ID when the same players meet again.
-
-To check a **strategy**, separate the pure choice from scoring and message delivery. Feed it every legal opponent history up to a stated round limit, including the empty history, and return a failing prefix. Reuse the same choice function in the actor. This would catch a strategy that opens cooperatively but defects unprovoked in round 3, even if the example opponent always defects first.
+To check a **strategy**, separate the pure choice from scoring and message delivery. Feed it every legal opponent history up to a stated round limit, including the empty history, and return a failing prefix. Reuse the same choice function in the actor. This [catches a strategy](experiments.md#a-strategy-that-fails-late) that opens cooperatively but defects unprovoked in round 3, even if the example opponent always defects first.
 
 ### 2. Electoral systems
 
-Keep a ranked ballot as an ordered list. Derive rows such as `rank(ballot, candidate, position)` for pairwise comparisons, then pass different winner relations to the [same property](language.md#relations-that-take-relations). The **Condorcet criterion** says to elect a candidate who beats every rival head to head whenever one exists. Take three `A > B > C`, two `B > C > A` and two `C > B > A` ballots. Plurality elects A with three first-place votes. B beats A 4 to 3 and C 5 to 2. This profile shows that plurality fails the criterion.
+Keep a ranked ballot as an ordered list. Derive rows such as `rank(ballot, candidate, position)` for pairwise comparisons, then pass different winner relations to the [same property](language.md#relations-that-take-relations). The **Condorcet criterion** says to elect a candidate who beats every rival head to head whenever one exists. Take three `A > B > C`, two `B > C > A` and two `C > B > A` ballots. Plurality elects A with three first-place votes. B beats A 4 to 3 and C 5 to 2. This profile shows that plurality fails the criterion ([as a program](experiments.md#a-voting-rule-that-passes-over-the-favourite)).
 
 Keep the ballot ID through aggregation: `len([1 for rank(i, c, 0)])` counts first-place votes for a bound candidate `c`; replacing `i` with `_` counts at most one. State how ties are treated. For properties such as monotonicity, compare two profiles linked by a permitted change, such as raising a winner on a ballot without changing the order of the other candidates. Tallying many ballots and searching many possible profiles are different scaling problems.
 
@@ -88,12 +76,12 @@ Change one clue and show a second solution if uniqueness breaks. Count distinct 
 
 ## Recommended priorities
 
-These are proposed experiments, not changes to the [roadmap's recorded decisions or status](relation-roadmap.md#progress).
+These are experiments, not changes to the [roadmap's recorded decisions or status](relation-roadmap.md#progress). The first three are done: [what they showed](experiments.md).
 
-1. **Make a counterexample easy to reproduce.** Start with the dilemma above, a strategy that fails late, and the voting profile. Use ordinary relations and existing temporal tests first. Prioritize [events as facts](foundations.md#33-events-as-facts) where manual logging repeats. A delivered `play` request is not itself the chosen move. Check that repeated identical actions remain distinguishable and a rejected tick produces no committed action.
-2. **Bring host-driven comparisons forward.** Stopping on an observation is done ([stage 6a](relation-roadmap.md#6a-iterative-refinement-and-convergence)). Next, add a host experiment that varies one input at a time, stops on a matching observation, inactivity or a budget, and reports which occurred. Replay a failing run from its inputs. Compare batch summaries with individual runs and measure the cost of retaining every tick before changing history storage.
-3. **Measure aggregation before adding array features.** Extend the [array comparison](relation-roadmap.md#array-programming-comparison) with ballots and repeated games. Compare lists, indexed rows and grouped counts against a direct tally, including duplicate ballots and tied outcomes. Measure time and memory as input size grows. Use the results to decide whether [counting rows](relation-roadmap.md#12-defaults-that-now-stand) needs new notation or better library support.
-4. **Move up the finite part of [stage 6](relation-roadmap.md#6-constraint-propagation).** *Done for whole numbers, within a query and through rules too large to list; strategy histories and scene choices are untried.* Count candidates before optimizing. Compare pruned search with exhaustive small puzzles, strategy histories and scene choices. Require the same witnesses and solution sets, fewer candidates, and an explicit incomplete result on cutoff. Keep general solver integration optional.
+1. **Make a counterexample easy to reproduce.** *Done with ordinary relations, for all three.* Start with the dilemma above, a strategy that fails late, and the voting profile. Use ordinary relations and existing temporal tests first. Prioritize [events as facts](foundations.md#33-events-as-facts) where manual logging repeats. A delivered `play` request is not itself the chosen move. Check that repeated identical actions remain distinguishable and a rejected tick produces no committed action.
+2. **Bring host-driven comparisons forward.** Stopping on an observation is done ([stage 6a](relation-roadmap.md#6a-iterative-refinement-and-convergence)). *So is the [host experiment](experiments.md#varying-one-input).* It varies one input at a time, stops on a matching observation, inactivity or a budget, and reports which occurred. Replay a failing run from its inputs. Compare batch summaries with individual runs and measure the cost of retaining every tick before changing history storage.
+3. **Measure aggregation before adding array features.** *Done: [rows or counts](experiments.md#counting-ballots) are quick enough without new notation.* Extend the [array comparison](relation-roadmap.md#array-programming-comparison) with ballots and repeated games. Compare lists, indexed rows and grouped counts against a direct tally, including duplicate ballots and tied outcomes. Measure time and memory as input size grows. Use the results to decide whether [counting rows](relation-roadmap.md#12-defaults-that-now-stand) needs new notation or better library support.
+4. **Move up the finite part of [stage 6](relation-roadmap.md#6-constraint-propagation).** *Done for whole numbers, within a query and through rules too large to list; [scene choices](experiments.md#one-row-for-each-world) and [strategy histories](experiments.md#a-strategy-that-fails-late) work as lists of candidates, which aren't narrowed.* Count candidates before optimizing. Compare pruned search with exhaustive small puzzles, strategy histories and scene choices. Require the same witnesses and solution sets, fewer candidates, and an explicit incomplete result on cutoff. Keep general solver integration optional.
 
 **Defer** runtime selection of arbitrary relations and alternative-valued expressions until an example needs them. Joint probability needed [no machinery of its own](relation-roadmap.md#14-joint-distributions-are-ordinary-rules). Named relations, policy tags and explicit inputs suffice for the comparisons above. A set of possible worlds alone tells us nothing about how often each will occur.
 

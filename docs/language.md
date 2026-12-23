@@ -952,7 +952,7 @@ actor Desk() {
 Any fact can be explained at any tick: in the playground's Why tab, with `why fact` in the console, with `npm run floor -- file.floor --why 'fact'`, or with `rt.why(src, tick)` and `rt.whyNot(src, tick)`.
 
 - **Why** a fact holds: the rule that gives it, the values of the rule's variables, and each fact, absence (`not`) and condition the rule used. Facts used are explained in turn, down to facts the program declared, facts an actor inserted (and the message it was handling), actor state, and the clock.
-- **Why not**: for each rule that could give the fact, the first item of its body that leaves no candidates, and why. A row is missing (and, if a value is nowhere in that column, which value), a `not` is blocked by a fact that holds, a condition is false, a computed value is different. For a fact that only comes from outside, when it was last deleted, and by whom.
+- **Why not**: for each rule that could give the fact, the first item of its body that leaves no candidates, and why. A row is missing (and, if a value is nowhere in that column, which value), a `not` is blocked by a fact that holds, a condition is false, a computed value is different. For a `forall` or a `not (…)`, it names a counterexample: a row that should have passed and didn't, or one that shouldn't be there. For a fact that only comes from outside, when it was last deleted, and by whom.
 
 `why not` also takes a whole query, such as a `when`'s, to see which of its items stops it.
 

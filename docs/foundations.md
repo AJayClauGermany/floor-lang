@@ -9,19 +9,18 @@
 
 As in design-next.md, each proposal says where the idea comes from, how it fits Floor's model (immutable facts that change between ticks), what it would cost, and what it would do for learners. Code uses Floor's default syntax; new notation would go through the syntax layer like everything else.
 
-**Progress.** Items 1–5 of the [suggested order](#suggested-order) are done:
+**Progress.** Items 1–5, 9, 16 and the first half of 15 of the [suggested order](#suggested-order) are done. Items 6, 7, 8, 10 to 14 and hypothetical queries need a yes first, and are listed with the other [open questions](questions.md#4-what-comes-next). The first five:
 
-- **Runaway recursion** (`semantics/interp.ts`). A function that recurses until the host's stack runs out now fails with "Recursion too deep in f", at the outermost call, so the rule's tick rolls back or the handler fails, and the program carries on. The depth counter, which went negative after its limit tripped, unwinds correctly. In Node the stack runs out at about 700 nested calls of a simple function, below the 3,000 limit; raising that would need an interpreter that uses less stack per call, which is not part of this step.
+- **Runaway recursion** (`semantics/interp.ts`). A function that recurses until the host's stack runs out now fails with "Recursion too deep in f", at the outermost call, so the rule's tick rolls back or the handler fails, and the program carries on. The depth counter, which went negative after its limit tripped, unwinds correctly. In Node the stack runs out at about 850 nested calls of a simple function, below the 3,000 limit; raising that would need an interpreter that uses less stack per call, which is not part of this step.
 - **Laws** (`tests/laws.test.ts`). Each law in [Part 5](#part-5-laws) has its own test group. Message-order independence is checked on every example by reordering each tick's messages to different actors (a `deliveryOrder` runtime option for tests), with two tests showing the exceptions: an insert and a delete of the same fact, and two upserts of one key.
 - **Past-time operators** (`semantics/temporal.ts`, described in [language.md](language.md#queries) and [design.md](design.md#the-reactive-core)). `once rel(...)`, `historically rel(...)` and `q since r` work in every syntax preset, in rules, checks, reactions, watches, comprehensions and tests, and `once`/`historically` in the console. Each is a hidden relation computed by two rules over `prev`. 1,000 random programs that use them match evaluation from scratch at every tick, and the story example remembers a grudge with `once`. `within N` is not done: it needs a counter per row, and `once` with a tick column covers most of its uses.
-- **First-order queries** (`semantics/formulas.ts`, described in [language.md](language.md#queries)). `and`, `or` and `not` combine relations in any query, and `forall q { r }` says "every". `or` at the top of a rule body splits the rule, so recursion through it works; elsewhere, and for `forall` and `not (…)`, the formula becomes a comprehension under `empty` or `in`, which the engine already stratifies and maintains incrementally. No `exists` keyword was needed: a query's variables are already existential, and `not (a and b)` is `not exists`. Explanations print each formula as written; naming a `forall`'s counterexample in "why not" is not done.
+- **First-order queries** (`semantics/formulas.ts`, described in [language.md](language.md#queries)). `and`, `or` and `not` combine relations in any query, and `forall q { r }` says "every". `or` at the top of a rule body splits the rule, so recursion through it works; elsewhere, and for `forall` and `not (…)`, the formula becomes a comprehension under `empty` or `in`, which the engine already stratifies and maintains incrementally. No `exists` keyword was needed: a query's variables are already existential, and `not (a and b)` is `not exists`. Explanations print each formula as written, and "why not" names a counterexample to a `forall`.
 - **Handler clauses and `sender`** (`semantics/clauses.ts`, described in [language.md](language.md#objects)). Several `on go(...)` handlers are clauses with patterns and guards, tried in order, merged by the checker into one handler with a `match`; the type checker warns about messages no clause handles, and such a message fails with an error, as in Erlang. `sender` is `Some(@actor)` or `None`, and `sender <- reply()` sends to it. The objects example now replies to a transfer with a receipt.
 
 **Notes for later.** Limits of items 1–5, and what they leave open:
 
-- **Recursion depth.** In Node a simple function runs out of stack at about 700 nested calls, below the interpreter's 3,000 limit. It fails cleanly, but deep recursion (a long list walked by hand) needs an interpreter that uses less stack per call, or a trampoline for tail calls.
+- **Recursion depth.** In Node a simple function runs out of stack at about 850 nested calls, below the interpreter's 3,000 limit. It fails cleanly, but deep recursion (a long list walked by hand) needs an interpreter that uses less stack per call, or a trampoline for tail calls.
 - **`within N`** (3.1) is not done: it needs a counter per row. `once` with a tick column covers most uses.
-- **`forall` in "why not"** says the formula is false and for which values, but doesn't name the counterexample (the solution of `q` that fails `r`), as 2.1 suggests.
 - **`forall` is a query item**, not an expression: it can't follow `if` in a handler (use `for`, or a comprehension), and `not (forall …)` doesn't parse. Write the counterexample instead: `not (forall q { r })` is `q, not r` under `not (…)`.
 - **A rule split at its `or`** is two rules inside the engine. Explanations and effects show one rule, but "why not" lists each side's miss separately (deliberately).
 - **`sender`'s type** is an `Option` of an actor of unknown class, so the type checker can't check a reply against the receiver's handlers. Inferring which classes send each message would fix that.
@@ -570,14 +569,14 @@ Stating each law in a test's title, and checking it on every example, is the mos
 | 6 | Event relations and the message log as facts | 3.3 | Logic sees events; `expect received`/`emitted` in tests | S–M |
 | 7 | Failure as facts: `failed`, `stop`, `restart` | 4.4 | Supervision written as rules | M |
 | 8 | `--coordination` report | 4.7 | CALM made visible; groundwork for distribution | S |
-| 9 | Future-time patterns in tests: `always`, `leads to … within`, `only after` | 3.2 | Specifications learners can write | S–M |
+| 9 ✓ | Future-time patterns in tests: `always`, `leads to … within`, `only after` | 3.2 | Specifications learners can write | S–M |
 | 10 | Totality checking and a `div` effect | 1.1 | Termination stated, not assumed | M |
 | 11 | Type parameters and function types | 1.2 | Annotations say what learners mean | M |
 | 12 | Catch-all handlers and forwarding | 4.2 | Proxies and delegation without inheritance | S–M (needs 6) |
 | 13 | Capability warnings | 4.5 | Who can affect whom, from the source | S |
 | 14 | Protocols in interfaces | 4.6 | Session types, checked at delivery with blame | M |
-| 15 | Generic rules (HiLog) and hypothetical queries (λProlog) | 2.3 | Abstraction over relations; "what if?" in the console | M each |
-| 16 | Well-founded semantics, opt in | 2.2 | Games and other non-stratified programs | M–L |
+| 15 | ✓ Generic rules (HiLog, [relations that take relations](language.md#relations-that-take-relations)), and, not done, hypothetical queries (λProlog) | 2.3 | Abstraction over relations; "what if?" in the console | M each |
+| 16 ✓ | Well-founded semantics | 2.2 | Games and other non-stratified programs | M–L |
 
 Items 1–5 are independent of each other and can be done in any order. 6 is needed by 12 and makes 7 and 9 simpler. Datafun-style first-class relations and real distribution are directions to check designs against, not steps.
 

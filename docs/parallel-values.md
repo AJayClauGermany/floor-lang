@@ -105,6 +105,48 @@ Each of those costs something Floor would have to decide:
 3. **A conditional must be branch-local.** Evaluating both branches and joining them is wrong when the untaken branch has no answers.
 4. **Effects already iterate explicitly.** `when root(x) { emit … }` emits once per answer, because a reaction is a loop over its query's solutions. A scoped notation shouldn't change that, and a value with alternatives must not trigger an effect by itself.
 
+## Compared with array programming
+
+Array languages apply `x + 1` to a whole array, and could explain how an operation applies to alternatives. Each idea was checked against queries, which are the reference. (The roadmap's [list of cases](relation-roadmap.md#array-programming-comparison).)
+
+```floor
+fn square(x) is x * x
+rule root(x) if square(x) = 16
+
+rule next(y) if root(x), y = x + 1
+rule twice(d) if root(x), d = x + x
+rule gap(d) if root(x), d = abs(x) - x
+rule pair(x, y) if root(x), root(y)
+rule sums(s) if pair(x, y), s = x + y
+rule positive(x, p) if root(x), p = (x > 0)
+rule upto(x, y) if root(x), y in range(0, x + 1)
+
+test "the array ideas, as queries" {
+  expect [y for next(y)] = [-3, 5]
+  expect [d for twice(d)] = [-8, 8]                 // one choice, used twice
+  expect [d for gap(d)] = [0, 8]
+  expect 4 = len([1 for pair(x, y)]), [s for sums(s)] = [-8, 0, 8]
+  expect [[x, y] for pair(x, y), x + y = 0] = [[-4, 4], [4, -4]]
+  expect [p for positive(_, p)] = [false, true], [x for positive(x, true)] = [4]
+  expect [y for upto(-4, y)] = [], 5 = len([y for upto(4, y)])
+  expect [[len(xs), xs] for xs in [[-4, 4]]] = [[2, [-4, 4]]]          // a list is one value
+  expect [[x, sum([y for upto(x, y)])] for root(x)] = [[-4, 0], [4, 10]] // one axis added up
+}
+```
+
+| Array idea | Does it predict the rows? |
+|---|---|
+| **Scalar extension.** `x + 1` applies to each element | Yes. A pure function applies to each binding, and nothing has to say so. |
+| **Named axes** ([Xarray](https://docs.xarray.dev/en/stable/generated/xarray.broadcast.html)): arrays are lined up by the names of their dimensions | Yes, and this is the closest match. Each choice is an axis, and a variable is its name. `x + x` has one axis, so it gives `-8, 8`. `x + y` has two, so it gives four pairs. |
+| **Positional broadcasting** ([NumPy](https://numpy.org/doc/stable/user/basics.broadcasting.html)): dimensions are lined up by where they are, from the last | No. Two choices with two answers each would be paired by position, giving `-8, 8` and missing both ways to get 0. |
+| **Boolean masks** | In part. `x > 0` as a value is a mask along `x`. As a guard it removes the binding, so everything else that uses `x` shrinks with it. A mask applied to one array leaves the others as they were. |
+| **Rank** (APL, J, [BQN](https://mlochbaum.github.io/BQN/), Remora): what a function takes as one item | Yes, with one level. A function sees a binding's value whole, so a list is one value and `x in xs` opens it. Floor needs no rank operator, because a query says which it means. |
+| **Reducing along an axis** | Yes. `sum([y for upto(x, y)])` with `x` bound outside adds up along `y` and keeps `x`. |
+
+**Where it breaks.** An array is a full grid, and a query's answers needn't be. `y in range(0, x + 1)` gives no `y` for `-4` and five for `4`. `x + y = 0` keeps two of the four pairs, and neither axis by itself says which. An array would need holes or a mask that goes everywhere with it. That is what a set of rows is.
+
+**What follows.** The words of named axes are good for teaching what a query does: a variable is an axis, using it twice is a diagonal, projecting is forgetting an axis. They add no meaning that rows don't have, and positional lining up would be wrong. So no array notation is needed, and later stages can use the same words: a [world](experiments.md#one-row-for-each-world) is an axis, normalizing is reducing along the hypotheses and keeping the group, and summing out a variable is reducing along its axis with weights.
+
 ## Related work
 
 - **Curry** ([curry-lang.org](https://www.curry-lang.org/)): call-time choice. A variable bound to a nondeterministic expression denotes one value in all its uses. Matches the "same binding, same choice" behaviour, per call.
