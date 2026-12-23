@@ -1,12 +1,10 @@
 // Runtime values. All values are immutable.
 
+import { isEvent } from "../core/rewrite.ts";
 import type { Expr } from "../core/model.ts";
 
 /** A name without the file it is private to: `dice/Face` is `Face` in dice.floor (lang/modules.ts). */
 export const ownName = (name: string) => name.slice(name.lastIndexOf("/") + 1);
-
-/** Whether a value is named after a message or an effect (events.ts), not a constructor: those start with a capital. */
-export const isEvent = (name: string) => /^[a-z_]/.test(ownName(name));
 
 export class Ctor {
   /** `place`: where its declaration puts it, for `compare`. Equal values have equal ones, whatever made them. */

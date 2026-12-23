@@ -22,8 +22,9 @@
 //                                        the same c and x (G(p -> F q), p an event)
 //   expect knows(_, s) only after told(s)
 //                                        no answer of the first query before the second
-//                                        (with the first one's s) has had one (q precedes p) `without at N` runs the program again without its `at N`
-// blocks: the playground's "what if this scene never happened?" experiment, written
+//                                        (with the first one's s) has had one (q precedes p)
+//
+// `without at N` runs the program again without its `at N` blocks: the playground's "what if this scene never happened?" experiment, written
 // down. Runs are shared between tests that leave out the same blocks.
 
 import type { BodyItem, TestItem } from "../core/model.ts";

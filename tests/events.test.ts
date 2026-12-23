@@ -87,6 +87,7 @@ describe("received and emitted", () => {
     const [r] = Floor.test(TOLD + tests);
     expect(r.expects.filter((e) => !e.passed)).toEqual([]);
     expect(r.expects.length).toBe(10);
+    expect(r.expects[2].src).toBe('expect received(@ben, wait()) at "Ann tells"');
   });
 
   it("are rows to a rule, a check and a reaction", () => {

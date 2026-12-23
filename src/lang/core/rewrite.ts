@@ -179,3 +179,6 @@ export function handlerNames(h: Pick<Handler, "params" | "pats">): string[] {
   h.pats.forEach((p) => patNames(p, out));
   return [...out];
 }
+
+/** Whether a value is named after a message or an effect (semantics/events.ts), not a constructor: those start with a capital. A private name has its file in front, dice/Face. */
+export const isEvent = (name: string) => /^(.*\/)?[a-z_][^/]*$/.test(name);

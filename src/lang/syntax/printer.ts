@@ -6,7 +6,7 @@
 
 import type { Annotations, Arm, Atom, BodyItem, Decl, Expr, Handler, Lattice, Past, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
 import { computedArrow, recordWord, type SyntaxOptions } from "./options.ts";
-import { handlerNames } from "../core/rewrite.ts";
+import { handlerNames, isEvent } from "../core/rewrite.ts";
 import { sugarSelf, sugarSelfExpr } from "./sugar.ts";
 
 /** Builtins printed as methods (`xs.map(f)`) when chains are "method". */
@@ -487,7 +487,7 @@ export class Printer {
       case "wild": return ["_", 10];
       case "var": return [e.name === "now" ? w.now : e.name, 10];
       case "lookup": return [`${e.rel}[${e.keys.map(inner).join(", ")}]`, 10];
-      case "ctor": return [e.name + (e.args.length ? `(${e.args.map(inner).join(", ")})` : ""), 10];
+      case "ctor": return [e.name + (e.args.length || isEvent(e.name) ? `(${e.args.map(inner).join(", ")})` : ""), 10];
       case "list": {
         const items = e.items.map(inner);
         if (e.rest) items.push((o.spread === "dots" ? "..." : "*") + inner(e.rest));

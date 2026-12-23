@@ -18,12 +18,13 @@
 // A program that has something of its own by one of these names keeps it.
 
 import type { Decl, Expr, Program, Stmt } from "../core/model.ts";
+import { isEvent } from "../core/rewrite.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { definedNames } from "./generics.ts";
 import { editDistance } from "./interp.ts";
 import type { MessageLog, TickRecord } from "./runtime.ts";
 import { TupleSet } from "./tuples.ts";
-import { Ctor, isEvent } from "./values.ts";
+import { Ctor } from "./values.ts";
 
 /** Their columns. */
 const EVENTS = { received: ["actor", "message"], emitted: ["effect"] } as const;
