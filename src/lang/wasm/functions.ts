@@ -61,7 +61,7 @@
 import type { BodyItem, Decl, Expr, TypeExpr } from "../core/model.ts";
 import { FloorError } from "../core/errors.ts";
 import type { CompiledProgram } from "../semantics/checker.ts";
-import { refs, type Ctx, type Interp } from "../semantics/interp.ts";
+import { MAX_CALLS, refs, type Ctx, type Interp } from "../semantics/interp.ts";
 import type { Ty } from "../semantics/types.ts";
 import { BUILTINS } from "../semantics/builtins.ts";
 import { Builtin, Closure, Ctor, Env, Rec, Ref, tupleKey, type Value } from "../semantics/values.ts";
@@ -503,8 +503,6 @@ const INTERNAL = new Set([
 ]);
 /** The struct or array type of a kind's references. */
 const HEAP: Record<Exclude<Kind, "num" | "bool" | "fn" | "any">, number> = { str: T_STR, actor: T_ACTOR, ctor: T_CTOR, list: T_LIST, rec: T_REC };
-/** The interpreter's limit on nested calls (interp.ts). */
-const MAX_DEPTH = 3000;
 
 class Gen {
   readonly imports: Import[] = [];
@@ -1365,7 +1363,7 @@ class Gen {
 
   /** The interpreter's depth limit, then one unit of fuel: every function a call runs, named or a lambda, starts so. */
   private prologue(code: Code) {
-    code.gget(G_DEPTH).i32(MAX_DEPTH).op(OP.i32GeS).begin("if").op(OP.unreachable, OP.end);
+    code.gget(G_DEPTH).i32(MAX_CALLS).op(OP.i32GeS).begin("if").op(OP.unreachable, OP.end);
     code.gget(G_DEPTH).i32(1).op(OP.i32Add).gset(G_DEPTH);
     code.gget(G_FUEL).i64(1).op(OP.i64Sub).gset(G_FUEL);
     code.gget(G_FUEL).i64(0).op(OP.i64LtS).begin("if").i32(1).gset(G_TRAP).op(OP.unreachable, OP.end);

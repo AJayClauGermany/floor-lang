@@ -113,6 +113,55 @@ describe("what can't run backwards is an error before the program runs", () => {
   });
 });
 
+describe("an `or` of equations", () => {
+  it("gives a variable every answer, when nothing else says what it is", () => {
+    const rt = Floor.run(`
+      fact q(1), q(5), q(7)
+      rule a(x) if x = 1 or x = 2
+      rule pair(x, y) if (x = 1 and y = 2) or (x = 3 and y = 4)
+      rule next(x, y) if (x = 1 or x = 2) and (y = x or y = 3)
+      rule big(x) if x > 1 and (x = 1 or x = 2 or x = 3)
+      rule either(x) if q(x) or x = 2
+      rule solved(x) if x * x = 16 or x = 1
+      rule total(n) if n = sum([x for x = 1 or x = 2 or q(x)])
+      fn two(n) is [x for x = n or x = n + 1]`);
+    expect(rows(rt, "a(x)")).toEqual(["1", "2"]);
+    expect(rows(rt, "pair(x, y)")).toEqual(["1 2", "3 4"]);
+    expect(rows(rt, "next(x, y)")).toEqual(["1 1", "1 3", "2 2", "2 3"]);
+    expect(rows(rt, "big(x)")).toEqual(["2", "3"]);
+    expect(rows(rt, "either(x)")).toEqual(["1", "2", "5", "7"]);
+    expect(rows(rt, "solved(x)")).toEqual(["-4", "1", "4"]);
+    expect(rows(rt, "total(n)")).toEqual(["15"]);
+    expect(rows(rt, "xs = two(3)")).toEqual(["[3, 4]"]);
+    expect(rows(rt, "z = 1 or z = 2")).toEqual(["1", "2"]);
+  });
+
+  it("is a condition, tried left to right, when something else does", () => {
+    const rt = Floor.run(`
+      fact q(0), q(5)
+      rule safe(x) if q(x), x = 0 or x = 25 / x
+      rule outer(x, n) if q(x), n = len([1 for x = 5 or x = 6])
+      fn same(a, b) is [1 for a = b or b = a]`);
+    expect(rows(rt, "safe(x)")).toEqual(["0", "5"]);
+    expect(rows(rt, "outer(x, n)")).toEqual(["0 0", "5 1"]);
+    expect(rows(rt, "n = same(1, 2)")).toEqual(["[]"]);
+  });
+
+  it("is an error if one side doesn't say what the variable is", () => {
+    expect(compileError(`fact q(1)\nrule r(x) if q(y), x > y or x = 1`)).toMatch(/Unknown name 'x'|'x'/);
+    expect(compileError(`rule r(x) if x > 2 or x = 1`)).not.toMatch(/%/);
+  });
+});
+
+it("reverse, - and not run backwards", () => {
+  const rt = Floor.run(`fn back(xs) is reverse(xs) ++ [0]`);
+  expect(rows(rt, "reverse(xs) = [1, 2]")).toEqual(["[2, 1]"]);
+  expect(rows(rt, "back(xs) = [1, 2, 0]")).toEqual(["[2, 1]"]);
+  expect(rows(rt, "reverse(x) = 3")).toEqual([]);
+  expect(rows(rt, "-x = 3")).toEqual(["-3"]);
+  expect(rows(rt, "(not b) = true")).toEqual(["false"]);
+});
+
 describe("one equality in a query", () => {
   it("`==` binds like `=`, and still tests when both sides are known", () => {
     const rt = Floor.run(`

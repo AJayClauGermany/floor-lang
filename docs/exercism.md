@@ -82,7 +82,7 @@ This decides which half of the language you write in. 51 solutions have no rules
 
 ### 5. Recursion stops after 850 to 900 calls
 
-There are no loops, and recursion is the natural way to write them. A tail call counts like any other, and the error blames the program: "does it call itself forever?" [prime-factors](../examples/exercism/prime-factors.floor) fails on 93819012551 for this reason. *To decide:* make tail calls free, or raise the limit.
+There are no loops, and recursion is the natural way to write them. A tail call counts like any other, and [prime-factors](../examples/exercism/prime-factors.floor) fails on 93819012551 for this reason. *To decide:* make tail calls free, or raise the limit. (The error now names the limit as well as asking whether the function calls itself forever.)
 
 ### 6. Every list with positions starts with a helper
 

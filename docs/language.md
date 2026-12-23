@@ -48,7 +48,7 @@ fn area(s) is match s {
 show area(Rect(2, 3))
 ```
 
-- `fn name(params) is expr` declares a pure function. Functions may be recursive and mutually recursive.
+- `fn name(params) is expr` declares a pure function. Functions may be recursive and mutually recursive, up to 3,000 nested calls (in practice several hundred to a thousand when they run in the interpreter).
 - Expressions: `if c then a else b`, `let pat is e in body`, `match e { pat [if guard] => e, ... }`, lambdas, calls, field access (`r.name`, or a constructor's field `Rect(2, 3).h`).
 - Method-style calls: `x.f(a)` is the call `f(x, a)`, so calls chain left to right: `xs.filter(odd).map(square).sum()`. Nothing is looked up on `x`; any function works this way, and so does any relation (see [Subject first](#subject-first)).
 - Operators, loosest first: `or`, `and`, `not`, comparisons `= != < <= > >=` (not chained), `++` (join strings or lists), `+ -` (`+` joins a string with anything), `* / %`, unary `-`.
@@ -408,7 +408,7 @@ rule grown_family(p) if parent(p, _), forall parent(p, c) { adult(c) }
 rule done(s) if student(s), forall course(c), required(c) { took(s, c), passed(s, c) }
 ```
 
-- `a or b` has the answers of either side. At the top of a rule body it makes one rule per side, so it can recurse like two rules can (`rule r(x, z) if r(x, y), (e(y, z) or f(y, z))`). Elsewhere the variables *both* sides bind come out of it; any other variable it uses must be bound before it, like a condition's.
+- `a or b` has the answers of either side. At the top of a rule body it makes one rule per side, so it can recurse like two rules can (`rule r(x, z) if r(x, y), (e(y, z) or f(y, z))`). Elsewhere the variables *both* sides bind come out of it; any other variable it uses must be bound before it, like a condition's. An `or` of equations, `x = 1 or x = 2`, also gives `x` both answers when nothing else in the query says what `x` is; otherwise it is a plain condition.
 - `not (a and b)`, `not (a or b)`: the formula has no solution. Like `not rel(...)`, its outside variables must be bound elsewhere.
 - `forall q { r }` holds when every solution of `q` is a solution of `r`, and also when `q` has none. Variables of `q` bound outside it are inputs (`forall team(t, m)` for a given `t`); the others range over `q`'s answers. Both sides are full queries, and it can nest. It is a query item, so a handler uses it through `for` or a comprehension, not `if`.
 - They are compiled to queries Floor already runs (the Lloyd–Topor transformation, `semantics/formulas.ts`): `forall q { r }` is `empty([0 for q, not r])`, and an `or` away from a rule's top is `x in [x for a] ++ [x for b]`. So stratification treats them as negation, they update incrementally, and "why" shows them as written. `forall` is only a keyword before a query.

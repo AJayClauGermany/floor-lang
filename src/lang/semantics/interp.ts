@@ -227,6 +227,9 @@ export function exprRelations(
 
 // ---------- the interpreter ----------
 
+/** The most function calls that can be inside each other. The compiled module counts the same (wasm). */
+export const MAX_CALLS = 3000;
+
 export class Interp {
   /** The private parameters and state of actor classes, as `Class.name`: no relation, so a query can't read them. */
   readonly hidden = new Map<string, "parameter" | "state">();
@@ -302,7 +305,7 @@ export class Interp {
    */
   readonly native = new WeakMap<Closure, (args: Value[], ctx: Ctx, depth: number) => Value | undefined>();
   private tooDeep(name: string, loc?: Loc): FloorError {
-    return new FloorError(`Recursion too deep in ${name}: does it call itself forever, or on an argument that never gets smaller?`, loc);
+    return new FloorError(`Recursion too deep in ${name}: does it call itself forever, or on an argument that never gets smaller? If not, it needs more nested calls than Floor allows: at most ${MAX_CALLS}, and several hundred if each does much work.`, loc);
   }
   /** The relations with too many facts to list, once the checker has found them (demand.ts). */
   demand?: Demand;
@@ -542,7 +545,7 @@ export class Interp {
           throw err;
         }
       }
-      if (this.depth >= 3000) throw this.tooDeep(f.name, loc);
+      if (this.depth >= MAX_CALLS) throw this.tooDeep(f.name, loc);
       this.depth++;
       try {
         const env = f.env.extend(new Map(f.params.map((p, i) => [p, args[i]])));
