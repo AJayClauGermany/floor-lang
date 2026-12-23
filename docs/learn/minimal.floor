@@ -165,23 +165,27 @@ no "{name} has flour for 20, not {n}" if Bakery.baked(b, n), n > 20, Bakery.name
 nb "Nothing sold yet at tick {t}" if nw(t), t > 0, !sold(_, _, _)
 
 # ── 7. Actors ────────────────────────────────────────────────────
-# An actor owns its state; nobody else can write it. Others send messages,
-# which arrive on the next tick. What an actor has is private until `pub`:
-# rules can read public state, and others can send public messages.
+# An actor owns its state and its tables; nobody else can write them. Others
+# send messages, which arrive on the next tick. What an actor has is private
+# until `pub`: rules can read it then, and others can send public messages.
+# Everything outside actors, like `price` above, is the world: actors read it,
+# and none can change it.
 tr Shop { order(item, qty) }
 
 ac Bakery(pb name: String) : Shop {
   pb st baked = 0  # rules see Bakery.baked(b, n)
   pb st open = ff
   st ovens = 2  # private: only this actor sees it
+  pb rl sold(item, qty, tick)  # a table of its own
+  rl sold_out(item)
 
   # Several handlers for one message are clauses: the first whose
   # patterns and guard fit runs. `sender` is who sent it (an Option).
-  pb on order(item, qty) if open & qty > 0 {
+  pb on order(item, qty) if open & qty > 0 & !sold_out(item) {
     mt price[item] {
       Some(cents): {
         baked = baked + qty;  # change our own state
-        +sold(item, qty, nw)  # add a fact at the end of the tick
+        +sold(item, qty, nw)  # add a row at the end of the tick
         sender ! receipt(item, qty * cents)  # a message, delivered next tick
         io print("{name} sells {qty} {item}")  # an effect for the outside world
       }
@@ -191,10 +195,10 @@ ac Bakery(pb name: String) : Shop {
   pb on order(item, _) { sender ! sorry(item) }
   pb on open_up() {
     open = tt;
-    +opened(me, nw)
+    -sold_out(_)  # remove rows: a new day
   }
   pb on close() { open = ff }
-  pb on discontinue(item) { -price(item, _) }  # remove facts
+  pb on run_out(item) { +sold_out(item) }
   pb on hire(who: String) {
     my helper = mk Customer(who)  # make an actor at the end of the tick
     helper ! want("cake", 1)
@@ -213,9 +217,11 @@ mk @bakery = Bakery("Crumb")
 mk @ana = Customer("Ana")
 mk @ben = Customer("Ben")
 
-# Actor state in queries: Class.field(actor, value); Class(a) lists them.
+# What actors have, in queries: Class.field(actor, value) for state, and
+# Class.table(actor, …) for a table. Class(a) lists the actors.
 spender(who, s) if Customer.name(c, who), Customer.spent(c, s), s > 0
 customers(n) if n = len([c | Customer(c)])
+sold(item, qty, t) if Bakery.sold(_, item, qty, t)
 sh spender(who, s)
 
 # ── 8. Time ──────────────────────────────────────────────────────
@@ -245,7 +251,7 @@ at 4 "A big order" { @ana ! want("cake", 5) }
 at 6 "Too much" { @bakery ! order("cake", 12) }  # rolled back by `never`
 at 7 "Closing time" {
   @bakery ! hire("Cleo")
-  @bakery ! discontinue("cake")
+  @bakery ! run_out("cake")
   @bakery ! close()
 }
 

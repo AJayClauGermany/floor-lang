@@ -96,7 +96,7 @@ There are also smaller gaps in notation, not in meaning:
 
 - **Prolog-style relations run in one direction, unless they are functions.** `rule append(xs, ys, xs ++ ys)` derives forwards from lists that already exist. Written as a function, `fn append(xs, ys) = xs ++ ys`, it is a relation a query can run backwards: `append(xs, ys, [1, 2])` gives every split. Floor solves against values, never with logic variables in data, so it runs backwards only what has finitely many answers (see [equations.md](equations.md)).
 - **No hypothetical queries.** A test can ask "what if?" of the whole program, with [a setup of its own](language.md#a-setup-of-its-own). λProlog's "assuming q, does p hold?" inside a query is missing (foundations.md §2.3).
-- **Facts and rules can't share a relation.** `fact bird("tweety")` plus `rule bird(x) if penguin(x)` is an error, and needs a base relation (`sparrow`) and a rule. This is deliberate (only actors change facts), but it is the first thing a Prolog programmer hits.
+- **Facts and rules can't share a relation.** `fact bird("tweety")` plus `rule bird(x) if penguin(x)` is an error, and needs a base relation (`sparrow`) and a rule. This is deliberate (a rule is never also changed by hand), but it is the first thing a Prolog programmer hits.
 - **`forall` through a cycle** needs a relation of its own, as described above.
 
 ## Future time, in tests
@@ -106,12 +106,12 @@ A rule describes one tick and can't wait for a later one, so future-time tempora
 <!--
 ```floor
 fact price("bread", 3), price("coffee", 9)
-relation in_cart(item key, qty)
 fn budget() is 10
-rule items(len([i for in_cart(i, _)])) if now(_)
-rule unpriced(i) if in_cart(i, _), not price(i, _)
-rule total(sum([n * p for in_cart(i, n), price(i, p)])) if now(_)
+rule items(len([i for Cart.in_cart(_, i, _)])) if now(_)
+rule unpriced(i) if Cart.in_cart(_, i, _), not price(i, _)
+rule total(sum([n * p for Cart.in_cart(_, i, n), price(i, p)])) if now(_)
 actor Cart() {
+  pub relation in_cart(item key, qty)
   pub on add(item, n) { insert in_cart(item, n) }
   pub on trim() { delete in_cart("coffee", _) }
 }
@@ -131,7 +131,7 @@ test "the cart puts itself right" {
   // whenever it goes over budget, it is back within it a tick later
   expect forall over_budget() at t, not over_budget() at t - 1 { not over_budget() at t + 1 }
   // it never does before there is coffee
-  expect forall over_budget() at t { in_cart("coffee", _) at u, u <= t }
+  expect forall over_budget() at t { Cart.in_cart(_, "coffee", _) at u, u <= t }
 }
 ```
 

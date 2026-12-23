@@ -206,7 +206,7 @@ A path is relative to the file that writes it. An imported file can import too, 
 
 So importing from a file never runs it, and a file can have its own actors and tests for when it is the program. **Checks aren't imported either**: a `never` has no name to list, so a program that wants a file's invariant has to state it. Importing the relation of its counterexamples helps.
 
-An imported relation is one relation, shared by every file that imports it. A fact, a rule or an `insert` for it in any of the program's files adds to it. Anything else of the same name, such as a function or a second signature, is an error that suggests `as`.
+An imported relation is one relation, shared by every file that imports it. A fact or a rule for it in any of the program's files adds to it. An actor class brings its tables, but not the rows of particular actors. Anything else of the same name, such as a function or a second signature, is an error that suggests `as`.
 
 **Importing the same thing twice is fine**, and so is importing what is in scope already. The second import changes nothing.
 
@@ -278,7 +278,7 @@ rule ancestor(a, d) if parent(a, m), ancestor(m, d)
 show ancestor(who, "Cy")
 ```
 
-- A **relation** is a set of tuples. Base relations hold facts (from `fact`, `insert` and `delete`). Derived relations are defined by rules. One relation can't be both: write a base relation and a rule that reads it.
+- A **relation** is a set of tuples. Base relations hold facts (from `fact`, `insert` and `delete`). At the top of a file they are the world, which no actor changes; inside an actor, [they are its own](#who-may-change-what). Derived relations are defined by rules. One relation can't be both: write a base relation and a rule that reads it.
 - Relations are declared by `relation`, or implicitly by their first `fact`, rule head or `insert`. A relation used in a query that is never declared or produced is an error ("Did you mean ...?").
 - `rule head(args) if body` derives `head` for every solution of `body`. Head arguments may be expressions (`rule gen(c, g + 1) if ...`), comprehensions included (`rule total(g, sum([x for item(g, x)])) if group(g)`): variables only a comprehension uses are its own.
 
@@ -300,9 +300,8 @@ Hosts can inspect `rt.prog.catalog.values()` or `rt.relInfo(name)` and call `rt.
 ### Keys
 
 ```floor
-relation in_cart(item: String key, qty: Number)
-
 actor Cart() {
+  pub relation in_cart(item: String key, qty: Number)
   pub on add(item: String, qty: Number) {
     insert in_cart(item, in_cart[item].getOr(0) + qty)   // replaces the item's row
   }
@@ -564,7 +563,7 @@ relation back(to, from) is reach(road, from, to)  // and its columns in another 
 - A relation argument is anything a query can name: a table, a derived relation, an alias, an actor class (`Villager`), a public field (`Villager.trusts`), a computed relation (`square`), or a definition given its relations (`reach(inverse(trusts), a, b)`). A Boolean function can be given where a relation is only tested, not listed: `restrict(r, allowed, x, y)` with `fn allowed(x) is x >= 0 and x != 3`.
 - Each use is made into an ordinary relation before the program runs. `reach(trusts, a, b)` is the relation `reach[trusts](a, b)`, with its own copy of reach's rules. So two uses never share rows, stratification, types, effects, incremental updates and explanations treat it like rules written out by hand, and the same use twice is one relation. This is HiLog's reading (higher-order syntax, first-order meaning), Soufflé's component expansion without the copying of inputs.
 - A relation is chosen when the program is written. A variable bound by a query, or a string, can't be passed: `pick(r), reach(r, a, b)` is an error. The host and the console can query the instances the program uses, by the name you'd write (`reach(trusts, x, y)`, or `rt.select("reach(trusts)", …)`; the internal name `reach[trusts]` works too), but can't make new ones, because that would add rules to a running program.
-- A definition only derives: it can't have facts, and `insert` and `delete` can't name it. Private fields can't be passed.
+- A definition only derives: it can't have facts, and `insert` and `delete` can't name it. What is private to an actor can't be passed.
 - A definition is checked as each use makes it, and an error in it says which: `… (in reach(sq), used on line 4)`, or `(in the library's closure(sq), used on line 2)`. Expansion that would never end (a definition passing itself ever larger relations) is an error.
 - Explanations, the State tab and test reports show instances as written, `reach(trusts, "Ana", "Cara")`.
 
@@ -649,19 +648,16 @@ spawn @cara is Person()
 -->
 
 ```floor more
-relation friends_with(a, b)
 fact @ana.friends_with(@cara)
 rule a.knows_of(c) if a.friends_with(b), b.friends_with(c), not a.friends_with(c)
 when a.knows_of(c), not prev a.knows_of(c) { a <- introduce(c) }
-actor Host() {
-  pub on befriend(other) { insert self.friends_with(other) }
-}
+at 1 { insert @cara.friends_with(@ana) }
 ```
 
 - It works wherever an atom goes: facts, rule heads and bodies, `not`, `prev`, `insert`, `delete`, checks, `when`, `show`, `for`, comprehensions, tests, and the console (`why @ana.friends_with(x)`).
 - It's notation only. Both forms are the same atom, and they can be mixed freely, even in one rule. Converting a program keeps the form each atom was written in; a syntax without method-style calls (classic Floor uses `|>` pipes instead) prints the prefix form.
 - As with functions, nothing is looked up on the subject. A name that is a function stays a call, so `xs.contains(x)` in a query is still a condition.
-- Actor state keeps its own form, `Character.place(c, p)`. A subject that would read as something else is bracketed: `(3).rel(x)`, `(Calm).rel(x)`.
+- What an actor has keeps its own form, `Character.place(c, p)`. For its tables, `relation knows is Character.knows` allows `c.knows(s)`. A subject that would read as something else is bracketed: `(3).rel(x)`, `(Calm).rel(x)`.
 - In syntaxes where facts and rules start without a keyword (the Haskell/ML-like preset), their heads are written prefix.
 
 ### Checks
@@ -738,8 +734,8 @@ Used in handlers, `at` blocks and `when` blocks.
 |---|---|---|
 | `field := expr` | Update the actor's own state | handlers |
 | `let pat is expr` | Local name | all |
-| `insert rel(args)` | Add a fact at the end of the tick; in a keyed relation it replaces the row with its key | handlers, `at` |
-| `delete rel(args)` | Remove matching facts (`_` allowed) at the end of the tick | handlers, `at` |
+| `insert rel(args)` | Add a fact at the end of the tick; in a keyed relation it replaces the row with its key | handlers, for [the actor's own tables](#who-may-change-what); `at` |
+| `delete rel(args)` | Remove matching facts (`_` allowed) at the end of the tick | handlers, likewise; `at` |
 | `target <- msg(args)` | Send a message (to an actor, a list of actors, or an `Option` such as `sender`), delivered next tick | all |
 | `emit name(args)` | Send an effect to the host after the tick commits | all |
 | `let x is spawn Class(args)` | Create an actor | handlers, `at` |
@@ -798,30 +794,53 @@ A handler's assignments happen in order, and each sees the ones before it. So a 
 
 Each `at "name"` supplies input for one tick in source order, starting at tick 1. An empty block lets time pass and queued messages arrive. Names must be unique. Use `at "name"` in expectations and `without "name"` to suppress that input without renumbering the timeline. Use numbered `at N` blocks instead for sparse schedules; a program uses names or numbers, not both.
 
-### Actor-only checking
+### Who may change what
 
-Named `at` blocks enforce ownership throughout the program. Without them, use `--actor-only` on the CLI or `{ actorOnly: true }` with `Floor.compile`, `Floor.start`, `Floor.run` or `Floor.test` to enforce it. Otherwise numbered `at` blocks and handlers can still write shared tables in delivery order.
+**An actor changes what is its own. Everything outside it is fixed, unless it asks with a message.** So where something is written shows how far a change to it can reach.
+
+| | Holds | Who changes it |
+|---|---|---|
+| **The world** | Facts and relations at the top of a file | The program's author, with facts and `at` blocks. No actor |
+| **An actor** | Its `state`, and the relations inside it | That actor, in its handlers |
+
+A `relation` inside an actor is a table of its own, as `state` is a value of its own:
 
 ```floor
-relation note(who key, topic key, text)
-actor Reader() {
-  pub state edits is 0
-  pub on remember(topic, text) ! state, writes, emits {
-    edits := edits + 1
-    insert note(self, topic, text)
-    emit print("Saved {topic}")
+fact closing_time(18)                            // the world's
+
+actor Bakery() {
+  pub relation product(name key, price, left)    // this bakery's
+  relation regret(name)
+  pub on bake(name, price, n) { insert product(name, price, n) }
+  pub on order(name, qty) {
+    for product(name, price, left), left >= qty { insert product(name, price, left - qty) }
+    if product[name] = None { insert regret(name) }
   }
-  pub on forget() { delete note(self, _, _) }
 }
-spawn @ana is Reader()
-at 1 { @ana <- remember("light", "out") }
+spawn @corner is Bakery()
+spawn @mill is Bakery()
+fact Bakery.product(@mill, "cake", 9, 2)
+at 1 { @corner <- bake("bread", 3, 5), @mill <- bake("bread", 4, 1) }
+at 2 { @corner <- order("bread", 2) }
+
+rule in_town(name, sum([n for Bakery.product(b, name, _, n)])) if Bakery.product(_, name, _, _)
+test "each has its own" {
+  expect Bakery.product(@corner, "bread", 3, 3) and Bakery.product(@mill, "bread", 4, 1)
+  expect in_town("bread", 4)
+}
 ```
 
-Top-level facts and spawns seed tick 0. After that, `at` has the same permissions as console input: read, use time, send and emit. Only handlers can create actors or change data. A write must use `self` literally in the first column of the underlying relation (after resolving aliases). Any key must include that column. Thus neither `delete note(_, _, _)` nor an upsert on `topic` alone can erase another reader's notes.
+- **Inside, its name means the actor's own rows**: `product(…)`, `product[name]`, `insert`, `delete`, all without saying whose. It comes before a relation of the world with the same name.
+- **Outside, it is `Bakery.product(b, …)`**, with whose it is in front, as in [`Class.field(actor, value)`](#objects). With a key, `Bakery.product[@mill, "cake"]` looks a row up. Without `pub`, it can't be read outside at all.
+- **Each actor has its own rows.** Two bakeries can both sell bread, though `name` is a key: the owner is part of it.
+- **An actor can only write its own.** An `insert` into the world, or into another actor's table, is an error that says so. Send a message to the one it belongs to.
+- **The author can set anything up**, in facts, in `at` blocks and in [a test's setup](#a-setup-of-its-own), private tables too.
+- A long name can be given a short one: `relation product is Bakery.product`, or a rule that leaves the actor out.
+- Its columns can have types and keys. A `min` or `max` column is for rules to work out, so it stays outside, and a rule can't add rows to an actor's table.
 
-Local `state` and owned `writes` are inferred even when a handler lists only its other effects, as in `! emits` above. Both still appear in `--effects`. Functions remain pure unless they explicitly declare reads or time.
+Tables are read as they were when the tick began, also by their owner; its `state` isn't, so [each message sees what the last one left](#one-tick). Rules and `show` see all of a tick's changes together.
 
-Inside `remember`, `edits` sees the draft, but `Reader.edits[self]` and `note[self, topic]` read the previous snapshot. At commit, rules and `show` see the new rows together. In [The Lighthouse](../examples/05-story.floor), `evidence` stores immutable reports. `fade(p, age)` computes `p / (1 + age / 64)`, halving the weight after 64 ticks. `confidence` takes the strongest current account, and `knows` applies a threshold. `invalid_report` is an ordinary query; `never` specifies what to do if it has answers. This is a deterministic confidence model, not random sampling or an assumption that repeated accounts are independent.
+In [The Lighthouse](../examples/05-story.floor), each character's `evidence` holds immutable reports. `fade(p, age)` computes `p / (1 + age / 64)`, halving the weight after 64 ticks. `confidence` takes the strongest current account, and `knows` applies a threshold. `invalid_report` is an ordinary query; `never` specifies what to do if it has answers. This is a deterministic confidence model, not random sampling or an assumption that repeated accounts are independent.
 
 ### One tick
 
@@ -852,10 +871,10 @@ A missing row would be worse than a rejected tick: `not q(x)` would become true 
 
 <!--
 ```floor
-relation knows(who, secret)
 actor Character() {
+  pub relation knows(secret)
   pub on hear(s) { self <- learn(s) }
-  on learn(s) { insert knows(self, s) }
+  on learn(s) { insert knows(s) }
 }
 spawn @dov is Character()
 at 3 { @dov <- hear("the map") }
@@ -864,10 +883,10 @@ at 3 { @dov <- hear("the map") }
 
 ```floor more
 test "Dov learns the secret only because Ben came to help" {
-  expect knows(@dov, _) at t, t <= 6
-  expect not knows(@dov, _) at 3
+  expect Character.knows(@dov, _) at t, t <= 6
+  expect not Character.knows(@dov, _) at 3
   without at 3 {
-    expect not knows(@dov, _)
+    expect not Character.knows(@dov, _)
   }
 }
 ```
@@ -886,9 +905,9 @@ In a test, `q at t` holds for each tick `t` at which `q` does. The tick is a val
 
 <!--
 ```floor
-relation ordered(who, item)
-relation sold(item, to, price)
 actor Bakery() {
+  pub relation ordered(who, item)
+  pub relation sold(item, to, price)
   pub on order(who, item) { insert ordered(who, item)  self <- sell(who, item) }
   on sell(who, item) { insert sold(item, who, 3) }
 }
@@ -900,15 +919,15 @@ at 1 { @bakery <- order("Ana", "cake") }
 ```floor more
 test "orders" {
   // at some tick up to 5
-  expect sold("cake", _, _) at t, t <= 5
+  expect Bakery.sold(_, "cake", _, _) at t, t <= 5
   // Ana ordered before anything was sold to her
-  expect ordered("Ana", item) at t, not sold(item, "Ana", _) at t
+  expect Bakery.ordered(b, "Ana", item) at t, not Bakery.sold(b, item, "Ana", _) at t
   // whatever is ordered is sold within 2 ticks
-  expect forall ordered(who, item) at t, not ordered(who, item) at t - 1 {
-    sold(item, who, _) at u, u >= t, u <= t + 2
+  expect forall Bakery.ordered(b, who, item) at t, not Bakery.ordered(b, who, item) at t - 1 {
+    Bakery.sold(b, item, who, _) at u, u >= t, u <= t + 2
   }
   // nothing is sold that wasn't ordered first
-  expect forall sold(item, who, _) at t { ordered(who, item) at u, u < t }
+  expect forall Bakery.sold(b, item, who, _) at t { Bakery.ordered(b, who, item) at u, u < t }
 }
 ```
 
@@ -917,7 +936,7 @@ test "orders" {
 - At a tick that the run doesn't have, nothing holds. So `not p(x) at t - 1` is true at tick 0, and what is still owed when a program stops counts as not done.
 - `expect not` is about the whole query: `expect not q at t, t <= 6` says that no tick up to 6 fits.
 - Facts stay true. "Whenever `p` *becomes* true", as a `when` would see it, is `p(x) at t, not p(x) at t - 1`.
-- A failure of a `forall` names what it isn't true of: `it isn't so for who = "Ana", item = "cake", t = 1`.
+- A failure of a `forall` names what it isn't true of: `it isn't so for b = @bakery, who = "Ana", item = "cake", t = 1`.
 - It is only for tests. A rule sees the past, through `prev` and `once`, and never the future.
 
 #### A setup of its own
@@ -1024,7 +1043,7 @@ actor Savings(owner: String) : Account {
 
 An annotated place is checked strictly: what flows into it must be known to fit, not just possibly fit. So a value that could be anything, like an unannotated message argument, is an error there, and the message names where it came from:
 
-> Column 'qty' of in_cart is declared Number, but the message argument 'n' could be anything: annotate it, like n: Number
+> Column 'qty' of Cart.in_cart is declared Number, but the message argument 'n' could be anything: annotate it, like n: Number
 
 A handler without annotations takes its parameter types from the interface it implements; one that has its own must agree with the interface. Unannotated code is inferred as before, so a program can be annotated a piece at a time.
 
@@ -1043,7 +1062,7 @@ An *effect* is anything code does besides compute a value. Code never changes th
 | `reads` | reads facts as of the start of the tick | queries, comprehensions over relations, `rel[k]`, `Class.field(a, v)` |
 | `time` | reads the clock | `now` |
 | `state` | is an actor: its identity and own state | `self`, `:=` |
-| `writes` | inserts or deletes facts at the end of the tick | `insert`, `delete` |
+| `writes` | inserts or deletes facts at the end of the tick; for an actor, [in its own tables](#who-may-change-what) | `insert`, `delete` |
 | `spawns` | creates actors at the end of the tick | `spawn` |
 | `sends` | sends messages, delivered next tick | `<-` |
 | `emits` | sends effects to the host after the tick commits | `emit` |
@@ -1063,17 +1082,12 @@ Using an effect where it isn't allowed is an error that names the place, the eff
 
 **Declaring effects.** A function or handler may list its effects after its signature with `!`:
 
-<!--
 ```floor
-relation loan(title: String key, who: String, due: Number)
-```
--->
-
-```floor more
-fn loans_of(who) ! reads is len([t for loan(t, who, _)])
+fn loans_of(who) ! reads is len([t for Desk.loan(_, t, who, _)])
 fn due_date() ! time is now + 3
 
 actor Desk() {
+  pub relation loan(title: String key, who: String, due: Number)
   pub on lend(title: String, who: String) ! reads, time, writes, emits {
     if loans_of(who) < 3 {
       insert loan(title, who, due_date())
@@ -1114,22 +1128,22 @@ This describes the runtime a program is for. It doesn't give a runtime effects i
 What went on in a tick can be asked about like any other relation. `received(who, message)` has a row for each message an actor handled, written as it is sent. `emitted(effect)` has one for each effect:
 
 ```floor
-relation knows(who, secret)
 actor Character(pub name) {
-  pub on learn(secret) { insert knows(self, secret)  emit print("{name} learns {secret}") }
-  pub on die() { insert dead(self) }
+  pub relation knows(secret)
+  pub relation dead()
+  pub on learn(secret) { insert knows(secret)  emit print("{name} learns {secret}") }
+  pub on die() { insert dead() }
 }
-relation dead(who)
 spawn @ben is Character("Ben")
 at 1 { @ben <- learn("the map") }
 at 2 { @ben <- die() }
 
-never "{who} acted while dead" if received(who, _), prev dead(who)
+never "{who} acted while dead" if received(who, _), prev Character.dead(who)
 when received(who, learn(s)) { emit print("Someone told {who}") }
 
 test "what was said and done" {
   expect received(@ben, learn("the map")) at 1
-  expect forall dead(who) at t { received(who, die()) at u, u <= t }
+  expect forall Character.dead(who) at t { received(who, die()) at u, u <= t }
   expect emitted(print("Ben learns the map")) at 1
   expect always not received(_, learn("the key"))
 }
@@ -1153,7 +1167,7 @@ Any fact can be explained at any tick: in the playground's Why tab, with `why fa
 
 ## Reserved words
 
-`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at` and `show` are only keywords at the start of a declaration (and `at` in a test); `state` and `on` only inside an actor; `pub` only before a definition, or in an actor before a parameter, `state` or `on`; `key` only after a relation column; `prev` and `once` only before a relation in a query, and `forall` only before a query; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test, and `always` and `eventually` only inside an expectation. `from` and `use` are keywords only at the start of an import and between its parts, and `as` only after a name in its list. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`, `Result`) can't be used for your own types.
+`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at` and `show` are only keywords at the start of a declaration (and `at` in a test); `state` and `on` only inside an actor; `pub` only before a definition, or in an actor before a parameter, `state`, `relation` or `on`; `key` only after a relation column; `prev` and `once` only before a relation in a query, and `forall` only before a query; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test, and `always` and `eventually` only inside an expectation. `from` and `use` are keywords only at the start of an import and between its parts, and `as` only after a name in its list. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`, `Result`) can't be used for your own types.
 
 These are the default syntax's reserved words. Other syntaxes reserve their own spellings (`rel` and `retract` in classic Floor, `def` and `class` in the Python-like preset), and converting a program into a syntax where one of its names is a keyword is refused with a message naming it.
 

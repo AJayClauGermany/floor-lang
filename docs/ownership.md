@@ -1,10 +1,10 @@
 # Who owns what
 
-**Status: a proposal, with an experiment.** Nothing here is in Floor yet. It is [question 2.2](questions.md#2-one-notation-one-owner).
+**Status:** [the first step](#steps) is in Floor: tables in actors, and a world that no actor changes. [The reference](language.md#who-may-change-what) says how it works. This page says why, and what could come next.
 
 **The principle:** the world is a set of facts that hardly changes. Inside it are actors, and each may change what is its own however it likes. Everything outside it is fixed, unless it asks with a message. So you can tell how far a change can reach by looking at where it is written.
 
-Floor has this for `state` already. Only a bakery changes `Bakery.open`, and everyone else reads it. Tables are the exception: every `relation` belongs to the world, and any handler may write any of them. So the proposal is not a rule about who may write, but **a place for a table to belong**.
+Floor always had this for `state`. Only a bakery changes `Bakery.open`, and everyone else reads it. Tables were the exception: every `relation` belonged to the world, and any handler could write any of them. What was missing was not a rule about who may write, but **a place for a table to belong**.
 
 ## Three levels
 
@@ -39,13 +39,11 @@ rule in_town(name, sum([n for Bakery.product(b, name, _, n)])) if Bakery.product
 - **A handler can only write its own.** `insert Bakery.product(@mill, …)` in another actor is an error that says to send a message.
 - **The author can set up any of them**, with `fact Bakery.product(@mill, "cake", 9, 2)` or in an `at` block.
 
-This replaces [actor-only checking](language.md#actor-only-checking). There is one rule for every program, whatever an `at` block is called.
+This replaced *actor-only checking*, which a named `at` block turned on for the whole program and a numbered one didn't. There is one rule for every program now.
 
-## Does it fit?
+## Did it fit?
 
-[experiments/owned.ts](../experiments/owned.ts) lowers the notation to an ordinary relation with the owner as its first column. The engine, rules and explanations needed no change.
-
-In the examples, exercises, experiments and docs, 26 programs have a handler that writes facts. A script moved each table into the actor that writes it, and ran both versions. **All 26 give the same facts, effects and test results at every tick.** No table is written by two kinds of actor.
+26 of the programs in the examples, exercises, experiments and docs had a handler that wrote facts. Before anything was built, a script moved each table into the actor that writes it, and both versions were run. **All 26 gave the same facts, effects and test results at every tick.** No table was written by two kinds of actor. A rule about who may write would have left some of them behind:
 
 | Rule for every program | Programs that can't follow it as they are | Once their tables are moved |
 |---|---|---|
@@ -53,16 +51,18 @@ In the examples, exercises, experiments and docs, 26 programs have a handler tha
 | A relation is written by one actor class | 0 of 26 | |
 | **A table belongs to an actor** | 26 of 26 | 0 of 26 |
 
-So every one of them has to be rewritten, mechanically. What changes for a reader:
+So every one of them was rewritten, mechanically. What changed for a reader:
 
-| Today | With its own table |
+| Before | Now |
 |---|---|
 | `insert went(self, place, now)` | `insert went(place, now)` |
 | `insert reading(name, c)`, where the name says whose | `insert reading(c)` |
 | `rule line(i, c) if in_cart(i, q), …` | `rule line(i, c) if Shopper.in_cart(_, i, q), …` |
 | `loan[title]`, outside the desk | `Desk.loan[@desk, title]` |
 
-Inside gets shorter and outside gets longer. A rule can give it a short name again: `rule in_cart(i, q) if Shopper.in_cart(_, i, q)`.
+Inside gets shorter and outside gets longer. An alias can give it a short name again, `relation in_cart is Shopper.in_cart`, or a rule that leaves out whose it is: `rule in_cart(i, q) if Shopper.in_cart(_, i, q)`.
+
+The engine, rules and explanations needed no change: a table in an actor is an ordinary relation with its owner as the first column. **One law got simpler.** Messages to different actors can now arrive in any order, always, because two actors never write the same thing.
 
 ## A part of an actor
 
@@ -76,7 +76,7 @@ A product in a bakery can be two things.
 
 Both can be written with a table in an actor, and most things are rows. The five examples have no parts that act.
 
-**What is missing for the second** is that a part is hidden. A bakery can `spawn` its products, but whoever finds one in a rule can send to it too: [a test](../tests/owned.test.ts) empties the shelf that way. An actor written inside another would close that:
+**What is missing for the second** is that a part is hidden. A bakery can `spawn` its products, but whoever finds one in a rule can send to it too, and empty the shelf. An actor written inside another would close that:
 
 ```floor sketch
 actor Bakery() {
@@ -90,13 +90,18 @@ actor Bakery() {
 
 **Should a bakery be able to change a product's `left` directly?** It is within its purview. But then two actors can write one value in the same tick, and what it ends up as depends on who went first. State can't have that today, because it has one writer. So: rows directly, parts by message. An owner still has the last word, because it decides which parts there are.
 
-## What it makes possible
+## Next: an actor sees its own changes
 
-**Two orders in one tick.** A handler reads tables as they were when the tick began, so two orders for the last loaf both see it, and [the second replaces the first](exercism.md#8-two-messages-in-one-tick-can-both-pass-a-check). State doesn't have this problem, because only its owner writes it. A table with one owner could work the same way: each message sees what the last one left. Then the warning about it, and the advice to keep a list in state, could go.
+A handler reads tables as they were when the tick began, so two orders for the last loaf in one tick both see it, and [the second replaces the first](exercism.md#8-two-messages-in-one-tick-can-both-pass-a-check). State doesn't have this problem: each message sees what the last one left. It can, because only its owner writes it.
+
+A table now has one owner too, so it could work the same way. Inside the actor, `product["bread"]` would be what is left after the order before. Everyone else would still see the table as it was when the tick began, as they do with state.
+
+- **What goes:** the warning about two messages that pass one check, and the advice to keep a list in state instead of a table.
+- **What it costs:** a handler that inserts a row and then reads the table sees the row. A program that counts on the old answer would change. And a rule that reads the table still gives what held when the tick began, as with state.
 
 ## Steps
 
-1. **Tables in actors**, with the rule that no actor changes the world. Rewrite the programs, and drop actor-only checking. (M)
+1. ✓ **Tables in actors**, with the rule that no actor changes the world.
 2. **An actor sees its own changes to its tables** within the tick, as it does with state. (M)
 3. **Actors in actors.** Wait for an example with parts that act. (M)
 

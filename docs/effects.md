@@ -71,7 +71,7 @@ The [tick](design.md#the-tick) never lets code change the world while it runs. E
 | `p(x)`, `rel[k]`, `Class.field(a, v)`, `prev p(x)` | `reads` | Answered from the snapshot taken at the start of the tick |
 | `now` | `time` | Answered with the tick number |
 | `self`, `x := e` | `state` | Only inside a handler: the actor's own draft state, applied at the end of the tick |
-| `insert`, `delete` | `writes` | Buffered; applied together at the end of the tick |
+| `insert`, `delete` | `writes` | Buffered; applied together at the end of the tick. A handler writes only its actor's own tables |
 | `spawn` | `spawns` | Buffered; the actor exists at the end of the tick |
 | `a <- m(x)` | `sends` | Queued for the next tick |
 | `emit e(x)` | `emits` | Given to the host after the tick commits |
@@ -194,7 +194,7 @@ The checker lost about 40 lines of special cases. `effects.ts` is about 400 line
 
 Writing every context's row in one place made three things visible.
 
-1. **`at` blocks and console input disagree.** Both are "input from the outside world", but an `at` block may insert, delete and spawn, while the console may only send and emit (it says "facts change through actors"). The options were to make `at` blocks match the console (so "only actors change facts" holds everywhere, but scenes set with `at N { insert … }` would have to go through an actor), to let the console insert too, or to keep both. **Decision for now: keep both, and name the difference.** An `at` block is scene setup written by the program's author, so it may change facts directly; console and host input is live input from a user, so it may only ask, like a reaction. To revisit once the effect system has been used more.
+1. **`at` blocks and console input disagree.** Both are "input from the outside world", but an `at` block may insert, delete and spawn, while the console may only send and emit (it says "facts change through actors"). **Decided: keep both, and name the difference.** An `at` block is written by the program's author, who [sets up the world](language.md#who-may-change-what), so it may change facts directly. Console and host input is live input from a user, so it may only ask, like a reaction.
 2. **The clock had two spellings (fixed).** `now` in a rule now means what is proposed here. A rule could read the clock as the relation `now(t)` but not as the expression `now`, while checks and watches could use both. The effect is the same (`reads` of the clock), so `now` in a rule could simply mean a read of the `now` relation; the engine would then re-run such a rule each tick, as it already does for `now(t)`. That would remove a rule rather than explain it.
 3. **A bug (fixed): a function value stored in state read an old snapshot.** A lambda made in a handler captured that handler's context (`Closure.ctx`). Stored in a state field and called in a later tick, it still read the database of the tick it was made in:
 

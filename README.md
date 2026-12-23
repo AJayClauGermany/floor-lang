@@ -32,7 +32,6 @@ In **Recommended**, the default syntax, `is` introduces a definition, `=` tests 
 
 <!--
 ```floor
-relation died(c, t)
 spawn @ben is Character("Ben")
 ```
 -->
@@ -51,26 +50,29 @@ fn feel(mood, event) is match event {
   Loss(of) => Grieving(of),
 }
 
-// Actors own transitions. Reports are immutable values.
+// Actors own their state and their tables. Reports are immutable values.
 actor Character(pub name) {
   pub state mood is Calm
   pub state place is "village"
-  pub on go(to) { place := to  insert went(self, to, now) }
+  pub relation went(place, tick)
+  pub relation died(tick)
+  pub relation evidence(secret, account)
+  pub on go(to) { place := to  insert went(to, now) }
   pub on experience(event) { mood := feel(mood, event) }
-  pub on learn(secret, teller, p: Number) { insert evidence(self, secret, Report(p, now)) }
+  pub on learn(secret, teller, p: Number) { insert evidence(secret, Report(p, now)) }
 }
 
 // Logic: derived facts. Actor state is visible to rules, read-only.
 relation confidence(who, secret, p: max)
-rule confidence(c, s, p) if evidence(c, s, Report(initial, heard)), now(t), fade(initial, t - heard, p)
+rule confidence(c, s, p) if Character.evidence(c, s, Report(initial, heard)), now(t), fade(initial, t - heard, p)
 rule knows(c, s) if confidence(c, s, p), p >= 0.5
 rule together(a, b) if Character.place(a, p), Character.place(b, p), a != b
 
 // Logic: the story must not contradict itself (rolls the scene back).
-never "{who} walks after dying" if died(c, t1), went(c, _, t2), t2 > t1, Character.name(c, who)
+never "{who} walks after dying" if Character.died(c, t1), Character.went(c, _, t2), t2 > t1, Character.name(c, who)
 
 // Reactive: secrets spread whenever people meet, scene after scene.
-when together(a, b), knows(a, s), not evidence(b, s, _), confidence(a, s, p), Some(teller) = Character.name[a] {
+when together(a, b), knows(a, s), not Character.evidence(b, s, _), confidence(a, s, p), Some(teller) = Character.name[a] {
   b <- learn(s, teller, p * 0.75)
 }
 
@@ -79,7 +81,7 @@ at "Ben comes to help" { @ben <- go("lighthouse") }
 
 Cara witnesses the event with confidence 1. Ben hears it from Ana (0.5625) and Cara (about 0.7385). The strongest report wins. As time passes, confidence falls even though neither report changes. Remove Ben's message in "Ben comes to help" and Dov never learns the secret or threatens him.
 
-Named `at` blocks run in order and enforce **actor-only checking**. The story tests refer to scenes by name, including a second run `without "Ben comes to help"`:
+Named `at` blocks run in order. The story tests refer to scenes by name, including a second run `without "Ben comes to help"`:
 
 ```bash
 npm run floor -- examples/05-story.floor --test
@@ -87,7 +89,7 @@ npm run floor -- examples/05-story.floor --test
 
 The [round-trip side story](examples/10-roundtrip.floor) uses `sender <- acknowledged(...)` to reply without passing a return address. Ana changes how she tells the story after Ben replies. Ben counts Dov's retelling as the same evidence, but Cara's independent account raises his confidence. Run `npm run floor -- examples/10-roundtrip.floor --ticks` to follow the messages.
 
-For host-driven programs without scenes, `Floor.start(source, { actorOnly: true })` enforces the same rule. A handler can change its own fields and rows starting with `self`. Other actors see only the published snapshot. See [actor-only checking](docs/language.md#actor-only-checking).
+**An actor changes only what is its own**: its `state`, and the relations inside it. Facts outside actors are the world, which no actor changes. Anything else it asks for, with a message. So you can tell how far a change can reach by looking at where it is written ([who may change what](docs/language.md#who-may-change-what)).
 
 Definitions can come [from other files, and from a standard library](docs/language.md#imports-and-libraries) [Every program has a small prelude; the host decides which libraries are in scope without an import.](docs/language.md#the-standard-library) A definition is private to its file, and an actor's state and messages to the actor, until `pub` makes them public. `unstable_` marks a library that may still change:
 
@@ -313,7 +315,7 @@ npm test
 | [Parallel values](docs/parallel-values.md), [Relations as values](docs/first-class.md) | Research for the roadmap: three ways to carry alternatives through expressions, compared on the same behaviours, and what storing a relation, function, expression or constraint as a value would mean. Prototypes in `experiments/`, checked by `tests/alternatives.test.ts`; nothing in `src/` uses them |
 | [List comprehensions](docs/list-comprehensions.md) | A proposal, not in the language: going through a list keeps its order and repeats. What that would change, the alternatives, and what else the Exercism solutions suggest. `npx vite experiments/preview` shows it in the editor |
 | [Open questions](docs/questions.md) | Everything that waits for a decision, with a suggestion for each |
-| [Who owns what](docs/ownership.md) | A proposal, with an experiment: tables that belong to an actor, so that you can see how far a change can reach |
+| [Who owns what](docs/ownership.md) | Why tables belong to actors, so that you can see how far a change can reach, and what could come next |
 | [A smaller core](docs/core.md) | What the motivating examples still lack, and what could be cut to make room |
 | [What the design examples showed](docs/experiments.md) | Counterexamples, varying one input, counting ballots, scenarios as rows and late news, with programs and measurements |
 | `docs/foundations.md` | The theory under each paradigm (lambda calculus, first-order and higher-order logic, synchronous languages and temporal logic, actors and Erlang), what Floor has of it, and what to bring in |

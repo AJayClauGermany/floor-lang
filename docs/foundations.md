@@ -269,6 +269,7 @@ Past-time LTL has four operators: *yesterday* (`Y`, Floor's `prev`), *once* (`O`
 <!--
 ```floor
 actor Bell() {
+  pub relation alarm(name)
   pub on start() { insert alarm("bell") }
   pub on stop() { delete alarm("bell") }
 }
@@ -279,6 +280,7 @@ at 3 { @bell <- stop() }
 -->
 
 ```floor more
+rule alarm(x) if Bell.alarm(_, x)
 rule ever_alarm(x) if alarm(x)                       // once alarm(x)
 rule ever_alarm(x) if prev ever_alarm(x)
 rule ringing_since_start(x) if alarm(x), not prev alarm(x)   // alarm(x) since it started

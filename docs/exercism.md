@@ -97,20 +97,20 @@ A function that opens a list still warns that it doesn't handle `[]` when nothin
 
 ### 8. Two messages in one tick can both pass a check
 
-A handler reads tables as they were when the tick began. A guard such as `if enrolled[self, student] = None` therefore lets the same student in twice, and the second replaces the first:
+A handler reads tables as they were when the tick began. A guard such as `if enrolled[student] = None` therefore lets the same student in twice, and the second replaces the first:
 
 ```floor
-relation enrolled(school key, student key, grade)
 actor School() {
-  pub on add(student, grade) if enrolled[self, student] = None { insert enrolled(self, student, grade) }
+  pub relation enrolled(student key, grade)
+  pub on add(student, grade) if enrolled[student] = None { insert enrolled(student, grade) }
   pub on add(_, _) { }
 }
 spawn @school is School()
 at "Twice" { @school <- add("Jim", 3), @school <- add("Jim", 1) }
-test "the second one wins" { expect enrolled(@school, "Jim", 1) }
+test "the second one wins" { expect School.enrolled(@school, "Jim", 1) }
 ```
 
-This follows from snapshot reads, but nothing at the guard showed it. **Now it has a warning,** which says what to do: keep what is checked in the actor's own state, which each message sees as the last one left it. [grade-school](../examples/exercism/grade-school.floor) does that.
+This follows from snapshot reads, but nothing at the guard showed it. **Now it has a warning,** which says what to do: keep what is checked in the actor's own state, which each message sees as the last one left it. [grade-school](../examples/exercism/grade-school.floor) does that. Now that a table can have one owner, [it could work as state does](ownership.md#next-an-actor-sees-its-own-changes).
 
 
 ### 9. Smaller things

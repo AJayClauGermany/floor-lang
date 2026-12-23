@@ -75,18 +75,16 @@ Some things are deliberately **not** in the language, because only the host know
 The host brings:
   ticks: call step() when time should move; at blocks run at ticks 1, 2, 7; the program reads the clock, so what a tick means shows in its answers
   effects: a handler for each
-    print(arg1: String)   from Desk.lend, Desk.give_back, when
+    print(text: String)   from Desk.lend, Desk.give_back, when
 The program offers:
   inputs: messages, each delivered at the next tick
     @desk: lend(title: String, who: String), give_back(title: String)
   signals: queries that are shown, whose answers the host can subscribe to
-    loan(title, who, due)
+    Desk.loan(_, title, who, due)
     busy_reader(who)
   functions:
     fee(days_late: Number)
-    loans_of(who) ! reads
     available(title) ! reads
-    due_date() ! time
 The language guarantees:
   ...
 ```
@@ -138,11 +136,11 @@ A program has no clock but the tick count and no dice but [`unstable_random`](la
 
 ```floor
 from unstable_random use pick
-relation session(user: String key, since: Number)
-relation greeting(user: String key, text: String)
 
 // at: milliseconds since 1970, from the host's clock. seed: anything the host won't repeat.
 actor Door() {
+  pub relation session(user: String key, since: Number)
+  pub relation greeting(user: String key, text: String)
   pub on arrive(user: String, at: Number, seed: Number) {
     insert session(user, at)
     let hello is getOr(pick(["Hello", "Welcome", "Good to see you"], [seed, user]), "Hello")
@@ -237,12 +235,12 @@ Everything below is in the repository and tested.
 
 ```
 $ npm run floor -- examples/06-effects.floor --wasm
-WebAssembly: 670 bytes, 4 functions compiled
+WebAssembly: 1453 bytes, 4 functions compiled
   fn fee(num) -> num   imports nothing: pure
   fn loans_of(str) -> num   imports floor:reads
   fn available(str) -> bool   imports floor:reads
   fn due_date() -> num   imports floor:time
-  the host provides: floor:reads count loan(_,str,_); floor:reads count book(str,_); floor:reads count loan(str,_,_); floor:time now
+  the host provides: floor:reads count Desk.loan(_,_,str,_); floor:reads count book(str,_); floor:reads count Desk.loan(actor,str,_,_); floor:time now
 ```
 
 How it works:

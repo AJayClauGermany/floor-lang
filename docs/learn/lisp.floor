@@ -197,29 +197,34 @@ syntax: lisp
   (not (sold _ _ _)))
 
 ; ── 7. Actors ────────────────────────────────────────────────────
-; An actor owns its state; nobody else can write it. Others send messages,
-; which arrive on the next tick. What an actor has is private until `pub`:
-; rules can read public state, and others can send public messages.
+; An actor owns its state and its tables; nobody else can write them. Others
+; send messages, which arrive on the next tick. What an actor has is private
+; until `pub`: rules can read it then, and others can send public messages.
+; Everything outside actors, like `price` above, is the world: actors read it,
+; and none can change it.
 (interface Shop
   (order [item qty]))
 
 ; rules see Bakery.baked(b, n)
 ; private: only this actor sees it
+; a table of its own
 ; Several handlers for one message are clauses: the first whose
 ; patterns and guard fit runs. `sender` is who sent it (an Option).
 ; change our own state
-; add a fact at the end of the tick
+; add a row at the end of the tick
 ; a message, delivered next tick
 ; an effect for the outside world
-; remove facts
+; remove rows: a new day
 ; make an actor at the end of the tick
 (actor Bakery [(pub name): String]
   (implements Shop)
   (pub (state baked 0))
   (pub (state open false))
   (state ovens 2)
+  (pub (rel sold [item qty tick]))
+  (rel sold_out [item])
 
-  (pub (on order [item qty] (guard (and open (> qty 0)))
+  (pub (on order [item qty] (guard (and (and open (> qty 0)) (not (sold_out item))))
     (match (lookup price item)
       (case (Some cents)
         (set! baked (+ baked qty))
@@ -232,11 +237,11 @@ syntax: lisp
     (send sender (sorry item))))
   (pub (on open_up []
     (set! open true)
-    (insert (opened self now))))
+    (retract (sold_out _))))
   (pub (on close []
     (set! open false)))
-  (pub (on discontinue [item]
-    (retract (price item _))))
+  (pub (on run_out [item]
+    (insert (sold_out item))))
   (pub (on hire [who: String]
     (spawn helper (Customer who))
     (send helper (want "cake" 1)))))
@@ -255,13 +260,16 @@ syntax: lisp
 (spawn @ana (Customer "Ana"))
 (spawn @ben (Customer "Ben"))
 
-; Actor state in queries: Class.field(actor, value); Class(a) lists them.
+; What actors have, in queries: Class.field(actor, value) for state, and
+; Class.table(actor, …) for a table. Class(a) lists the actors.
 (rule (spender who s)
   (Customer.name c who)
   (Customer.spent c s)
   (> s 0))
 (rule (customers n)
   (= n (len (comp c (Customer c)))))
+(rule (sold item qty t)
+  (Bakery.sold _ item qty t))
 (show (spender who s))
 
 ; ── 8. Time ──────────────────────────────────────────────────────
@@ -303,7 +311,7 @@ syntax: lisp
   (send @bakery (order "cake" 12)))  ; rolled back by `never`
 (at 7 "Closing time"
   (send @bakery (hire "Cleo"))
-  (send @bakery (discontinue "cake"))
+  (send @bakery (run_out "cake"))
   (send @bakery (close)))
 
 ; ── 9. Effects ───────────────────────────────────────────────────

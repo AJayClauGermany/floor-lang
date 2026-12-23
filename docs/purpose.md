@@ -13,7 +13,7 @@ The iterated prisoner's dilemma is the starting point. These five examples test 
 - **Actors** give changes an owner and a cause. A player handles a message, updates its own score and chooses its next move. The message and tick tell us where to look when a score changes unexpectedly.
 - **Reactivity** lets the programmer declare what to observe. A `show` follows the score; a `when` reacts to a newly matching row. The runtime tracks dependencies. The player never needs a list of listeners or a call to notify them.
 
-The definitions stay fixed even as the answers change between ticks. Different machines can share the same rules and read the same immutable snapshot without coordinating writes during a query. Coordination belongs at the boundary where changes become visible. In the prototype, [actor-only checking](language.md#actor-only-checking) enforces ownership for named scenes and can be enabled elsewhere. Without it, numbered input blocks and handlers can also write shared tables.
+The definitions stay fixed even as the answers change between ticks. Different machines can share the same rules and read the same immutable snapshot without coordinating writes during a query. Coordination belongs at the boundary where changes become visible. So [an actor changes only what is its own](language.md#who-may-change-what), its state and its tables, and asks for anything else with a message. Facts outside actors are a world that none of them changes.
 
 ## Language and runtime
 

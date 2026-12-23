@@ -25,18 +25,17 @@ fn payoff(mine, theirs) is
   if mine = "C" then (if theirs = "C" then 3 else 0)
   else (if theirs = "C" then 5 else 1)
 
-// One row for each move that was made: who, against whom, in which round, and what they saw.
-relation turn(player, opponent, round: Number, move: String, seen: String)
-
 actor Player(opening) {
   pub state move is opening
   pub state score is 0
   state played is 0
+  // one row for each move: against whom, in which round, and what they saw
+  pub relation turn(opponent, round: Number, move: String, seen: String)
   pub on play(other, remaining) {
     for Player.move(other, seen), remaining > 0 {
       score := score + payoff(move, seen)
       played := played + 1
-      insert turn(self, other, played, move, seen)
+      insert turn(other, played, move, seen)
       if remaining > 1 {
         move := seen
         self <- play(other, remaining - 1)
@@ -48,8 +47,8 @@ spawn @alice is Player("C")
 spawn @bob is Player("D")
 at 1 { @alice <- play(@bob, 6), @bob <- play(@alice, 6) }
 
-rule provoked(p, q, r) if turn(p, q, r, _, _), turn(p, q, s, _, "D"), s < r
-rule niceness_gap(p, q, r) if turn(p, q, r, "D", _), not provoked(p, q, r)
+rule provoked(p, q, r) if Player.turn(p, q, r, _, _), Player.turn(p, q, s, _, "D"), s < r
+rule niceness_gap(p, q, r) if Player.turn(p, q, r, "D", _), not provoked(p, q, r)
 show niceness_gap(p, q, r)
 
 test "the same score, and only Bob defected first" {

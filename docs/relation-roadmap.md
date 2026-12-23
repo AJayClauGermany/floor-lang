@@ -306,7 +306,16 @@ Asked, and answered with "not now". Each can come back with an example that need
 - **Older files still run.** They pin `syntax: 3`, and `--convert recommended` rewrites them. The older forms are read in one place and turned into the new ones there, so nothing after the parser knows them. In a new file they are errors that say what to write.
 - **`at t` was the doubtful one.** A deadline and an order read about as well as before. A response is longer, and says what `leads to` left to be looked up: that it counts from when the question *becomes* true.
 - **`show` of a name nobody declared** is an error now, as it is in any other query.
-- **Left:** [one notation, and who may change a shared fact](questions.md#2-one-notation-one-owner).
+- **Left:** [one notation](questions.md#2-one-notation-one-owner).
+
+### 21. Tables belong to actors
+
+**Decided:** an actor changes what is its own, and asks for anything outside it with a message. A `relation` inside an actor is its own table. One at the top of a file is the world's, and no actor changes it. [Who owns what](ownership.md) has the reasons, [the reference](language.md#who-may-change-what) the rules.
+
+- **It bounds how far a change can reach**: to the actor it is written in. `state` always worked that way.
+- **It replaced actor-only checking**, which depended on what an `at` block was called.
+- **It breaks programs** whose handlers write a relation of the world. The error says to move the table into the actor. All 26 here were moved, and give the same history.
+- **Left:** [should an actor see its own changes within a tick](questions.md#2-one-notation-one-owner), and actors inside actors, which wait for an example.
 
 ## Progress
 
@@ -554,8 +563,9 @@ This finite example uses ordinary Floor relations, not a new probability type. A
 
 ```floor
 actor Observer() {
-  pub on observe(event) { insert seen(self, event) }
-  pub on withdraw(event) { delete seen(self, event) }
+  pub relation seen(event)
+  pub on observe(event) { insert seen(event) }
+  pub on withdraw(event) { delete seen(event) }
 }
 spawn @ana = Observer()
 spawn @ben = Observer()
@@ -570,7 +580,7 @@ rule likelihood(a, "sighting", place, p) if Observer(a), prior(place, _),
   p = if place == "lighthouse" then 1 else 0
 
 fn product(xs) = xs.fold(1, (acc, v) => acc * v)
-rule weight(a, place, p * product([q for seen(a, e), likelihood(a, e, place, q)])) if
+rule weight(a, place, p * product([q for Observer.seen(a, e), likelihood(a, e, place, q)])) if
   Observer(a), prior(place, p)
 rule total(a, sum([w for weight(a, place, w)])) if Observer(a)
 rule belief(a, place, w / z) if weight(a, place, w), total(a, z), z > 0, w > 0

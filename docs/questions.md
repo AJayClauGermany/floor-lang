@@ -2,14 +2,14 @@
 
 Everything about Floor that waits for a decision, in one place. What needed none is done. Each question has a **suggestion**, so "yes to section 1, except 1.2" is a complete answer. Sizes are S, M and L.
 
-The reasons are behind the links. When a question is answered, the decision goes there and the question leaves this list. The answers so far are in the roadmap's [decisions](relation-roadmap.md#decisions), the last ones in [19](relation-roadmap.md#19-a-test-can-have-its-own-setup) and [20](relation-roadmap.md#20-one-way-to-write-each-thing).
+The reasons are behind the links. When a question is answered, the decision goes there and the question leaves this list. The answers so far are in the roadmap's [decisions](relation-roadmap.md#decisions), the last ones in [20](relation-roadmap.md#20-one-way-to-write-each-thing) and [21](relation-roadmap.md#21-tables-belong-to-actors).
 
 - [1. What the five examples need](#1-what-the-five-examples-need)
 - [2. One notation, one owner](#2-one-notation-one-owner)
 - [3. Small ones](#3-small-ones), raised by the exercises
 - [4. Later](#4-later): not needed yet, and why
 
-**Start with** [2.2](#2-one-notation-one-owner), which the cuts left half done. Most of this comes from [A smaller core](core.md).
+**Start with** [2.2](#2-one-notation-one-owner), which finishes what tables in actors began. Most of this comes from [A smaller core](core.md).
 
 ## 1. What the five examples need
 
@@ -35,10 +35,9 @@ A test can now have [a setup of its own](language.md#a-setup-of-its-own). These 
 *Options:* keep all nine equal; keep the layer, teach one, and let the others fall behind; remove the others.
 **Suggestion:** the second. New forms would be written the default way in every notation unless someone cares to do better. (S)
 
-**2.2 Who may change a shared fact?** `at "The storm" { … }` makes every handler in the program [keep to its own rows](language.md#actor-only-checking), and may not change facts itself. `at 3 { … }` does neither. Since they are one word now, that is harder to guess than before.
-*Agreed:* an actor changes what is its own, and asks for anything outside it. That bounds how far a change can reach.
-*Options:* give a table a place to belong, inside an actor, as `state` has; only allow rows that start with `self`; or one actor class for each relation. The last two were counted, and [the first was tried](ownership.md) on all 26 programs whose handlers write facts.
-**Suggestion:** tables in actors, with a world that no actor changes. All 26 programs give the same history that way. Actors inside actors can wait for an example. (M)
+**2.2 Should an actor see its own changes to its tables?** [Tables belong to actors now](language.md#who-may-change-what), but a handler still reads them as they were when the tick began. So two orders for the last loaf in one tick both succeed, and there is a warning about it.
+*Options:* read them as state is read, where each message sees what the last one left; keep the snapshot and the warning.
+**Suggestion:** the first. [One owner makes it possible](ownership.md#next-an-actor-sees-its-own-changes), the warning goes, and state and tables follow one rule. (M)
 
 ## 3. Small ones
 

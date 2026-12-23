@@ -165,23 +165,27 @@ never "{name} has flour for 20, not {n}" :- Bakery.baked(b, n), n > 20, Bakery.n
 warn "Nothing sold yet at tick {t}" :- now(t), t > 0, not sold(_, _, _)
 
 // ── 7. Actors ────────────────────────────────────────────────────
-// An actor owns its state; nobody else can write it. Others send messages,
-// which arrive on the next tick. What an actor has is private until `pub`:
-// rules can read public state, and others can send public messages.
+// An actor owns its state and its tables; nobody else can write them. Others
+// send messages, which arrive on the next tick. What an actor has is private
+// until `pub`: rules can read it then, and others can send public messages.
+// Everything outside actors, like `price` above, is the world: actors read it,
+// and none can change it.
 interface Shop { order(item, qty) }
 
 actor Bakery(pub name: String) : Shop {
   pub state baked = 0  // rules see Bakery.baked(b, n)
   pub state open = false
   state ovens = 2  // private: only this actor sees it
+  pub rel sold(item, qty, tick)  // a table of its own
+  rel sold_out(item)
 
   // Several handlers for one message are clauses: the first whose
   // patterns and guard fit runs. `sender` is who sent it (an Option).
-  pub on order(item, qty) if open and qty > 0 {
+  pub on order(item, qty) if open and qty > 0 and not sold_out(item) {
     match price[item] {
       Some(cents) => {
         baked := baked + qty  // change our own state
-        insert sold(item, qty, now)  // add a fact at the end of the tick
+        insert sold(item, qty, now)  // add a row at the end of the tick
         sender <- receipt(item, qty * cents)  // a message, delivered next tick
         emit print("{name} sells {qty} {item}")  // an effect for the outside world
       }
@@ -191,10 +195,10 @@ actor Bakery(pub name: String) : Shop {
   pub on order(item, _) { sender <- sorry(item) }
   pub on open_up() {
     open := true
-    insert opened(self, now)
+    retract sold_out(_)  // remove rows: a new day
   }
   pub on close() { open := false }
-  pub on discontinue(item) { retract price(item, _) }  // remove facts
+  pub on run_out(item) { insert sold_out(item) }
   pub on hire(who: String) {
     let helper = spawn Customer(who)  // make an actor at the end of the tick
     helper <- want("cake", 1)
@@ -213,9 +217,11 @@ spawn @bakery = Bakery("Crumb")
 spawn @ana = Customer("Ana")
 spawn @ben = Customer("Ben")
 
-// Actor state in queries: Class.field(actor, value); Class(a) lists them.
+// What actors have, in queries: Class.field(actor, value) for state, and
+// Class.table(actor, …) for a table. Class(a) lists the actors.
 rule spender(who, s) :- Customer.name(c, who), Customer.spent(c, s), s > 0
 rule customers(n) :- n = len([c | Customer(c)])
+rule sold(item, qty, t) :- Bakery.sold(_, item, qty, t)
 show spender(who, s)
 
 // ── 8. Time ──────────────────────────────────────────────────────
@@ -245,7 +251,7 @@ at 4 "A big order" { @ana <- want("cake", 5) }
 at 6 "Too much" { @bakery <- order("cake", 12) }  // rolled back by `never`
 at 7 "Closing time" {
   @bakery <- hire("Cleo")
-  @bakery <- discontinue("cake")
+  @bakery <- run_out("cake")
   @bakery <- close()
 }
 
