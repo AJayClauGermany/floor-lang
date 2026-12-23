@@ -71,7 +71,7 @@ if (opt("--convert")) {
 }
 let prog;
 try {
-  prog = compile(src, { syntax, actorOnly: args.includes("--actor-only"), file, read, ...(args.includes("--env") ? { env: (opt("--env") ?? "").split(",").filter((x) => x && x !== "none") } : {}) });
+  prog = compile(src, { syntax, effects: "listed", actorOnly: args.includes("--actor-only"), file, read, ...(args.includes("--env") ? { env: (opt("--env") ?? "").split(",").filter((x) => x && x !== "none") } : {}) });
 } catch (e) {
   if (e instanceof CompileErrors) {
     for (const err of e.errors) console.error(place(err));

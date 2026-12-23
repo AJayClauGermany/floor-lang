@@ -12,20 +12,22 @@ import { byPlace, FloorError, lineOf, type Loc } from "../core/errors.ts";
 import { BUILTINS, BUILTIN_CTORS } from "./builtins.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import { Closure, Env, isFn, key, show, tupleKey, type Value } from "./values.ts";
-import { declaredTy, inferTypes, isEmpty, meet, printType, within, type Ty, type TypeInfo } from "./types.ts";
+import { declaredTy, eventTys, inferTypes, isEmpty, meet, printType, within, type Ty, type TypeInfo } from "./types.ts";
 import { EFFECTS, checkEffects, type EffectResult } from "./effects.ts";
 import { desugarPast, type Hidden } from "./temporal.ts";
 import { desugarFormulas } from "./formulas.ts";
 import { SENDER, mergeClauses } from "./clauses.ts";
 import { Names } from "./names.ts";
 import { expandGenerics, type Generic, type Generics, type Instance } from "./generics.ts";
+import { eventUses, givenRelations } from "./events.ts";
 import { comprehensionHints } from "./hints.ts";
+import { checkOffers, type Offer } from "./offers.ts";
 import { raceWarnings } from "./races.ts";
 import { findDemand } from "./demand.ts";
 import { MAX_FACTS } from "./tuples.ts";
 
 /** prev: a hidden input holding another relation as it was at the end of the previous tick */
-export type RelKind = "base" | "derived" | "state" | "kind" | "clock" | "prev";
+export type RelKind = "base" | "derived" | "state" | "kind" | "clock" | "event" | "prev";
 
 export interface RelInfo {
   name: string;
@@ -164,6 +166,10 @@ export interface CheckOptions {
   offer?: (name: string, file?: string) => string | undefined;
   /** For tests: how many facts are too many to list (demand.ts). */
   most?: number;
+  /** The effects the runtime offers (offers.ts), if it says. */
+  offers?: ReadonlyMap<string, Offer>;
+  /** They are only a tool's, which shows any effect: a program can name more in its front matter. */
+  listed?: boolean;
 }
 
 export interface CompiledProgram {
@@ -185,6 +191,10 @@ export interface CompiledProgram {
   strata: Stratum[];
   rules: RuleInfo[];
   facts: { rel: string; tuple: Value[]; loc: Loc }[];
+  /** Something in it other than a test reads `received`, so each tick keeps the messages it handled as rows (events.ts). */
+  logs: boolean;
+  /** The effects of the runtime it was compiled for, if that said (offers.ts). */
+  offers?: ReadonlyMap<string, Offer>;
   actors: Map<string, ActorClass>;
   interfaces: Map<string, { name: string; msgs: { name: string; params: string[] }[] }>;
   spawns: Extract<Decl, { k: "spawn" }>[];
@@ -252,6 +262,7 @@ export function columnTys(prog: CompiledProgram, rel: string): Ty[] {
   if (info.kind === "prev") return columnTys(prog, info.of!);
   let cols = prog.typing.rels.get(rel);
   if (info.kind === "clock") cols = [{ num: true }];
+  if (info.kind === "event") cols = eventTys(info.arity);
   if (info.kind === "kind") {
     const impl = prog.actors.has(rel) ? [rel] : [...prog.actors.values()].filter((a) => a.implements.includes(rel)).map((a) => a.name);
     cols = [{ refs: new Set(impl) }];
@@ -295,6 +306,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   const lowered = lower(ast, aliasError);
   ast = lowered.ast;
   interp.constants = lowered.constants;
+  interp.events = lowered.events;
   // relation parameters: each use of a definition becomes an ordinary relation with its own rules
   const generic = expandGenerics(ast, aliasError, opts.library, opts.offer);
   const expanded = generic.ast;
@@ -343,7 +355,9 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   };
 
   // ---- pass 1: types, functions, interfaces, actors, declared relations ----
-  addRel({ name: "now", arity: 1, cols: ["tick"], kind: "clock" });
+  const given = givenRelations(ast);
+  for (const [name, cols] of given) addRel({ name, arity: cols.length, cols: [...cols], kind: name === "now" ? "clock" : "event" });
+  const events = eventUses(ast, new Set([...given.keys()].filter((n) => n !== "now")), aliasError);
   for (const d of ast.decls) {
     attempt(() => {
       switch (d.k) {
@@ -507,6 +521,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     if (info.kind === "state") throw new FloorError(`'${atom.rel}' is actor state; only ${info.owner}'s handlers can change it (with ${q("assign")})`, atom.loc);
     if (info.kind === "kind") throw new FloorError(`'${atom.rel}' lists actors of that kind; it changes only when actors are spawned`, atom.loc);
     if (info.kind === "clock") throw new FloorError(`${q("now")} is the clock; it changes only when time advances`, atom.loc);
+    if (info.kind === "event") throw new FloorError(`'${atom.rel}' is what happened; the runtime writes it down`, atom.loc);
     return info;
   };
   const walkStmts = (stmts: Stmt[], f: (s: Stmt) => void) => {
@@ -901,7 +916,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     return next;
   };
   const prog: CompiledProgram = {
-    ast, source, actorOnly, shown: formulas.shown, frontend, interp, catalog: interp.catalog, rels, strata, rules, facts, actors, interfaces,
+    ast, source, actorOnly, shown: formulas.shown, frontend, interp, catalog: interp.catalog, logs: events.received, ...(opts.offers ? { offers: opts.offers } : {}), rels, strata, rules, facts, actors, interfaces,
     spawns: ast.decls.filter((d): d is Extract<Decl, { k: "spawn" }> => d.k === "spawn"),
     ats: ast.decls.filter((d): d is Extract<Decl, { k: "at" }> => d.k === "at").sort((a, b) => a.tick - b.tick),
     whens, checks, watches,
@@ -925,6 +940,10 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   prog.typing = typed.info;
   const declaredColumns = relationArgTypes(prog, generic);
   if (declaredColumns.length) throw new CompileErrors(declaredColumns);
+  if (opts.offers) {
+    const wrong = checkOffers(source.decls, opts.offers, !!opts.listed);
+    if (wrong.length) throw new CompileErrors(wrong);
+  }
   prog.warnings = [...typed.warnings, ...raceWarnings(lowered.ast, rels, (w) => frontend?.word(w) ?? w)].sort((a, b) => byPlace(a.loc, b.loc));
   return prog;
 }

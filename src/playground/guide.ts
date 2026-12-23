@@ -36,7 +36,7 @@ actor Savings(owner) : Account {
 }
 spawn @alice = Savings("Alice")`,
   reactive: `when total(t), t > 100 {            // fires when this *becomes* true
-  emit alert("Over budget: {t}")
+  emit print("Over budget: {t}")
 }
 never "{who} is overdrawn" if balance(who, b), b < 0  // rolls the tick back
 warn "No keeper" if now(_), not keeper(_)            // only flags it

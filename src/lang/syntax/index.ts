@@ -132,7 +132,7 @@ export function convert(src: string, from: Syntax, to: Syntax, opts: ConvertOpti
     throw new FloorError(`This program uses ${clash.map((n) => `'${n}'`).join(", ")} as ${clash.length > 1 ? "names" : "a name"}, but ${clash.length > 1 ? "they are keywords" : "it is a keyword"} in the other syntax. Rename ${clash.length > 1 ? "them" : "it"} first.`, undefined, "syntax");
   }
   const text = to.print(prog);
-  return (opts.frontMatter ?? !!read.frontMatter) ? frontMatterFor(to, { steps: read.frontMatter?.steps, ...opts }) + text : text;
+  return (opts.frontMatter ?? !!read.frontMatter) ? frontMatterFor(to, { effects: read.frontMatter?.effects, steps: read.frontMatter?.steps, ...opts }) + text : text;
 }
 
 /** Every lowercase name a program writes: variables, functions, relations, fields, messages. */

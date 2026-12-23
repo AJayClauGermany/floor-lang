@@ -20,9 +20,11 @@ import { lowerInput } from "./lower.ts";
 import { instanceNamed, resolveInstances } from "./generics.ts";
 import { resolvePast } from "./temporal.ts";
 import { resolveFormulas } from "./formulas.ts";
-import type { Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
+import type { Decl, Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
 import { evaluate, type StratumStat } from "./engine.ts";
 import type { AggState } from "./aggregates.ts";
+import { eventRows, handled } from "./events.ts";
+import { checkOffers } from "./offers.ts";
 import { STEP_LIMIT, isPattern, patVars, queryNames, type Ctx, type DbView } from "./interp.ts";
 import { Contracts, printTypeExpr, senderName } from "./contracts.ts";
 import { Explainer, type ExplainLimits, type Why, type WhyNot } from "./explain.ts";
@@ -207,12 +209,26 @@ export class Runtime {
     this.opts = opts;
     this.contracts = new Contracts(prog.ast, prog.frontend ? (t) => prog.frontend!.printType(t) : printTypeExpr);
     this.maxAt = prog.ats.reduce((m, a) => Math.max(m, a.tick), 0);
+    if (!prog.offers) this.offered(prog.source.decls);
   }
 
   get interp() { return this.prog.interp; }
 
+  /** Nothing can ask this runtime for an effect it doesn't have, if it said which those are. */
+  private offered(code: Decl[] | Stmt[]) {
+    const { effects, onEffect } = this.opts;
+    const offers = this.prog.offers ?? (effects && !onEffect ? new Map(Object.keys(effects).map((name) => [name, { name }])) : undefined);
+    const [wrong] = offers ? checkOffers(code, offers, false) : [];
+    if (wrong) throw wrong;
+  }
+
   private view(base = this.base, derived = this.derived): DbView {
     return { get: (rel) => derived.get(rel) ?? base.get(rel) };
+  }
+
+  /** A finished tick, with what happened in it (events.ts). */
+  private viewOf(r: TickRecord): DbView {
+    return { get: (rel) => (this.prog.rels.get(rel)?.kind === "event" ? eventRows(r, rel) : r.derived.get(rel) ?? r.base.get(rel)) };
   }
 
   // ---------------- tick 0 ----------------
@@ -462,7 +478,7 @@ export class Runtime {
     let rejected = false;
     let violations: Violation[] = [];
     if (work.spent) errors[errors.length - 1].message += ROLLED_BACK; // a handler's search wasn't finished
-    let attempt = work.spent ? null : this.commit(t, buf, working, errors);
+    let attempt = work.spent ? null : this.commit(t, buf, working, errors, messages);
     const before = this.prog;
     if (attempt) {
       this.prog = attempt.prog;
@@ -528,6 +544,7 @@ export class Runtime {
     buf: Buffer,
     working: Map<string, Map<string, Value>>,
     errors: TickRecord["errors"],
+    messages: MessageLog[] = [],
   ) {
     const p = this.prog;
     const base = new Map(this.base);
@@ -603,6 +620,10 @@ export class Runtime {
       const clock = touch("now");
       clock.deleteKey(tupleKey([t - 1]));
       clock.add([t]);
+      if (p.logs) {
+        base.set("received", handled(messages));
+        touched.add("received");
+      }
 
       const changes = new Map<string, Delta>();
       for (const r of touched) {
@@ -896,7 +917,7 @@ export class Runtime {
     if (!r) {
       const aliases = this.prog.interp.aliases;
       const interp = this.prog.interp;
-      r = resolveInstances(lowerInput(x, interp.constants), this.prog.generics, this.alias);
+      r = resolveInstances(lowerInput(x, interp.constants, interp.events), this.prog.generics, this.alias);
       r = resolvePast(aliases.size ? resolveAliases(r, aliases) : r, this.hidden, (w) => this.prog.frontend?.word(w) ?? w) as T;
       r = resolveFormulas(r, { isRel: (n) => interp.relations.has(n), isFn: (n) => interp.globals.has(n), isKind: (n) => interp.kinds.has(n) });
       this.resolved.set(x, r);
@@ -923,7 +944,7 @@ export class Runtime {
   queryItems(body: BodyItem[], tick?: number, bound?: ReadonlyMap<string, Value>): QueryResult {
     body = this.resolve(body);
     const r = this.record(tick);
-    const db = this.view(r.base, r.derived);
+    const db = this.viewOf(r);
     const env = new Env(new Map([...(bound ?? [])].map(([n, v]) => [n, this.interp.adopt(v)])));
     this.allow();
     return this.asRows(body, this.interp.solutions(body, env, { db, now: r.tick }), bound);
@@ -944,7 +965,7 @@ export class Runtime {
   search(src: string, opts: { limit: number; tick?: number }): QueryResult & { complete: boolean; tried: number } {
     const body = this.resolve(this.fe.parseQuery(src)), r = this.record(opts.tick);
     const work = this.allow(opts.limit);
-    const { found, complete } = this.interp.search(body, new Env(new Map()), { db: this.view(r.base, r.derived), now: r.tick }, undefined, false, true);
+    const { found, complete } = this.interp.search(body, new Env(new Map()), { db: this.viewOf(r), now: r.tick }, undefined, false, true);
     return { ...this.asRows(body, found), complete, tried: work.tried };
   }
 
@@ -958,7 +979,7 @@ export class Runtime {
     e = this.resolve(e);
     const r = this.record(tick);
     this.allow();
-    return copyData(this.interp.eval(e, new Env(new Map()), { db: this.view(r.base, r.derived), now: r.tick }));
+    return copyData(this.interp.eval(e, new Env(new Map()), { db: this.viewOf(r), now: r.tick }));
   }
 
   /** Run statements as if from the outside world (e.g. `@ana <- go("cave")`) and advance one tick. */
@@ -969,6 +990,7 @@ export class Runtime {
   /** Run statements of the model as input from the outside world, and advance one tick. */
   performStmts(stmts: Stmt[]): TickRecord {
     stmts = this.resolve(stmts);
+    this.offered(stmts);
     // input from outside handles the same effects as a reaction: it can ask, not change
     checkInputEffects(stmts, this.interp, this.prog.frontend, this.prog.effects.fnEffects);
     if (this.tick < 0) this.init();
@@ -1097,7 +1119,7 @@ export class Runtime {
     const r = this.record(tick);
     const body: BodyItem[] = [{ k: "atom", atom: { rel: name, args, loc: NOWHERE }, loc: NOWHERE }];
     this.allow();
-    const answers = this.interp.solutions(body, new Env(bound), { db: this.view(r.base, r.derived), now: r.tick });
+    const answers = this.interp.solutions(body, new Env(bound), { db: this.viewOf(r), now: r.tick });
     return answers.map(env => args.map(a => copyData(env.get(a.name)!)));
   }
 }

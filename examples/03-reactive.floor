@@ -41,7 +41,7 @@ rule unpriced(item) if in_cart(item, _), not price(item, _)
 // Edge-triggered reactions: they fire when the condition starts to hold,
 // not on every tick while it holds.
 when total(t), t > budget() {
-  emit alert("Over budget: {t} > {budget()}")
+  emit print("Over budget: {t} > {budget()}")
 }
 when total(t), t <= budget(), t > 0 {
   emit print("Total is now {t}")

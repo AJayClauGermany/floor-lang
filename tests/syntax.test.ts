@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  CLASSIC, CLASSIC_SYNTAX, DEFAULT_SYNTAX, commentsOf, convert, FEATURES, Floor, PRESETS, RECOMMENDED, samePrograms, show, Syntax, validate, VOCABULARY,
+  CLASSIC, CLASSIC_SYNTAX, DEFAULT_SYNTAX, commentsOf, convert, FEATURES, Floor, PRESETS, readSource, RECOMMENDED, samePrograms, show, Syntax, validate, VOCABULARY,
   TupleSet, type Runtime, type SyntaxOptions,
 } from "../src/lang/index.ts";
 import { lex } from "../src/lang/syntax/lexer.ts";
@@ -82,7 +82,7 @@ describe("if branches", () => {
 });
 
 const examples = readdirSync(root + "examples").filter((f) => f.endsWith(".floor")).sort()
-  .map((f) => ({ name: f, src: readFileSync(root + "examples/" + f, "utf8") }));
+  .map((f) => ({ name: f, src: readSource(readFileSync(root + "examples/" + f, "utf8")).body }));
 
 /** What a run did, independent of how the program was written. */
 function fingerprint(rt: Runtime): unknown {

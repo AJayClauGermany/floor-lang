@@ -683,7 +683,7 @@ rule together(a, b) if Character(a), Character(b), a != b
 -->
 
 ```floor more
-when total(t), t > budget() { emit alert("Over budget: {t}") }
+when total(t), t > budget() { emit print("Over budget: {t}") }
 at 3 "The storm" { for Character(c) { c <- experience(Storm) } }
 watch together(a, b)
 ```
@@ -728,7 +728,7 @@ actor Reader() {
   pub on remember(topic, text) ! state, writes, emits {
     edits := edits + 1
     insert note(self, topic, text)
-    emit saved(topic)
+    emit print("Saved {topic}")
   }
   pub on forget() { delete note(self, _, _) }
 }
@@ -936,7 +936,7 @@ actor Desk() {
   pub on lend(title: String, who: String) ! reads, time, writes, emits {
     if loans_of(who) < 3 {
       insert loan(title, who, due_date())
-      emit lent(title)
+      emit print("{who} borrows {title}")
     }
   }
 }

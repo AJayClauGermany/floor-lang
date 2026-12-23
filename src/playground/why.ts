@@ -66,6 +66,7 @@ function how(rt: Runtime, w: Why, h: WhyHelpers): string {
   switch (x.k) {
     case "fact": return `a fact, ${h.line(x.loc)}`;
     case "clock": return "the clock";
+    case "event": return x.rel === "received" ? "a message handled this tick" : "emitted this tick";
     case "prev": return `it held at the end of ${tickLink(x.tick)}`;
     case "spawned": return x.since === 0 ? "set when the actor was spawned" : `set when the actor was spawned at ${tickLink(x.since)}`;
     case "input": return x.since === 0 ? "there from the start" : `inserted at ${tickLink(x.since)}${origin(rt, x.since, x.by, h)}`;
@@ -128,7 +129,8 @@ function renderWhyNot(rt: Runtime, w: WhyNot, tick: number, h: WhyHelpers): stri
   let out = `<div class="why"><p><span class="mono">${esc(w.text)}</span> does not hold at tick ${tick}.</p>`;
   if (w.input) {
     const r = w.removed;
-    if (r?.kind === "clock") out += `<p>The clock moved on at ${tickLink(r.tick)}.</p>`;
+    if (r?.kind === "event") out += `<p>It was at ${tickLink(r.tick - 1)}, and an event holds for one tick.</p>`;
+    else if (r?.kind === "clock") out += `<p>The clock moved on at ${tickLink(r.tick)}.</p>`;
     else if (r?.kind === "state") {
       const ms = (r.messages ?? []).map((i) => rt.history[r.tick].messages[i]).map((m) => `<span class="mono">${h.sendHtml(m.to.id, m.name, m.args)}</span>`);
       out += `<p>The actor's state changed at ${tickLink(r.tick)}${ms.length ? `, handling ${ms.join(", ")}` : ""}.</p>`;

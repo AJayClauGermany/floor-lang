@@ -7,6 +7,7 @@
 //   "UUU" | "UUC" => Phe           two arms, one after the other
 //   on go(Home | Work) { … }       two clauses
 //   rule age(x, now - t) if …      … now(t'), with t' for the clock
+//   received(@ben, go("cave"))     the message as a value (events.ts)
 //
 // A constant is a name from around the query, so a query compares with it, as it does with a
 // handler's parameter: `score(p, limit)` is the rows with that score. A parameter, `let` or
@@ -14,6 +15,7 @@
 
 import type { Arm, BodyItem, Decl, Expr, Handler, Program, Stmt } from "../core/model.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
+import { eventArgs, eventNames, type EventNames } from "./events.ts";
 import { patNames, rewriteBody, rewriteDecl, rewriteExpr, rewriteStmts, type Rewrite } from "../core/rewrite.ts";
 
 type Report = (e: FloorError) => void;
@@ -22,7 +24,7 @@ type Node = Record<string, unknown>;
 /** The most alternatives one pattern may stand for: each is an arm of its own. */
 const MOST = 1000;
 
-export function lower(ast: Program, report: Report): { ast: Program; written: Map<Decl, Decl>; constants: ReadonlySet<string> } {
+export function lower(ast: Program, report: Report): { ast: Program; written: Map<Decl, Decl>; constants: ReadonlySet<string>; events: EventNames } {
   const constants = new Set<string>(), written = new Map<Decl, Decl>();
   for (const d of ast.decls) {
     if (d.k !== "fn" || !d.constant) continue;
@@ -30,18 +32,19 @@ export function lower(ast: Program, report: Report): { ast: Program; written: Ma
     constants.add(d.name);
   }
   for (const [name, loc] of circular(ast.decls, constants)) report(new FloorError(`'${name}' is defined in terms of itself`, loc, "check"));
-  const it = new Lower(constants, report);
+  const events = eventNames(ast);
+  const it = new Lower(constants, events, report);
   const decls = ast.decls.flatMap((d) => {
     const out = it.decl(d);
     for (const x of out) if (x !== d) written.set(x, d);
     return out;
   });
-  return { ast: written.size ? { ...ast, decls } : ast, written, constants };
+  return { ast: written.size ? { ...ast, decls } : ast, written, constants, events };
 }
 
 /** The same for a query, statements or an expression from outside the program. */
-export function lowerInput<T extends object>(x: T, constants: ReadonlySet<string>): T {
-  const it = new Lower(constants, (e) => { throw e; });
+export function lowerInput<T extends object>(x: T, constants: ReadonlySet<string>, events: EventNames): T {
+  const it = new Lower(constants, events, (e) => { throw e; });
   const none = new Set<string>();
   const isStmts = (xs: unknown[]) => xs.some((s) => STATEMENTS.has((s as Stmt).k));
   const named = !constants.size ? x
@@ -52,7 +55,7 @@ export function lowerInput<T extends object>(x: T, constants: ReadonlySet<string
 const STATEMENTS = new Set<Stmt["k"]>(["assign", "let", "spawn", "insert", "retract", "send", "emit", "if", "for", "match"]);
 
 class Lower {
-  constructor(private readonly constants: ReadonlySet<string>, private readonly report: Report) {}
+  constructor(private readonly constants: ReadonlySet<string>, private readonly events: EventNames, private readonly report: Report) {}
 
   /** A constant's name, wherever nothing hides it, calls it. */
   readonly names: Rewrite = (e, hidden) =>
@@ -110,6 +113,11 @@ class Lower {
       return { k: "wild", loc: o.loc };
     }
     let out = o;
+    const rel = typeof o.rel === "string" ? o.rel : o.k === "call" && (o.fn as Expr).k === "var" ? (o.fn as Extract<Expr, { k: "var" }>).name : undefined;
+    if (rel && Array.isArray(o.args)) {
+      const args = eventArgs(rel, o.args as Expr[], this.events, this.report);
+      if (args !== o.args) out = { ...o, args };
+    }
     if (o.k === "match" && (o.arms as Arm<unknown>[]).some((a) => hasAlt(a.pat))) {
       out = { ...o, arms: (o.arms as Arm<unknown>[]).flatMap((a) => this.each([a.pat], a.pat.loc).map(([pat]) => ({ ...a, pat }))) };
     }

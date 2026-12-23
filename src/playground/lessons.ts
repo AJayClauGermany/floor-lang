@@ -794,7 +794,7 @@ export function answerText(a: Answer, syntax: Syntax): { kind: "add" | "console"
 export function runSource(src: string, syntax: Syntax, typed: string[] = []): Ctx {
   let prog: CompiledProgram | null = null, rt: Runtime | null = null, ok = true;
   try {
-    prog = compile(src, { syntax });
+    prog = compile(src, { syntax, effects: "listed" });
     rt = new Runtime(prog);
     rt.run(200);
     if (rt.history.some((r) => r.errors.length)) ok = false;

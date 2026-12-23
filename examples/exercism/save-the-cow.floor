@@ -6,7 +6,7 @@ actor Game(pub word) {
   pub state guessed is []
   pub state mistakes is 0
 
-  pub on guess(_) if outcome(word, guessed, mistakes) != Ongoing { emit too_late() }
+  pub on guess(_) if outcome(word, guessed, mistakes) != Ongoing { emit print("The game is over") }
   pub on guess(letter) if word.contains(letter) and not guessed.contains(letter) => {guessed: guessed ++ [letter]}
   pub on guess(_) => {mistakes: mistakes + 1}
 }

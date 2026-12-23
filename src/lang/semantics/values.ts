@@ -5,6 +5,9 @@ import type { Expr } from "../core/model.ts";
 /** A name without the file it is private to: `dice/Face` is `Face` in dice.floor (lang/modules.ts). */
 export const ownName = (name: string) => name.slice(name.lastIndexOf("/") + 1);
 
+/** Whether a value is named after a message or an effect (events.ts), not a constructor: those start with a capital. */
+export const isEvent = (name: string) => /^[a-z_]/.test(ownName(name));
+
 export class Ctor {
   /** `place`: where its declaration puts it, for `compare`. Equal values have equal ones, whatever made them. */
   constructor(public readonly name: string, public readonly args: readonly Value[], public readonly place?: CtorPlace) {}
@@ -159,7 +162,8 @@ export function show(v: Value): string {
     case "boolean": return String(v);
   }
   if (Array.isArray(v)) return "[" + v.map(show).join(", ") + "]";
-  if (v instanceof Ctor) return v.args.length ? `${ownName(v.name)}(${v.args.map(show).join(", ")})` : ownName(v.name);
+  // a message or an effect always has its brackets: received(@ben, wait())
+  if (v instanceof Ctor) return v.args.length || isEvent(v.name) ? `${ownName(v.name)}(${v.args.map(show).join(", ")})` : ownName(v.name);
   if (v instanceof Ref) return "@" + v.id;
   if (v instanceof Rec) {
     const ks = Object.keys(v.fields);

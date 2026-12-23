@@ -266,7 +266,7 @@ function fingerprint(rec: TickRecord): string {
 function runProgram(fresh: boolean) {
   const t0 = performance.now();
   try {
-    prog = compile(pages[0].text, { syntax, file: MAIN, ...(bare ? { env: [] } : {}), read: (path) => pages.find((p) => p.name === path)?.text });
+    prog = compile(pages[0].text, { syntax, effects: "listed", file: MAIN, ...(bare ? { env: [] } : {}), read: (path) => pages.find((p) => p.name === path)?.text });
     errors = [];
   } catch (e) {
     if (e instanceof CompileErrors) {

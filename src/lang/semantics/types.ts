@@ -72,6 +72,8 @@ export function open(t: Ty): Ty {
 export const BOT: Ty = {};
 export const ANY: Ty = { any: true };
 const NUM: Ty = { num: true };
+/** The columns of `received` and `emitted`: who, if they say so, and what. */
+export const eventTys = (arity: number): Ty[] => (arity === 2 ? [{ refs: new Set(["*"]) }, { any: true }] : [{ any: true }]);
 const STR: Ty = { str: true };
 const BOOL: Ty = { bool: true };
 const FN: Ty = { fn: true };
@@ -798,6 +800,7 @@ class Typer {
     if (!info) return [];
     switch (info.kind) {
       case "clock": return [NUM];
+      case "event": return eventTys(info.arity);
       case "prev": return this.columns(info.of!);
       case "kind": {
         if (this.p.actors.has(rel)) return [refsOf(rel)];
@@ -1275,6 +1278,8 @@ class Typer {
           // once types have settled: what each argument can be, wherever the effect is emitted
           this.emits.set(s.name, joinAll(this.emits.get(s.name), tys));
         }
+        const offer = this.p.offers?.get(s.name);
+        offer?.types?.forEach((t, i) => { if (t && tys[i]) this.fit(tys[i], this.tyOf(t), `Argument '${offer.params![i]}' of ${s.name}`, s.args[i], c, s.args[i].loc); });
         return;
       }
       case "if": {

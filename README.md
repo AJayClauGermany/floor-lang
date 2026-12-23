@@ -240,7 +240,7 @@ Time moves only when the host says so. A host can step by hand, or let a driver 
 ```ts
 import { Floor, onInput, hostContract, formatContract, useWasm } from "./src/lang/index.ts";
 
-const rt = Floor.start(source, { effects: { heater: ([room, pct]) => setHeater(room, pct) } });
+const rt = Floor.start(source, { effects: { heater: ([room, pct]) => setHeater(room, pct) } }); // an emit of anything else is an error
 const host = onInput(rt);
 sensor.on("reading", (room, c) => host.send(`@${room}`, "reading", [c]));  // a tick per burst of input
 console.log(formatContract(hostContract(rt.prog)));  // what this program needs from its host

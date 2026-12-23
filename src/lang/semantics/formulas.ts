@@ -25,6 +25,7 @@
 // read under negation, stratification and incremental evaluation are unchanged.
 // `%empty` is the builtin `empty`, under a name no program can redefine.
 
+import { givenRelations } from "./events.ts";
 import type { Atom, BodyItem, Decl, Expr, Program } from "../core/model.ts";
 import type { Loc } from "../core/errors.ts";
 import { isPattern, patVars, refs } from "./interp.ts";
@@ -42,7 +43,7 @@ export interface Formulas {
 
 /** Names the program uses as relations: declared, stated, derived, inserted, actor kinds and state. */
 function relationNames(ast: Program): Set<string> {
-  const out = new Set<string>(["now"]);
+  const out = new Set<string>(givenRelations(ast).keys());
   const stmts = (ss: unknown): void => {
     if (!ss || typeof ss !== "object") return;
     if (Array.isArray(ss)) { ss.forEach(stmts); return; }

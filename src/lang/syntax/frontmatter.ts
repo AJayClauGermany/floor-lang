@@ -5,6 +5,7 @@
 //   comments: slash       # then any single option, overriding the preset
 //   words:
 //     fn: fun             # and any keyword's spelling
+//   effects: heater(room, power), notify(text)   # what its runtime can do, besides print
 //   steps: 50000000       # how many calls one call may make, if the usual limit is too low
 //   ---
 //
@@ -13,7 +14,7 @@
 // file without it is in the latest default syntax. The default can change from one
 // version of Floor to the next; `syntax: <version>` pins one, so a file keeps reading
 // the same. Front matter never changes what a program means:
-// it chooses the notation, and how long the program may take before it is stopped.
+// it chooses the notation, and says what the program needs of the runtime.
 
 import { FloorError, type Loc } from "../core/errors.ts";
 import { CLASSIC, FEATURES, PRESETS, RECOMMENDED, validate, type OptionKey, type SyntaxOptions, type Word } from "./options.ts";
@@ -46,6 +47,8 @@ export interface FrontMatter {
   words: Partial<Record<Word, string>>;
   /** How many calls one call may make (RuntimeOptions.stepLimit), unless the host says. */
   steps?: number;
+  /** The effects of the runtime the program is for, as written (see semantics/offers.ts). */
+  effects?: string;
   /** The lines it takes, both `---` lines included. */
   lines: number;
 }
@@ -112,6 +115,11 @@ export function parseFrontMatter(src: string): FrontMatter | null {
       fm.syntaxAt = { line: n, col: vcol };
       continue;
     }
+    if (key === "effects") {
+      if (!value) throw new FloorError(`Name the effects of the runtime this program is for, like 'effects: heater(room, power), notify(text)'`, lineLoc(src, n, col), "syntax");
+      fm.effects = value;
+      continue;
+    }
     if (key === "steps") {
       fm.steps = Number(value.replaceAll("_", ""));
       if (!(Number.isInteger(fm.steps) && fm.steps > 0)) throw new FloorError(`'steps' is how many calls one call may make: a whole number above 0, like 50000000`, lineLoc(src, n, vcol), "syntax");
@@ -119,7 +127,7 @@ export function parseFrontMatter(src: string): FrontMatter | null {
     }
     const feat = FEATURES.find((f) => f.key === key);
     if (!feat) {
-      throw new FloorError(`'${key}' is not something front matter can set. It takes syntax, words, steps, and the options ${FEATURES.map((f) => f.key).join(", ")}`, lineLoc(src, n, col), "syntax");
+      throw new FloorError(`'${key}' is not something front matter can set. It takes syntax, words, effects, steps, and the options ${FEATURES.map((f) => f.key).join(", ")}`, lineLoc(src, n, col), "syntax");
     }
     const choice = feat.choices.find((c) => String(c.value) === value);
     if (!choice) {
@@ -177,14 +185,15 @@ function differences(base: SyntaxOptions, o: SyntaxOptions): { options: OptionKe
 export interface FrontMatterOptions {
   /** For the default syntax, name its version so the file keeps it when the default changes. */
   pin?: boolean;
-  /** The file's own limit on calls, to keep. */
+  /** What the file says of its runtime, to keep. */
+  effects?: string;
   steps?: number;
 }
 
 /** Front matter for a syntax: the nearest preset, then the options and spellings that differ from it. */
 export function printFrontMatter(o: SyntaxOptions, opts: FrontMatterOptions = {}): string {
-  const steps = opts.steps === undefined ? "" : `steps: ${opts.steps}\n`;
-  if (o.lisp) return `---\nsyntax: lisp\n${steps}---\n`;
+  const needs = (opts.effects === undefined ? "" : `effects: ${opts.effects}\n`) + (opts.steps === undefined ? "" : `steps: ${opts.steps}\n`);
+  if (o.lisp) return `---\nsyntax: lisp\n${needs}---\n`;
   let best = PRESETS[0], diff = differences(best.options, o);
   for (const p of PRESETS.slice(1)) {
     if (p.options.lisp) continue;
@@ -199,7 +208,7 @@ export function printFrontMatter(o: SyntaxOptions, opts: FrontMatterOptions = {}
     lines.push("words:");
     for (const w of diff.words) lines.push(`  ${w}: ${word(o.words[w])}`);
   }
-  return lines.join("\n") + `\n${steps}---\n`;
+  return lines.join("\n") + `\n${needs}---\n`;
 }
 
 /** Whether a syntax is the current default, which a file without front matter is in. */

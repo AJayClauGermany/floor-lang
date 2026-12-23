@@ -17,6 +17,7 @@
 // What a parameter can't be: a value chosen at run time (a variable bound by a query, or
 // a string), a relation written to (rules derive only their own head), or a private field.
 
+import { givenRelations } from "./events.ts";
 import { isRelationType, type Atom, type Decl, type Expr, type Program, type TypeExpr } from "../core/model.ts";
 import { FloorError, lineOf, type Loc } from "../core/errors.ts";
 
@@ -339,8 +340,9 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
   }
 
   // 3. what a relation argument may name
-  const known = new Set<string>(["now"]);
-  const arity = new Map<string, number>([["now", 1]]);
+  const given = givenRelations(ast);
+  const known = new Set<string>(given.keys());
+  const arity = new Map<string, number>([...given].map(([n, cols]) => [n, cols.length]));
   const aliases = new Map<string, AliasDecl>();
   /** A function given only its inputs is a test: `big(x)` holds when big returns true. */
   const tests = new Map<string, number>();

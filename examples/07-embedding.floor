@@ -1,8 +1,12 @@
+---
+effects: heater(room: String, power: Power), notify(text: String)
+---
 // Embedding: a program whose time comes from its host.
 //
 // Nothing here says when anything happens: there are no at blocks. The host
 // (a web page, a device, a server, a test) sends readings as they arrive,
-// decides when a tick runs, and handles the effects. In the playground the
+// decides when a tick runs, and handles the effects. Those it has are
+// named at the top, and an emit of any other is an error. In the playground the
 // console is the host: try `@hall <- reading(16)`, then `@study <- set_target(23)`.
 //
 // What this program needs from its host, and what it offers back:

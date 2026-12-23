@@ -6,7 +6,7 @@ actor School() {
   pub state enrolled is []
 
   pub on add(student, grade) if enrolled.any(([_, name]) => name = student) {
-    emit refused(student, grade)
+    emit print("{student} is in a grade already")
   }
   pub on add(student, grade) { enrolled := [[grade, student], ...enrolled].sort() }
 }

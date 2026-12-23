@@ -39,25 +39,25 @@ actor Character(pub name) {
   pub on go(to: String) {
     place := to
     insert went(self, to, now)
-    emit narrate("{name} goes to the {to}.")
+    emit print("{name} goes to the {to}.")
   }
   pub on experience(event: Event) => { mood: feel(mood, event) }
   pub on witness(secret: String) {
     insert evidence(self, secret, Report(1, now))
-    emit narrate("{name} sees that {secret}.")
+    emit print("{name} sees that {secret}.")
   }
   pub on learn(secret: String, teller: String, p: Number) {
     insert evidence(self, secret, Report(p, now))
-    emit narrate("{teller} tells {name} that {secret}.")
+    emit print("{teller} tells {name} that {secret}.")
   }
   pub on die() {
     alive := false
     insert died(self, now)
-    emit narrate("{name} dies.")
+    emit print("{name} dies.")
   }
   pub on take_over(duty: String) {
     insert role(self, duty)
-    emit narrate("{name} becomes the {duty}.")
+    emit print("{name} becomes the {duty}.")
   }
 }
 
@@ -118,7 +118,7 @@ when died(c, _), friend(c, f), alive(f) {
   f <- experience(Loss(c))
 }
 when Character.mood(c, m), prev Character.mood(c, old), m != old, Character.name(c, name) {
-  emit narrate("{name} is {describe(m)}.")
+  emit print("{name} is {describe(m)}.")
 }
 
 // ── The plot: one scene per tick ─────────────────────────────────

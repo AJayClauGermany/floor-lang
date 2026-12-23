@@ -25,8 +25,8 @@ export interface FloorSource {
   /** The text to parse, without front matter. Offsets in it are offsets in the file. */
   text: string;
   syntax: Syntax;
-  /** The limit on calls its front matter gives, if it does. */
-  steps?: number;
+  /** Its front matter, if it has some. */
+  needs?: { effects?: string; steps?: number };
   /** `sketch` is only coloured; `error` has to have an error. */
   kind: "program" | "error" | "sketch";
   /** The parts of the file it is made of, in order, and the line that opens each. */
@@ -101,7 +101,7 @@ function open(file: string, kind: FloorSource["kind"], parts: FloorSource["parts
   const above = blank(text.slice(0, start));
   try {
     const read = readSource(body, fallback);
-    return { text: above + read.body, syntax: read.syntax, steps: read.frontMatter?.steps, kind, parts };
+    return { text: above + read.body, syntax: read.syntax, needs: read.frontMatter ?? undefined, kind, parts };
   } catch (e) {
     if (!(e instanceof FloorError)) throw e;
     const line = above.split("\n").length - 1;

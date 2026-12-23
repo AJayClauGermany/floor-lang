@@ -2,6 +2,7 @@
 // bodies (the shared logic core used by rules, comprehensions, for-loops, when-
 // reactions, checks and watches).
 
+import type { EventNames } from "./events.ts";
 import type { Alias } from "./aliases.ts";
 import type { Atom, BinOp, BodyItem, Expr } from "../core/model.ts";
 import { BUILTINS, BUILTIN_CTORS } from "./builtins.ts";
@@ -12,7 +13,7 @@ import type { Demand } from "./demand.ts";
 import { Elimination } from "./eliminate.ts";
 import { LazySet, type Tuple, type TupleSet } from "./tuples.ts";
 import {
-  Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type CtorPlace, type Value, ownName } from "./values.ts";
+  Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isEvent, isFn, key, show, typeName, type CtorPlace, type Value, ownName } from "./values.ts";
 import { Solver } from "./solve.ts";
 import { RelationCatalog } from "./relations.ts";
 import { RANGE, Search, type Bounds } from "./search.ts";
@@ -260,6 +261,7 @@ export class Interp {
   }
   /** What is wrong with making this value, if anything: no such constructor, or one with other fields. */
   wrongCtor(e: Extract<Expr, { k: "ctor" }>): FloorError | null {
+    if (isEvent(e.name)) return null; // a message or an effect, checked where it was read (events.ts)
     const fields = this.ctors.get(e.name);
     if (!fields) return new FloorError(this.unknown("constructor", e.name, e.loc, `. Declare it with: type T = ${e.name} | ...`), e.loc);
     return fields.length === e.args.length ? null : new FloorError(`${e.name} takes ${fields.length} argument${fields.length === 1 ? "" : "s"} but got ${e.args.length}`, e.loc);
@@ -283,6 +285,8 @@ export class Interp {
   aliases = new Map<string, Alias>();
   /** The program's constants, which a query from the host can name too (see lower.ts). */
   constants: ReadonlySet<string> = new Set();
+  /** The messages and effects that can be asked about (see events.ts). */
+  events: EventNames = {};
   /** Lambdas whose bodies read facts or the clock (see effects.ts): they can't be kept in public state. */
   readonly openLambdas = new WeakSet<Expr>();
   /** Functions declared `! reads` -> every relation they read (see effects.ts). */

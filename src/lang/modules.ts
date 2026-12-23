@@ -459,7 +459,7 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
   const scopeOf = (mod: Module): Scope => {
     let s = scopes.get(mod);
     if (!s) {
-      const names = new Set(["now", ...mod.own.keys(), ...mod.imports.keys(), ...(env.has(RELATIONS) ? library.own.keys() : [])]);
+      const names = new Set(["now", "received", "emitted", ...mod.own.keys(), ...mod.imports.keys(), ...(env.has(RELATIONS) ? library.own.keys() : [])]);
       const local = new Map<string, number[]>();
       for (const n of names) { const p = params.get(relation(mod, n).name); if (p) local.set(n, p); }
       s = { params: local, names, isFn: (n) => { const r = lower(mod, n); return r.def ? r.def.kind === "function" : !!mod.natives?.[n] || builtin(mod, n); } };

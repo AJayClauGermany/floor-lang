@@ -23,7 +23,9 @@ import { Runtime, type RuntimeOptions } from "./semantics/runtime.ts";
 import { runTests, type TestOptions, type TestResult } from "./semantics/testing.ts";
 import { FloorError } from "./core/errors.ts";
 import type { Program } from "./core/model.ts";
-import { DEFAULT_SYNTAX, Syntax, readSource } from "./syntax/index.ts";
+import { DEFAULT_SYNTAX, Syntax, readSource, type FrontMatter } from "./syntax/index.ts";
+import { JS_EFFECTS, readOffer, splitOffers, type Offer } from "./semantics/offers.ts";
+export { JS_EFFECTS } from "./semantics/offers.ts";
 import { link, type ReadFile } from "./modules.ts";
 export { hasImports, resolvePath, stdNames } from "./modules.ts";
 export type { ReadFile } from "./modules.ts";
@@ -84,25 +86,33 @@ export interface CompileOptions extends Pick<CheckOptions, "actorOnly"> {
    * `[]` a program has only the prelude, and what it imports.
    */
   env?: readonly string[];
+  /**
+   * The effects the runtime offers: anything else a program emits is an error. A list of
+   * them, with what each is given if you like (`["print(text)", "heater(room: String, power)"]`),
+   * or the runtime's handlers, by name. `"listed"` is for a tool that only shows effects:
+   * `print`, and those the front matter names. Without it, those if the front matter names
+   * any, and otherwise nothing is checked: a host that takes every effect can't miss one.
+   */
+  effects?: readonly string[] | Readonly<Record<string, unknown>> | "listed";
+  /** What the front matter says of the program's runtime. `compile` reads it. */
+  needs?: { effects?: string; steps?: number };
   /** For tests: how many facts are too many to list (default: MAX_FACTS; see semantics/demand.ts). */
   most?: number;
 }
 
 /** Parse source text in its syntax, link the files it imports from, then check it. Throws CompileErrors. */
 export function compile(src: string, opts: CompileOptions = {}): CompiledProgram {
-  let ast, syntax, steps;
+  let ast, syntax, needs;
   try {
     const read = readSource(src, opts.syntax ?? DEFAULT_SYNTAX);
     syntax = read.syntax;
-    steps = read.frontMatter?.steps;
+    needs = read.frontMatter ?? undefined;
     ast = syntax.parse(read.body);
   } catch (e) {
     if (e instanceof FloorError) throw new CompileErrors([e]);
     throw e;
   }
-  const prog = compileModel(ast, { ...opts, syntax });
-  if (steps !== undefined) prog.steps = steps;
-  return prog;
+  return compileModel(ast, { ...opts, syntax, needs });
 }
 
 /**
@@ -117,9 +127,17 @@ export function compileModel(ast: Program, opts: CompileOptions = {}): CompiledP
   // an imported file's private names, dice/helper, are not how it writes them
   const tidy = (e: FloorError) => { if (e.loc?.file) e.message = linked.clean(e.message); return e; };
   try {
-    const prog = compileProgram(linked.ast, syntax, { actorOnly: opts.actorOnly, library: linked.library, builtins: linked.builtins, offer: linked.offer, most: opts.most });
+    const listed = opts.effects === "listed" || (opts.effects === undefined && !!opts.needs?.effects);
+    const texts = listed ? [...JS_EFFECTS, ...splitOffers(opts.needs?.effects ?? "")]
+      : opts.effects && opts.effects !== "listed" ? (Array.isArray(opts.effects) ? opts.effects as string[] : Object.keys(opts.effects)) : undefined;
+    let offers: Map<string, Offer> | undefined;
+    try {
+      offers = texts && new Map(texts.map((t) => readOffer(t, parse)).map((o) => [o.name, o]));
+    } catch (e) { throw e instanceof FloorError ? new CompileErrors([e]) : e; }
+    const prog = compileProgram(linked.ast, syntax, { offers, listed, actorOnly: opts.actorOnly, library: linked.library, builtins: linked.builtins, offer: linked.offer, most: opts.most });
     prog.warnings.forEach(tidy);
     prog.hints.forEach(tidy);
+    if (opts.needs?.steps !== undefined) prog.steps = opts.needs.steps;
     return prog;
   } catch (e) {
     if (!(e instanceof CompileErrors)) throw e;
@@ -131,11 +149,15 @@ export function compileModel(ast: Program, opts: CompileOptions = {}): CompiledP
 /** Parse source text in the default syntax. */
 export function parse(src: string) { return DEFAULT_SYNTAX.parse(src); }
 
+export type RunOptions = RuntimeOptions & Omit<CompileOptions, "effects">;
+/** A host's handlers say what it offers, unless it also takes whatever has none. */
+const forHost = ({ effects, onEffect, ...opts }: RunOptions): CompileOptions => (effects && !onEffect ? { ...opts, effects } : opts);
+
 export const Floor = {
   compile,
   /** Compile, create a runtime and initialise it (tick 0). */
-  start(src: string, opts: RuntimeOptions & CompileOptions = {}): Runtime {
-    const rt = new Runtime(compile(src, opts), opts);
+  start(src: string, opts: RunOptions = {}): Runtime {
+    const rt = new Runtime(compile(src, forHost(opts)), opts);
     rt.init();
     return rt;
   },
@@ -144,8 +166,8 @@ export const Floor = {
     return runTests(compile(src, opts), opts);
   },
   /** Compile and run until quiet; returns the runtime for inspection. */
-  run(src: string, opts: RuntimeOptions & CompileOptions = {}): Runtime {
-    const rt = new Runtime(compile(src, opts), opts);
+  run(src: string, opts: RunOptions = {}): Runtime {
+    const rt = new Runtime(compile(src, forHost(opts)), opts);
     rt.run();
     return rt;
   },

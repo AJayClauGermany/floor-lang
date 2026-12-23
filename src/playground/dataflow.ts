@@ -9,7 +9,7 @@ import { LazySet } from "../lang/semantics/tuples.ts";
 interface Node {
   id: string;
   label: string;
-  kind: "base" | "state" | "kind" | "clock" | "prev" | "derived" | "never" | "warn" | "when" | "watch";
+  kind: "base" | "state" | "kind" | "clock" | "event" | "prev" | "derived" | "never" | "warn" | "when" | "watch";
   col: number;
   row: number;
   sub: string;

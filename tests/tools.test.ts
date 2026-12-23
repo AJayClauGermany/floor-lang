@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { convert, DEFAULT_SYNTAX, PRESETS, Syntax } from "../src/lang/index.ts";
+import { convert, DEFAULT_SYNTAX, PRESETS, Syntax, readSource } from "../src/lang/index.ts";
 import { FloorDocument } from "../src/lsp/document.ts";
 import { checkFile, type Problem } from "../src/tools/check.ts";
 import { sourcesIn } from "../src/tools/literate.ts";
@@ -112,14 +112,14 @@ describe("the index of names", () => {
     [...indexProgram(syntax.parse(src), src, syntax).symbols.values()].map((s) => `${s.id.replace(/#.*/, "#")} ${s.kind} ${s.uses.length} ${s.defs.length}`).sort();
 
   it.each(files)("is the same for %s in every syntax", (path) => {
-    const src = text(path), want = gist(src, DEFAULT_SYNTAX);
+    const src = readSource(text(path)).body, want = gist(src, DEFAULT_SYNTAX);
     for (const p of PRESETS) {
       const syntax = new Syntax(p.options, p.id);
       expect(gist(convert(src, DEFAULT_SYNTAX, syntax), syntax), p.id).toEqual(want);
     }
   });
   it.each(files)("knows every name in %s, and exactly where it is", (path) => {
-    const src = text(path);
+    const src = readSource(text(path)).body;
     for (const s of indexProgram(DEFAULT_SYNTAX.parse(src), src, DEFAULT_SYNTAX).symbols.values()) {
       expect(s.id).not.toMatch(/^\?/);
       if (s.from) continue; // written as the file, the name there, and the name here
