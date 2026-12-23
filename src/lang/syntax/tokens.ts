@@ -45,10 +45,13 @@ function lexed(src: string, o: SyntaxOptions, reserved: Set<string>, contextual:
     for (;;) {
       try { return lex(src, o, { reserved, layout: false, base }); } catch (e) {
         if (!(e instanceof FloorError) || !e.loc) throw e;
-        // skip the rest of the line from the text that can't be read; it is not blank, so this ends
-        const at = e.loc.offset - off0;
+        // skip the rest of the line from the text that can't be read, or the whole line if that is blank
+        // already (the file ends inside "{…): each time there is less to read, so this ends
+        let at = Math.min(e.loc.offset - off0, src.length);
         const nl = src.indexOf("\n", at);
         const end = nl < 0 ? src.length : nl;
+        if (!src.slice(at, end).trim()) at = src.lastIndexOf("\n", at - 1) + 1;
+        if (!src.slice(at, end).trim()) throw e;
         src = src.slice(0, at) + " ".repeat(end - at) + src.slice(end);
       }
     }

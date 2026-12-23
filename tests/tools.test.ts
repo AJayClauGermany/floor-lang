@@ -190,6 +190,10 @@ at 1 { @p <- go(1) }
       ["actor", "@p", []], ["relation", "moved", []], ["scene", "1", []],
     ]);
   });
+  it("reads a file that ends inside a string's braces", () => {
+    for (const s of ['show "a {', 'show "a {n', 'let a is 1\nshow "a {b} {', '"{'])
+      expect(new FloorDocument(s, undefined, false).colours(), s).toBeInstanceOf(Array);
+  });
   it("never fails, however little of a program there is", () => {
     const whole = text("examples/05-story.floor");
     for (const p of [DEFAULT_SYNTAX, new Syntax(PRESETS.find((x) => x.id === "python")!.options), new Syntax(PRESETS.find((x) => x.id === "lisp")!.options)]) {
