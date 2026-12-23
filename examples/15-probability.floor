@@ -1,0 +1,102 @@
+// Probability: several unknowns at once, with ordinary rules.
+//
+// A factor is a relation from an assignment to a weight. Multiply the factors that agree,
+// add up over what isn't asked about, and normalize.
+from unstable_probability use log, normalize_log, distribution_gap
+
+// 1. Two people who stick together ---------------------------------------------------
+//
+// Ben and Cara are each at the harbour or the lighthouse. If they are known to be together,
+// finding Ben says where Cara is, though nobody saw Cara. Two separate beliefs can't.
+fact ben("harbour", 0.5), ben("lighthouse", 0.5)
+fact cara("harbour", 0.5), cara("lighthouse", 0.5)
+relation together(yes)
+relation ben_seen(place)
+fact together(true)
+
+rule both(b, c, p * q) if ben(b, p), cara(c, q),
+  (b = c or not together(true)), forall ben_seen(place) { b = place }
+rule cara_weight(c, sum([w for both(b, c, w)])) if cara(c, _)
+rule cara_is(c, p) if normalize(cara_weight, c, p)
+
+at 1 { insert ben_seen("harbour") }
+at 2 { delete together(true) }
+
+test "finding Ben finds Cara, while they are together" {
+  expect cara_is("harbour", 0.5) at 0
+  expect cara_is("harbour", 1) at 1
+  expect cara_is("harbour", 0.5) at 2
+}
+
+// 2. Causes that compete ---------------------------------------------------------------
+//
+// An alarm goes off for a burglary, an earthquake, or by itself. John and Mary may phone when
+// they hear it. This is the standard example of a Bayesian network: one table for each
+// variable, given what it depends on.
+fact burglary(true, 0.001), burglary(false, 0.999)
+fact quake(true, 0.002), quake(false, 0.998)
+fact rings(true, true, 0.95), rings(true, false, 0.94), rings(false, true, 0.29), rings(false, false, 0.001)
+rule alarm(b, e, true, p) if rings(b, e, p)
+rule alarm(b, e, false, 1 - p) if rings(b, e, p)
+fact john(true, true, 0.9), john(true, false, 0.1), john(false, true, 0.05), john(false, false, 0.95)
+fact mary(true, true, 0.7), mary(true, false, 0.3), mary(false, true, 0.01), mary(false, false, 0.99)
+
+// Both phoned. No rule lists the 32 combinations: the sum goes through them.
+rule after_calls(b, sum([p * q * r * s * t for burglary(b, p), quake(e, q), alarm(b, e, a, r), john(a, true, s), mary(a, true, t)])) if
+  burglary(b, _)
+rule after_quake(b, sum([p * r * s * t for burglary(b, p), alarm(b, true, a, r), john(a, true, s), mary(a, true, t)])) if
+  burglary(b, _)
+
+// What can't be right in a table is a row here.
+rule john_given([a], j, p) if john(a, j, p)
+rule alarm_given([b, e], a, p) if alarm(b, e, a, p)
+never "the rows for john given {a} add up to {z}" if distribution_gap(john_given, a, z)
+never "the rows for alarm given {c} add up to {z}" if distribution_gap(alarm_given, c, z)
+
+test "an earthquake explains the calls, so a burglary is less likely again" {
+  expect [round(p * 1000) for normalize(after_calls, true, p)] = [284]
+  expect [round(p * 1000) for normalize(after_quake, true, p)] = [3]
+}
+
+// 3. Something that moves ----------------------------------------------------------------
+//
+// A boat drifts along five berths. Each tick, first predict where it goes from where it was,
+// then take in what was seen in that tick. An old sighting is never counted twice.
+fact berth(0), berth(1), berth(2), berth(3), berth(4)
+rule drift(x, y, w / z) if berth(x), berth(y), w = weight_of(x, y), w > 0, z = sum([weight_of(x, other) for berth(other)])
+fn weight_of(x, y) is if x = y then 2 else if abs(x - y) = 1 then 1 else 0
+at 5 { }
+relation sighting(tick, x)
+fact sighting(2, 4), sighting(3, 3)
+fn reported(x, y) is if x = y then 0.8 else 0.05    // a watchman who is mostly right
+
+rule expected(x, 0.2) if now(0), berth(x)
+rule expected(y, sum([p * q for prev boat(x, p), drift(x, y, q)])) if now(t), t > 0, berth(y)
+rule boat_weight(x, p * r) if expected(x, p), now(t), sighting(t, y), r = reported(x, y)
+rule boat_weight(x, p) if expected(x, p), now(t), not sighting(t, _)
+rule boat(x, p) if normalize(boat_weight, x, p)
+
+test "a sighting narrows it down, and drifting spreads it out again" {
+  expect boat(4, 0.2) at 0
+  expect [x for boat(x, p), p > 0.7] = [4] at 2
+  expect [x for boat(x, p), p > 0.7] = [3] at 3
+  expect [x for boat(x, p), p > 0.5] = [] at 5
+}
+
+// 4. A great deal of evidence ---------------------------------------------------------
+//
+// A coin is fair, or lands heads 6 times in 10. The chance of any 3,000 particular tosses is
+// too small to be a number, and would round to 0 for both. Their logarithms add up.
+rule heads(n) if n in range(0, 3000), n % 9 < 5
+rule fits("fair", 3000 * log(0.5)) if now(_)
+rule fits("bent", k * log(0.6) + (3000 - k) * log(0.4)) if k = len([n for heads(n)])
+rule coin(which, p) if normalize_log(fits, which, p)
+
+test "1,668 heads in 3,000 tosses" {
+  expect pow(0.5, 3000) = 0
+  expect [which for coin(which, p), p > 0.5] = ["bent"]
+}
+
+watch cara_is(place, p)
+watch boat(x, p), p > 0.3
+watch coin(which, p)

@@ -319,7 +319,7 @@ const SIGS: Record<string, { args: Arg[]; ret: (a: Ty[], fnRet: Ty) => Ty; lambd
   upper: { args: ["s"], ret: () => STR }, lower: { args: ["s"], ret: () => STR }, trim: { args: ["s"], ret: () => STR },
   split: { args: ["s", "s"], ret: () => listOf(STR) }, join: { args: ["l", "s"], ret: () => STR },
   startsWith: { args: ["s", "s"], ret: () => BOOL },
-  len: { args: ["sl"], ret: () => NUM }, count: { args: ["l"], ret: () => NUM, lambda: 1 }, empty: { args: ["l"], ret: () => BOOL }, "%empty": { args: ["l"], ret: () => BOOL }, "%noclause": { args: ["s", "l"], ret: () => BOT }, "%random": { args: ["*"], ret: () => NUM },
+  len: { args: ["sl"], ret: () => NUM }, count: { args: ["l"], ret: () => NUM, lambda: 1 }, empty: { args: ["l"], ret: () => BOOL }, "%empty": { args: ["l"], ret: () => BOOL }, "%noclause": { args: ["s", "l"], ret: () => BOT }, "%random": { args: ["*"], ret: () => NUM }, "%log": { args: ["n"], ret: () => NUM }, "%exp": { args: ["n"], ret: () => NUM },
   contains: { args: ["sl"], ret: () => BOOL },
   map: { args: ["l"], ret: (_, f) => listOf(f), lambda: 1 },
   filter: { args: ["l"], ret: (a) => sameList(a[0]), lambda: 1 },
