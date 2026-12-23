@@ -676,6 +676,11 @@ export class Runtime {
    */
   private runWhens(t: number, effects: Effect[], errors: TickRecord["errors"], changes: ReadonlyMap<string, Delta>, rejected = false): Reaction[] {
     const db = this.view();
+    // a watch that failed keeps its last answer: say so
+    for (const w of this.prog.watches) {
+      const err = w.view && this.viewErrors.get(w.view);
+      if (err) errors.push({ message: err.message, loc: err.loc ?? w.loc, from: `watch #${w.id + 1}` });
+    }
     const reactions: Reaction[] = [];
     const fire = (w: (typeof this.prog.whens)[number], s: Env, bindings: [string, Value][]) => {
       // Time still advances on rejection: track clock edges but publish nothing.

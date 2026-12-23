@@ -143,3 +143,10 @@ it("incremental evaluation fails on exactly the ticks where evaluation from scra
   expect(failed).toBeGreaterThan(5);
   expect(fine).toBeGreaterThan(100);
 });
+
+it("a watch that fails says so, and keeps its last answer", () => {
+  const rt = Floor.run(`fact n(2), n(4)\nwatch n(x), 8 / x > 1\nat 1 { insert n(0) }\nat 2 { delete n(0) insert n(1) }`);
+  expect(rt.history.map((r) => r.errors.map((e) => `${e.from}: ${e.message}`))).toEqual([[], ["watch #1: Division by zero, where x = 0"], []]);
+  expect(rt.history.map((r) => r.rejected)).toEqual([false, false, false]);
+  expect([0, 1, 2].map((t) => rt.watchRows(rt.prog.watches[0], t).rows.flat())).toEqual([[2, 4], [2, 4], [1, 2, 4]]);
+});
