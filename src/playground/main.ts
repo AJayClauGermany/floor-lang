@@ -13,7 +13,7 @@ import {
   readSource, frontMatterFor, parseFrontMatter, resolvePath,
 } from "../lang/index.ts";
 import type { CompiledProgram, Loc, TickRecord, Value, SyntaxOptions, Group, TestResult } from "../lang/index.ts";
-import type { Tuple } from "../lang/semantics/tuples.ts";
+import { LazySet, type Tuple } from "../lang/semantics/tuples.ts";
 
 // ---------- examples ----------
 /** A file of a program. The first page is the program: the others are there to import from. */
@@ -255,7 +255,7 @@ function fingerprint(rec: TickRecord): string {
   const parts: string[] = [];
   for (const m of [rec.base, rec.derived]) {
     for (const [name, set] of [...m].sort((a, b) => a[0].localeCompare(b[0]))) {
-      if (name === "now") continue;
+      if (name === "now" || set instanceof LazySet) continue;
       parts.push(name + ":" + [...set.rows.keys()].sort().join(","));
     }
   }
@@ -496,6 +496,10 @@ function relTable(name: string, rec: TickRecord, prev: TickRecord | null, cols: 
   const types = columnTypes(prog!, name);
   const set = rec.derived.get(name) ?? rec.base.get(name);
   if (!set) return "";
+  if (set instanceof LazySet) {
+    return `<div class="rel"><div class="rel-h"><span class="name">${esc(relLabel(prog!, name))}</span><span class="kind">rule · too many facts to list</span></div>` +
+      `<p class="muted">Worked out where they are used, together with the conditions there.</p></div>`;
+  }
   const d = rec.changes.get(name);
   const added = new Set((d?.added ?? []).map(tupleText));
   const rows = set.sorted();

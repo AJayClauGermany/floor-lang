@@ -67,7 +67,7 @@ function relationNames(ast: Program): Set<string> {
 }
 
 /** Rename variables throughout, except where a function parameter shadows them. */
-function rename(x: unknown, to: ReadonlyMap<string, string>): unknown {
+export function rename(x: unknown, to: ReadonlyMap<string, string>): unknown {
   if (!x || typeof x !== "object") return x;
   if (Array.isArray(x)) return x.map((v) => rename(v, to));
   const o = x as Record<string, unknown>;

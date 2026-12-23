@@ -23,10 +23,10 @@
 // derived from the new ones are added. Only a read that no rule variable keys forces
 // the whole rule to be re-run, in both databases.
 
-import { FloorError } from "../core/errors.ts";
+import { FloorError, type Loc } from "../core/errors.ts";
 import { isPattern, patVars, type Ctx, type DbView, type Plan } from "./interp.ts";
 import { relLabel, type CompiledProgram, type RuleInfo, type Stratum } from "./checker.ts";
-import { TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
+import { LazySet, MAX_FACTS, TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
 import { Ctor, Env, Rec, compare, isFn, show, tupleKey, type Value } from "./values.ts";
 import { build, groupKey, ruleReads, update, valueOf, type AggSite, type AggState } from "./aggregates.ts";
 import * as H from "./hamt.ts";
@@ -61,7 +61,6 @@ export interface EvalResult {
   undef: Map<string, TupleSet>;
 }
 
-const MAX_TUPLES = 200_000;
 /** How deeply constructors, lists and records in a derived fact may nest: past it, a rule is building values without end. */
 const MAX_DEPTH = 500;
 
@@ -108,6 +107,13 @@ export function evaluate(
   };
 
   for (const s of prog.strata) {
+    if (s.onDemand) {
+      const [r] = s.rels;
+      const same = prev && ![...s.inputs].some(changedNonEmpty);
+      derived.set(r, same ? prev.get(r)! : onDemand(prog, s.rules[0], { get: (rel) => derived.get(rel) ?? base.get(rel) }));
+      stats.push({ index: s.index, rels: s.rels, mode: "skipped", reason: "too many facts to list, so they are worked out where they are used", derivations: 0, rounds: 0 });
+      continue;
+    }
     if (s.threeValued) {
       // Recomputed whenever an input changed, or has or had undefined facts (a change to
       // those isn't in the changes). Skipped otherwise, keeping its undefined facts.
@@ -324,6 +330,25 @@ function wellFounded(
 
 const env0 = new Env(new Map());
 
+function tooMany(prog: CompiledProgram, rel: string, hint = "Give its query fewer values to try, or one more condition", loc?: Loc) {
+  return new FloorError(`'${relLabel(prog, rel)}' has more than ${MAX_FACTS.toLocaleString("en-US")} facts, so they can't be listed. ${hint}`, loc);
+}
+
+/** The facts of a relation with too many to list: runs its rule for the ones asked for. */
+function onDemand(prog: CompiledProgram, rule: RuleInfo, db: DbView): LazySet {
+  const { interp } = prog, { args } = rule.head;
+  return new LazySet(args.length, rule.head.rel, (cols, vals, emit) => {
+    let env: Env | null = env0;
+    cols.forEach((c, i) => { if (env && isPattern(args[c])) env = interp.match(args[c], vals[i], env); });
+    if (!env) return;
+    const want = groupKey(vals);
+    interp.run(interp.cachedPlan(rule.decl.body, env.names()).steps, 0, env, { db }, (e) => {
+      const t = headTuple(prog, rule, e, { db });
+      if (groupKey(cols.map((c) => t[c])) === want) emit(t);
+    });
+  });
+}
+
 function runner(prog: CompiledProgram) {
   return (plan: Plan, db: DbView, emit: (env: Env) => void, env = env0, ctx: Ctx = { db }) => prog.interp.run(plan.steps, 0, env, ctx, emit);
 }
@@ -512,7 +537,7 @@ function incremental(
   for (const [rel, m] of fresh) {
     const set = cur.get(rel)!;
     for (const t of m.values()) set.add(t);
-    if (set.size > MAX_TUPLES) throw new FloorError(`Relation '${rel}' grew past ${MAX_TUPLES} facts`);
+    if (set.size > MAX_FACTS) throw tooMany(prog, rel);
   }
   for (const [rel, m] of candidates) {
     const set = cur.get(rel)!;
@@ -755,8 +780,8 @@ function runStratum(
         }
         derivations++;
         onNew?.(rule.head.rel, t);
-        if (set.size > MAX_TUPLES) {
-          throw new FloorError(`Relation '${rule.head.rel}' grew past ${MAX_TUPLES} facts. Does a recursive rule keep inventing new values?`, rule.decl.loc);
+        if (set.size > MAX_FACTS) {
+          throw tooMany(prog, rule.head.rel, s.recursive ? "Does a recursive rule keep inventing new values?" : undefined, rule.decl.loc);
         }
         let d = into.get(rule.head.rel);
         if (!d) { d = new TupleSet(t.length); into.set(rule.head.rel, d); }

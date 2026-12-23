@@ -68,7 +68,8 @@ export type Expr =
   | { k: "let"; pat: Expr; value: Expr; body: Expr; loc: Loc }
   | { k: "match"; e: Expr; arms: Arm<Expr>[]; loc: Loc }
   | { k: "lambda"; params: string[]; body: Expr; loc: Loc }
-  | { k: "comp"; head: Expr; body: BodyItem[]; loc: Loc } // a list built from a query's solutions
+  /** A list built from a query's solutions. `once`: written by the compiler, where one solution is enough. */
+  | { k: "comp"; head: Expr; body: BodyItem[]; once?: true; loc: Loc }
   | { k: "lookup"; rel: string; keys: Expr[]; loc: Loc }; // in_cart[item]: Some(the other columns) or None, for a relation with key columns
 
 // ---------- type annotations ----------

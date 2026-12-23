@@ -24,12 +24,13 @@ import { Builtin, type Env, type Value } from "./values.ts";
 
 const MAX = Number.MAX_SAFE_INTEGER;
 /** The most elements `range` makes (builtins.ts). */
-const RANGE = 100000;
+export const RANGE = 100000;
 
 /** An expression over whole numbers. `lo` and `hi` are scratch space: its bounds, while one condition is looked at. */
-interface Num { op: "num" | "var" | "+" | "-" | "*" | "%" | "abs" | "square"; v: number; l?: Num; r?: Num; lo: number; hi: number }
+export interface Num { op: "num" | "var" | "+" | "-" | "*" | "%" | "abs" | "square"; v: number; l?: Num; r?: Num; lo: number; hi: number }
 
-interface Cond { op: "=" | "!=" | "<" | "<="; l: Num; r: Num; vars: number[] }
+/** `within`: it is part of `x in range(from, to)`, so it says nothing where the range is too large, and fails. */
+interface Cond { op: "=" | "!=" | "<" | "<="; l: Num; r: Num; vars: number[]; within?: [from: Num, to: Num] }
 
 /** Where a step gets a variable's values from, if that can be known before the search starts. */
 type Source =
@@ -37,13 +38,29 @@ type Source =
   | { k: "list"; x: number }
   | { k: "rows"; cols: [x: number, col: number][] };
 
-/** What is known at one point of a search: bounds for each variable, if it is certainly a whole number. */
-export interface Bounds {
-  known: boolean[];
-  lo: number[];
-  hi: number[];
+/** Bounds for each variable, if it is certainly a whole number. */
+export interface Box { known: boolean[]; lo: number[]; hi: number[] }
+
+/** What is known at one point of a search. */
+export interface Bounds extends Box {
   /** Lists worked out when the search started, by step. */
   lists: Map<number, Value[]>;
+}
+
+/** An expression over whole numbers, or null if it is something else. `variable`: a variable's index, `builtin`: is this name that built-in function? */
+export function numeric(e: Expr, variable: (name: string) => number | undefined, builtin: (e: Expr, name: string) => boolean): Num | null {
+  const num = (e: Expr) => numeric(e, variable, builtin);
+  const make = (op: Num["op"], l?: Num | null, r?: Num | null, v = 0): Num | null => (l === null || r === null ? null : { op, v, l, r, lo: v, hi: v });
+  switch (e.k) {
+    case "num": return Number.isSafeInteger(e.v) ? make("num", undefined, undefined, e.v) : null;
+    case "var": { const x = variable(e.name); return x === undefined ? null : make("var", undefined, undefined, x); }
+    case "unary": return e.op === "-" ? make("-", make("num"), num(e.e)) : null;
+    case "binary":
+      if (e.op === "*" && e.l.k === "var" && e.r.k === "var" && e.l.name === e.r.name) return make("square", num(e.l));
+      return e.op === "+" || e.op === "-" || e.op === "*" || e.op === "%" ? make(e.op, num(e.l), num(e.r)) : null;
+    case "call": return e.args.length === 1 && builtin(e.fn, "abs") ? make("abs", num(e.args[0])) : null;
+    default: return null;
+  }
 }
 
 export class Search {
@@ -60,7 +77,7 @@ export class Search {
 
   /** The narrowing a planned query can use, if any; `bound` are the names it starts with. */
   static of(steps: Step[], bound: ReadonlySet<string>, interp: Interp): Search | undefined {
-    if (!steps.some((s) => s.k === "in" || s.k === "atom") || !steps.some((s) => s.k === "guard" || s.k === "bind")) return undefined;
+    if (!steps.some((s) => s.k === "in" || s.k === "atom")) return undefined;
     const names: string[] = [];
     const index = (n: string) => { let i = names.indexOf(n); if (i < 0) { i = names.length; names.push(n); } return i; };
     const local = new Set(bound);
@@ -78,19 +95,7 @@ export class Search {
       const f = interp.globals.get(e.name);
       return f instanceof Builtin && f.name === name;
     };
-    const num = (e: Expr): Num | null => {
-      const make = (op: Num["op"], l?: Num | null, r?: Num | null, v = 0): Num | null => (l === null || r === null ? null : { op, v, l, r, lo: v, hi: v });
-      switch (e.k) {
-        case "num": return Number.isSafeInteger(e.v) ? make("num", undefined, undefined, e.v) : null;
-        case "var": return local.has(e.name) ? make("var", undefined, undefined, index(e.name)) : null;
-        case "unary": return e.op === "-" ? make("-", make("num"), num(e.e)) : null;
-        case "binary":
-          if (e.op === "*" && e.l.k === "var" && e.r.k === "var" && e.l.name === e.r.name) return make("square", num(e.l));
-          return e.op === "+" || e.op === "-" || e.op === "*" || e.op === "%" ? make(e.op, num(e.l), num(e.r)) : null;
-        case "call": return e.args.length === 1 && builtin(e.fn, "abs") ? make("abs", num(e.args[0])) : null;
-        default: return null;
-      }
-    };
+    const num = (e: Expr) => numeric(e, (n) => (local.has(n) ? index(n) : undefined), builtin);
     const vars = (n: Num, out = new Set<number>()): Set<number> => {
       if (n.op === "var") out.add(n.v);
       if (n.l) vars(n.l, out);
@@ -111,7 +116,20 @@ export class Search {
       const c = s.k === "guard" ? read(s.e) : s.k === "bind" ? cond("=", num(s.pat), num(s.e)) : undefined;
       if (c?.vars.length) at.push({ c, step: i });
     });
+    // the ends of a range are conditions too: on its own, if the variable has a value by then,
+    // or else as far as they pass on what another condition says of that variable
+    const links: typeof at = [];
+    steps.forEach((s, i) => {
+      if (s.k !== "in" || s.pat.k !== "var" || s.e.k !== "call" || s.e.args.length !== 2 || !builtin(s.e.fn, "range")) return;
+      const x = num(s.pat), from = num(s.e.args[0]), to = num(s.e.args[1]);
+      if (!from || !to) return;
+      for (const c of [cond("<=", from, x), cond("<", x, to)]) (given[i].length ? links : at).push({ c: { ...c!, within: [from, to] }, step: i });
+    });
     if (!at.length) return undefined;
+    for (let more = true; more;) {
+      more = false;
+      for (const l of links) if (l.c.vars.length > 1 && !at.includes(l) && at.some(({ c }) => c.vars.some((x) => given[l.step].includes(names[x])))) { at.push(l); more = true; }
+    }
     // what bounds are of use for: variables in a condition, or in the ends of a range
     const used = new Set(at.flatMap(({ c }) => c.vars));
     for (const s of steps) if (s.k === "in" && s.e.k === "call" && builtin(s.e.fn, "range")) for (const a of s.e.args) { const n = num(a); if (n) vars(n, used); }
@@ -149,11 +167,6 @@ export class Search {
     out.names = names;
     out.sources = steps.map((s, i) => (i < start ? undefined : source(s, i, start)));
     out.conds = at.filter((a) => a.step >= start).map((a) => a.c);
-    for (const s of out.sources) {
-      if (s?.k !== "range") continue;
-      const x: Num = { op: "var", v: s.x, lo: 0, hi: 0 };
-      for (const c of [cond("<=", s.from, x)!, cond("<", x, s.to)!]) if (c.vars.length > 1) out.conds.push(c);
-    }
     out.uses = names.map((_, x) => out.conds.filter((c) => c.vars.includes(x)));
     out.gives = given.map((g) => g.filter((n) => names.includes(n)).map(index));
     out.next = out.gives.map((g, i) => out.conds.filter((c) => c.vars.some((x) => g.includes(x)) && c.vars.some((x) => by(x) > i)));
@@ -271,7 +284,7 @@ function bounds<T>(xs: readonly T[], get: (x: T) => Value): [number, number] | u
 }
 
 /** Work out an expression's bounds from its variables'. False if one isn't known, or a result might not be exact. */
-function forward(n: Num, b: Bounds): boolean {
+export function forward(n: Num, b: Box): boolean {
   if (n.op === "num") return true;
   if (n.op === "var") {
     n.lo = b.lo[n.v]; n.hi = b.hi[n.v];
@@ -355,6 +368,7 @@ function root(n: number): number {
 /** Narrow the variables of one condition. False if it can't hold. */
 function revise(c: Cond, b: Bounds, changed: number[]): boolean {
   const { l, r } = c;
+  if (c.within && !(forward(c.within[0], b) && forward(c.within[1], b) && c.within[1].hi - c.within[0].lo <= RANGE)) return true;
   if (!forward(l, b) || !forward(r, b)) return true;
   switch (c.op) {
     case "=": return backward(l, r.lo, r.hi, b, changed) && backward(r, l.lo, l.hi, b, changed);

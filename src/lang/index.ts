@@ -84,6 +84,8 @@ export interface CompileOptions extends Pick<CheckOptions, "actorOnly"> {
    * `[]` a program has only the prelude, and what it imports.
    */
   env?: readonly string[];
+  /** For tests: how many facts are too many to list (default: MAX_FACTS; see semantics/demand.ts). */
+  most?: number;
 }
 
 /** Parse source text in its syntax, link the files it imports from, then check it. Throws CompileErrors. */
@@ -112,7 +114,7 @@ export function compileModel(ast: Program, opts: CompileOptions = {}): CompiledP
   // an imported file's private names, dice/helper, are not how it writes them
   const tidy = (e: FloorError) => { if (e.loc?.file) e.message = linked.clean(e.message); return e; };
   try {
-    const prog = compileProgram(linked.ast, syntax, { actorOnly: opts.actorOnly, library: linked.library, builtins: linked.builtins, offer: linked.offer });
+    const prog = compileProgram(linked.ast, syntax, { actorOnly: opts.actorOnly, library: linked.library, builtins: linked.builtins, offer: linked.offer, most: opts.most });
     prog.warnings.forEach(tidy);
     prog.hints.forEach(tidy);
     return prog;

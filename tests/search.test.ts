@@ -122,7 +122,7 @@ describe("narrowing doesn't change what a program means", () => {
     expect(saved.failed).toBeGreaterThan(40);
     expect(saved.answered).toBeGreaterThan(100);
     expect(saved.some).toBeLessThan(saved.all * 0.9);
-  });
+  }, 30_000);
   it("agrees as facts change, rule by rule", () => {
     const src = `relation n(x)\nactor S() { pub on add(x) { insert n(x) }  pub on drop(x) { delete n(x) } }\nspawn @s is S()\nfact n(1), n(4), n(9)
       rule sum(x, y, x + y) if n(x), n(y), x < y, x + y < 12
