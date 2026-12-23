@@ -16,8 +16,8 @@ These show the range. The question for each is whether you can follow it without
 | [matching-brackets](../examples/exercism/matching-brackets.floor), [bowling](../examples/exercism/bowling.floor) | List patterns. Is a name used twice clearly "the same value"? |
 | [raindrops](../examples/exercism/raindrops.floor), [anagram](../examples/exercism/anagram.floor) | Method chains |
 | [saddle-points](../examples/exercism/saddle-points.floor), [relative-distance](../examples/exercism/relative-distance.floor) | Rules, `forall` and `min` columns |
-| [game-of-life](../examples/exercism/game-of-life.floor), [react](../examples/exercism/react.floor) | Time: `prev`, scenes and `when` |
-| [bank-account](../examples/exercism/bank-account.floor), [circular-buffer](../examples/exercism/circular-buffer.floor) | Actors, blocks and `=>` transitions |
+| [game-of-life](../examples/exercism/game-of-life.floor), [react](../examples/exercism/react.floor) | Time: `prev`, named `at` blocks and `when` |
+| [bank-account](../examples/exercism/bank-account.floor), [circular-buffer](../examples/exercism/circular-buffer.floor) | Actors, and tests with [a setup of their own](language.md#a-setup-of-its-own) |
 | [poker](../examples/exercism/poker.floor), [word-count](../examples/exercism/word-count.floor), [say](../examples/exercism/say.floor) | Where it starts to strain |
 
 ## What reads well
@@ -106,7 +106,7 @@ actor School() {
   pub on add(_, _) { }
 }
 spawn @school is School()
-scene "Twice" { @school <- add("Jim", 3), @school <- add("Jim", 1) }
+at "Twice" { @school <- add("Jim", 3), @school <- add("Jim", 1) }
 test "the second one wins" { expect enrolled(@school, "Jim", 1) }
 ```
 

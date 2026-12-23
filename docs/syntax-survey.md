@@ -22,7 +22,7 @@ Floor has about twenty ideas that need a notation. Some are found in most langua
 |---|---|
 | General | blocks, comments, string interpolation |
 | Functional | functions, lambdas, conditional expressions, pattern matching, chained calls, operators, algebraic data types, record spread |
-| Logic | relations, facts, rules, negation, comprehensions and aggregates, constraints (`never`, `warn`), live queries (`watch`) |
+| Logic | relations, facts, rules, negation, comprehensions and aggregates, constraints (`never`, `warn`), live queries (`show`) |
 | Objects | actors, state, updating state, message handlers, sending messages, creating actors, interfaces, `self` |
 | Reactive | reactions (`when`), the clock (`now`), scheduled input (`at`), adding and removing facts |
 
@@ -218,11 +218,11 @@ The most important finding: **for an OO programmer, `self.balance = self.balance
 | next tick / time | `@next` (Dedalus), `<+` (Bloom), `pre` / `->` (Lustre), `fby` (Lucid), `after` (Lingua Franca) |
 | effects | `emit` (Esterel), `output` (Lingua Franca), `Cmd` (Elm) |
 | add / remove facts | `insert` / `retract` (Drools, Prolog `assert`/`retract`), `INSERT` / `DELETE` (SQL), `+p(x)` / `-p(x)` (LogiQL deltas), `<+` / `<-` (Bloom) |
-| live queries | `watch` (Floor), `$derived` (Svelte), property bindings (QML), cells (Excel), materialised views (SQL) |
+| live queries | `show` (Floor), `$derived` (Svelte), property bindings (QML), cells (Excel), materialised views (SQL) |
 
 Dedalus and Bloom confirm Floor's model: updates take effect at the next tick, and sends are asynchronous. Their notations (`<+`, `@next`) are compact but unfamiliar. Of all of them, only `insert` and `delete` are widely known.
 
-**Options** `updates`: words, signs (`+fact`, `-fact`). **Vocabulary**: insert (`insert`, `assert`), retract (`retract`, `delete`), emit (`emit`, `effect`, `output`), when (`when`, `whenever`, `upon`), watch (`watch`, `signal`, `observe`). Relations can be `rel`, `relation` or `table`, and types `type`, `data` or `enum`.
+**Options** `updates`: words, signs (`+fact`, `-fact`). **Vocabulary**: insert (`insert`, `assert`), retract (`retract`, `delete`), emit (`emit`, `effect`, `output`), when (`when`, `whenever`, `upon`). Relations can be `rel`, `relation` or `table`, and types `type`, `data` or `enum`.
 
 ### Imports
 
@@ -258,7 +258,7 @@ What we kept, and why:
 - **`:=` for state updates**: `n := n + 1` relates two states, not two equal values in one state. Smalltalk, Eiffel and Pascal also use `:=` for assignment.
 - **`<-` for sends**: like Go's channel send, it shows the message going somewhere, and it looks different from a call, because it is not one (it arrives next tick).
 - **`and`/`or`/`not`**: Python's words for Boolean operations.
-- **`fact`, `rule`, `never`, `warn`, `when`, `watch`, `actor`**: these name Floor's concepts. Respelling them as `class` or `def` helps people with recognition, but hides that an actor is not a class and a handler is not a method. The Python-like and JavaScript-like presets do that respelling for people who want it.
+- **`fact`, `rule`, `never`, `warn`, `when`, `actor`**: these name Floor's concepts. Respelling them as `class` or `def` helps people with recognition, but hides that an actor is not a class and a handler is not a method. The Python-like and JavaScript-like presets do that respelling for people who want it.
 
 Recommended is Floor's default syntax: the examples, the reference, the guide, the command line and the playground all use it. Classic Floor remains available as a preset, and `npm run floor -- file.floor --syntax classic` runs older programs.
 
@@ -277,13 +277,13 @@ Recommended is Floor's default syntax: the examples, the reference, the guide, t
 
 All presets produce the same semantic model for every example, keep comments in order, print stably, and run with identical histories. `tests/syntax.test.ts` checks this, plus 40 random combinations of options.
 
-A file names its syntax in front matter: a preset, then any of these options and spellings (`syntax: python`, `lambda: arrow`, …). Without front matter a file uses the latest default. A number pins a version: `syntax: 1` is classic Floor, `syntax: 2` is the earlier Recommended preset with `=` definitions and `==` comparisons, and `syntax: 3` is today's Recommended preset. See [learn.md](learn.md#front-matter), which also shows one program in every preset.
+A file names its syntax in front matter: a preset, then any of these options and spellings (`syntax: python`, `lambda: arrow`, …). Without front matter a file uses the latest default. A number pins a version: `syntax: 1` is classic Floor, `syntax: 2` is the earlier Recommended preset with `=` definitions and `==` comparisons, `syntax: 3` is today's notation with [the older forms](language.md#older-forms), and `syntax: 4` is today's Recommended preset. See [learn.md](learn.md#front-matter), which also shows one program in every preset.
 
 ### Subject-first
 
-Choose **Subject-first** in the playground or put `syntax: subject-first` in front matter. The [full example](learn/subject-first.floor) combines `clauseKeywords: false` and an empty `fn` keyword with `subjectFirst: true`. This last option shortens types (`Color is Red | Blue`), computed relations (`square(x) => x * x`), aliases (`friends is knows`), specializations (`route is reach(road)`) and named spawns (`@ana is Player()`).
+Choose **Subject-first** in the playground or put `syntax: subject-first` in front matter. The [full example](learn/subject-first.floor) combines `clauseKeywords: false` and an empty `fn` keyword with `subjectFirst: true`. This last option shortens types (`Color is Red | Blue`), functions (`square(x) is x * x`), aliases (`friends is knows`), specializations (`route is reach(road)`) and named spawns (`@ana is Player()`).
 
-The parser uses the declaration's shape, not the names in scope. `ready()` asserts a fact; `relation ready()` declares a schema. `child(c, p) is parent(p, c)` defines a function; use `relation child(c, p) is parent(p, c)` for a writable alias. `child(c, p) if parent(p, c)` derives rows instead. A rule written with `relation` retains that spelling on conversion, including any relation parameter annotations.
+The parser uses the declaration's shape, not the names in scope. `ready()` asserts a fact; `relation ready()` declares a schema. `child(c, p) is parent(p, c)` defines a function; use `relation child(c, p) is parent(p, c)` for a writable alias. `child(c, p) if parent(p, c)` derives rows instead.
 
 ## The two-letter challenge
 
@@ -302,7 +302,6 @@ The challenge: every keyword must be exactly two ASCII letters, and every operat
 | show | `sh` | |
 | rel, fact, rule | `rl`, `ft`, `ru` | (with clause keywords off, facts and rules are bare: `parent("Ada", "Ben")`, `ancestor(a, d) if parent(a, d)`) |
 | never, warn | `no`, `nb` | "no!" and *nota bene* |
-| watch | `lo` | "lo and behold" |
 | for | `ea` | **ea**ch |
 | actor, interface, implements | `ac`, `tr`, `is` | **tr**ait |
 | state, pub | `st`, `pb` | everything is private until `pb` |

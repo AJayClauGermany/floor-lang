@@ -18,7 +18,7 @@ This is design notation, not valid Floor.
 
 | | 1. Queries (today) | 2. Scoped bindings lowered into a query | 3. Alternative-valued expressions |
 |---|---|---|---|
-| Written as | `relation paired(x, y, z) if square(x, 16), y = abs(x), z = x + 1` | the notation above, lowered to that rule ([scoped.ts](../experiments/scoped.ts)) | `x`, `y`, `z` are values, each a relation over the choice `x` made ([alternatives.ts](../experiments/alternatives.ts)) |
+| Written as | `rule paired(x, y, z) if square(x, 16), y = abs(x), z = x + 1` | the notation above, lowered to that rule ([scoped.ts](../experiments/scoped.ts)) | `x`, `y`, `z` are values, each a relation over the choice `x` made ([alternatives.ts](../experiments/alternatives.ts)) |
 | Identity of a choice | the variable `x` within one rule | the `let` that introduced it | a choice id carried by every value derived from it |
 | Can it leave the scope? | only as rows of a named relation | only through `observe`, which is a relation | yes: returned, passed, kept |
 | New concepts | none | one notation | a kind of value, a scope of constraints, rules for effects |

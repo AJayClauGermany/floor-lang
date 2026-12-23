@@ -9,7 +9,7 @@ Floor combines **functional**, **logic**, **object-oriented** and **reactive** p
 | Functional | The maths, and the glue | Immutable values, pure functions, algebraic data types, pattern matching, method-style call chains, closures | Laziness; functions that read state or time |
 | Logic | State and knowledge | Facts in relations, Datalog-style rules, aggregation (stratified), negation (well-founded through cycles), queries in any direction, functions as relations that run backwards ([equations](docs/equations.md)), rules that take relations, and a library of them ([relations](docs/language.md#relations-that-take-relations)) | Prolog's cut, clause order, assert/retract during search |
 | Object-oriented | Boundaries and side effects | Actors with encapsulated state, message passing, interfaces, polymorphism | Shared mutable fields, inheritance, object graphs as the data model |
-| Reactive | Time | Ticks, automatic re-derivation, edge-triggered `when` reactions, watches as signals | Callbacks and observers that run mid-update |
+| Reactive | Time | Ticks, automatic re-derivation, edge-triggered `when` reactions, live queries as signals | Callbacks and observers that run mid-update |
 
 [Floor defines observable behaviour, not a runtime architecture](docs/purpose.md#language-and-runtime). A runtime chooses how to store tables, schedule actors and track dependencies. The prototype uses an incremental reactive core.
 
@@ -41,7 +41,7 @@ spawn @ben is Character("Ben")
 type Mood is Calm | Afraid | Angry(at) | Grieving(whom)
 type Event is Storm | Threat(by) | Kindness(by) | Loss(of)
 record Report(weight: Number, heard: Number)
-relation fade(p: Number, age: Number): Number => p / (1 + age / 64)
+fn fade(p: Number, age: Number): Number is p / (1 + age / 64)
 
 // Functional: a plot event is a pure function from one mood to the next.
 fn feel(mood, event) is match event {
@@ -56,14 +56,14 @@ actor Character(pub name) {
   pub state mood is Calm
   pub state place is "village"
   pub on go(to) { place := to  insert went(self, to, now) }
-  pub on experience(event) => { mood: feel(mood, event) }
+  pub on experience(event) { mood := feel(mood, event) }
   pub on learn(secret, teller, p: Number) { insert evidence(self, secret, Report(p, now)) }
 }
 
 // Logic: derived facts. Actor state is visible to rules, read-only.
 relation confidence(who, secret, p: max)
-relation confidence(c, s, p) if evidence(c, s, Report(initial, heard)), now(t), fade(initial, t - heard, p)
-relation knows(c, s) if confidence(c, s, p), p >= 0.5
+rule confidence(c, s, p) if evidence(c, s, Report(initial, heard)), now(t), fade(initial, t - heard, p)
+rule knows(c, s) if confidence(c, s, p), p >= 0.5
 rule together(a, b) if Character.place(a, p), Character.place(b, p), a != b
 
 // Logic: the story must not contradict itself (rolls the scene back).
@@ -74,12 +74,12 @@ when together(a, b), knows(a, s), not evidence(b, s, _), confidence(a, s, p), So
   b <- learn(s, teller, p * 0.75)
 }
 
-scene "Ben comes to help" { @ben <- go("lighthouse") }
+at "Ben comes to help" { @ben <- go("lighthouse") }
 ```
 
 Cara witnesses the event with confidence 1. Ben hears it from Ana (0.5625) and Cara (about 0.7385). The strongest report wins. As time passes, confidence falls even though neither report changes. Remove Ben's message in "Ben comes to help" and Dov never learns the secret or threatens him.
 
-Named scenes run in order and enforce **actor-only checking**. The story tests refer to scenes by name, including a second run `without "Ben comes to help"`:
+Named `at` blocks run in order and enforce **actor-only checking**. The story tests refer to scenes by name, including a second run `without "Ben comes to help"`:
 
 ```bash
 npm run floor -- examples/05-story.floor --test
@@ -130,7 +130,7 @@ The playground has an editor coloured by paradigm, a timeline of ticks you can s
 
 - **Tick**: messages delivered, effects emitted, checks, reactions that fired, what changed, and how much of the reactive core ran.
 - **State**: every actor and relation at that tick, with additions and removals highlighted.
-- **Watches**: live queries (signals), with rows that became true or stopped being true.
+- **Shown**: the queries the program shows (signals), with rows that became true or stopped being true.
 - **Why**: why a fact holds at the selected tick, as a tree: the rule, its bindings, and the facts it used, down to the facts the program declared and the messages that inserted or changed them. If the fact doesn't hold, each rule that could give it shows the first part of its body that ruled it out, and why. Click any row in State, Watches or Tick to open it here, or type a fact or a query.
 - **Dataflow**: relations as a graph, coloured by which rule groups were skipped, extended incrementally or recomputed.
 - **Tests**: the program's `test` blocks, passed or failed, with the reason for each failed `expect` and a link to its line.
@@ -188,7 +188,7 @@ List what each declaration can do besides compute a value, from *pure* through *
 npm run floor -- examples/05-story.floor --effects
 ```
 
-See what the program needs from the program that embeds it (ticks, effect handlers) and what it offers it (messages, watches, functions), or the same as a WIT world for WebAssembly components (see [Embedding](docs/embedding.md)):
+See what the program needs from the program that embeds it (ticks, effect handlers) and what it offers it (messages, shown queries, functions), or the same as a WIT world for WebAssembly components (see [Embedding](docs/embedding.md)):
 
 ```bash
 npm run floor -- examples/07-embedding.floor --host
@@ -284,7 +284,7 @@ npm test
 | `src/lang/semantics/eliminate.ts` | Large sums of products and counts, worked out one variable at a time |
 | `src/lang/semantics/solve.ts` | Running functions backwards in queries: `square(x) = 16` gives x = -4 and x = 4, checked forwards; what can't be solved is a planning error |
 | `src/lang/semantics/checker.ts` | Checker: names, arities, safety, stratification |
-| `src/lang/semantics/temporal.ts`, `formulas.ts`, `clauses.ts` | Compiled away before checking: `once`, `historically` and `since` to rules over `prev`; `forall`, `or` and `not (…)` to ordinary queries; handler clauses to one handler with a `match` |
+| `src/lang/semantics/temporal.ts`, `formulas.ts`, `clauses.ts` | Compiled away before checking: `once` to rules over `prev`; `forall`, `or` and `not (…)` to ordinary queries; handler clauses to one handler with a `match` |
 | `src/lang/semantics/effects.ts` | Effects: what each declaration does, checked against one table of what each context allows |
 | `src/lang/semantics/engine.ts` | Reactive core: semi-naive, incremental Datalog evaluation |
 | `src/lang/semantics/runtime.ts` | Ticks, actors, messages, checks, reactions, effects, history |

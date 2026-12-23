@@ -152,9 +152,9 @@ rule g.grandparent_of(c) if g.parent(m), m.parent(c)
 relation child_of(c, p) is parent(p, c)
 rule sibling(a, b) if a.child_of(p), b.child_of(p), a != b
 
-// A watch is a live query: its answers are followed tick by tick.
-watch ancestor("Ada", who)
-watch kids(p, n)
+// `show` of a query is live: its answers are followed tick by tick.
+show ancestor("Ada", who)
+show kids(p, n)
 
 // ── 5. Keys and best values ──────────────────────────────────────
 // `key` columns: at most one row per key, and inserting replaces it.
@@ -171,7 +171,7 @@ fact start("mill")
 relation dist(to, d: min)
 rule dist(place, 0) if start(place)
 rule dist(b, d + km) if dist(a, d), road(a, b, km)
-watch dist(to, d)
+show dist(to, d)
 
 // ── 6. Checks ────────────────────────────────────────────────────
 // `never` rolls the whole tick back if it ever has an answer.
@@ -231,21 +231,23 @@ spawn @ben is Customer("Ben")
 // Actor state in queries: Class.field(actor, value); Class(a) lists them.
 rule spender(who, s) if Customer.name(c, who), Customer.spent(c, s), s > 0
 rule customers(n) if n = len([c for Customer(c)])
-watch spender(who, s)
+show spender(who, s)
 
 // ── 8. Time ──────────────────────────────────────────────────────
 // `when` runs its block once for each answer that *becomes* true.
 when sold(item, qty, _), qty >= 5 { emit print("A big order of {item}!") }
 
-// `prev` reads the last tick; `once` any tick so far; `historically` every
-// tick so far; `q since r` means r happened, and q has held ever after.
+// `prev` reads the last tick; `once` any tick so far. A rule that reads
+// itself through `prev` remembers: here, since when a shop has been open.
 rule just_opened(b) if Bakery.open(b, true), not prev Bakery.open(b, true)
 rule ever_sold(item) if once sold(item, _, _)
-rule always_priced(item) if historically price(item, _)
-rule open_since(b, t) if Bakery.open(b, true) since opened(b, t)
-watch open_since(b, t)
+rule open_since(b, t) if just_opened(b), now(t)
+rule open_since(b, t) if prev open_since(b, t), Bakery.open(b, true)
+show open_since(b, t)
 
 // `at` blocks are input from outside, one scene per tick. `now` is the tick.
+// They can have names in place of numbers, `at "Morning" { … }`: then they
+// happen in the order they are written.
 at 1 "Morning" {
   @bakery <- open_up()
   @ana <- want("bread", 2)              // her order reaches the bakery at tick 2
@@ -278,30 +280,38 @@ spawn @clerk is Clerk()
 at 5 { @clerk <- note("cake") }
 
 // ── 10. Tests ────────────────────────────────────────────────────
-// A test makes claims about the timeline; `without at N` reruns the program
-// with that scene left out.
+// A test makes claims about the timeline. `at t` matches any tick, so a
+// query can say when, and what comes before what.
 test "the family and the bakery behave" {
   expect proud("Ada")                   // at the last tick
   expect not proud("Ben")
   expect sold("bread", 2, 2) at 2       // at tick 2
-  expect sold("cake", 5, _) by 5        // at some tick up to 5
+  expect sold("cake", 5, _) at t, t <= 5   // at some tick up to 5
   expect not sold("cake", 12, _)        // the `never` check stopped it
-  without at 4 {                        // as if scene 4 never happened:
-    expect sold("cake", 12, 6)          // then there is flour for it
-  }
 }
-
-// Claims about the whole run, from temporal logic. `p leads to q within N`:
-// whenever an answer of p becomes true, q holds then or within N ticks
-// (with p's variables). `q only after p`: q never holds before p has.
 test "the bakery over time" {
   expect always Bakery(@bakery)                     // at every tick
   expect eventually spender("Ben", _)               // at some tick
   expect always not sold("pie", _, _)
-  expect just_opened(b) leads to sold(_, _, _) within 1
-  expect sold(_, _, _) only after opened(@bakery, _)
-  expect sold(item, _, _) only after received(@bakery, order(item, _))   // a message, as it is sent
-  expect always not emitted(print(""))                                   // and an effect
+  // whenever a shop opens, something is sold then or a tick later
+  expect forall just_opened(_) at t { sold(_, _, _) at u, u >= t, u <= t + 1 }
+  // nothing is sold before it is ordered: `received` reads messages
+  expect forall sold(item, _, _) at t { received(@bakery, order(item, _)) at u, u <= t }
+  expect always not emitted(print(""))              // and `emitted` effects
+}
+
+// A test can have its own setup. The program runs again from the start with
+// what the test adds, and without what it leaves out: for this test only.
+test "without the big order there is flour for twelve cakes" {
+  without at 4
+  expect sold("cake", 12, 6)
+}
+test "a new customer, and no price for bread" {
+  spawn @cy is Customer("Cy")
+  fact price("pie", 500)
+  without price("bread", _)
+  at 5 { @cy <- want("pie", 2) }
+  expect sold("pie", 2, _) and not sold("bread", _, _)
 }
 
 // ── 11. Imports ──────────────────────────────────────────────────
@@ -384,9 +394,10 @@ A file **without** front matter is in the latest default syntax. The default is 
 | Version | Is | |
 |---|---|---|
 | `syntax: 1` | Classic Floor | Floor's first default: `:-` rules, `[x \| query]` comprehensions, `\|>` pipes, `rel` and `retract` |
-| `syntax: 2` | Previous default | `if` rules, `[x for query]` comprehensions, method-style calls, `relation` and `delete` |
-| `syntax: 3` | Recommended | The current default: version 2 with `is` for definitions and `=` for equality in expressions and queries. State updates still use `:=`. |
+| `syntax: 2` | | `if` rules, `[x for query]` comprehensions, method-style calls, `relation` and `delete` |
+| `syntax: 3` | Previous default | Version 2 with `is` for definitions and `=` for equality in expressions and queries. State updates still use `:=` |
+| `syntax: 4` | Recommended | The current default: version 3 with [fewer ways to say the same](language.md#older-forms) |
 
-When the default changes again it gets the next number, and `syntax: 3` goes on reading exactly as it does today. Nobody has to name the notation they use: no front matter means "the current default", and a number means "the default as it was then". `--convert recommended --pin` writes `syntax: 3` rather than `syntax: recommended`.
+When the default changes again it gets the next number, and `syntax: 4` goes on reading exactly as it does today. Nobody has to name the notation they use: no front matter means "the current default", and a number means "the default as it was then". `--convert recommended --pin` writes `syntax: 4` rather than `syntax: recommended`.
 
 A syntax only chooses the notation. The same program written in two syntaxes is the same program: Floor checks this whenever it converts one.

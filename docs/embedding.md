@@ -49,7 +49,7 @@ So five things cross the boundary, and each belongs to one side:
 | The host brings | The program offers |
 |---|---|
 | **Ticks**: when time moves | **Inputs**: the messages its actors understand |
-| **Effects**: a handler for each `emit` name. What it has a handler for is what a program [may ask for](language.md#what-a-runtime-offers) | **Signals**: watches, whose answers change from tick to tick |
+| **Effects**: a handler for each `emit` name. What it has a handler for is what a program [may ask for](language.md#what-a-runtime-offers) | **Signals**: the queries it shows, whose answers change from tick to tick |
 | (optional) **Budgets**: calls per evaluation (`stepLimit`), ticks per input, history kept | **Functions**: pure ones the host may call directly |
 
 And the language makes five promises to every host, whatever the program:
@@ -79,7 +79,7 @@ The host brings:
 The program offers:
   inputs: messages, each delivered at the next tick
     @desk: lend(title: String, who: String), give_back(title: String)
-  signals: watches, whose answers the host can subscribe to
+  signals: queries that are shown, whose answers the host can subscribe to
     loan(title, who, due)
     busy_reader(who)
   functions:
@@ -204,7 +204,7 @@ Each construct has a natural place. The "status" column says what the prototype 
 | `emit name(args)` | An import per effect name: the `effects` interface of the WIT world | Declared (`--wit`); built in the runtime component as one generic import |
 | Inputs (messages) | Exported functions, one per message, or one generic `send` | Declared (`--wit`); built generically in the component |
 | The tick | An exported `step()` the host calls | Built in the component |
-| Watches | Exported functions returning the current answers | Declared (`--wit`); generic `query` built |
+| Shown queries | Exported functions returning the current answers | Declared (`--wit`); generic `query` built |
 | `writes`, `spawns`, `sends`, `state`, rollback | Never leave the module: buffers the tick drains | Inside the component's runtime |
 
 The last row is the point of the design: of Floor's seven effects, only `emits` ever leaves the sandbox. Writes, spawns and messages are requests the tick itself handles, so a compiled Floor program needs **one** outward import per effect name and nothing else.
@@ -227,7 +227,7 @@ Everything below is in the repository and tested.
 
 ### Host contract and drivers (`src/lang/host/`)
 
-- `contract.ts`: `hostContract(prog)` derives the clock, inputs (per actor, and per class for actors made at run time, with declared types), effects (every `emit`, where it is written, and its arguments' types when they are literals), signals (watches with column types), functions (with their effects), and whether a tick can be rejected. `formatContract` prints it, `toWit` prints a WIT world. CLI: `--host`, `--wit`.
+- `contract.ts`: `hostContract(prog)` derives the clock, inputs (per actor, and per class for actors made at run time, with declared types), effects (every `emit`, where it is written, and its arguments' types when they are literals), signals (shown queries with column types), functions (with their effects), and whether a tick can be rejected. `formatContract` prints it, `toWit` prints a WIT world. CLI: `--host`, `--wit`.
 - `drive.ts`: `manual`, `onInput` and `every`, each a few lines over the public API, so a host with other needs can write its own.
 
 ### Functions compiled to WebAssembly (`src/lang/wasm/`)
@@ -357,13 +357,13 @@ interface signals { heat: func() -> list<tuple<string, f64>>; feels: func() -> l
 interface functions { fahrenheit: func(c: f64) -> result<f64, string>; band: func(c: f64) -> result<band-type, string>; ... }
 ```
 
-- **One plan, two outputs.** `witPlan` lists every function of the world with what it stands for in the program (an effect, a class's message, a watch, a function) and its WIT types. `toWit` prints it; `host/typed.ts` implements it over the runtime. The build bundles that with the program, compiled while the component is made, so a host never waits for the compiler.
+- **One plan, two outputs.** `witPlan` lists every function of the world with what it stands for in the program (an effect, a class's message, a shown query, a function) and its WIT types. `toWit` prints it; `host/typed.ts` implements it over the runtime. The build bundles that with the program, compiled while the component is made, so a host never waits for the compiler.
 - **Nothing reaches the host before it asks.** The runtime starts at the first `clock.step()`, which runs tick 0, so the component makes no calls to its host while it is being made (componentize-js snapshots initialisation) or loaded.
 - **Declared types are the host's types.** `emit heater(room, On(pct))` reaches a JavaScript host as `{ tag: "on", val: 50 }` and a Python one as `50.0` (or `None` for `Off`); `band(22)` returns the enum case `"comfortable"`, and `advice(18, 21)` the record `{ band: "cool", power: { tag: "on", val: 75 } }` (in Python, an object with `.band` and `.power`). A value going out that doesn't fit its type is an error, not a guess, and a case the host sends that the type doesn't have is refused by name.
 - **Inputs are checked at the boundary.** A message's argument types are its handler's declared types, so a Rust or Python host can't send a string where a Number is declared. An actor that doesn't exist, or is of another class, is the input's `result` error.
 - **No capabilities the program doesn't use.** The components are built with every WASI feature disabled. `jco wit` on the component lists its imports: `floor:embedding/types` and `floor:embedding/effects`, nothing else. The sandbox enforces the [boundary](#the-boundary-language-and-host) for the whole program: it can compute and ask its host to act, and nothing more. The generic runtime component is built the same way, and imports only `floor:runtime/host`.
 
-`-- --check` loads the component through jco, runs the program's own script (its `at` blocks) and reads every watch, and compares effects and answers with the same world implemented in-process. All seven examples match.
+`-- --check` loads the component through jco, runs the program's own script (its `at` blocks) and reads every signal, and compares effects and answers with the same world implemented in-process. All seven examples match.
 
 `component/hosts/thermostat.py` is a host in Python, using wasmtime. It links two Python functions as the `effects` interface, and nothing else, then drives the thermostat:
 
@@ -414,7 +414,7 @@ The Python file knows nothing about Floor, and the component nothing about Pytho
 8. **Bindings differ in how strict they are.** jco's JavaScript bindings turn a string passed for an `f64` into NaN instead of refusing it, and return a list of numbers as a `Float64Array`. wasmtime's Python bindings return a `result`'s error as a value rather than raising it, and leave a variant or result untagged when its cases differ in Python type: `power` arrives as `None` or `50.0`, `result<f64, string>` as the number or the error, but `result<band-type, string>`, both strings, as `Variant(tag='ok', payload='comfortable')`. The host in `component/hosts/` has a two-line `ok()` for it. The WIT world is the contract; each host language's bindings decide how it feels, which is worth a line in each host's guide.
 9. **The sandbox is complete only if the build says so.** componentize-js adds WASI imports (clocks, random, stdio, HTTP for `fetch`) by default, and the first component imported `wasi:http`: a Floor program could not use it, but a host had to provide it. Disabling them all costs nothing, and makes the component's import list exactly the program's effects.
 10. **Recursive declared types didn't check (fixed).** `type Tree = Leaf | Node(l: Tree, r: Tree)` with `fn mirror(t: Tree): Tree` failed with "Argument 't' of mirror is declared Tree, but r could be Tree": declared types were expanded a fixed depth and then cut off to "anything", so a value one level down no longer fit the declaration. Now the cut keeps the declared type's name (`Ty.named`), which `within` and `meet` expand when they need to, assuming a pair they are already deciding (as is usual for recursive types); and a constructor built with a declared field holds that field's declared type, so recursive values stay finite.
-11. **History is unbounded.** A host embedding Floor in a long-running service needs to choose how many ticks to keep. `why` explanations and `prev`, `once` and `historically` need different amounts, which makes this a real design question rather than a setting.
+11. **History is unbounded.** A host embedding Floor in a long-running service needs to choose how many ticks to keep. `why` explanations and `prev` and `once` need different amounts, which makes this a real design question rather than a setting.
 12. **The interpreter's depth limit isn't its only one.** It stops at 3,000 nested calls, but its JavaScript stack can run out first. Through lambdas, each call costs more stack. In a test, `down(1000)` (2,000 calls deep) ran out of stack, and so did `down(400)`, though `down(500)` didn't: it depends on what the JIT has compiled. The module counts the same 3,000 levels and reaches them, so near that depth a compiled function can answer where the interpreter reports "Recursion too deep". The interpreter is the one that isn't deterministic there. **Mostly fixed:** a tail call takes the place of its caller in both, and both count calls against one budget (`stepLimit`), so a loop stops at the same call. Only calls that wait for a result are still limited by the stack. An explicit stack would settle those too.
 
 ## Ways to ship the implementation

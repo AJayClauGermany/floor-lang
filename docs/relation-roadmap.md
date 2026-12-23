@@ -42,7 +42,7 @@ What has been built and tested so far points to the same structure under each ro
 | Function value | A callable computation. | A functional relation, called with its inputs. | Implemented as closures; not storable in rows |
 | Relation value | A relationship queried, composed or passed. | A reference to a live relation. | Implemented at compile time (stage 1); at run time, research |
 | Constraint value | A condition restricting assignments. | A relation of the assignments it admits. | Research |
-| Hypothetical world | A consistent set of assignments or assumptions. | A world id joined to everything that holds in it. | Implemented as data and library definitions (`possibly`, `necessarily`) |
+| Hypothetical world | A consistent set of assignments or assumptions. | A world id joined to everything that holds in it. | Implemented as data and library definitions (`possibly`, `necessarily`), and in tests as [a setup of its own](language.md#a-setup-of-its-own) |
 
 The conceptual progression, with what Floor can say about each step today:
 
@@ -88,12 +88,12 @@ The seven questions of the first release, as reviewed, then (from 8) the second 
 ```floor
 fact road("village", "harbour", 4), road("harbour", "lighthouse", 3), road("village", "lighthouse", 9)
 
-relation reach(edge: Relation, x, y) if edge(x, y)
-relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
+rule reach(edge: Relation, x, y) if edge(x, y)
+rule reach(edge, x, z) if reach(edge, x, y), edge(y, z)
 
 relation shortest(edge: Relation(Any, Any, Number), x, y, d: min)
-relation shortest(edge, x, y, d) if edge(x, y, d)
-relation shortest(edge, x, z, n) if shortest(edge, x, y, d), edge(y, z, e), n = d + e
+rule shortest(edge, x, y, d) if edge(x, y, d)
+rule shortest(edge, x, z, n) if shortest(edge, x, y, d), edge(y, z, e), n = d + e
 
 rule by_road(x, y, d) if shortest(road, x, y, d)
 ```
@@ -280,6 +280,34 @@ Asked, and answered with "not now". Each can come back with an example that need
 | Packages and versions | When a second repository wants a library |
 | Rules in WebAssembly, or a second runtime | While the language is changing, neither |
 
+### 19. A test can have its own setup
+
+**Decided:** `fact`, `spawn` and `at` inside a test are there for that test only, and `without` leaves out facts as well as an `at` block. There is no new word. [Reference](language.md#a-setup-of-its-own).
+
+- **The program is run again** from the start for each setup, as `without` did already. So a test can't touch the real run. Tests that change the same share a run.
+- **A named block replaces** the program's with that name, at its tick. A new name comes after the program's last.
+- **Checked like the program.** An error in a setup is found before anything runs. What a test adds is not there for the program, or for another test.
+- **Used by** the story, which now also asks what would happen if Ben stayed or Ana went herself, and five of the exercises, whose cases no longer share one timeline.
+- **Left:** [trying many](questions.md#1-what-the-five-examples-need).
+
+### 20. One way to write each thing
+
+**Decided:** six forms go, because another says the same. [The count](core.md#what-floor-has-too-much-of) is why these six.
+
+| Gone | Instead |
+|---|---|
+| `relation r(x) if …`, `relation r(x) => …` | `rule`, `fn`. `relation` only declares columns |
+| `=> { n: n + 1 }` in a handler | `{ n := n + 1 }` |
+| `scene "name"` | `at "name"` |
+| `watch query` | `show query` |
+| `by 6`, `leads to … within`, `only after` | `at t`: a tick is a value that a query can name |
+| `historically`, `since` | Two rules with `prev` |
+
+- **Older files still run.** They pin `syntax: 3`, and `--convert recommended` rewrites them. The older forms are read in one place and turned into the new ones there, so nothing after the parser knows them. In a new file they are errors that say what to write.
+- **`at t` was the doubtful one.** A deadline and an order read about as well as before. A response is longer, and says what `leads to` left to be looked up: that it counts from when the question *becomes* true.
+- **`show` of a name nobody declared** is an error now, as it is in any other query.
+- **Left:** [one notation, and who may change a shared fact](questions.md#2-one-notation-one-owner).
+
 ## Progress
 
 `npm test` covers the implemented examples and the stage 3a prototype.
@@ -313,8 +341,8 @@ relation road(a, b)
 -->
 
 ```floor more
-relation reach(edge, x, y) if edge(x, y)
-relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
+rule reach(edge, x, y) if edge(x, y)
+rule reach(edge, x, z) if reach(edge, x, y), edge(y, z)
 rule trusted(a, b) if reach(trusts, a, b)
 relation route = reach(road)
 ```
@@ -385,7 +413,7 @@ The [relation catalog](../src/lang/semantics/relations.ts) puts tables and compu
 | Question | What worked on the baseline | Boundary |
 |---|---|---|
 | Can a function take a predicate? | A Boolean function or a lambda such as `(x, y) => buddy(x, y)` can test supplied arguments. | Passing the table `buddy` itself as a value fails. A membership test does not enumerate unknown arguments. |
-| Can a rule take a relation? | A common `edge(r, x, y)` table lets rules vary `r` as data. **Now:** `relation find(r, x, y) if r(x, y)` takes a relation, specialized for each use ([progress](#what-stage-1-became)). | On the baseline, the checker treated `r` as a fixed relation name, not a parameter. A relation still can't be chosen at run time. |
+| Can a rule take a relation? | A common `edge(r, x, y)` table lets rules vary `r` as data. **Now:** `rule find(r, x, y) if r(x, y)` takes a relation, specialized for each use ([progress](#what-stage-1-became)). | On the baseline, the checker treated `r` as a fixed relation name, not a parameter. A relation still can't be chosen at run time. |
 | Can a formula run backwards? | With `fade(p, age) => p / (1 + age / 64)`, `fade(0.8, age, 0.4)` finds `64`; `fade(p, 64, 0.4)` finds `0.8`. | An open graph such as `square(x, y)` cannot simply be listed. Reversibility depends on the expression and the supplied arguments. |
 | Can equations constrain one another? | Adding `x in range(0, 11)` to `x + y = 10, x - y = 2` makes the solution `(6, 4)` available. | Without a binding, neither equation is individually solvable by the current planner, even though the system has a unique solution. |
 | Can Floor optimize? | For integers `x,y` from 0 to 4 with `x + y >= 4`, generating plans, taking `: min` of `2*x + 3*y` and joining back gives `(4, 0, 8)`. | Finding the best generated row is not the same as pruning a search before generating rows. |
@@ -416,15 +444,15 @@ fact trusts("Ana", "Ben"), trusts("Ben", "Cara")
 rule edge("trust", x, y) if trusts(x, y)
 rule edge("identity", x, x) if person(x)
 
-relation gap(r, x, y, z) if edge(r, x, y), edge(r, y, z), not edge(r, x, z)
-relation transitive(r) if kind(r), not gap(r, _, _, _)
-relation reflexive(r) if kind(r), forall person(x) { edge(r, x, x) }
-relation subset(r, s) if kind(r), kind(s), forall edge(r, x, y) { edge(s, x, y) }
+rule gap(r, x, y, z) if edge(r, x, y), edge(r, y, z), not edge(r, x, z)
+rule transitive(r) if kind(r), not gap(r, _, _, _)
+rule reflexive(r) if kind(r), forall person(x) { edge(r, x, x) }
+rule subset(r, s) if kind(r), kind(s), forall edge(r, x, y) { edge(s, x, y) }
 
-relation reach(r, x, y) if edge(r, x, y)
-relation reach(r, x, z) if reach(r, x, y), edge(r, y, z)
-watch gap(r, x, y, z)
-watch reach("trust", x, y)
+rule reach(r, x, y) if edge(r, x, y)
+rule reach(r, x, z) if reach(r, x, y), edge(r, y, z)
+show gap(r, x, y, z)
+show reach("trust", x, y)
 ```
 
 Only identity is reflexive. Identity and the empty relation are transitive. Empty is a subset of all three. `reach` adds the missing Ana-to-Cara pair; it does not add Dov-to-Dov. A reflexive closure would need the domain as well. The price of this encoding is an adapter per source, a common row shape and an explicit list of relation IDs. A string here is data, not permission to query a table by name.
@@ -438,16 +466,16 @@ fact size(3)
 rule node(i) if size(n), i in range(0, n)
 rule bits(0, []) if size(_)
 rule bits(i + 1, xs ++ [b]) if bits(i, xs), size(n), i < n * n, b in [0, 1]
-relation candidate(r) if size(n), bits(n * n, r)
-relation edge(r, x, y) if candidate(r), size(n), node(x), node(y), nth(r, n * x + y) = Some(1)
+rule candidate(r) if size(n), bits(n * n, r)
+rule edge(r, x, y) if candidate(r), size(n), node(x), node(y), nth(r, n * x + y) = Some(1)
 
-relation gap(r, x, y, z) if edge(r, x, y), edge(r, y, z), not edge(r, x, z)
-relation transitive(r) if candidate(r), not gap(r, _, _, _)
-relation reflexive(r) if candidate(r), forall node(x) { edge(r, x, x) }
-relation preorder(r) if transitive(r), reflexive(r)
-relation mutual(r) if edge(r, x, y), edge(r, y, x), x != y
-relation partial_order(r) if preorder(r), not mutual(r)
-watch partial_order(r)
+rule gap(r, x, y, z) if edge(r, x, y), edge(r, y, z), not edge(r, x, z)
+rule transitive(r) if candidate(r), not gap(r, _, _, _)
+rule reflexive(r) if candidate(r), forall node(x) { edge(r, x, x) }
+rule preorder(r) if transitive(r), reflexive(r)
+rule mutual(r) if edge(r, x, y), edge(r, y, x), x != y
+rule partial_order(r) if preorder(r), not mutual(r)
+show partial_order(r)
 ```
 
 Run each example separately in the playground or use `Floor.run(source)`. For B, read `rt.relation(name).length` for each column below and check that `rt.history[0].errors` is empty. The counts matched an independent JavaScript enumeration using bit masks and direct checks of every pair and triple.
@@ -482,13 +510,13 @@ rule assumed([r, b, 1], "colored") if candidate([r, b, 1])
 rule proven(w, "red") if candidate(w), not assumed(w, "blue")
 rule proven(w, "blue") if candidate(w), not assumed(w, "red")
 rule proven(w, "colored") if proven(w, "red") or proven(w, "blue")
-relation mismatch(w) if assumed(w, a), not proven(w, a)
-relation mismatch(w) if proven(w, a), not assumed(w, a)
-relation stable(w) if candidate(w), not mismatch(w)
-relation possible(a) if stable(w), proven(w, a)
-relation certain(a) if possible(a), forall stable(w) { proven(w, a) }
-watch stable(w)
-watch certain(a)
+rule mismatch(w) if assumed(w, a), not proven(w, a)
+rule mismatch(w) if proven(w, a), not assumed(w, a)
+rule stable(w) if candidate(w), not mismatch(w)
+rule possible(a) if stable(w), proven(w, a)
+rule certain(a) if possible(a), forall stable(w) { proven(w, a) }
+show stable(w)
+show certain(a)
 ```
 
 Expect `[0, 1, 1]` and `[1, 0, 1]`, with only `colored` certain. The `possible` guard avoids reporting every claim as certain when there are no worlds. Report unsatisfiability separately. As a second probe, filtering eight two-color assignments on a three-node path left `[0, 1, 0]` and `[1, 0, 1]`. That is ordinary constraint satisfaction; it needs no stable-model semantics.
@@ -498,16 +526,16 @@ Expect `[0, 1, 1]` and `[1, 0, 1]`, with only `colored` certain. The `possible` 
 Can a number retain both solutions of an equation without the programmer building a list? Floor already does this **inside a query**. Here “parallel” means alternatives in the same snapshot, not concurrent execution. `sqrt(16)` still returns the principal root `4`; asking which numbers square to `16` is a different question.
 
 ```floor
-relation square(x) => x * x
-relation root(x) if square(x, 16)
-relation positive(x) if root(x), x > 0
-relation paired(x, y) if root(x), y = abs(x)
-relation magnitude(y) if paired(_, y)
-relation shared(d) if root(x), d = x - x
-relation independent(d) if root(x), root(y), d = x - y
-relation allowed(x) if x in range(0, 8), x != 3, x != 5
-watch paired(x, y)
-watch magnitude(y)
+fn square(x) is x * x
+rule root(x) if square(x, 16)
+rule positive(x) if root(x), x > 0
+rule paired(x, y) if root(x), y = abs(x)
+rule magnitude(y) if paired(_, y)
+rule shared(d) if root(x), d = x - x
+rule independent(d) if root(x), root(y), d = x - y
+rule allowed(x) if x in range(0, 8), x != 3, x != 5
+show paired(x, y)
+show magnitude(y)
 ```
 
 | Observation | Expected result | What it tests |
@@ -546,15 +574,15 @@ rule weight(a, place, p * product([q for seen(a, e), likelihood(a, e, place, q)]
   Observer(a), prior(place, p)
 rule total(a, sum([w for weight(a, place, w)])) if Observer(a)
 rule belief(a, place, w / z) if weight(a, place, w), total(a, z), z > 0, w > 0
-relation conflict(a) if total(a, 0)
+rule conflict(a) if total(a, 0)
 
-scene "Report" { for Observer(a) { a <- observe("report") } }
-scene "Same report again" { @ana <- observe("report") }
-scene "Lighthouse ruled out" { for Observer(a) { a <- observe("search") } }
-scene "Conflicting sighting" { @ben <- observe("sighting") }
-scene "Ben retracts the search" { @ben <- withdraw("search") }
-watch belief(a, place, p)
-watch conflict(a)
+at "Report" { for Observer(a) { a <- observe("report") } }
+at "Same report again" { @ana <- observe("report") }
+at "Lighthouse ruled out" { for Observer(a) { a <- observe("search") } }
+at "Conflicting sighting" { @ben <- observe("sighting") }
+at "Ben retracts the search" { @ben <- withdraw("search") }
+show belief(a, place, p)
+show conflict(a)
 ```
 
 Read each triple in **lighthouse, harbour, village** order. A zero below means the hypothesis has no positive-weight row. A conflict means there is no distribution to normalize.

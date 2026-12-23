@@ -50,8 +50,8 @@ npm run floor -- examples/11-relations.floor --ticks
 fact trusts("Ana", "Ben"), trusts("Ben", "Cara")
 fact road("village", "harbour"), road("harbour", "lighthouse")
 
-relation reach(edge, x, y) if edge(x, y)
-relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
+rule reach(edge, x, y) if edge(x, y)
+rule reach(edge, x, z) if reach(edge, x, y), edge(y, z)
 
 rule trusted(a, b) if reach(trusts, a, b)
 rule connected(a, b) if reach(road, a, b)
@@ -65,7 +65,7 @@ test "one definition, two relations" {
 
 What to notice:
 
-- **Nothing has to mark `edge` as a relation.** Floor sees that the body uses `edge(x, y)` as a relation, and that no rule uses it as a value. You may mark it, `relation reach(edge: Relation, x, y) if edge(x, y)`, and the program means the same; using a marked `edge` as a value is then an error. `edge: Relation(String, String)` also checks the columns of what it's given ([decision 1](relation-roadmap.md#1-relation-parameter-annotations)).
+- **Nothing has to mark `edge` as a relation.** Floor sees that the body uses `edge(x, y)` as a relation, and that no rule uses it as a value. You may mark it, `rule reach(edge: Relation, x, y) if edge(x, y)`, and the program means the same; using a marked `edge` as a value is then an error. `edge: Relation(String, String)` also checks the columns of what it's given ([decision 1](relation-roadmap.md#1-relation-parameter-annotations)).
 - **The two uses don't share rows.** `reach(trusts, …)` never sees a road. Each use is its own relation, `reach(trusts)` and `reach(road)`.
 - **Explanations read the way you wrote them.** `--why 'trusted("Ana", "Cara")'` prints:
 
@@ -86,8 +86,8 @@ why trusted("Ana", "Cara"), at tick 0:
 fact trusts("Ana", "Ben"), trusts("Ben", "Cara")
 fact road("village", "harbour"), road("harbour", "lighthouse")
 
-relation reach(edge, x, y) if edge(x, y)
-relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
+rule reach(edge, x, y) if edge(x, y)
+rule reach(edge, x, z) if reach(edge, x, y), edge(y, z)
 
 relation route = reach(road)
 relation back_to(to, from) = reach(road, from, to)
@@ -122,7 +122,7 @@ test "properties and their gaps" {
 }
 ```
 
-- Each property comes with a `_gap` relation listing what breaks it. `transitive(trusts)` says no. `transitivity_gap(trusts, a, b, c)` says who: Ana trusts Ben, Ben trusts Cara, Ana doesn't trust Cara. A gap works anywhere a relation does: in a `warn`, a `watch` or a `never`.
+- Each property comes with a `_gap` relation listing what breaks it. `transitive(trusts)` says no. `transitivity_gap(trusts, a, b, c)` says who: Ana trusts Ben, Ben trusts Cara, Ana doesn't trust Cara. A gap works anywhere a relation does: in a `warn`, a `show` or a `never`.
 - A property never repairs anything. Adding the missing pairs is what `closure` does.
 - You declared none of these. They come from the library `unstable_relations`, which is in scope here without an import (`from unstable_relations use closure` also works, and is needed where the [environment](language.md#the-standard-library) leaves it out). The program borrows only the definitions it names, plus what those use. Your own definition of the same name (say, your own `closure`) wins, and Floor shows a hint, not an error: `'closure' is also the name of a library definition, closure(r, x, y). Here 'closure' means this program's own; rename it to use the library's.`
 - `--why` through a library rule names it: `by the library's rule closure(r, x, z) if closure(r, x, y), r(y, z), used at line 6`.
@@ -148,19 +148,19 @@ Reflexivity, comparability and complement depend on *which* individuals there ar
 ```floor
 actor Person(name) {
   pub state likes = None
-  pub on like(other) => { likes: Some(other) }
+  pub on like(other) { likes := Some(other) }
 }
 spawn @ana = Person("Ana")
 spawn @ben = Person("Ben")
 
-relation likes(a, b) if Person.likes(a, Some(b))
-relation knows(a, b) if likes(a, b)
-relation knows(a, a) if Person(a)
+rule likes(a, b) if Person.likes(a, Some(b))
+rule knows(a, b) if likes(a, b)
+rule knows(a, a) if Person(a)
 
 rule everyone_knows_themselves() if reflexive(knows, Person)
 rule stranger(p) if Person(p), reflexivity_gap(likes, Person, p)
 
-scene "Ana likes herself" { @ana <- like(@ana) }
+at "Ana likes herself" { @ana <- like(@ana) }
 
 test "a domain is who exists" {
   expect everyone_knows_themselves()
@@ -178,7 +178,7 @@ test "a domain is who exists" {
 
 ```floor
 fact score(1, 2), score(3, 4), score(-1, 7)
-relation allowed(x) => x >= 0 and x <= 1000000
+fn allowed(x) is x >= 0 and x <= 1000000
 
 rule kept(x, y) if restrict(score, allowed, x, y)
 

@@ -11,7 +11,7 @@ The iterated prisoner's dilemma is the starting point. These five examples test 
 - **Functions** describe a relationship through an expression. Given the same moves, a pure payoff function always returns the same score.
 - **Logic** describes relationships through facts and rules. Given a snapshot of the match, a query can find every unprovoked defection without changing the match.
 - **Actors** give changes an owner and a cause. A player handles a message, updates its own score and chooses its next move. The message and tick tell us where to look when a score changes unexpectedly.
-- **Reactivity** lets the programmer declare what to observe. A `watch` follows the score; a `when` reacts to a newly matching row. The runtime tracks dependencies. The player never needs a list of listeners or a call to notify them.
+- **Reactivity** lets the programmer declare what to observe. A `show` follows the score; a `when` reacts to a newly matching row. The runtime tracks dependencies. The player never needs a list of listeners or a call to notify them.
 
 The definitions stay fixed even as the answers change between ticks. Different machines can share the same rules and read the same immutable snapshot without coordinating writes during a query. Coordination belongs at the boundary where changes become visible. In the prototype, [actor-only checking](language.md#actor-only-checking) enforces ownership for named scenes and can be enabled elsewhere. Without it, numbered input blocks and handlers can also write shared tables.
 
@@ -58,7 +58,7 @@ Keep the ballot ID through aggregation: `len([1 for rank(i, c, 0)])` counts firs
 
 ### 3. Storytelling
 
-[The Lighthouse](../examples/05-story.floor) already separates a report from what a character believes. Named scenes, past-time rules, `warn` and `never` check continuity. `without "Ben comes to help"` removes that input without moving the other scenes and shows why Dov learned the secret. The author decides which contradictions are impossible and which are interesting.
+[The Lighthouse](../examples/05-story.floor) already separates a report from what a character believes. Named scenes, past-time rules, `warn` and `never` check continuity. `without "Ben comes to help"` removes that input without moving the other scenes and shows why Dov learned the secret. A test can also [put another scene in its place](language.md#a-setup-of-its-own). The author decides which contradictions are impossible and which are interesting.
 
 Checking a written sequence works better than finding one. To explore a missing scene, supply a finite set of candidate actions and ask which preserve continuity **and** reach the intended ending. Show the first conflicting scene in a rejected version. This is a planning problem shared with puzzles, not a request for a prose generator.
 

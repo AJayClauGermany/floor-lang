@@ -2,7 +2,9 @@
 
 Two questions, asked together: **what do the [five examples](purpose.md#five-design-examples) still lack, and what does Floor have too much of?** Each example was taken one step further with the language as it is, and every construct was counted in the 92 example programs (74 exercises and 18 others).
 
-**In short:** all five break down at the same place. Floor describes one world well, but it can't be asked what a slightly different one would do. One addition covers that, and seven things can go. Nothing on this page is decided: the choices are in [open questions](questions.md).
+**In short:** all five break down at the same place. Floor describes one world well, but it can't be asked what a slightly different one would do. One addition covers that, and seven things can go.
+
+**Since then:** a test can have [its own setup](language.md#a-setup-of-its-own), and the first six cuts are made ([decisions 19 and 20](relation-roadmap.md#19-a-test-can-have-its-own-setup)). The rest is in [open questions](questions.md). The counts and sketches below are from before.
 
 ## What the examples lack
 
@@ -14,11 +16,11 @@ Two questions, asked together: **what do the [five examples](purpose.md#five-des
 | Game | How often does a tank beat two scouts? | Works in rules, with a column for the run in every one. With actors, only a host can run it 200 times |
 | Puzzle | Take a clue away: is there still one solution? | Counting solutions works. Taking the clue away means editing the program and running it again by hand |
 
-The last column has one cause. **A program is one world with one timeline**, and "what if?" needs another. Today there are three ways round it: a column for the world in every rule, a second copy of the program, or JavaScript.
+The last column has one cause. **A program is one world with one timeline**, and "what if?" needs another. There were three ways round it: a column for the world in every rule, a second copy of the program, or JavaScript.
 
 Tests show it most. They feel odd because a test can only look at the one story its file tells. Two tests that need different beginnings have to share a timeline, so the exercises with an actor push every case through one list of scenes.
 
-### Proposal: a test can have its own setup
+### Built: a test can have its own setup
 
 What is written inside a test is true for that test only. It takes the declarations there already are, so there is no new word:
 
@@ -35,12 +37,12 @@ test "without the clue in the corner there are two answers" {
 }
 
 test "Dov hears of it if Ben goes to the harbour" {
-  scene "Choice" { @ben <- go("harbour") }      // in place of the scene with this name
+  at "Choice" { @ben <- go("harbour") }         // in place of the scene with this name
   expect Character.knows(@dov, true)
 }
 ```
 
-- `fact`, `spawn` and `at` or `scene` add to the program. A scene with the same name replaces the program's.
+- `fact`, `spawn` and `at` add to the program. A scene with the same name replaces the program's.
 - `without` leaves out a scene, as now, or facts.
 - The program is run again from the start, as `without` does today. So nothing in a test can touch the real run, and nothing about ticks, rules or actors changes.
 
@@ -51,7 +53,7 @@ The same, once for each answer to a query, and ask which of them work:
 ```floor sketch
 test "who has to go where" {
   for who in [@ana, @ben, @dov], to in ["village", "harbour", "lighthouse"]
-  scene "Choice" { who <- go(to) }
+  at "Choice" { who <- go(to) }
   expect [[who, to] where Character.knows(@dov, true)] = [[@ben, "harbour"]]
 }
 ```
@@ -88,7 +90,7 @@ How many of the 92 programs use each form:
 | Say when a test should hold | `at 3`, `at "name"` | 13 | Keep, and let the tick be a variable: `at t` |
 | | `always`, `eventually` | 2 | Keep |
 | | `by 6` | 1 | **Cut.** `at t, t <= 6` |
-| | `leads to … within`, `only after` | 2 | **Cut**, if `at t` turns out to read well enough |
+| | `leads to … within`, `only after` | 2 | **Cut.** `at t` says it |
 | Ask about the past | `prev`, `once` | 6, 2 | Keep |
 | | `historically`, `since` | 1 each | **Cut.** Both can be written with `prev`, in two rules |
 | Write all of it | Nine notations | One, in all 92 | **One notation.** See below |

@@ -51,7 +51,7 @@ Every case above is a relation with some columns as inputs, described by what it
 |---|---|---|
 | A table | all columns stored | listed, any direction |
 | A derived relation | all columns derived | listed, any direction |
-| A computed relation `relation f(x) => …` | `f(x, y)` | called forwards; backwards when solvable |
+| A computed relation `fn f(x) is …` | `f(x, y)` | called forwards; backwards when solvable |
 | A function | `f(x, y)` with `y` determined by `x` | called |
 | A test | `p(x)` | tested, not listed |
 | An expression with free variables `v` | `e(v, result)` | called once `v` is given |
@@ -83,7 +83,7 @@ The shared model is the relation; the capabilities are what the planner already 
 ```text
 fact operation("square", x => x * x)
 fact operation("double", x => x * 2)
-relation result(name, input, output) if operation(name, f), output = f(input)
+rule result(name, input, output) if operation(name, f), output = f(input)
 ```
 
 This is illustrative notation from the roadmap discussion, not supported syntax. Three readings, from least to most new:

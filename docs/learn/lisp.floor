@@ -34,7 +34,7 @@ syntax: lisp
 (show (+ "Floor " 1))  ; + joins a string with anything
 
 ; Every value is immutable. Equality is structural.
-(show (== [1 {a: 2}] [1 {a: 2}]))
+(show (= [1 {a: 2}] [1 {a: 2}]))
 
 ; ── 2. Functions ─────────────────────────────────────────────────
 ; A function is one expression. Functions are pure: same input, same output.
@@ -45,7 +45,7 @@ syntax: lisp
 
 ; Anonymous functions, and closures that keep what they saw.
 (fn adder [n] (fn [x] (+ x n)))
-(show ((adder 10) 5))
+(show (guard ((adder 10) 5)))
 (show (map [1 2 3] (fn [x] (* x 2))))
 
 ; x.f(a) is just f(x, a), so calls chain from left to right.
@@ -158,9 +158,9 @@ syntax: lisp
   (child_of b p)
   (!= a b))
 
-; A watch is a live query: its answers are followed tick by tick.
-(watch (ancestor "Ada" who))
-(watch (kids p n))
+; `show` of a query is live: its answers are followed tick by tick.
+(show (ancestor "Ada" who))
+(show (kids p n))
 
 ; ── 5. Keys and best values ──────────────────────────────────────
 ; `key` columns: at most one row per key, and inserting replaces it.
@@ -182,7 +182,7 @@ syntax: lisp
 (rule (dist b (+ d km))
   (dist a d)
   (road a b km))
-(watch (dist to d))
+(show (dist to d))
 
 ; ── 6. Checks ────────────────────────────────────────────────────
 ; `never` rolls the whole tick back if it ever has an answer.
@@ -262,27 +262,31 @@ syntax: lisp
   (> s 0))
 (rule (customers n)
   (= n (len (comp c (Customer c)))))
-(watch (spender who s))
+(show (spender who s))
 
 ; ── 8. Time ──────────────────────────────────────────────────────
 ; `when` runs its block once for each answer that *becomes* true.
 (when [(sold item qty _) (>= qty 5)]
   (emit (print (interpolate "A big order of " item "!"))))
 
-; `prev` reads the last tick; `once` any tick so far; `historically` every
-; tick so far; `q since r` means r happened, and q has held ever after.
+; `prev` reads the last tick; `once` any tick so far. A rule that reads
+; itself through `prev` remembers: here, since when a shop has been open.
 (rule (just_opened b)
   (Bakery.open b true)
   (not (prev (Bakery.open b true))))
 (rule (ever_sold item)
   (once (sold item _ _)))
-(rule (always_priced item)
-  (historically (price item _)))
 (rule (open_since b t)
-  (since (Bakery.open b true) (opened b t)))
-(watch (open_since b t))
+  (just_opened b)
+  (now t))
+(rule (open_since b t)
+  (prev (open_since b t))
+  (Bakery.open b true))
+(show (open_since b t))
 
 ; `at` blocks are input from outside, one scene per tick. `now` is the tick.
+; They can have names in place of numbers, `at "Morning" { … }`: then they
+; happen in the order they are written.
 ; her order reaches the bakery at tick 2
 (at 1 "Morning"
   (send @bakery (open_up))
@@ -322,38 +326,44 @@ syntax: lisp
   (send @clerk (note "cake")))
 
 ; ── 10. Tests ────────────────────────────────────────────────────
-; A test makes claims about the timeline; `without at N` reruns the program
-; with that scene left out.
+; A test makes claims about the timeline. `at t` matches any tick, so a
+; query can say when, and what comes before what.
 ; at the last tick
 ; at tick 2
 ; at some tick up to 5
 ; the `never` check stopped it
-; as if scene 4 never happened:
-; then there is flour for it
 (test "the family and the bakery behave"
   (expect (proud "Ada"))
   (expect not (proud "Ben"))
   (expect (sold "bread" 2 2) at 2)
-  (expect (sold "cake" 5 _) by 5)
-  (expect not (sold "cake" 12 _))
-  (without 4
-    (expect (sold "cake" 12 6))))
-
-; Claims about the whole run, from temporal logic. `p leads to q within N`:
-; whenever an answer of p becomes true, q holds then or within N ticks
-; (with p's variables). `q only after p`: q never holds before p has.
+  (expect [(at t (sold "cake" 5 _)) (<= t 5)])
+  (expect not (sold "cake" 12 _)))
 ; at every tick
 ; at some tick
-; a message, as it is sent
-; and an effect
+; whenever a shop opens, something is sold then or a tick later
+; nothing is sold before it is ordered: `received` reads messages
+; and `emitted` effects
 (test "the bakery over time"
   (expect always (Bakery @bakery))
   (expect eventually (spender "Ben" _))
   (expect always not (sold "pie" _ _))
-  (expect (just_opened b) leads-to (sold _ _ _) within 1)
-  (expect (sold _ _ _) only-after (opened @bakery _))
-  (expect (sold item _ _) only-after (received @bakery (order item _)))
+  (expect (forall [(at t (just_opened _))] [(at u (sold _ _ _)) (>= u t) (<= u (+ t 1))]))
+  (expect
+    (forall [(at t (sold item _ _))] [(at u (received @bakery (order item _))) (<= u t)]))
   (expect always not (emitted (print ""))))
+
+; A test can have its own setup. The program runs again from the start with
+; what the test adds, and without what it leaves out: for this test only.
+(test "without the big order there is flour for twelve cakes"
+  (without 4)
+  (expect (sold "cake" 12 6)))
+(test "a new customer, and no price for bread"
+  (spawn @cy (Customer "Cy"))
+  (fact (price "pie" 500))
+  (without [(price "bread" _)])
+  (at 5
+    (send @cy (want "pie" 2)))
+  (expect (and (sold "pie" 2 _) (not (sold "bread" _ _)))))
 
 ; ── 11. Imports ──────────────────────────────────────────────────
 ; `from … use …` lists the names to bring in, from a library (a bare name)

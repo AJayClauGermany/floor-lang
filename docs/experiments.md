@@ -50,7 +50,7 @@ at 1 { @alice <- play(@bob, 6), @bob <- play(@alice, 6) }
 
 rule provoked(p, q, r) if turn(p, q, r, _, _), turn(p, q, s, _, "D"), s < r
 rule niceness_gap(p, q, r) if turn(p, q, r, "D", _), not provoked(p, q, r)
-watch niceness_gap(p, q, r)
+show niceness_gap(p, q, r)
 
 test "the same score, and only Bob defected first" {
   expect Player.score(@alice, 15), Player.score(@bob, 15)
@@ -84,7 +84,7 @@ rule history([m, ...h]) if history(h), len(h) < 5, m in ["C", "D"]
 
 rule niceness_gap(s, h) if strategy(s), history(h), choose(s, h) = "D", not contains(h, "D")
 rule nice(s) if strategy(s), not niceness_gap(s, _)
-watch niceness_gap(s, h)
+show niceness_gap(s, h)
 
 test "sly defects unprovoked in round 3, and only there" {
   expect 63 = len([h for history(h)])
@@ -150,7 +150,7 @@ rule points(p, c, sum([2 - i for rank(p, v, c, i)])) if candidate(p, c)
 rule borda(p, c) if points(p, c, n), n = max([m for points(p, _, m)])
 
 // The Condorcet criterion, for any way to choose: who should have won, and didn't.
-relation condorcet_gap(winner, p, c) if beats_all(p, c), not winner(p, c)
+rule condorcet_gap(winner, p, c) if beats_all(p, c), not winner(p, c)
 
 test "plurality can pass over a candidate who beats everyone" {
   expect prefer("seven", "B", "A", 4), prefer("seven", "B", "C", 5)
@@ -309,9 +309,9 @@ rule told(w, t, c) if account(w, s, c, _), scene_number(t), s <= t
 rule believes(w, t, c, p) if account(w, s, c, first), scene_number(t), s <= t, p = first / (1 + (t - s) / 64), p >= 0.5
 
 rule learns(w, c) if believes(w, _, c, _)
-watch possibly(world, learns, c)
-watch necessarily(world, learns, c)
-watch learns(w, "Dov")
+show possibly(world, learns, c)
+show necessarily(world, learns, c)
+show learns(w, "Dov")
 
 test "what Dov's knowing hangs on" {
   expect learns("nothing", "Dov")
@@ -369,7 +369,7 @@ rule weight(0, a, sum([w for path(a, b, c, w)])) if berth(a)
 rule weight(1, b, sum([w for path(a, b, c, w)])) if berth(b)
 rule weight(2, c, sum([w for path(a, b, c, w)])) if berth(c)
 rule boat(t, x, p) if normalize_by(weight, t, x, p)
-watch boat(2, x, p)
+show boat(2, x, p)
 
 at 1 { insert sighting(2, 3) }
 at 2 { insert sighting(0, 1) }   // news from before the last one

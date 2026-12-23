@@ -22,9 +22,9 @@ This pass also changed Floor in three places:
 | Belnap's four-valued logic | Runs | Separate "told true" and "told false" relations, four rules | |
 | Paraconsistent reasoning | Runs | As Belnap; contradictions are data, `warn` reports them | `never` rolls back a contradictory tick rather than reasoning through it |
 | Epistemic logic | Partly | Nested knowledge as values: `Knows(who, Fact(p))`; "everyone knows" by `forall` | Unbounded nesting ("I know you know I know...") never ends: cut off by a depth guard you write, or by Floor's limits. Common knowledge is infinite |
-| Past-time temporal logic | Runs | `prev`, `once`, `historically`, `since` | |
+| Past-time temporal logic | Runs | `prev`, `once`; "always so far" and `since` as two rules over `prev` | |
 | Event calculus | Runs | Fluents as actor state; `started` with `not prev`; `holds since started` | |
-| Future-time temporal logic (LTL) | **Runs (new), in tests** | `expect always q`, `eventually q`, `p leads to q within N`, `q only after p` | Not in rules: a rule can't wait for the future. No nesting (`always eventually`), no `until` |
+| Future-time temporal logic | Runs, in tests | `expect always q`, `eventually q`, and any query over ticks with `q at t` | Not in rules: a rule can't wait for the future |
 | Equality reasoning | Runs | Equivalence closure in three rules; a representative by `min` | No congruence closure over terms (egglog-style) |
 | Counting quantifiers | Runs | `len([...]) > n`, "most" by comparing two counts | |
 | Abduction | Partly | Over a fixed set of hypotheses: "explains every observation" with `forall` | Finding *sets* of hypotheses is search |
@@ -34,7 +34,7 @@ This pass also changed Floor in three places:
 | Existential rules (Datalog±, description logics) | Breaks | Not in the syntax; rules can't invent new individuals | |
 | Function symbols (Prolog terms) | Partly | Constructors in facts work, bounded recursion works | Unbounded recursion is cut off at 500 levels of nesting or 200,000 facts |
 | Prolog-style relations | **Partly (new)** | `fn append(xs, ys) = xs ++ ys` runs in every direction: `append(xs, ys, [1, 2])` lists the splits ([equations.md](equations.md)) | A rule's head still runs forwards only; solving stops at what has finitely many answers; no logic variables in data |
-| Higher-order logic (HiLog) | **Runs (new)** | `relation reach(edge, x, y) if edge(x, y)`: a column that takes a relation, specialized for each use before checking ([language.md](language.md#relations-that-take-relations)) | The relation is fixed when the program is written; no relation chosen at run time, stored or returned; a definition has one number of columns |
+| Higher-order logic (HiLog) | **Runs (new)** | `rule reach(edge, x, y) if edge(x, y)`: a column that takes a relation, specialized for each use before checking ([language.md](language.md#relations-that-take-relations)) | The relation is fixed when the program is written; no relation chosen at run time, stored or returned; a definition has one number of columns |
 | Hypothetical reasoning | Partly | `without at N { ... }` in tests | No "assuming q, does p hold?" inside a query |
 | Linear logic | Runs (as handlers) | A handler that deletes and inserts is a linear rewrite (see foundations.md §2.4) | Not in rules, by design |
 
@@ -74,7 +74,7 @@ Writing `stands` with `forall attacks(y, x) { falls(y) }` instead is rejected wi
 
 **Epistemic logic.** Knowledge about knowledge needs propositions as values: `type Prop = Fact(name) | Knows(who, what)`. Then "b sees a, so b knows what a knows" is `rule knows(b, Knows(a, p)) if knows(a, p), sees(b, a)`. With a cycle of agents who see each other this never ends, because each round nests one level deeper. A `depth(p) < N` guard makes it finite. Without one, Floor stops at 500 levels of nesting or 200,000 facts with an error. *Common knowledge* (everyone knows, at every depth) is infinite, so it can't be built this way. "Everyone knows p" at one level is `forall agent(x) { knows(x, p) }`.
 
-**Time.** Past-time temporal logic is built in (`prev`, `once`, `historically`, `since`). The event calculus maps onto it directly: a fluent is actor state, "initiated at t" is `state(x), not prev state(x), now(t)`, and "holds since t" is `since`.
+**Time.** Past-time temporal logic is `prev` and `once`, and rules that carry a fact over a tick with `prev`. The event calculus maps onto it directly: a fluent is actor state, "initiated at t" is `state(x), not prev state(x), now(t)`, and "holds since t" is [two rules](language.md#queries).
 
 **Equality, counting, abduction and constraints.** These all work within a finite world. An equivalence closure takes three rules, and a representative is the `min` of each class. "Most of a's friends know s" compares two counts. Abduction over a fixed set of hypotheses is "explains every observation", which is a `forall`. Finite-domain constraint problems are generate and test: 5 queens is one rule over five `col` atoms, and gives its 10 solutions. Without constraint propagation, the search is exponential.
 
@@ -90,18 +90,18 @@ The failures fall into five groups. Each comes from a guarantee Floor makes on p
 
 **4. Relations are first-order at run time.** A rule can now take a relation as a column, so `closure(parent)` and `closure(road)` are one definition (HiLog, foundations.md §2.3). Each use is expanded before checking, so the engine never sees a relation as a value: a query can't choose which relation to read, a relation can't be stored in a fact or returned by a function, and one definition can't be used at two numbers of columns (`union` is for binary relations). Those need relations as first-class values, which is Datafun's direction.
 
-**5. Rules only look back.** Rules see the past (`prev`, `once`, `historically`, `since`), never the future: a tick's answer can't wait for one that hasn't happened. The future belongs to tests, which see the whole run, and now have LTL's `always` and `eventually` and the response and precedence patterns (below). What is still missing there is nesting (`always eventually q`, "q keeps coming back") and `until`.
+**5. Rules only look back.** Rules see the past (`prev`, `once`), never the future: a tick's answer can't wait for one that hasn't happened. The future belongs to tests, which see the whole run and can compare its ticks (below).
 
 There are also smaller gaps in notation, not in meaning:
 
 - **Prolog-style relations run in one direction, unless they are functions.** `rule append(xs, ys, xs ++ ys)` derives forwards from lists that already exist. Written as a function, `fn append(xs, ys) = xs ++ ys`, it is a relation a query can run backwards: `append(xs, ys, [1, 2])` gives every split. Floor solves against values, never with logic variables in data, so it runs backwards only what has finitely many answers (see [equations.md](equations.md)).
-- **No hypothetical queries.** `without at N` asks "what if this scene never happened?" in tests. λProlog's "assuming q, does p hold?" inside a query is missing (foundations.md §2.3).
+- **No hypothetical queries.** A test can ask "what if?" of the whole program, with [a setup of its own](language.md#a-setup-of-its-own). λProlog's "assuming q, does p hold?" inside a query is missing (foundations.md §2.3).
 - **Facts and rules can't share a relation.** `fact bird("tweety")` plus `rule bird(x) if penguin(x)` is an error, and needs a base relation (`sparrow`) and a rule. This is deliberate (only actors change facts), but it is the first thing a Prolog programmer hits.
 - **`forall` through a cycle** needs a relation of its own, as described above.
 
 ## Future time, in tests
 
-A rule describes one tick and can't wait for a later one, so future-time temporal logic lives in tests, which see the whole run. Four operators, checked over the run with the finite-trace semantics (LTLf: what is still owed when the program stops counts as not done):
+A rule describes one tick and can't wait for a later one, so future-time temporal logic lives in tests, which see the whole run. `always` and `eventually` are checked over the run with the finite-trace semantics (LTLf: what is still owed when the program stops counts as not done). Everything else is a query in which a tick is a value: `q at t` holds for each tick at which `q` does. That is first-order logic over the run, which can say all that temporal logic can (Kamp 1968).
 
 <!--
 ```floor
@@ -123,21 +123,26 @@ at 2 { @cart <- add("coffee", 1) }
 -->
 
 ```floor more
+rule over_budget() if total(n), n > budget()
+
 test "the cart puts itself right" {
   expect always items(n), n <= 10                       // G: at every tick
   expect eventually unpriced("caviar")                  // F: at some tick
-  expect total(t), t > budget() leads to total(u), u <= budget() within 1
-  expect total(t), t > budget() only after in_cart("coffee", _)
+  // whenever it goes over budget, it is back within it a tick later
+  expect forall over_budget() at t, not over_budget() at t - 1 { not over_budget() at t + 1 }
+  // it never does before there is coffee
+  expect forall over_budget() at t { in_cart("coffee", _) at u, u <= t }
 }
 ```
 
-- `p leads to q within N` is the **response** pattern (G(p → F≤N q)). Each answer of `p`, *when it becomes true*, must be followed by an answer of `q`, with `p`'s variables, at that tick or within N after. Without `within`, by the end of the run. It is edge-triggered, like `when`, because facts persist: `asked(c, q)` stays true after the question is answered, and a level-triggered reading would demand a fresh answer at every tick, which a brief response (a door that opens for one tick) can't give. The first version checked every tick, and the event-calculus test in `tests/logics.test.ts` showed why that is wrong.
-- `q only after p` is the **precedence** pattern: no answer of `q` before `p`, with `q`'s variables, has held.
-- A failure names the tick and the answer that broke it: `total(t), t > budget() became true at tick 4 (t = 19.5), and total(u), u <= budget() didn't hold by tick 5`, which is what [examples/03-reactive.floor](../examples/03-reactive.floor) prints with scene 5 deleted. A pass says how: `3 answers of asked(c, q), each followed; the longest wait was 2 ticks`, or that it held vacuously (`p never held, so nothing was owed`).
-- They work with `without at N`: "if this scene never happened, the alarm would never be answered".
-- `always`, `eventually`, `leads to`, `within`, `only after` are only words in an expectation, so `always(x)` can still be a relation. Like `expect` they are respelled per syntax: the two-letter syntax writes `ex al !answered(…)`, `ex asked(c, q) to answered(c, q) wi 2` and `ex q af p`, and front matter can rename them (`leads_to: followed by`). A respelling can't start with a word that would continue the query before it (`and`, `or`, `by`, `at`, …).
+- The first is the **response** pattern of Dwyer, Avrunin and Corbett (G(p → F≤N q)), with `forall p at t { q at u, u >= t, u <= t + N }`. It is asked when `p` *becomes* true, as `when` is, because facts persist: `asked(c, q)` stays true after the question is answered. The second is **precedence**: no `q` before `p`.
+- "Keeps coming back" and "until" need nothing new: `forall now(t) at t { q at u, u >= t }`, and `q at u, forall now(t) at t, t < u { p at t }`.
+- A failure names what it isn't true of, such as the tick at which the total became too large.
+- They work in [a setup of its own](language.md#a-setup-of-its-own): "if this scene never happened, the alarm would never be answered".
 
-This is where Floor's reactive side and its logic meet. A `when` reacts to an answer that becomes true. `leads to` is the specification of that reaction ("every order is answered within 2 ticks"), checked over the run. A program's reactions are its implementation, and its tests can now state, in the same queries, what the reactions are for.
+Floor had words for the two patterns first (`leads to … within`, `only after`), and for a deadline (`by`). They were [cut](core.md#what-floor-has-too-much-of): `at t` says all three, and reads like any other query.
+
+This is where Floor's reactive side and its logic meet. A `when` reacts to an answer that becomes true. A test is the specification of that reaction ("every order is answered within 2 ticks"), checked over the run.
 
 ## What to do next, cheapest first
 
