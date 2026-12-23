@@ -202,3 +202,18 @@ at 1 { @p <- go(1) }
     }
   });
 });
+
+describe("what is written as a message or an effect", () => {
+  it("is found from received and emitted", () => {
+    const src = `actor P() { pub on go(x) { emit print(x) } }
+spawn @p is P()
+rule went(who, x) if received(who, go(x))
+at 1 { @p <- go(1) }
+test "t" { expect received(@p, go(_)) at 1  expect emitted(print(1)) by 1 }`;
+    const { symbols } = indexProgram(DEFAULT_SYNTAX.parse(src), src, DEFAULT_SYNTAX);
+    const at = (id: string) => symbols.get(id)!.uses.map((l) => src.slice(l.offset, l.end));
+    expect(at("<-go")).toEqual(["go", "go", "go", "go"]); // handled, asked about, sent, expected
+    expect(at("!print").length).toBeGreaterThanOrEqual(2);
+    expect([...symbols.keys()].filter((k) => k.startsWith("?") || k === "go" || k === "print" || k === "received")).toEqual([]);
+  });
+});

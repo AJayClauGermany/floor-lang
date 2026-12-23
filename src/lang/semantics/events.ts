@@ -28,6 +28,7 @@ import { Ctor, isEvent } from "./values.ts";
 /** Their columns. */
 const EVENTS = { received: ["actor", "message"], emitted: ["effect"] } as const;
 type EventName = keyof typeof EVENTS;
+export const EVENT_NAMES: readonly string[] = Object.keys(EVENTS);
 
 /** The relations there are without being declared, and their columns: the clock's, and those of events the program doesn't name something itself. */
 export function givenRelations(ast: Program): Map<string, readonly string[]> {

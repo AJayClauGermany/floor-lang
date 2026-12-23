@@ -10,6 +10,7 @@
 
 import { BUILTIN_NAMES, stdNames, STD, type Atom, type BodyItem, type Decl, type Expr, type Handler, type Loc, type Program, type SourceToken, type Stmt, type Syntax, type TestItem, type Trivia, type TypeExpr } from "../lang/index.ts";
 import { declaredParams, relationParams, relationRefs } from "../lang/semantics/generics.ts";
+import { EVENT_NAMES } from "../lang/semantics/events.ts";
 import { isPattern, patVars } from "../lang/semantics/interp.ts";
 
 export type SymbolKind =
@@ -132,7 +133,8 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
   }
   const rules = ast.decls.filter((d): d is Extract<Decl, { k: "rule" }> => d.k === "rule");
   const { params: relational } = relationParams(rules, declaredParams(ast.decls));
-  const known = new Set(["now", ...globals.keys()]);
+  const events = EVENT_NAMES.filter((n) => !globals.has(n));
+  const known = new Set(["now", ...events, ...globals.keys()]);
   const isFn = (n: string) => (globals.has(n) ? globals.get(n) === "function" : BUILTIN_NAMES.includes(n));
   /** Expressions that name a relation rather than a value: what a definition over relations is given. */
   let relNames: ReadonlySet<Expr> = new Set();
@@ -194,7 +196,7 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
     else {
       const id = scope.find(name); // a relation this definition is given
       if (id && !globals.has(name)) { const s = symbols.get(id); if (s) { if (loc) s.uses.push(loc); } else if (loc) define(id, name, "parameter", loc, loc); }
-      else if (name !== "now") lower(name, loc, isFn(name) ? undefined : "relation");
+      else if (name !== "now" && !events.includes(name)) lower(name, loc, isFn(name) ? undefined : "relation");
     }
     return loc;
   };
@@ -202,9 +204,19 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
     const loc = relation(a.rel, scope, a.loc, a.dot && a.args[0] ? a.args[0].loc.end : undefined);
     let from = loc?.end;
     for (const x of a.args) {
+      if (event(a.rel, x, a.args, scope)) continue;
       if (x.k === "var") varAt(x, scope, a.loc, from); else expr(x, scope);
       if (x.k === "var" && from !== undefined) from = find(x.name, a.loc, from)?.end ?? from;
     }
+  };
+
+  /** `received(@ben, learn(_))`: its last argument names a message or an effect, not a function. */
+  const event = (rel: string, x: Expr, args: Expr[], scope: Scope): boolean => {
+    if (!events.includes(rel) || x !== args.at(-1) || x.k !== "call" || x.fn.k !== "var") return false;
+    const name = x.fn.name, loc = find(name, x.fn.loc) ?? find(name, x.loc);
+    if (rel === "received") use(`<-${name}`, name, "message", loc); else use(`!${name}`, name, "effect", loc);
+    x.args.forEach((y) => expr(y, scope));
+    return true;
   };
 
   function expr(e: Expr, scope: Scope): void {
@@ -217,7 +229,12 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
       case "list": e.items.forEach(go); if (e.rest) go(e.rest); break;
       case "record": if (e.spread) go(e.spread); e.fields.forEach((f) => go(f.value)); break;
       case "field": go(e.obj); break;
-      case "call": go(e.fn); e.args.forEach(go); break;
+      case "call": {
+        const rel = e.fn.k === "var" ? e.fn.name : "";
+        if (!events.includes(rel)) go(e.fn);
+        for (const a of e.args) if (!event(rel, a, e.args, scope)) go(a);
+        break;
+      }
       case "qcall": ownField(e.cls, e.name, e.loc); e.args.forEach(go); break;
       case "unary": go(e.e); break;
       case "binary": go(e.l); go(e.r); break;

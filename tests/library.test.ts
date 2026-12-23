@@ -234,7 +234,7 @@ describe("the library of relations", () => {
     const fn = compile(`fn equal(a, b) = a == b\nshow equal(1, 2)`);
     expect(fn.hints.map((h) => h.loc?.line)).toEqual([1]);
     expect(fn.hints[0].message).toMatch(/equal\(r, s\)/);
-    // `total` is left to programs, which want it for a sum: the library says `connex`
+    // `total` is left to programs, which want it for a sum: the library says `comparable`
     expect(compile("fn total(xs) = xs.fold(0, (a, b) => a + b)\nshow total([1, 2])").hints).toEqual([]);
     // a program that uses the library, or names nothing it has, gets no hint
     expect(compile(`fact e(1, 2)\nrule q(y) if closure(e, 1, y)`).hints).toEqual([]);

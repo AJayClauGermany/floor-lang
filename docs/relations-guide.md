@@ -143,7 +143,7 @@ They're ordinary Floor, in [src/lang/std/relations.ts](../src/lang/std/relations
 
 ## 4. Domains: properties that depend on who exists
 
-Reflexivity, connexity and complement depend on *which* individuals there are, so they take a domain. A domain can be an actor class:
+Reflexivity, comparability and complement depend on *which* individuals there are, so they take a domain. A domain can be an actor class:
 
 ```floor
 actor Person(name) {
@@ -299,7 +299,7 @@ Parallel values (stage 3a) and relations as values (question 7) are research, wi
 Notes on any of these help decide the roadmap's open questions:
 
 1. Did you mark relation parameters with `: Relation`? Did it help a reader, or was it noise?
-2. Did the shadowing hint appear where you meant your own name? Would you rather the library's name were different? `total` became `connex` for that reason ([decision 11](relation-roadmap.md#11-connex-not-total)), and there may be a better word.
+2. Did the shadowing hint appear where you meant your own name? Would you rather the library's name were different? `total` became `comparable` for that reason ([decision 11](relation-roadmap.md#11-comparable-not-total)).
 3. Did the `_` hint catch a real mistake, or warn about a merge you wanted?
 4. Did you want an open-ended span, or one over real numbers ([deferred](relation-roadmap.md#12-defaults-that-now-stand))?
 5. Did you want to write `let x where …` in the console or a function body ([answered no](relation-roadmap.md#12-defaults-that-now-stand), so far)?

@@ -399,7 +399,7 @@ export class Interp {
         return ctx.self;
       case "now":
         if (ctx.now === undefined) {
-          throw new FloorError(`${this.q("now")} is only available in handlers and in at and when blocks (rules use the ${this.frontend?.word("now") ?? "now"}(t) relation)`, e.loc);
+          throw new FloorError(`${this.q("now")} is only available in rules, handlers, and at and when blocks. Give a function the tick it needs`, e.loc);
         }
         return ctx.now;
       case "wild": throw new FloorError(`${this.q("wild")} can only be used in patterns`, e.loc);

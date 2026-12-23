@@ -420,7 +420,7 @@ function hint(c: Context, e: EffectKind, label: string): string {
   if (c === "init") return "Compute it from the constructor parameters only.";
   if (c === "value") return "It is computed before the program runs.";
   if (e === "state") return "{q:self} and {q:assign} only exist inside an actor's handlers.";
-  if (c === "rule" && e === "time") return "Rules read the clock as a relation: {w:now}(t).";
+  if (c === "rule" && e === "time") return "Write {w:now} in the rule itself, and give the function the tick.";
   if (c === "when" && e === "writes") return "In Floor, rules only request actions: send a message to an actor that owns this change.";
   if (c === "when" && e === "spawns") return "Send a message to an actor that does.";
   if (c === "console" && (e === "writes" || e === "spawns")) return "Facts change through actors: send one a message.";

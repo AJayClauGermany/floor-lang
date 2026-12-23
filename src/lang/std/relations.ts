@@ -43,7 +43,7 @@ pub relation subset_gap(r: Relation, s: Relation, x, y) if r(x, y), not s(x, y)
 pub relation subset(r: Relation, s: Relation) if not subset_gap(r, s, _, _)
 pub relation equal(r: Relation, s: Relation) if subset(r, s), subset(s, r)
 
-// Relative to a domain d: what is reflexive, connex or a complement depends on which
+// Relative to a domain d: what is reflexive, comparable or a complement depends on which
 // individuals there are, not only on the pairs.
 pub rule identity(d, x, x) if d(x)
 pub relation restrict(r: Relation, d: Relation, x, y) if r(x, y), d(x), d(y)
@@ -54,7 +54,7 @@ pub relation reflexive(r: Relation, d: Relation) if not reflexivity_gap(r, d, _)
 pub relation irreflexivity_gap(r: Relation, d: Relation, x) if d(x), r(x, x)
 pub relation irreflexive(r: Relation, d: Relation) if not irreflexivity_gap(r, d, _)
 pub relation comparable_gap(r: Relation, d: Relation, x, y) if d(x), d(y), not r(x, y), not r(y, x)
-// connex: every two individuals are related, one way round or the other. Not "total", which
+// comparable: every two individuals are related, one way round or the other. Not "total", which
 // programs want for a sum.
 pub relation comparable(r: Relation, d: Relation) if not comparable_gap(r, d, _, _)
 pub relation complement(r: Relation, d: Relation, x, y) if d(x), d(y), not r(x, y)

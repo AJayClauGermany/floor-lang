@@ -121,7 +121,7 @@ export function hostContract(prog: CompiledProgram): HostContract {
     inputs,
     effects: [...effects].map(([name, e]) => {
       const tys = prog.typing.emits.get(name) ?? [];
-      const params = e.names.map((n, i) => inferred(n ?? `arg${i + 1}`, tys[i]));
+      const params = e.names.map((n, i) => inferred(prog.offers?.get(name)?.params?.[i] ?? n ?? `arg${i + 1}`, tys[i]));
       return { name, params, from: [...e.from] };
     }),
     signals,

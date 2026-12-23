@@ -121,7 +121,7 @@ rule by_road(x, y, d) if shortest(road, x, y, d)
 - **Reasoning.** Learners shouldn't need an import before the first `closure`, so the environment has it; a host that wants imports to be explicit passes `env: []`. Shadowing must never stop a program, but it shouldn't be silent either.
 - **Alternatives.** Requiring an import everywhere: possible now that there are modules, and an [open question](design-next.md#modules). A prefix on every name: rejected. A warning: rejected, because shadowing is legitimate.
 - **Longer term (research).** A wider standard library, as Python's: relational algebra, sets, integer domains, mathematics, probability and statistics, constraints and solving, written in Floor or natively, with the difference invisible where the observable semantics are the same. The library is already grouped that way (relations, domains, sets, spans, worlds, evidence), so each group can become a module.
-- **Known effect, since removed.** Two learner examples define `total` ([00-learn](../examples/00-learn.floor), [03-reactive](../examples/03-reactive.floor)) and showed the hint. The library now says `connex` ([decision 11](#11-connex-not-total)).
+- **Known effect, since removed.** Two learner examples define `total` ([00-learn](../examples/00-learn.floor), [03-reactive](../examples/03-reactive.floor)) and showed the hint. The library now says `comparable` ([decision 11](#11-comparable-not-total)).
 - **Tests.** [library tests](../tests/library.test.ts).
 
 ### 4. Arity, set operations and domains
@@ -187,11 +187,11 @@ rule by_road(x, y, d) if shortest(road, x, y, d)
 
 **Accepted, implemented.** `[x for x in [3, 1, 3]]` is `[3, 1, 3]`, and a `for` block runs once per element. Facts still come sorted, each once. See [why, and how](list-comprehensions.md).
 
-- **Left to do.** The hint on a sum or count over a list with repeats is for one release. Whether sets, and lists whose elements are unique, become types of their own is [open](list-comprehensions.md#what-was-decided).
+- **Left to do.** The hint on a sum or count over a list with repeats was for one release, and is gone. Whether sets, and lists whose elements are unique, become types of their own is [open](list-comprehensions.md#what-was-decided).
 
-### 11. `connex`, not `total`
+### 11. `comparable`, not `total`
 
-**Accepted, unstable: the library's `total(r, d)` is now `connex(r, d)`, with `connexity_gap`.** Programs want `total` for a sum, and learners met the hint in their first lessons. `connex` is the usual word for "any two are related, one way or the other", but not a familiar one. A better word may still replace it.
+**Accepted, unstable: the library's `total(r, d)` is now `comparable(r, d)`, with `comparable_gap`.** Programs want `total` for a sum, and learners met the hint in their first lessons. The word for "any two are related, one way or the other" is `connex`, which it was called first, but few know it. "Connected" means something else for graphs.
 
 ### 12. Defaults that now stand
 
@@ -320,7 +320,7 @@ Domains are unary relations, Boolean tests or integer spans. Spawning an actor w
 
 ## Open questions
 
-The ten questions that stood here are answered: 2 in [decision 8](#8-a-calculation-that-fails), 8 in [decision 11](#11-connex-not-total) (the other library names stay), and the rest in [decision 12](#12-defaults-that-now-stand). Narrowing across rules, raised since, is [decision 13](#13-conditions-narrow-a-search-in-another-rule), probability [decision 14](#14-joint-distributions-are-ordinary-rules), and large joint rules [decision 15](#15-a-large-joint-rule-is-worked-out-where-it-is-used). These remain. None blocks what is implemented. [Open questions](questions.md) lists them with those of the other documents, and a suggestion for each.
+The ten questions that stood here are answered: 2 in [decision 8](#8-a-calculation-that-fails), 8 in [decision 11](#11-comparable-not-total) (the other library names stay), and the rest in [decision 12](#12-defaults-that-now-stand). Narrowing across rules, raised since, is [decision 13](#13-conditions-narrow-a-search-in-another-rule), probability [decision 14](#14-joint-distributions-are-ordinary-rules), and large joint rules [decision 15](#15-a-large-joint-rule-is-worked-out-where-it-is-used). These remain. None blocks what is implemented. [Open questions](questions.md) lists them with those of the other documents, and a suggestion for each.
 
 1. **Should a relation that can be listed be worked out where it is used too?** Listing 40,000 pairs so that one rule can keep one of them takes about 290 ms, and working them out there 0.3 ms. But listing is done once, and shows the facts in the playground.
    - *Options:* a word on the rule that asks for it; or let the planner decide from how it is used, which makes speed harder to predict.
@@ -330,11 +330,10 @@ The ten questions that stood here are answered: 2 in [decision 8](#8-a-calculati
    - *Default now:* give each variable a domain.
 3. **Should a failed calculation be undefined instead of rejecting the tick?** See [decision 8](#8-a-calculation-that-fails). *Default now:* reject.
 4. **Is 10 million the right limit?** It takes a few seconds on a laptop, which is long for a user interface and short for a batch job. *Default now:* 10 million, set by the host.
-5. **Is there a better word than `connex`?** See [decision 11](#11-connex-not-total).
-6. **Should the most likely assignment be found one variable at a time too?** `max([w for joint(a, b, c, w)])` goes through every assignment. The same method works with "largest" in place of "sum", but a program mostly wants to know *which* assignment, and there may be several.
+5. **Should the most likely assignment be found one variable at a time too?** `max([w for joint(a, b, c, w)])` goes through every assignment. The same method works with "largest" in place of "sum", but a program mostly wants to know *which* assignment, and there may be several.
    - *Options:* make `max` and `min` of a product quick, and leave finding the assignment to a query `joint(a, b, c, w), w = best`, which narrows nothing today; or a library relation that gives the best assignments.
    - *Default now:* only for a model small enough to go through.
-7. **Should a model's variables be data?** A chain with one variable for each day, or a network that is itself a set of facts, can't be written as one sum. Over ticks it can be done with `prev`, as in [the example](../examples/15-probability.floor).
+6. **Should a model's variables be data?** A chain with one variable for each day, or a network that is itself a set of facts, can't be written as one sum. Over ticks it can be done with `prev`, as in [the example](../examples/15-probability.floor).
    - *Default now:* no. It needs an algorithm over factors as data, and an example that asks for it.
 
 ## Findings

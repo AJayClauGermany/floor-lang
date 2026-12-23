@@ -145,7 +145,7 @@ describe("a program's typed world", () => {
         record: [{ name: "band", field: "band", type: { def: "band-type" } }, { name: "power", field: "power", type: { def: "power" } }],
       },
     ]);
-    expect(plan.effects.map((e) => `${e.name}(${e.params.map((p) => `${p.name}: ${printWit(p.type)}`).join(", ")})`)).toEqual(["heater(room: string, power: power)", "notify(arg1: string)"]);
+    expect(plan.effects.map((e) => `${e.name}(${e.params.map((p) => `${p.name}: ${printWit(p.type)}`).join(", ")})`)).toEqual(["heater(room: string, power: power)", "notify(text: string)"]);
     expect(plan.inputs.map((i) => `${camel(i.name)}(${i.params.map((p) => printWit(p.type)).join(", ")})`)).toEqual(["roomReading(actor, f64)", "roomSetTarget(actor, f64)"]);
     expect(plan.signals.map((s) => `${s.name}: ${s.cols.map(printWit).join(", ")}`)).toEqual(["heat: string, f64", "feels: string, band-type"]);
     expect(plan.functions.map((f) => `${f.name} -> ${printWit(f.result)}`)).toEqual(["fahrenheit -> f64", "demand -> f64", "band -> band-type", "advice -> advice-result"]);
