@@ -297,6 +297,19 @@ test "looking for numbers" {
 
 This doesn't try a million pairs. Each condition narrows the numbers the others have to look at (the first here says that neither can be over 10), so the first query tries ten. It works for `+ - * %`, `abs` and comparisons of whole numbers, whether they come from `range`, a list or facts. It never changes an answer, only how many candidates are tried: one that might be right is tried in full. Other conditions work too, but narrow nothing.
 
+The candidates can have a rule of their own:
+
+```floor
+rule sides(a, b, c) if a in range(1, 1000), b in range(a, 1000), c in range(b, 1000)
+rule triple(a, b, c) if sides(a, b, c), a + b + c = 1000, a * a + b * b = c * c
+
+test "a rule with too many facts to list" {
+  expect triple(200, 375, 425)
+}
+```
+
+Floor lists a rule's facts and then reads them, but `sides` has 166 million. A relation that would pass 200,000 is worked out where it is used instead, together with the conditions there, as if its query had been written in place. A hint says so. This works for a relation with one rule that isn't recursive, draws on ranges and lists written in the program, and can't fail. Anything else with that many facts is an error, and so is asking for all of them.
+
 A search can still be too large. A tick may try 10 million candidates, unless its host says otherwise. One that needs more is [rejected](#one-tick): an unfinished search has no answer, and "none found yet" must not become "there is none".
 
 **Aggregation** uses comprehensions: `n = len([c for parent(p, c)])`, `t = sum([cost for line(item, cost)])`, `oldest = min([y for born(_, y)])`. Read `[c for parent(p, c)]` as "every `c`, for each answer to `parent(p, c)`". A comprehension produces one element per distinct solution of its own variables, so name every variable that tells rows apart (`line(item, cost)`, not `line(_, cost)`, or two items with the same cost count once). Variables that also appear outside the comprehension are inputs: they group the result.

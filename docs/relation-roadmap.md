@@ -35,7 +35,7 @@ What has been built and tested so far points to the same structure under each ro
 | Ordinary value | One known result. | A relation with one row and no choice columns. | Implemented (every value) |
 | Alternative value | Several possible results. | Rows over a choice's identity: `root(x)` has rows `-4`, `4`. | Implemented in queries (experiment D); prototype for expressions ([parallel values](parallel-values.md)) |
 | Domain | Which values are admissible. | A one-column relation, a test, or integer spans `s(lo, hi)`. | Implemented (stage 3, `set_*`, `span_*`) |
-| Constrained value | Values satisfying relationships or conditions. | The rows of a join, filtered by the constraints. | Implemented in queries. Conditions on whole numbers narrow each other before values are tried (stage 6) |
+| Constrained value | Values satisfying relationships or conditions. | The rows of a join, filtered by the constraints. | Implemented in queries. Conditions on whole numbers narrow each other before values are tried, also through a rule too large to list (stage 6) |
 | Weighted value | Results with explicit weights. | Rows with a weight column, keyed by assignment. | Implemented as library definitions (`normalize`, `weight_gap`) |
 | Probabilistic value | Results with a justified distribution. | Weights normalized over disjoint, exhaustive assignments, under a stated model. | Stage 5a baselines and `normalize_by`; joint distributions are stage 5b |
 | Expression value | A computation stored, composed or evaluated later. | A relation from its free variables to its result. | Research ([first-class](first-class.md)) |
@@ -207,6 +207,16 @@ Asked as open questions, and answered with the default. Each says what would reo
 | Marks on relation parameters (`&edge`) | No. `: Relation` is the optional mark. | Readers mistake them for values. |
 | Probability factors as ordinary relations | Yes, after search. Stage 5b can start. | |
 
+### 13. Conditions narrow a search in another rule
+
+**Decided:** narrow across rules now, and build joint probabilities (stage 5b) after it.
+
+- **What it means.** `rule sides(a, b, c)` can name every candidate and `rule triple(a, b, c)` can pick from them, without `sides` being listed first.
+- **How.** The rule is put in place of the atom that uses it, so both are one query. Passing bounds down into a call (magic sets) would also reach recursive rules, but needs a relation for each way of asking. Nothing here rules it out.
+- **When.** Only for a relation that would certainly pass 200,000 facts, which was an error. So no program that worked before is evaluated differently. The checker finds out with a short trial, and gives a hint.
+- **What stays the same.** Answers, their order, errors and explanations are those of listing it. `why triple(200, 375, 425)` still shows `sides(200, 375, 425)`.
+- **What a host sees.** `rt.query` and `rt.select` work, with conditions. `rt.relation("sides")` is an error, because an incomplete list must not look complete.
+
 ## Progress
 
 `npm test` covers the implemented examples and the stage 3a prototype.
@@ -223,7 +233,7 @@ Asked as open questions, and answered with the default. Each says what would reo
 | 5. Evidence and aggregation | **Implemented**: `noisy_or` over causes keyed by source. Combining along recursive derivations (semirings) is **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
 | 5a. Bayesian refinement | **Implemented**: `normalize`, `normalize_by`, `weight_gap`, `no_support(_by)`, matching experiment E per observer and the weighted roots. Movement models and delayed reports are **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
 | [5b. Joint distributions and inference](#5b-joint-distributions-and-inference) | **Accepted** (factors are relations from assignments to weights), not started. | |
-| [6. Constraint propagation](#6-constraint-propagation) | **Implemented** for whole numbers within one query. Across rules, and for other domains, it is **research**. | [search.ts](../src/lang/semantics/search.ts), [search tests](../tests/search.test.ts) |
+| [6. Constraint propagation](#6-constraint-propagation) | **Implemented** for whole numbers, within a query and [through rules too large to list](#13-conditions-narrow-a-search-in-another-rule). Through functions, and for other domains, it is **research**. | [search.ts](../src/lang/semantics/search.ts), [demand.ts](../src/lang/semantics/demand.ts), [search tests](../tests/search.test.ts), [demand tests](../tests/demand.test.ts) |
 | [6a. Iterative refinement and convergence](#6a-iterative-refinement-and-convergence) | **Implemented** in the host: `rt.runUntil(query)`, `--until`. No syntax. | [until tests](../tests/until.test.ts) |
 | [6b. Interchangeable solvers](#6b-interchangeable-solvers) | **First experiment done**: narrowing against trying everything, in one runtime. Choosing solvers from outside is still **proposed**. | [Solver design](solvers.md#first-experiment), [search tests](../tests/search.test.ts) |
 | [7. Optional solver integration](#7-optional-solver-integration) | **Parked**, not started. | |
@@ -289,11 +299,11 @@ Domains are unary relations, Boolean tests or integer spans. Spawning an actor w
 
 ## Open questions
 
-The ten questions that stood here are answered: 2 in [decision 8](#8-a-calculation-that-fails), 8 in [decision 11](#11-connex-not-total) (the other library names stay), and the rest in [decision 12](#12-defaults-that-now-stand). The work since raised these. None blocks what is implemented.
+The ten questions that stood here are answered: 2 in [decision 8](#8-a-calculation-that-fails), 8 in [decision 11](#11-connex-not-total) (the other library names stay), and the rest in [decision 12](#12-defaults-that-now-stand). Narrowing across rules, raised since, is [decision 13](#13-conditions-narrow-a-search-in-another-rule). These remain. None blocks what is implemented.
 
-1. **Should conditions narrow each other across rules?** Today they do within one query. With `rule pair(x, y) if x in range(0, 1000), y in range(0, 1000), x + y = 10`, the query `pair(x, y), x > 8` works out every pair first.
-   - *Options:* expand a rule that isn't recursive into the query that uses it; or pass what is known about a call down into its rule (magic sets). The first is simple and repeats work, the second is general and changes the engine.
-   - *Default now:* write the conditions in one query.
+1. **Should a relation that can be listed be worked out where it is used too?** Listing 40,000 pairs so that one rule can keep one of them takes about 290 ms, and working them out there 0.3 ms. But listing is done once, and shows the facts in the playground.
+   - *Options:* a word on the rule that asks for it; or let the planner decide from how it is used, which makes speed harder to predict.
+   - *Default now:* only relations that can't be listed. A smaller one can have its conditions written in one query.
 2. **Should two equations be solved together without a domain?** `x + y = 10, x - y = 2` has one answer, and Floor says that neither can be solved alone. Elimination would find it for linear equations.
    - *Cost:* over floating-point numbers, a solution that is exact on paper may not check, and one that checks may be missed ([solvers](solvers.md#correct-answers-can-still-be-incomplete)).
    - *Default now:* give each variable a domain.
@@ -668,7 +678,7 @@ Use the [round-trip story](../examples/10-roundtrip.floor) to distinguish a tell
 
 ### 6. Constraint propagation
 
-**Status: implemented for whole numbers within one query**, without new syntax ([search.ts](../src/lang/semantics/search.ts)). The deferred research below is still open.
+**Status: implemented for whole numbers**, within a query ([search.ts](../src/lang/semantics/search.ts)) and through rules too large to list ([demand.ts](../src/lang/semantics/demand.ts)), without new syntax. The deferred research below is still open.
 
 **What was built.** When a query reaches the first variable that has something to gain, it takes the bounds of every variable whose values can be known ahead: from `range`, from a list, or from a column of facts. Each condition narrows the bounds of its variables, which can narrow another's, until nothing changes. This is repeated after every choice. So the parts of a query constrain each other, whichever order they are written in.
 
@@ -684,7 +694,22 @@ It covers `+ - * %`, `abs`, comparisons, equations and values worked out on the 
 
 The last row is the cost: looking ahead takes about 7 µs each time a search starts. These are best of four on one machine, not a benchmark.
 
-**What it doesn't do.** Narrow through a derived relation, a function of the program's own or a comprehension ([open question 1](#open-questions)); remember single values that are ruled out, only bounds (so five queens gains little); choose which variable to try first; or prune by the best answer so far, for `min` and `max`. Weighted search, below, waits for stage 5b.
+**Through rules.** A relation with too many facts to list is worked out where it is used ([decision 13](#13-conditions-narrow-a-search-in-another-rule)). Each of these was an error before:
+
+| Rules | Candidates | Time |
+|---|---|---|
+| All `a <= b <= c` below 1,000; then `a + b + c = 1000` and Pythagoras | 62,390 | 54 ms |
+| All pairs up to 1,000; then `x + y = 10, x - y = 2` | 10 | 0.3 ms |
+| The same, counting pairs with `x + y = 50` | 102 | 3 ms |
+| All triples below 500; then a sum that is a fact, with two facts changing each tick | 65 a tick | 1.3 ms a tick |
+
+The trial costs the checker 30 to 90 ms for each such relation, and 280 ms in the slowest chain measured. A rule whose ranges multiply to 200,000 or less has no trial.
+
+It takes one rule that isn't recursive, with ranges and lists written in the program, whole-number conditions that can't fail, facts apart from those numbers, and `not`. Two rules for one relation, `prev`, a key or a `min` column, and a use inside a function still need it listed.
+
+On 4,100 random programs over five ticks, with small relations treated this way too, every fact, effect, error, violation and host query matched listing them. The comparison also found a wrong answer that was there before: a count inside a comprehension that depended on the comprehension's own variable (`[[x, len([y for e(x, y)])] for n(x)]`) counted for every `x` at once. That is fixed.
+
+**What it doesn't do.** Narrow through a function of the program's own or a comprehension's result; remember single values that are ruled out, only bounds (so five queens gains little); choose which variable to try first; or prune by the best answer so far, for `min` and `max`. Weighted search, below, waits for stage 5b.
 
 **Goal:** Reduce candidate generation without changing the solution set. Start with finite integer domains, equalities and bounds. Treat general simultaneous equations and continuous models as separate research problems.
 
