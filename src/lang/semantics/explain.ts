@@ -99,7 +99,7 @@ const MAX_SOLUTIONS = 20000;
 export class Explainer {
   private orders = new Map<string, Map<string, Map<string, number>>>();
 
-  constructor(private readonly prog: CompiledProgram, private readonly history: readonly TickRecord[]) {}
+  constructor(readonly prog: CompiledProgram, private readonly history: readonly TickRecord[]) {}
 
   private db(r: TickRecord): DbView {
     const get = (rel: string) => r.derived.get(rel) ?? r.base.get(rel);

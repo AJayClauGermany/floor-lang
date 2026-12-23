@@ -207,6 +207,8 @@ export interface CompiledProgram {
   /** The library and built-in functions it was compiled with, to compile it again the same way. */
   library?: Program;
   builtins?: ReadonlyMap<string, string>;
+  /** The same program with one more relation worked out where it is used: one of `interp.demand.candidates` (demand.ts). */
+  unlist(rel: string): CompiledProgram;
 }
 
 /** A relation's name for people: a view is named after its check, reaction or watch. */
@@ -631,19 +633,26 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
       exprReads.forEach((r) => nonPos.add(r));
       return { posAtoms, nonPos, exprReads, formulaReads };
   };
-  const compileRule = (d: Extract<Decl, { k: "rule" }>) => {
-      const asWritten = interp.plan(d.body, new Set(), undefined, d.head.args);
+  /** What the engine runs for a rule, given its plan as it is written. */
+  const linkRule = (d: Extract<Decl, { k: "rule" }>, asWritten: Plan, interp: Interp) => {
       const run = interp.demand!.rule(d);
       const plan = run === d ? asWritten : { ...interp.plan(run.body, new Set(), undefined, run.head.args), locals: asWritten.locals };
       const { posAtoms, nonPos, exprReads, formulaReads } = analyse(run);
       const deltaPlans = new Map<number, Plan>();
       for (const { index } of posAtoms) deltaPlans.set(index, interp.plan(run.body, new Set(), index, run.head.args));
+      return { decl: run, head: run.head, plan, ...(run === d ? {} : { written: { plan: asWritten, ...analyse(d) } }), deltaPlans, posAtoms, nonPos, exprReads, formulaReads };
+  };
+  const compiled: { d: Extract<Decl, { k: "rule" }>; plan: Plan }[] = []; // for each rule, what it was made from
+  const compileRule = (d: Extract<Decl, { k: "rule" }>) => {
+      const asWritten = interp.plan(d.body, new Set(), undefined, d.head.args);
+      const linked = linkRule(d, asWritten, interp);
       for (const h of d.head.args) {
         if (findExpr(h, (e) => e.k === "wild", true)) throw new FloorError(`${q("wild")} can't be used in a rule head: every column needs a value`, h.loc);
       }
       const gen = temporal.generated.get(d);
       const lib = libraryOf.get(written.get(d) ?? d);
-      rules.push({ id: rules.length, decl: run, head: run.head, plan, ...(run === d ? {} : { written: { plan: asWritten, ...analyse(d) } }), deltaPlans, posAtoms, nonPos, exprReads, formulaReads, src: gen ? generatedSrc(gen) : header(d), ...(lib ? { library: libraryRule(lib, frontend) } : {}) });
+      compiled.push({ d, plan: asWritten });
+      rules.push({ id: rules.length, ...linked, src: gen ? generatedSrc(gen) : header(d), ...(lib ? { library: libraryRule(lib, frontend) } : {}) });
   };
   // a rule written for an instance says which one, and where it was asked for
   const instanceOf = new Map([...generic.origin].map(([rule, inst]) => [generic.written.get(rule) ?? rule, inst]));
@@ -769,7 +778,8 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
 
   // ---- pass 5 (after the views exist): stratification ----
   const strata: Stratum[] = [];
-  attempt(() => strata.push(...stratify(rels, rules).map((s) => (s.rels.some((r) => interp.demand!.has(r)) ? { ...s, onDemand: true } : s))));
+  const strataOf = (rules: RuleInfo[], interp: Interp) => stratify(rels, rules).map((s) => (s.rels.some((r) => interp.demand!.has(r)) ? { ...s, onDemand: true } : s));
+  attempt(() => strata.push(...strataOf(rules, interp)));
 
   // ---- pass 8: statements in actors and at-blocks; spawns ----
   type SCtx = { where: "actor" | "at" | "when"; cls?: ActorClass; vars: Set<string> };
@@ -851,6 +861,23 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   });
 
   const byHead = new Map(ruleDecls.map((d) => [d.head.rel, d]));
+  const allHints = (interp: Interp) => [
+    ...generic.shadowed.map((x) => new FloorError(
+      `'${x.name}' is also the name of a library definition, ${x.name}(${x.lib.head.args.map((a) => (a.k === "var" ? a.name : "…")).join(", ")}). ` +
+        `Here '${x.name}' means this program's own; rename it to use the library's.`, x.loc, "check")),
+    ...comprehensionHints(source, frontend),
+    ...interp.demand!.names().map((rel) => new FloorError(
+      `'${rels.get(rel)!.instance ? relLabel({ rels, generics: generic } as unknown as CompiledProgram, rel) : rel}' has too many facts to list (more than ${(opts.most ?? MAX_FACTS).toLocaleString("en-US")}), so they are worked out where they are used, together with the conditions there.`, byHead.get(rel)!.head.loc, "check")),
+  ].sort((a, b) => byPlace(a.loc, b.loc));
+  const unlist = (prog: CompiledProgram, rel: string): CompiledProgram => {
+    const interp = prog.interp.variant(prog.interp.demand!.with([rel]));
+    const rules = prog.rules.map((r, i) => {
+      const { id, src, library } = r, { d, plan } = compiled[i];
+      return { id, ...linkRule(d, plan, interp), src, ...(library ? { library } : {}) };
+    });
+    const next: CompiledProgram = { ...prog, interp, rules, strata: strataOf(rules, interp), hints: allHints(interp), unlist: (rel) => unlist(next, rel) };
+    return next;
+  };
   const prog: CompiledProgram = {
     ast, source, actorOnly, shown: formulas.shown, frontend, interp, catalog: interp.catalog, rels, strata, rules, facts, actors, interfaces,
     spawns: ast.decls.filter((d): d is Extract<Decl, { k: "spawn" }> => d.k === "spawn"),
@@ -862,14 +889,8 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     pubs: new Set(source.decls.flatMap((d) => (d.pub && "name" in d ? [d.name] : []))),
     typing: { rels: new Map(), fields: new Map(), fns: new Map(), ctorOwner: new Map(), emits: new Map(), ctors: new Map() },
     warnings: [],
-    hints: [
-      ...generic.shadowed.map((x) => new FloorError(
-        `'${x.name}' is also the name of a library definition, ${x.name}(${x.lib.head.args.map((a) => (a.k === "var" ? a.name : "…")).join(", ")}). ` +
-          `Here '${x.name}' means this program's own; rename it to use the library's.`, x.loc, "check")),
-      ...comprehensionHints(source, frontend),
-      ...interp.demand.names().map((rel) => new FloorError(
-        `'${rels.get(rel)!.instance ? relLabel({ rels, generics: generic } as unknown as CompiledProgram, rel) : rel}' has too many facts to list (more than ${(opts.most ?? MAX_FACTS).toLocaleString("en-US")}), so they are worked out where they are used, together with the conditions there.`, byHead.get(rel)!.head.loc, "check")),
-    ].sort((a, b) => byPlace(a.loc, b.loc)),
+    hints: allHints(interp),
+    unlist: (rel) => unlist(prog, rel),
     effects,
     generics: { generics: generic.generics, instances: generic.instances },
     ...(opts.library ? { library: opts.library } : {}),

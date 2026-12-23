@@ -290,6 +290,7 @@ function runProgram(fresh: boolean) {
     if (!(e instanceof FloorError)) throw e;
     errors = [e];
   }
+  prog = rt.prog; // running it can find that a relation is too large to list
   const prints = rt.history.map(fingerprint);
   rippled = new Set();
   if (prevPrints && !fresh) {
@@ -816,6 +817,7 @@ function runConsole(input: string) {
     if (stmts && stmts.some((x) => x.k !== "let")) {
       if (sel !== rt.tick) sel = rt.tick;
       const rec = rt.performStmts(stmts);
+      prog = rt.prog;
       consoleInputs.push(line);
       prevPrints?.push(fingerprint(rec));
       sel = rec.tick;

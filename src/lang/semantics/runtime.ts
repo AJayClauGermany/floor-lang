@@ -158,7 +158,8 @@ function copyData(v: Value): Value {
 const copyRow = (row: Tuple): Value[] => row.map(copyData);
 
 export class Runtime {
-  readonly prog: CompiledProgram;
+  /** The program. It becomes a variant of itself when a relation gets too large to list (demand.ts). */
+  prog: CompiledProgram;
   tick = -1;
   base = new Map<string, TupleSet>();
   derived = new Map<string, TupleSet>();
@@ -243,6 +244,7 @@ export class Runtime {
     let stats: StratumStat[] = [];
     try {
       const res = evaluate(p, this.base, null, changes);
+      this.prog = res.prog;
       this.derived = res.derived;
       this.aggs = res.aggs;
       this.viewErrors = res.viewErrors;
@@ -447,7 +449,9 @@ export class Runtime {
     let violations: Violation[] = [];
     if (work.spent) errors[errors.length - 1].message += ROLLED_BACK; // a handler's search wasn't finished
     let attempt = work.spent ? null : this.commit(t, buf, working, errors);
+    const before = this.prog;
     if (attempt) {
+      this.prog = attempt.prog;
       const failed = errors.length;
       violations = [...this.keyViolations(attempt.derived, attempt.changes), ...this.runChecks(this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, errors)];
       if (violations.some((v) => v.level === "never")) rejected = true;
@@ -457,11 +461,13 @@ export class Runtime {
     if (!attempt || rejected) {
       // roll back: the tick happens, but none of its changes do
       buf = newBuffer(this.spawnCount);
+      this.prog = before;
       this.interp.allow(this.opts.searchLimit);
       const failedViolations = violations;
       const again: TickRecord["errors"] = [];
       attempt = this.commit(t, buf, new Map(), again);
       if (!attempt) return this.stop(t, labels, messages, failedViolations, errors, work.tried);
+      this.prog = attempt.prog;
       violations = [...failedViolations, ...this.runChecks(this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, again).filter((v) => v.level === "warn")];
       // what still fails without the tick's changes, once
       for (const e of again) if (!errors.some((x) => x.loc === e.loc && x.from === e.from)) errors.push(e);
@@ -592,7 +598,7 @@ export class Runtime {
       }
       const res = evaluate(p, base, this.derived, changes, this.base, this.aggs, this.viewErrors, this.undef);
       for (const [r, d] of res.deltas) if (d.added.length || d.removed.length) changes.set(r, d);
-      return { base, derived: res.derived, undef: res.undef, aggs: res.aggs, viewErrors: res.viewErrors, actors, stats: res.stats, changes, spawned, origins };
+      return { prog: res.prog, base, derived: res.derived, undef: res.undef, aggs: res.aggs, viewErrors: res.viewErrors, actors, stats: res.stats, changes, spawned, origins };
     } catch (e) {
       if (!(e instanceof FloorError)) throw e;
       errors.push({ message: `${e.message}${ROLLED_BACK}`, loc: e.loc, from: "commit" });
@@ -960,7 +966,8 @@ export class Runtime {
   private explainerCache: Explainer | null = null;
   private get explainer(): Explainer {
     this.interp.allow(this.opts.searchLimit);
-    return (this.explainerCache ??= new Explainer(this.prog, this.history));
+    if (this.explainerCache?.prog !== this.prog) this.explainerCache = new Explainer(this.prog, this.history);
+    return this.explainerCache;
   }
 
   /** Why each fact matching `rel(args)` holds at a tick (at most `max` of them). Open arguments (`_`, variables) match anything. */

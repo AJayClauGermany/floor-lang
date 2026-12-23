@@ -173,6 +173,7 @@ it("gives what listing gives on random programs, as facts change", () => {
   const run = (src: string, queries: string[], most: number | undefined, exhaustive: boolean) => {
     const rt = new Runtime(compile(src, { most }), { searchLimit: Infinity });
     rt.prog.interp.exhaustive = exhaustive;
+    rt.prog.interp.demand!.candidates.clear(); // those found while it runs may fail less: tests/probability.test.ts
     rt.init();
     try { for (let t = 0; t < 4; t++) rt.step(); } catch (e) { return { out: [said((e as Error).message)], lazy: 0 }; }
     const out = rt.history.flatMap((r) => [

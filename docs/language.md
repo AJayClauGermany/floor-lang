@@ -309,7 +309,7 @@ test "a rule with too many facts to list" {
 }
 ```
 
-Floor lists a rule's facts and then reads them, but `sides` has 166 million. A relation that would pass 200,000 is worked out where it is used instead, together with the conditions there, as if its query had been written in place. A hint says so. This works for a relation with one rule that isn't recursive, draws on ranges and lists written in the program, and can't fail. Anything else with that many facts is an error, and so is asking for all of them.
+Floor lists a rule's facts and then reads them, but `sides` has 166 million. A relation that would pass 200,000 is worked out where it is used instead, together with the conditions there, as if its query had been written in place. A hint says so. This works for a relation with one rule that isn't recursive and only joins, compares and calculates: no comprehension, `let`, `match` or lambda in it. It can draw on ranges, as here, or on facts, such as [a probability model](#probability). A calculation in it then fails only if something needs that fact. Anything else with that many facts is an error, and so is asking for all of them.
 
 A search can still be too large. A tick may try 10 million candidates, unless its host says otherwise. One that needs more is [rejected](#one-tick): an unfinished search has no answer, and "none found yet" must not become "there is none".
 
@@ -524,7 +524,24 @@ test "seeing Ben says where Cara is" {
 }
 ```
 
-Listing the joint relation, `both`, suits a small model. For a larger one put the factors in the sum itself, `sum([p * q * … for ben(b, p), …])`, so that it can be added up [one variable at a time](#queries).
+So write the whole model once, as a rule like `both`, and ask each question as a short sum over it. It can be large. Here are a million ways to put six people in ten rooms, where each is probably near the next:
+
+```floor
+rule room(r) if r in range(0, 10)
+rule near(r, s, 1 / pow(4, abs(r - s))) if room(r), room(s)
+rule party(a, b, c, d, e, f, p * q * r * s * t) if
+  near(a, b, p), near(b, c, q), near(c, d, r), near(d, e, s), near(e, f, t)
+
+// the first is in room 0: where is the last?
+rule last_weight(f, sum([w for party(0, b, c, d, e, f, w)])) if room(f)
+
+test "a million arrangements" {
+  expect len([0 for party(a, b, c, d, e, f, w)]) = 1000000
+  expect [[f, round(p * 100)] for normalize(last_weight, f, p), p > 0.1] = [[0, 30], [1, 30], [2, 20], [3, 11]]
+}
+```
+
+A model with more than 200,000 facts isn't listed. Its rule takes the place of each `party(…)`, and the sum is done [one variable at a time](#queries), as if the factors had been written there. So the size to watch isn't the number of assignments, but how many variables the factors tie together at once. A question that isn't a sum or a count, such as the largest weight, still goes through every assignment.
 
 `unstable_probability` has what else a model may need. It has to be imported:
 

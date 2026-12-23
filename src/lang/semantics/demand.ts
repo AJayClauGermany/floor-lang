@@ -9,14 +9,22 @@
 // which narrows every variable (search.ts) and finds the one answer in a few hundred tries.
 //
 // This is done only for a relation that certainly can't be listed, because it would pass
-// MAX_FACTS: then its rule draws on ranges and lists that are known here, and a short trial
-// finds more facts than that. Every other relation is listed, as always. So this never
-// makes a program that works without it do more, or anything else.
+// MAX_FACTS. Every other relation is listed, as always. So this never makes a program that
+// works without it do more, or anything else. There are two ways to find out:
 //
-// The answers must be those of listing the facts and reading them, so also the failures. A
-// rule is put in place only if it can't itself fail: its conditions compare whole numbers
-// that stay exact, with nothing to divide by zero. Its other atoms and `not`s read facts,
-// and those are now read by the rule that uses it, which is how it learns of their changes.
+// - Before the program runs: the rule draws on ranges and lists that are known here, and a
+//   short trial finds more facts than that (`tooMany`).
+// - While it runs, for a rule whose number of facts depends on others, such as the join of
+//   the factors of a probability model (`candidates`). Its facts are counted, without going
+//   through them, by the method of eliminate.ts, or else it is listed until it is too large.
+//   The runtime then goes on with a variant of the program (checker.ts, `unlist`).
+//
+// The answers must be those of listing the facts and reading them, so also the failures. In
+// the first case a rule is put in place only if it can't itself fail: its conditions compare
+// whole numbers that stay exact, with nothing to divide by zero. In the second, a calculation
+// that fails is reported by whatever needs that fact, so no answer is drawn from a missing
+// one. Its other atoms and `not`s read facts, and those are now read by the rule that uses
+// it, which is how it learns of their changes.
 //
 // Where a relation can't be replaced (`why candidate(3, 4, 5)`, a host that lists it), a
 // LazySet runs its rule for what is asked (engine.ts, tuples.ts).
@@ -25,7 +33,7 @@ import type { Atom, BodyItem, Decl, Expr } from "../core/model.ts";
 import { FloorError } from "../core/errors.ts";
 import type { RelInfo } from "./checker.ts";
 import { rename } from "./formulas.ts";
-import { exprRelations, isPattern, itemRel, refs, type Interp } from "./interp.ts";
+import { exprRelations, itemRel, patVars, refs, type Interp } from "./interp.ts";
 import { RANGE, forward, numeric, type Box, type Num } from "./search.ts";
 import { MAX_FACTS } from "./tuples.ts";
 import { Builtin, Env, key } from "./values.ts";
@@ -33,13 +41,45 @@ import { Builtin, Env, key } from "./values.ts";
 type RuleDecl = Extract<Decl, { k: "rule" }>;
 interface Template { head: Expr[]; body: BodyItem[]; vars: string[] }
 
+/** A relation that may turn out to have too many facts to list. */
+export interface Candidate {
+  head: Expr[];
+  body: BodyItem[];
+  /** `len([0 for its rule's body])`, telling solutions apart by the columns that are variables: it has at least that many facts. */
+  count?: Extract<Expr, { k: "call" }>;
+}
+
 /** The relations that are worked out where they are used, and how a query is rewritten to do that. */
 export class Demand {
   private readonly rules = new Map<string, Template>();
   private bodies = new WeakMap<BodyItem[], BodyItem[]>();
   private origin = new WeakMap<BodyItem[], BodyItem[]>();
   private count = 0;
-  constructor(private readonly interp: Interp) {}
+  private readonly given = new Map<string, { head: Expr[]; body: BodyItem[] }>();
+  /** Those that may have to be added while the program runs. */
+  readonly candidates = new Map<string, Candidate>();
+  constructor(private readonly interp: Interp, /** how many facts are too many */ readonly most = MAX_FACTS) {}
+
+  /** These relations and some of the candidates. */
+  with(names: Iterable<string>): Demand {
+    const all = new Map(this.given);
+    for (const n of names) all.set(n, this.candidates.get(n)!);
+    const out = new Demand(this.interp, this.most), done = new Set<string>();
+    out.count = this.count;
+    const visit = (rel: string) => {
+      const t = all.get(rel);
+      if (!t || done.has(rel)) return;
+      done.add(rel);
+      const reads = new Set<string>();
+      for (const it of t.body) itemRelations(this.interp, it, reads);
+      reads.forEach(visit); // a rule it uses is put in place first
+      out.add(rel, t.head, out.body(t.body));
+      out.given.set(rel, t);
+    };
+    [...all.keys()].forEach(visit);
+    for (const [rel, c] of this.candidates) if (!all.has(rel)) out.candidates.set(rel, c);
+    return out;
+  }
 
   has(rel: string) { return this.rules.has(rel); }
   get size() { return this.rules.size; }
@@ -49,6 +89,7 @@ export class Demand {
     const vars = new Set<string>();
     for (const it of body) itemNames(it, vars);
     this.rules.set(rel, { head, body, vars: [...vars].filter((n) => !n.startsWith("%")) }); // %range is a function
+    this.given.set(rel, { head, body });
     this.bodies = new WeakMap(); // what was rewritten without it
   }
 
@@ -131,6 +172,11 @@ function simple(e: Expr): boolean {
   }
 }
 
+function itemRelations(interp: Interp, it: BodyItem, out: Set<string>) {
+  if (it.k === "atom" || it.k === "not") out.add(itemRel(it));
+  for (const e of it.k === "atom" || it.k === "not" ? it.atom.args : it.k === "guard" ? [it.e] : it.k === "forall" ? [] : [it.pat, it.e]) exprRelations(e, interp.isRel, out, interp.fnReads);
+}
+
 function itemNames(it: BodyItem, out: Set<string>) {
   if (it.k === "atom" || it.k === "not") it.atom.args.forEach((a) => refs(a, out));
   else if (it.k === "guard") refs(it.e, out);
@@ -151,7 +197,7 @@ export function findDemand(interp: Interp, rules: RuleDecl[], queries: BodyItem[
     if (ds.length > 1 || info?.kind !== "derived" || info.keys || info.lattice || info.past || info.view) banned.add(rel);
   }
   for (const r of rels.values()) if (r.of) banned.add(r.of); // `prev` keeps its facts
-  if ([...byRel.keys()].every((r) => banned.has(r))) return new Demand(interp);
+  if ([...byRel.keys()].every((r) => banned.has(r))) return new Demand(interp, most);
 
   /** What a rule's body reads, and whether one is under a plain `not`; nothing if it has an error. */
   const reads = (body: BodyItem[], head: Expr[]) => {
@@ -160,8 +206,7 @@ export function findDemand(interp: Interp, rules: RuleDecl[], queries: BodyItem[
       for (const raw of body) {
         const it = interp.normalize(raw);
         if (it.k === "atom" || it.k === "not") { all.add(it.atom.rel); if (it.k === "not") not.add(it.atom.rel); }
-        const exprs = it.k === "atom" || it.k === "not" ? it.atom.args : it.k === "guard" ? [it.e] : it.k === "forall" ? [] : [it.pat, it.e];
-        for (const e of exprs) exprRelations(e, interp.isRel, all, interp.fnReads);
+        itemRelations(interp, it, all);
       }
       for (const e of head) exprRelations(e, interp.isRel, all, interp.fnReads);
     } catch (e) { if (!(e instanceof FloorError)) throw e; }
@@ -186,8 +231,39 @@ export function findDemand(interp: Interp, rules: RuleDecl[], queries: BodyItem[
   /** May have facts that are neither true nor false: some relation depends on itself through `not`. */
   const undefinedFacts = (rel: string) => [...under(rel)].some((r) => [...graph.get(r)?.not ?? []].some((q) => q === r || under(q).has(r)));
 
+  /** Relations of some that a rule or another query reads in a way that needs their facts. */
+  const needed = (d: Demand) => {
+    const left = new Set<string>();
+    for (const b of [...rules.map((d) => ({ body: d.body, args: d.head.args })), ...queries.map((body) => ({ body, args: [] }))]) {
+      try {
+        const r = d.rule({ k: "rule", head: { rel: "", args: b.args, loc: NOWHERE }, body: b.body, loc: NOWHERE });
+        for (const rel of reads(r.body, r.head.args).all) if (d.has(rel)) left.add(rel);
+      } catch (e) { if (!(e instanceof FloorError)) throw e; }
+    }
+    return left;
+  };
+  /** The other relations that could be worked out where they are used, if they turn out too large. */
+  const later = (out: Demand) => {
+    const may = new Map<string, Candidate>();
+    for (const [rel, [d]] of byRel) {
+      if (banned.has(rel) || out.has(rel) || under(rel).has(rel) || undefinedFacts(rel)) continue;
+      try {
+        const c = candidate(interp, d);
+        if (c) may.set(rel, c);
+      } catch (e) { if (!(e instanceof FloorError)) throw e; }
+    }
+    for (;;) {
+      out.candidates.clear();
+      may.forEach((c, rel) => out.candidates.set(rel, c));
+      const left = may.size ? needed(out.with(may.keys())) : [];
+      let changed = false;
+      for (const rel of left) if (may.delete(rel)) changed = true;
+      if (!changed) return out;
+    }
+  };
+
   for (;;) {
-    const out = new Demand(interp);
+    const out = new Demand(interp, most);
     const done = new Set<string>();
     const visit = (rel: string) => {
       if (done.has(rel)) return;
@@ -201,18 +277,91 @@ export function findDemand(interp: Interp, rules: RuleDecl[], queries: BodyItem[
       } catch (e) { if (!(e instanceof FloorError)) throw e; } // the checker reports it
     };
     [...byRel.keys()].forEach(visit);
-    if (!out.size) return out;
+    if (!out.size) return later(out);
     // a rule that reads one in some other way needs its facts
-    const left = new Set<string>();
-    for (const b of [...rules.map((d) => ({ body: d.body, args: d.head.args })), ...queries.map((body) => ({ body, args: [] }))]) {
-      try {
-        const r = out.rule({ k: "rule", head: { rel: "", args: b.args, loc: NOWHERE }, body: b.body, loc: NOWHERE });
-        for (const rel of reads(r.body, r.head.args).all) if (out.has(rel)) left.add(rel);
-      } catch (e) { if (!(e instanceof FloorError)) throw e; }
-    }
-    if (!left.size) return out;
+    const left = needed(out);
+    if (!left.size) return later(out);
     left.forEach((r) => banned.add(r));
   }
+}
+
+/**
+ * A rule that can be put in place of an atom, whatever its facts: a join, with conditions
+ * and calculations. Its atoms' arguments are matched as they are, and no name in it means
+ * something else where it is put.
+ */
+function candidate(interp: Interp, d: RuleDecl): Candidate | null {
+  const items = d.body.map((it) => interp.normalize(it));
+  for (const it of items) {
+    if (it.k === "forall") return null;
+    if ((it.k === "atom" || it.k === "not") && !it.atom.args.every(simple)) return null;
+  }
+  if (!items.some((it) => it.k === "atom" || it.k === "in")) return null;
+  // functions it uses: by a name that no variable of another rule can hide
+  const locals = new Set(interp.plan(d.body, new Set(), undefined, d.head.args).locals);
+  const inner = new Set<string>(); // variables of the queries inside its conditions
+  if (!inside(items, inner) || !d.head.args.every((a) => inside(a, inner))) return null;
+  const names = new Set<string>();
+  items.forEach((it) => itemNames(it, names));
+  d.head.args.forEach((a) => refs(a, names));
+  const to = new Map<string, string>();
+  for (const n of names) {
+    const v = interp.globals.get(n);
+    if (v === undefined || locals.has(n) || n.startsWith("%")) continue;
+    if (inner.has(n) || interp.fnReads.has(n)) return null;
+    to.set(n, `%.${n}`);
+    interp.globals.set(`%.${n}`, v);
+  }
+  // in a rule, `x in xs` asks whether x is in the list: a fact is one however often it is found
+  const body = (rename(items, to) as BodyItem[]).map((it) => interp.asIs(it.k === "in" ? { ...it, once: true } : it)), head = rename(d.head.args, to) as Expr[];
+
+  // how many facts are there at least?
+  const shown = new Set(head.flatMap((h) => (h.k === "var" ? [h.name] : [])));
+  let counted = body;
+  for (let n = -1; n !== counted.length;) {
+    // `w = p * q`, which nothing else needs: a column, but not one that tells more facts apart
+    n = counted.length;
+    counted = counted.filter((it) => {
+      if (it.k !== "bind") return true;
+      const x = [it.pat, it.e].find((e) => e.k === "var" && locals.has(e.name)) as { name: string } | undefined;
+      const others = new Set<string>();
+      for (const o of counted) if (o !== it) itemNames(o, others);
+      if (!x || others.has(x.name) || refs(it.pat === (x as unknown) ? it.e : it.pat).has(x.name)) return true;
+      shown.delete(x.name);
+      return false;
+    });
+  }
+  if (!shown.size || !counted.length) return { head, body };
+  const hide = new Map([...locals].filter((n) => !shown.has(n)).map((n) => [n, `_%.${n}`]));
+  const loc = d.loc;
+  return {
+    head, body, count: {
+      k: "call", fn: { k: "var", name: "%len", loc }, loc,
+      args: [{ k: "comp", head: { k: "num", v: 0, loc }, body: (rename(counted, hide) as BodyItem[]).map((it) => interp.asIs(it)), loc }],
+    },
+  };
+}
+
+/**
+ * Collect the names that queries inside a condition give a value, or say that it has
+ * something that can't be put in place: a hidden variable doesn't tell solutions apart, so
+ * a query there may only ask whether there is an answer (`forall`, `not (...)`), and what
+ * a lambda, let or match names could be the name of a variable it is put with.
+ */
+function inside(x: unknown, out: Set<string>, empty = false): boolean {
+  if (!x || typeof x !== "object") return true;
+  if (Array.isArray(x)) return x.every((v) => inside(v, out, empty));
+  const o = x as Expr & Record<string, unknown>;
+  if (o.k === "lambda" || o.k === "let" || o.k === "match" || (o.k === "comp" && !empty)) return false;
+  if (o.k === "comp") {
+    for (const it of o.body) {
+      if (it.k === "atom") it.atom.args.forEach((a) => patVars(a, out));
+      else if (it.k === "in") patVars(it.pat, out);
+      else if (it.k === "bind") { patVars(it.pat, out); patVars(it.e, out); }
+    }
+  }
+  const e = o.k === "call" && o.fn.k === "var" && o.fn.name === "%empty";
+  return Object.entries(o).every(([k, v]) => k === "loc" || k === "c" || inside(v, out, e));
 }
 const NOWHERE = { line: 0, col: 0, offset: 0, end: 0 };
 

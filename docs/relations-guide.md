@@ -292,7 +292,7 @@ npm run floor -- examples/11-relations.floor --ticks
 
 ## What isn't there yet
 
-Parallel values (stage 3a) and relations as values (question 7) are research, with notes and prototypes: [Parallel values](parallel-values.md) and [Relations, functions, expressions and constraints as values](first-class.md). Searches over whole numbers are [narrowed](language.md#queries) by their conditions (stage 6). Joint distributions and external solvers (stages 5b and 7) are not started. The [roadmap](relation-roadmap.md#progress) says what each stage became, and its [open questions](relation-roadmap.md#open-questions) are what would unblock the next round.
+Parallel values (stage 3a) and relations as values (question 7) are research, with notes and prototypes: [Parallel values](parallel-values.md) and [Relations, functions, expressions and constraints as values](first-class.md). Searches over whole numbers are [narrowed](language.md#queries) by their conditions (stage 6). [Joint distributions](language.md#probability) are ordinary rules (stage 5b). External solvers (stage 7) are not started. The [roadmap](relation-roadmap.md#progress) says what each stage became, and its [open questions](relation-roadmap.md#open-questions) are what would unblock the next round.
 
 ## What to look for while trying it
 

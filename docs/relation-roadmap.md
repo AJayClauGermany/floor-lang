@@ -205,7 +205,7 @@ Asked as open questions, and answered with the default. Each says what would reo
 | Weights combined along recursive rules | Deferred. A `max` column already finds the best path in a graph with cycles. | A model needs the *sum* over paths. |
 | A form that counts rows | No. Name the column that tells rows apart. | Bags become a type (decision 10). |
 | Marks on relation parameters (`&edge`) | No. `: Relation` is the optional mark. | Readers mistake them for values. |
-| Probability factors as ordinary relations | Yes: [decision 14](#14-joint-distributions-are-ordinary-rules). | |
+| Probability factors as ordinary relations | Yes: [decision 14](#14-joint-distributions-are-ordinary-rules), at any size: [decision 15](#15-a-large-joint-rule-is-worked-out-where-it-is-used). | |
 
 ### 13. Conditions narrow a search in another rule
 
@@ -213,7 +213,7 @@ Asked as open questions, and answered with the default. Each says what would reo
 
 - **What it means.** `rule sides(a, b, c)` can name every candidate and `rule triple(a, b, c)` can pick from them, without `sides` being listed first.
 - **How.** The rule is put in place of the atom that uses it, so both are one query. Passing bounds down into a call (magic sets) would also reach recursive rules, but needs a relation for each way of asking. Nothing here rules it out.
-- **When.** Only for a relation that would certainly pass 200,000 facts, which was an error. So no program that worked before is evaluated differently. The checker finds out with a short trial, and gives a hint.
+- **When.** Only for a relation that would certainly pass 200,000 facts, which was an error. So no program that worked before is evaluated differently. The checker finds out with a short trial, and gives a hint. Where that depends on facts, the program finds out as it runs ([decision 15](#15-a-large-joint-rule-is-worked-out-where-it-is-used)).
 - **What stays the same.** Answers, their order, errors and explanations are those of listing it. `why triple(200, 375, 425)` still shows `sides(200, 375, 425)`.
 - **What a host sees.** `rt.query` and `rt.select` work, with conditions. `rt.relation("sides")` is an error, because an incomplete list must not look complete.
 
@@ -227,6 +227,16 @@ Asked as open questions, and answered with the default. Each says what would reo
 - **What can differ.** The last few digits of a sum of fractions. Whole numbers are the same.
 - **When it declines.** If a calculation fails, a number overflows, or a product is too small to be a number, everything is added up after all. So an error means what it always did.
 - **Too small to be a number.** `unstable_probability` works with logarithms, for evidence whose chance would round to 0 and look impossible. It has to be imported, so `log` and `exp` clash with nobody's names.
+
+### 15. A large joint rule is worked out where it is used
+
+**Decided:** `rule joint(a, b, c, p * q * r) if …` is put in place in the queries that use it once it is too large to list. So a model is written once, and each question is a short sum over it. There is no new word.
+
+- **When.** Its size depends on facts, so it isn't known until the program runs. When it is evaluated afresh, or an input has grown by a tenth, its facts are first counted one variable at a time, which is quick for a join of small tables. If that can't tell, it is listed until it passes 200,000. Either way it was an error before, so no program that worked is evaluated differently.
+- **For good.** From then on the program does without the list, also if the facts get fewer again. A tick that is rejected changes nothing.
+- **Which rules.** The relation's only rule, not recursive, which joins, compares and calculates. A comprehension, `let`, `match` or lambda in it needs the list, and so do `prev`, a key, a `min` column and a use inside a function.
+- **A fact counts once.** Two ways to the same fact are one fact. So a sum over `joint` is done one variable at a time only if each hidden weight follows from the variables that are named, which is checked against the tables. A table with two weights for one assignment is added up in full, as it means something else.
+- **What can differ.** The last digits of a sum of fractions, as in decision 14; in the tick where the rule gets too large, that can show as a change. And a calculation in the rule that fails is an error only if something needs that fact. The list needed them all.
 
 ## Progress
 
@@ -243,7 +253,7 @@ Asked as open questions, and answered with the default. Each says what would reo
 | 4. Hypothetical worlds | **Implemented**: `possibly`, `necessarily`, `satisfiable` as library definitions, matching the baselines (two-colouring of a path, a triangle with none, a unique solution, an unsupported positive loop, experiment C). Enumerating stable models is **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
 | 5. Evidence and aggregation | **Implemented**: `noisy_or` over causes keyed by source. Combining along recursive derivations (semirings) is **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
 | 5a. Bayesian refinement | **Implemented**: `normalize`, `normalize_by`, `weight_gap`, `no_support(_by)`, matching experiment E per observer and the weighted roots, and `distribution_gap`. A movement model is in [the example](../examples/15-probability.floor). Delayed reports are **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
-| [5b. Joint distributions and inference](#5b-joint-distributions-and-inference) | **Implemented**, exactly, for a fixed set of variables with finitely many values ([decision 14](#14-joint-distributions-are-ordinary-rules)). Approximate inference and the most likely assignment are **deferred**. | [eliminate.ts](../src/lang/semantics/eliminate.ts), [probability.ts](../src/lang/std/probability.ts), [probability tests](../tests/probability.test.ts), [example](../examples/15-probability.floor) |
+| [5b. Joint distributions and inference](#5b-joint-distributions-and-inference) | **Implemented**, exactly, for a fixed set of variables with finitely many values ([decision 14](#14-joint-distributions-are-ordinary-rules)), also of a model that a rule lists ([decision 15](#15-a-large-joint-rule-is-worked-out-where-it-is-used)). Approximate inference and the most likely assignment are **deferred**. | [eliminate.ts](../src/lang/semantics/eliminate.ts), [probability.ts](../src/lang/std/probability.ts), [probability tests](../tests/probability.test.ts), [example](../examples/15-probability.floor) |
 | [6. Constraint propagation](#6-constraint-propagation) | **Implemented** for whole numbers, within a query and [through rules too large to list](#13-conditions-narrow-a-search-in-another-rule). Through functions, and for other domains, it is **research**. | [search.ts](../src/lang/semantics/search.ts), [demand.ts](../src/lang/semantics/demand.ts), [search tests](../tests/search.test.ts), [demand tests](../tests/demand.test.ts) |
 | [6a. Iterative refinement and convergence](#6a-iterative-refinement-and-convergence) | **Implemented** in the host: `rt.runUntil(query)`, `--until`. No syntax. | [until tests](../tests/until.test.ts) |
 | [6b. Interchangeable solvers](#6b-interchangeable-solvers) | **First experiment done**: narrowing against trying everything, in one runtime. Choosing solvers from outside is still **proposed**. | [Solver design](solvers.md#first-experiment), [search tests](../tests/search.test.ts) |
@@ -310,7 +320,7 @@ Domains are unary relations, Boolean tests or integer spans. Spawning an actor w
 
 ## Open questions
 
-The ten questions that stood here are answered: 2 in [decision 8](#8-a-calculation-that-fails), 8 in [decision 11](#11-connex-not-total) (the other library names stay), and the rest in [decision 12](#12-defaults-that-now-stand). Narrowing across rules, raised since, is [decision 13](#13-conditions-narrow-a-search-in-another-rule), and probability [decision 14](#14-joint-distributions-are-ordinary-rules). These remain. None blocks what is implemented.
+The ten questions that stood here are answered: 2 in [decision 8](#8-a-calculation-that-fails), 8 in [decision 11](#11-connex-not-total) (the other library names stay), and the rest in [decision 12](#12-defaults-that-now-stand). Narrowing across rules, raised since, is [decision 13](#13-conditions-narrow-a-search-in-another-rule), probability [decision 14](#14-joint-distributions-are-ordinary-rules), and large joint rules [decision 15](#15-a-large-joint-rule-is-worked-out-where-it-is-used). These remain. None blocks what is implemented.
 
 1. **Should a relation that can be listed be worked out where it is used too?** Listing 40,000 pairs so that one rule can keep one of them takes about 290 ms, and working them out there 0.3 ms. But listing is done once, and shows the facts in the playground.
    - *Options:* a word on the rule that asks for it; or let the planner decide from how it is used, which makes speed harder to predict.
@@ -321,9 +331,9 @@ The ten questions that stood here are answered: 2 in [decision 8](#8-a-calculati
 3. **Should a failed calculation be undefined instead of rejecting the tick?** See [decision 8](#8-a-calculation-that-fails). *Default now:* reject.
 4. **Is 10 million the right limit?** It takes a few seconds on a laptop, which is long for a user interface and short for a batch job. *Default now:* 10 million, set by the host.
 5. **Is there a better word than `connex`?** See [decision 11](#11-connex-not-total).
-6. **Should a joint relation be put into the sums that use it?** `rule joint(a, b, c, p * q * r) if …` reads best, and each question is then one short sum. But the relation is listed first, so it can't pass 200,000 facts. For a larger model every question has to repeat the factors.
-   - *Options:* put its rule in place where it is used, as decision 13 does for ranges. The difficulty is that its size depends on facts, so it isn't known until the program runs. Or a word on the rule that says not to list it, which would answer question 1 too.
-   - *Default now:* write the factors in the sum.
+6. **Should the most likely assignment be found one variable at a time too?** `max([w for joint(a, b, c, w)])` goes through every assignment. The same method works with "largest" in place of "sum", but a program mostly wants to know *which* assignment, and there may be several.
+   - *Options:* make `max` and `min` of a product quick, and leave finding the assignment to a query `joint(a, b, c, w), w = best`, which narrows nothing today; or a library relation that gives the best assignments.
+   - *Default now:* only for a model small enough to go through.
 7. **Should a model's variables be data?** A chain with one variable for each day, or a network that is itself a set of facts, can't be written as one sum. Over ticks it can be done with `prev`, as in [the example](../examples/15-probability.floor).
    - *Default now:* no. It needs an algorithm over factors as data, and an example that asks for it.
 
@@ -699,6 +709,20 @@ These include the 5,000 candidates that are tried first, and most of the time is
 
 **Checked against:** adding everything up, on 2,500 random programs over three ticks (shared causes, conditions, `not`, lists with repeats, groups, disconnected parts, divisions, failures); and independent calculations for the chain, the grid, the alarm, the moving boat and the counts.
 
+**A model as one rule.** With `joint` as a rule of its own, and one sum over it:
+
+| Question | Time |
+|---|---|
+| Chain of 24 (16,777,216 assignments): the last variable | 0.17 s |
+| The first variable, given the last, through a second rule | 0.31 s |
+| How many assignments | 0.82 s |
+| Chain of 60: the last variable | 1.2 s |
+| One cause with 20 effects, two of them seen | 0.2 s |
+
+Each was an error before. A chain takes longer than with the factors in the sum, because the rule is counted first and its query is planned again. For the last one, each effect has to be summed out by itself first: taking the cause first would make a table of every combination.
+
+[The tests](../tests/probability.test.ts) compare small joint rules, listed and put in place, on random programs over four ticks: two weights for one assignment, conditions, `not`, `or`, `forall`, swapped names, evidence through a second rule. That found that a changed sum could leave its old row behind in the tick where a rule got too large, because the old sum came out with another last digit. That tick is now evaluated afresh.
+
 **Rescaling or logarithms?** Both. Each table is scaled by a power of two, which is exact, so a long sum doesn't fade out on the way. It doesn't help if the answer itself is too small to be a number, or if a program multiplies a list of chances. That is what `normalize_log` is for.
 
 **Compared with others.** ProbLog gives a fact a probability and derives the probability of a query, also through recursion, by compiling proofs. Floor can't do that through recursion. WebPPL and Anglican sample, which reaches continuous and unbounded models, approximately. Floor stays finite and exact, and its facts don't become likely: a probability is a column.
@@ -740,7 +764,7 @@ The last row is the cost: looking ahead takes about 7 µs each time a search sta
 
 The trial costs the checker 30 to 90 ms for each such relation, and 280 ms in the slowest chain measured. A rule whose ranges multiply to 200,000 or less has no trial.
 
-It takes one rule that isn't recursive, with ranges and lists written in the program, whole-number conditions that can't fail, facts apart from those numbers, and `not`. Two rules for one relation, `prev`, a key or a `min` column, and a use inside a function still need it listed.
+To find that out before the program runs takes one rule that isn't recursive, with ranges and lists written in the program, whole-number conditions that can't fail, facts apart from those numbers, and `not`. Two rules for one relation, `prev`, a key or a `min` column, and a use inside a function still need it listed. Rules over facts are found out about [as it runs](#15-a-large-joint-rule-is-worked-out-where-it-is-used).
 
 On 4,100 random programs over five ticks, with small relations treated this way too, every fact, effect, error, violation and host query matched listing them. The comparison also found a wrong answer that was there before: a count inside a comprehension that depended on the comprehension's own variable (`[[x, len([y for e(x, y)])] for n(x)]`) counted for every `x` at once. That is fixed.
 

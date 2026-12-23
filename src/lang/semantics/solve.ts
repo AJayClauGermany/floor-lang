@@ -55,6 +55,9 @@ const nonEmpty = (e: Expr) => minLen(e) > 0;
 export class Solver {
   constructor(private interp: Interp, private print: (e: Expr) => string = () => "this") {}
 
+  /** The same, for a variant of the interpreter. */
+  for(interp: Interp): Solver { return new Solver(interp, this.print); }
+
   private unknownIn(e: Expr, unknown: ReadonlySet<string>): string[] {
     return [...refs(e)].filter((n) => unknown.has(n));
   }

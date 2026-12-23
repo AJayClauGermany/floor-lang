@@ -6,9 +6,10 @@ import { Elimination } from "../src/lang/semantics/eliminate.ts";
 // Joint distributions (roadmap, stage 5b): factors are relations from assignments to weights,
 // and large sums of their products are worked out one variable at a time (semantics/eliminate.ts).
 // Every large answer is compared with a calculation made here, and small ones with adding up.
+// A joint relation too large to list is worked out where it is used (semantics/demand.ts).
 
-const start = (src: string, opts: { all?: true; first?: number; limit?: number } = {}) => {
-  const rt = new Runtime(compile(src), { searchLimit: opts.limit });
+const start = (src: string, opts: { all?: true; first?: number; limit?: number; most?: number } = {}) => {
+  const rt = new Runtime(compile(src, { most: opts.most }), { searchLimit: opts.limit });
   if (opts.all) rt.prog.interp.exhaustive = true;
   if (opts.first !== undefined) rt.prog.interp.addFirst = opts.first;
   rt.init();
@@ -178,6 +179,168 @@ describe("a large sum of products is worked out one variable at a time", () => {
     } finally { Elimination.prototype.run = run; }
   });
 });
+
+describe("a joint relation with too many facts to list", () => {
+  const facts = "fact start(0, 0.6), start(1, 0.4), step(0, 0, 0.7), step(0, 1, 0.3), step(1, 0, 0.2), step(1, 1, 0.8)\n";
+  const forward = (n: number, v = [0.6, 0.4]) => { for (let i = 1; i < n; i++) v = [v[0] * 0.7 + v[1] * 0.2, v[0] * 0.3 + v[1] * 0.8]; return v; };
+  const xs = (n: number) => list(n, (i) => `x${i}`).join(", ");
+  const joint = (n: number) => `rule joint(${xs(n)}, p0${list(n - 1, (i) => ` * p${i + 1}`).join("")}) if start(x0, p0)${list(n - 1, (i) => `, step(x${i}, x${i + 1}, p${i + 1})`).join("")}\n`;
+  const lazy = (rt: Runtime) => rt.prog.interp.demand!.names();
+
+  it("is written once and asked many short questions", () => {
+    const n = 24, rt = start(`${facts}relation seen(x)\nfact seen(1)\n${joint(n)}
+      rule given(${xs(n)}, w) if joint(${xs(n)}, w), seen(x${n - 1})
+      rule total(z) if z = sum([w for joint(${xs(n)}, w)])
+      rule count(z) if z = len([0 for joint(${xs(n)}, w)])
+      rule last(x${n - 1}, sum([w for joint(${xs(n)}, w)])) if start(x${n - 1}, _)
+      rule first(x0, sum([w for given(${xs(n)}, w)])) if start(x0, _)`);
+    near(value(rt, "total"), 1);
+    expect(value(rt, "count")).toBe(2 ** n);
+    rt.relation("last").forEach(([x, p]) => near(p as number, forward(n)[x as number]));
+    // seen at the end, and asked about the beginning
+    rt.relation("first").forEach(([x, p]) => near(p as number, forward(n, x ? [0, 0.4] : [0.6, 0])[1]));
+    expect(lazy(rt)).toEqual(["joint", "given"]);
+    expect(rt.prog.hints.map((h) => h.message).join()).toContain("'joint' has too many facts to list (more than 200,000), so they are worked out where they are used");
+    expect(rt.query(`joint(${list(n, (i) => (i === 3 ? "x" : "0")).join(", ")}, w)`).rows.map((q) => q[0])).toEqual([0, 1]);
+    expect(rt.why("last(1, p)")[0].how.k).toBe("rule");
+  }, 30_000);
+
+  it("one cause with many effects: each effect is summed out by itself", () => {
+    const m = 20, ys = list(m, (i) => `y${i}`).join(", "), on = (i: number) => (10 + i) / 100;
+    const rt = start(`fact prior("a", 0.3), prior("b", 0.7)
+      ${list(m, (i) => `fact l${i}("a", 1, ${on(i)}), l${i}("a", 0, ${(90 - i) / 100}), l${i}("b", 1, 0.5), l${i}("b", 0, 0.5)`).join("\n")}
+      rule joint(h, ${ys}, p * ${list(m, (i) => `q${i}`).join(" * ")}) if prior(h, p), ${list(m, (i) => `l${i}(h, y${i}, q${i})`).join(", ")}
+      rule belief(h, sum([w for joint(h, ${ys}, w), y0 = 1, y3 = 0])) if prior(h, _)`);
+    expect(errors(rt)).toEqual([]);
+    rt.relation("belief").forEach(([h, w]) => near(w as number, h === "a" ? 0.3 * on(0) * (1 - on(3)) : 0.7 * 0.25));
+    expect(rt.history[0].tried).toBeLessThan(40_000);
+  });
+
+  it("can get too large while the program runs, also in a tick that is rejected", () => {
+    const n = 12, one = list(n, (i) => `x${i}`), rules = `relation f(x, y, w)\nrelation stop(yes)
+      rule joint(${one.join(", ")}, ${list(n - 1, (i) => `p${i}`).join(" * ")}) if ${list(n - 1, (i) => `f(x${i}, x${i + 1}, p${i})`).join(", ")}
+      rule last(x${n - 1}, sum([w for joint(${one.join(", ")}, w)])) if f(_, x${n - 1}, _)
+      never "stopped" if stop(true), last(2, _)\nwhen last(x, w) { emit is(x, w) }\n`;
+    const more = "insert f(0, 1, 2) insert f(1, 0, 2) insert f(0, 2, 1) insert f(2, 0, 1) insert f(2, 2, 1) insert f(1, 2, 1) insert f(2, 1, 1)";
+    const rt = start(`fact f(0, 0, 0.5), f(1, 1, 0.5)\n${rules}at 1 { insert stop(true) ${more} }\nat 2 { ${more} }\nat 3 { delete f(2, _, _) }`);
+    rt.step();
+    expect([rt.history[1].rejected, lazy(rt), rt.relation("joint").length]).toEqual([true, [], 2]);
+    rt.step(); rt.step();
+    expect(errors(rt)).toEqual([]);
+    expect(lazy(rt)).toEqual(["joint"]);
+    expect(rt.relation("joint", 1)).toHaveLength(2); // as it was listed
+    expect(() => rt.relation("joint", 2)).toThrow("can't be listed");
+    expect(rt.relation("joint", 3)).toHaveLength(3 * 2 ** (n - 1)); // few enough again
+    const sums = (rows: [number, number, number][]) => { let v = [1, 1, 1]; for (let i = 1; i < n; i++) v = [0, 1, 2].map((y) => rows.reduce((s, [a, b, w]) => s + (b === y ? v[a] * w : 0), 0)); return v; };
+    const all: [number, number, number][] = [[0, 0, 0.5], [1, 1, 0.5], [0, 1, 2], [1, 0, 2], [0, 2, 1], [2, 0, 1], [2, 2, 1], [1, 2, 1], [2, 1, 1]];
+    for (const [t, rows] of [[2, all], [3, all.filter((f) => f[0] !== 2)]] as const) {
+      expect(rt.relation("last", t).map((r) => r[0])).toEqual([0, 1, 2]); // and no row of the tick before
+      rt.relation("last", t).forEach(([x, w]) => near(w as number, sums(rows)[x as number]));
+      expect(rt.history[t].effects).toHaveLength(3);
+    }
+  }, 30_000);
+
+  it("counts a fact once, however many ways there are to it", () => {
+    // x = 0 has two weights, and two pairs of them have the same product
+    const src = `fact f(0, 2), f(0, 3), f(1, 5), g(0, 3), g(0, 2), g(1, 1)\nrule joint(x, y, p * q) if f(x, p), g(y, q)\nrule z(sum([w for joint(x, y, w)])) if f(1, _)`;
+    for (const opts of [{}, { most: 4 }, { most: 4, first: 0 }]) expect(value(start(src, opts), "z")).toBe(4 + 6 + 9 + 2 + 3 + 10 + 15 + 5);
+  });
+
+  it("no name in the rule means something else where it is used", () => {
+    const src = `fact f(1, 2), f(2, 3), f(3, 5)\nfn twice(x) = x + x
+      rule pair(a, b, twice(p) * q) if f(a, p), f(b, q), twice(a) > b
+      rule out(b, a, p, twice) if pair(b, a, p), f(q, twice), q = a`;
+    const rows = (most?: number) => { const rt = start(src, { most }); expect(errors(rt)).toEqual([]); expect(lazy(rt).length > 0).toBe(!!most); return rt.relation("out"); };
+    expect(rows(4)).toEqual(rows());
+    expect(rows()).toContainEqual([2, 1, 12, 2]);
+  });
+
+  it("a calculation fails for the facts that something needs", () => {
+    const src = (ask: string) => `fact ${list(700, (i) => `p(${i})`).join(", ")}\nrule share(a, b, a / b) if p(a), p(b)\nrule out(q) if share(6, ${ask}, q)`;
+    expect(value(start(src("3")), "out")).toBe(2);
+    expect(errors(start(src("0")))[0]).toMatch(/Division by zero, where .*= 0/);
+  });
+
+  it("a use that needs the facts still needs them few", () => {
+    const base = `fact ${list(700, (i) => `p(${i})`).join(", ")}\nrule pair(a, b) if p(a), p(b)\n`;
+    expect(errors(start(`${base}rule out(b) if pair(1, b), b < 3`))).toEqual([]);
+    for (const use of ["rule out(b) if prev pair(1, b)", "rule pair(a, 0 - a) if p(a)", "rule out(x) if p(x), any([1], z => pair(x, z))"]) {
+      expect(errors(start(base + use))[0], use).toContain("'pair' has more than 200,000 facts");
+    }
+  }, 30_000);
+});
+
+it("a joint relation worked out where it is used gives what listing it gives, as facts change", () => {
+  let seed = 0;
+  const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; };
+  const pick = <T>(xs: readonly T[]): T => xs[rnd(xs.length)];
+  const mix = <T>(xs: T[]) => { for (let i = xs.length - 1; i > 0; i--) { const j = rnd(i + 1); [xs[i], xs[j]] = [xs[j], xs[i]]; } return xs; };
+  const weight = () => pick(["0.5", "0.25", "2", "3", "1", "0", "0.1", "0.7"]);
+  const program = () => {
+    const vs = ["a", "b", "c", "d"].slice(0, 2 + rnd(3)), lines = ["relation seen(v)", "fact seen(1), seen(2), dom(0), dom(1), dom(2)", "fn twice(x) = x + x"];
+    const body: string[] = [], ps: string[] = [], tables: { rel: string; keys: number }[] = [];
+    vs.forEach((v, i) => {
+      const on = i && rnd(5) ? [pick(vs.slice(0, i)), v] : [v], rel = `f${i}`;
+      const rows = (on.length === 1 ? ["0", "1", "2"] : list(9, (k) => `${k % 3}, ${Math.floor(k / 3)}`)).filter(() => rnd(6));
+      if (rows.length && !rnd(4)) rows.push(pick(rows)); // two weights for one assignment
+      tables.push({ rel, keys: on.length });
+      lines.push(`relation ${rel}(${on.map((_, k) => `k${k}`).join(", ")}, w)`, ...(rows.length ? [`fact ${rows.map((r) => `${rel}(${r}, ${weight()})`).join(", ")}`] : []));
+      if (rnd(8)) ps.push(`p${i}`);
+      body.push(`${rel}(${on.join(", ")}, ${ps.includes(`p${i}`) ? `p${i}` : "_"})`);
+    });
+    body.push(...pick([
+      () => [], () => [], () => [`not seen(${pick(vs)})`], () => [`${pick(vs)} != ${pick(vs)}`], () => [`${pick(vs)} in [1, 2, 1]`], () => [`twice(${pick(vs)}) < 4`],
+      () => [`(not seen(${pick(vs)}) or ${pick(vs)} != 1)`], () => [`forall seen(v), v > 1 { ${pick(vs)} < v }`],
+    ])());
+    const product = ps.join(" * ") || "1", named = rnd(3) === 0;
+    if (named) body.push(`w = ${product}`);
+    const head = vs.filter(() => rnd(6));
+    if (!head.length) head.push(vs[0]);
+    const args = (names = head) => (rnd(3) ? names : mix([...names])).map((v) => (rnd(12) ? v : rnd(2) ? "_" : "1"));
+    lines.push(`rule joint(${head.join(", ")}, ${named ? "w" : product}) if ${mix(body).join(", ")}`, `rule given(${head.join(", ")}, w) if joint(${head.join(", ")}, w), seen(${pick(head)})`);
+    for (let k = 0; k < 4; k++) {
+      const rel = pick(["joint", "given"]), v = pick(head), as = args(), at = `${rel}(${as.join(", ")}, w)`;
+      const f = pick([`sum([w for ${at}])`, `len([0 for ${at}])`, `sum([w * 2 for ${at}])`, `max([0] ++ [w for ${at}])`, `sum([w for ${at}, seen(1)])`, `len([0 for ${rel}(${as.join(", ")}, _)])`, `sum([w * u for ${at}, joint(${as.join(", ")}, u)])`]);
+      lines.push(rnd(2) && as.includes(v) ? `rule s${k}(${v}, ${f}) if dom(${v})` : `rule s${k}(z) if z = ${f}`);
+    }
+    lines.push(`rule out(${head.join(", ")}, w) if joint(${head.join(", ")}, w), w > 0.2`, `rule none(x) if dom(x), not joint(x${", _".repeat(head.length)})`, `when given(${args().join(", ")}, w), w > 0.1 { emit saw(w) }`);
+    const add = () => { const t = pick(tables); return `insert ${t.rel}(${list(t.keys, () => String(rnd(3))).join(", ")}, ${weight()})`; };
+    const drop = () => { const t = pick(tables); return `delete ${t.rel}(${list(t.keys, () => pick(["_", "0", "1", "2"])).join(", ")}, _)`; };
+    lines.push(`at 1 { insert seen(0) ${add()} ${add()} }`, `at 2 { delete seen(1) ${add()} ${drop()} }`, `at 3 { ${add()} ${drop()} insert seen(1) }`);
+    return { src: lines.join("\n"), queries: [`joint(${args().join(", ")}, w)`, `given(${args().join(", ")}, w), w > 0.1`] };
+  };
+  // fractions may be added up in another order
+  const order = (a: readonly Value[], b: readonly Value[]) => { for (let i = 0; i < a.length; i++) { const d = (a[i] as number) - (b[i] as number); if (Math.abs(d) > 1e-9) return d; } return 0; };
+  const close = (a: Value[][], b: Value[][]) => a.length === b.length && a.every((r, i) => order(r, b[i]) === 0);
+  const run = ({ src, queries }: ReturnType<typeof program>, opts: Parameters<typeof start>[1]) => {
+    const rt = start(src, opts);
+    for (let t = 0; t < 4; t++) rt.step();
+    expect(errors(rt), src).toEqual([]);
+    const rows = new Map<string, Value[][]>();
+    for (const r of rt.history) {
+      for (const [n, s] of r.derived) rows.set(`${n} at ${r.tick}`, s.sorted().map((t) => [...t]).sort(order));
+      rows.set(`effects at ${r.tick}`, r.effects.map((e) => [...e.args]).sort(order));
+    }
+    for (const q of queries) rows.set(q, rt.query(q).rows.map((t) => [...t]).sort(order));
+    return { rows, lazy: rt.prog.interp.demand!.size };
+  };
+  const eliminate = Elimination.prototype.run;
+  let used = 0, lazy = 0;
+  Elimination.prototype.run = function (...a) { const v = eliminate.apply(this, a); if (v !== undefined) used++; return v; };
+  try {
+    for (let i = 1; i <= 120; i++) {
+      seed = i * 7919;
+      const p = program(), listed = run(p, { first: 1e9 });
+      for (const first of [0, 1e9]) {
+        const placed = run(p, { most: 4, first });
+        lazy += placed.lazy;
+        for (const [what, rows] of listed.rows) expect(close(rows, placed.rows.get(what)!), `${p.src}\n${what}\nlisted: ${show(rows as Value)}\nin place: ${show(placed.rows.get(what)! as Value)}`).toBe(true);
+      }
+    }
+  } finally { Elimination.prototype.run = eliminate; }
+  expect(lazy).toBeGreaterThan(200);
+  expect(used).toBeGreaterThan(500);
+}, 30_000);
 
 it("gives what adding up gives on random programs, as facts change", () => {
   let seed = 0;

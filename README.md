@@ -280,7 +280,7 @@ npm test
 | `src/lang/semantics/generics.ts`, `src/lang/std/relations.ts` | Rules that take relations, each use expanded into an ordinary relation before checking; and Floor's library of relations (closure, inverse, transitivity_gap, reflexive, sets, integer spans, possible worlds, evidence and weights), written that way in Floor |
 | `src/lang/semantics/interp.ts` | Expressions, patterns, and the query planner/solver shared by every part of the language |
 | `src/lang/semantics/search.ts` | Narrows a search over whole numbers before values are tried |
-| `src/lang/semantics/demand.ts` | Relations with too many facts to list, worked out where they are used so that the conditions there narrow them |
+| `src/lang/semantics/demand.ts` | Relations with too many facts to list, such as a joint distribution, worked out where they are used together with the conditions there |
 | `src/lang/semantics/eliminate.ts` | Large sums of products and counts, worked out one variable at a time |
 | `src/lang/semantics/solve.ts` | Running functions backwards in queries: `square(x) = 16` gives x = -4 and x = 4, checked forwards; what can't be solved is a planning error |
 | `src/lang/semantics/checker.ts` | Checker: names, arities, safety, stratification |

@@ -17,6 +17,13 @@
 // Each stage is itself a query, over some of the comprehension's items and the tables of
 // earlier stages. The ordinary planner orders it, and conditions narrow it (search.ts).
 //
+// A joint model that a rule lists is put in place of the atom that reads it if it is too
+// large (demand.ts). That brings in variables the sum doesn't name, such as each factor's
+// weight. The sum goes through the facts of the joint relation, and those are told apart
+// by the named variables alone: two ways to the same fact count once. So it has to be sure
+// that each hidden weight follows from the named variables, as it does in a table with one
+// weight for each assignment (`follows`).
+//
 // The answer is that of adding every solution up, except that fractions are rounded in
 // another order, so the last few digits can differ. Whole numbers give the same number. A sum is
 // therefore added up as written first, and only one that takes long is done this way
@@ -26,7 +33,7 @@
 import type { BodyItem, Expr } from "../core/model.ts";
 import { FloorError } from "../core/errors.ts";
 import { hasWild, isPattern, patVars, queryNames, refs, type Ctx, type DbView, type Interp, type Plan } from "./interp.ts";
-import { TupleSet } from "./tuples.ts";
+import { LazySet, TupleSet } from "./tuples.ts";
 import { key, type Env, type Value } from "./values.ts";
 
 type Call = Extract<Expr, { k: "call" }>;
@@ -36,7 +43,7 @@ type Comp = Extract<Expr, { k: "comp" }>;
 interface Factor { e: Expr; vars: Set<string>; divide: boolean }
 
 /** A part of the sum that is still to do: an item of the query, a table, or a factor that spans several items. */
-interface Part { vars: Set<string>; item?: BodyItem; place?: string; weight?: string; factors: Factor[] }
+interface Part { vars: Set<string>; item?: BodyItem; place?: string; weight?: string; factors: Factor[]; /** its item has hidden variables that may have several values */ some?: boolean }
 
 interface Stage {
   plan: Plan;
@@ -53,18 +60,23 @@ interface Stage {
   repeats: boolean;
 }
 
+/** Columns of a relation that must decide other columns, for the hidden variables there. */
+interface Follows { rel: string; from: number[]; to: number[] }
+/** A column that must hold numbers only. */
+interface Numbers { rel: string; col: number }
+
 /** The most rows of a table, and the most solutions of a stage that may have to be told apart. */
 const MAX_ROWS = 1_000_000;
 
 export class Elimination {
-  private constructor(private readonly interp: Interp, private readonly stages: Stage[], private readonly constant: Factor[]) {}
+  private constructor(private readonly interp: Interp, private readonly stages: Stage[], private readonly constant: Factor[], private readonly follows: Follows[], private readonly numbers: Numbers[]) {}
 
   /**
    * How to work out `sum`, `len` or `count` of a comprehension this way, with the names in
    * `bound` known. Nothing if it can't be, or if one stage would have to do everything.
    */
   static of(interp: Interp, call: Call, fn: string, bound: ReadonlySet<string>): Elimination | null {
-    try { return plan(interp, call.args[0] as Comp, fn, bound, (s, c) => new Elimination(interp, s, c)); } catch (e) {
+    try { return plan(interp, call.args[0] as Comp, fn, bound, (...parts) => new Elimination(interp, ...parts)); } catch (e) {
       if (e instanceof FloorError) return null; // evaluating it reports the error
       throw e;
     }
@@ -80,6 +92,7 @@ export class Elimination {
 
   private total(env: Env, ctx: Ctx): number {
     const { interp } = this, base = ctx.db!;
+    if (!this.follows.every((f) => decides(base.get(f.rel), f)) || !this.numbers.every((n) => numeric(base.get(n.rel), n.col))) throw DECLINE;
     const tables = new Map<string, TupleSet>();
     const db: DbView = {
       get: (rel) => tables.get(rel) ?? base.get(rel),
@@ -136,6 +149,35 @@ export class Elimination {
 
 const DECLINE = Symbol("decline");
 
+const looked = new WeakMap<object, Map<string, boolean>>();
+/** Whether something holds for the rows of a relation, found out once for each version of it. */
+function rowsAre(set: TupleSet | undefined, what: string, ask: (rows: Iterable<readonly Value[]>) => boolean): boolean {
+  if (set instanceof LazySet) return false;
+  const rows = set?.all();
+  if (!rows) return true;
+  let m = looked.get(rows);
+  if (!m) { m = new Map(); looked.set(rows, m); }
+  const k = `${set!.size}:${what}`;
+  let out = m.get(k);
+  if (out === undefined) m.set(k, out = ask(set!.rows.values()));
+  return out;
+}
+
+const numeric = (set: TupleSet | undefined, col: number) => rowsAre(set, `${col}`, (rows) => [...rows].every((t) => typeof t[col] === "number"));
+
+/** Do the rows of a relation that agree on some columns agree on the others too? */
+function decides(set: TupleSet | undefined, { from, to }: Follows): boolean {
+  return rowsAre(set, `${from}:${to}`, (rows) => {
+    const seen = new Map<string, string>();
+    for (const t of rows) {
+      const a = keyOf(from.map((i) => t[i])), b = keyOf(to.map((i) => t[i])), was = seen.get(a);
+      if (was === undefined) seen.set(a, b);
+      else if (was !== b) return false;
+    }
+    return true;
+  });
+}
+
 /** Too small to be a number is not 0: that would say that something can't be. */
 const product = (a: number, b: number) => sure(a * b, a && b);
 function sure(x: number, unless0: number): number {
@@ -153,12 +195,12 @@ function times2(x: number, n: number): number {
 
 const keyOf = (vals: Value[]) => vals.map(key).join("\u0001");
 
-function plan(interp: Interp, comp: Comp, fn: string, bound: ReadonlySet<string>, make: (s: Stage[], constant: Factor[]) => Elimination): Elimination | null {
+function plan(interp: Interp, comp: Comp, fn: string, bound: ReadonlySet<string>, make: (s: Stage[], constant: Factor[], follows: Follows[], numbers: Numbers[]) => Elimination): Elimination | null {
   const { items, places, locals: names } = interp.expanded(comp.body, bound);
   const locals = new Set(names);
   const varsOf = (ns: Iterable<string>) => new Set([...ns].filter((n) => locals.has(n)));
-  // a hidden variable isn't one that tells solutions apart, so it can't be summed over
-  if (items.some((it) => it.k === "forall" || [...queryNames([it])].some((n) => n.startsWith("_%")))) return null;
+  if (items.some((it) => it.k === "forall")) return null;
+  for (const it of items) for (const n of queryNames([it])) if (n.startsWith("_%")) locals.add(n);
 
   // the factors of what is added up
   let factors: Factor[] = [];
@@ -191,6 +233,29 @@ function plan(interp: Interp, comp: Comp, fn: string, bound: ReadonlySet<string>
       break;
     }
   }
+  // `w = p * q` for a weight that nothing at all mentions, as when counting: it tells no
+  // solutions apart that the other variables don't, but p and q have to be numbers
+  const numbers: Numbers[] = [], weights: string[] = [];
+  parts = parts.filter((p) => {
+    if (p.item?.k !== "bind") return true;
+    const { pat, e } = p.item;
+    const [x, def] = pat.k === "var" ? [pat, e] : [e, pat];
+    if (x.k !== "var" || !names.includes(x.name) || factors.some((f) => f.vars.has(x.name)) || parts.some((q) => q !== p && q.vars.has(x.name))) return true;
+    const columns: Numbers[] = [];
+    let ok = true;
+    split(def, false, (f, divide) => {
+      const from = f.k === "var" && f.name !== x.name ? parts.flatMap(({ item: it }) => (it?.k === "atom" ? it.atom.args.flatMap((a, col) => (a.k === "var" && a.name === f.name ? [{ rel: it.atom.rel, col }] : [])) : [])) : [];
+      if (divide || (f.k !== "num" && !from.length)) ok = false; else columns.push(...from.slice(0, 1));
+    });
+    if (!ok) return true;
+    numbers.push(...columns);
+    locals.delete(x.name);
+    // what it is made of has to follow from the other variables, as if it were a factor
+    refs(def).forEach((n) => weights.push(n));
+    return false;
+  });
+  const follows = hidden(interp.globals, parts, [...factors.flatMap((f) => [...f.vars]), ...weights], new Set(names), locals, bound);
+  if (!follows) return null;
   const constant = factors.filter((f) => !f.vars.size);
   for (const f of factors) {
     if (!f.vars.size) continue;
@@ -210,6 +275,13 @@ function plan(interp: Interp, comp: Comp, fn: string, bound: ReadonlySet<string>
       const size = shared.filter((m) => uses.get(n)!.some((p) => p.vars.has(m))).length;
       if (size < least) { least = size; group = uses.get(n)!; }
     }
+    // The parts around it may each have variables of their own, such as the many features
+    // that depend on one cause. Sum those out of each part first, not out of all together.
+    const own = group.filter((g) => [...g.vars].some((n) => uses.get(n)!.length === 1 && !g.factors.some((f) => f.e.k === "var" && f.e.name === n)));
+    if (group.length > 1 && own.length > 1) {
+      const alone = own.filter((g) => ordered(interp, [g], bound) && [...g.vars].some((n) => uses.get(n)!.length > 1));
+      if (alone.length > 1) { alone.forEach((g) => { stage([g], ordered(interp, [g], bound)!); }); continue; }
+    }
     // what gives its variables their values has to come along
     let p: Plan | null;
     while (!(p = ordered(interp, group, bound))) {
@@ -221,12 +293,18 @@ function plan(interp: Interp, comp: Comp, fn: string, bound: ReadonlySet<string>
       if (!next) return null;
       group = [...group, next];
     }
+    stage(group, p);
+  }
+  return real > 1 ? make(stages, constant, follows, numbers) : null;
+
+  /** Work out some parts together, which leaves a table of the variables that others need. */
+  function stage(group: Part[], p: Plan) {
     parts = parts.filter((q) => !group.includes(q));
     const vars = order.filter((n) => group.some((g) => g.vars.has(n)));
     const out = vars.filter((n) => parts.some((q) => q.vars.has(n)));
     const s: Stage = {
       plan: p, vars, out, factors: group.flatMap((g) => g.factors), weights: group.flatMap((g) => (g.weight ? [g.weight] : [])),
-      repeats: group.some((g) => g.item && repeats(g.item, g.place)),
+      repeats: group.some((g) => g.item && (g.some || repeats(g.item, g.place))),
     };
     if (vars.length) real++;
     if (out.length) {
@@ -236,7 +314,48 @@ function plan(interp: Interp, comp: Comp, fn: string, bound: ReadonlySet<string>
     }
     stages.push(s);
   }
-  return real > 1 ? make(stages, constant) : null;
+}
+
+/**
+ * Hidden variables (`_%…`) don't tell solutions apart. One that only its own item mentions
+ * asks whether there is some value. Any other must follow from the variables that do: then
+ * there is one value for each solution, and it can be treated like them. Returns what the
+ * tables must be like for that, and takes the first kind out of `parts`. Nothing if one
+ * doesn't follow.
+ */
+function hidden(functions: ReadonlyMap<string, Value>, parts: Part[], needed: string[], named: ReadonlySet<string>, locals: Set<string>, bound: ReadonlySet<string>): Follows[] | null {
+  const open = new Set([...locals].filter((n) => !named.has(n)));
+  if (!open.size) return [];
+  for (const n of open) {
+    const by = parts.filter((p) => p.vars.has(n));
+    if (by.length > 1 || needed.includes(n)) continue;
+    by.forEach((p) => { p.vars.delete(n); if (p.item!.k !== "bind") p.some = true; });
+    if (by[0]?.item!.k === "bind") return null;
+    open.delete(n);
+    locals.delete(n);
+  }
+  const out: Follows[] = [];
+  const known = (e: Expr) => e.k !== "wild" && !(isPattern(e) && hasWild(e)) && [...refs(e)].every((n) => !open.has(n) && (locals.has(n) || bound.has(n) || functions.has(n)));
+  while (open.size) {
+    // what is calculated or given first (`0 = a`), and then the table with the fewest to find
+    let found = false;
+    for (const { item: it } of parts) {
+      if (it?.k !== "bind") continue;
+      for (const [x, e] of [[it.pat, it.e], [it.e, it.pat]]) if (x.k === "var" && known(e) && open.delete(x.name)) found = true;
+    }
+    if (found) continue;
+    let best: (Follows & { names: string[] }) | undefined;
+    for (const { item: it } of parts) {
+      if (it?.k !== "atom") continue;
+      const from: number[] = [], to: number[] = [], names: string[] = [];
+      it.atom.args.forEach((a, i) => { if (a.k === "var" && open.has(a.name)) { to.push(i); names.push(a.name); } else if (known(a)) from.push(i); });
+      if (to.length && (!best || to.length < best.to.length)) best = { rel: it.atom.rel, from, to, names };
+    }
+    if (!best) return null;
+    best.names.forEach((n) => open.delete(n));
+    out.push(best);
+  }
+  return out;
 }
 
 /** The plan of some parts as a query of their own, if it gives all their variables values. */
@@ -245,6 +364,8 @@ function ordered(interp: Interp, group: Part[], bound: ReadonlySet<string>): Pla
   try {
     const p = interp.plan(items.map((g) => g.item!), bound, undefined, [], undefined, new Map(items.flatMap((g, i) => (g.place ? [[i, g.place] as const] : []))));
     const has = new Set(p.locals);
+    // the plan doesn't count hidden variables, but it has a value for each that an item gives one
+    for (const g of items) if (g.item!.k !== "guard" && g.item!.k !== "not") for (const n of g.vars) if (n.startsWith("_%")) has.add(n);
     return group.every((g) => [...g.vars].every((n) => has.has(n))) ? p : null;
   } catch (e) {
     if (e instanceof FloorError) return null;

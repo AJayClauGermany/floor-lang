@@ -41,11 +41,14 @@ rule alarm(b, e, false, 1 - p) if rings(b, e, p)
 fact john(true, true, 0.9), john(true, false, 0.1), john(false, true, 0.05), john(false, false, 0.95)
 fact mary(true, true, 0.7), mary(true, false, 0.3), mary(false, true, 0.01), mary(false, false, 0.99)
 
-// Both phoned. No rule lists the 32 combinations: the sum goes through them.
-rule after_calls(b, sum([p * q * r * s * t for burglary(b, p), quake(e, q), alarm(b, e, a, r), john(a, true, s), mary(a, true, t)])) if
-  burglary(b, _)
-rule after_quake(b, sum([p * r * s * t for burglary(b, p), alarm(b, true, a, r), john(a, true, s), mary(a, true, t)])) if
-  burglary(b, _)
+// The whole model, once: every combination and its weight.
+rule world(b, e, a, j, m, p * q * r * s * t) if
+  burglary(b, p), quake(e, q), alarm(b, e, a, r), john(a, j, s), mary(a, m, t)
+
+// Each question is then a short sum. Both phoned:
+rule after_calls(b, sum([w for world(b, e, a, true, true, w)])) if burglary(b, _)
+// and there was an earthquake:
+rule after_quake(b, sum([w for world(b, true, a, true, true, w)])) if burglary(b, _)
 
 // What can't be right in a table is a row here.
 rule john_given([a], j, p) if john(a, j, p)

@@ -43,6 +43,8 @@ export interface StratumStat {
 }
 
 export interface EvalResult {
+  /** The program it was evaluated with: a variant of the one given if a relation was too large to list (`unlist`). */
+  prog: CompiledProgram;
   derived: Map<string, TupleSet>;
   deltas: Map<string, Delta>; // changes to derived relations
   stats: StratumStat[];
@@ -76,7 +78,8 @@ const MAX_ROUNDS = 10_000;
 const SMALL = 200;
 
 /**
- * Evaluate all strata.
+ * Evaluate all strata. A relation that turns out too large to list, but needn't be listed,
+ * is worked out where it is used from then on (demand.ts).
  * @param base     contents of every non-derived relation (after this tick's changes)
  * @param prev     derived relations from the previous tick (null = first evaluation)
  * @param changes  what changed in non-derived relations this tick (ignored when prev is null)
@@ -92,6 +95,27 @@ export function evaluate(
   prevAggs: AggState | null = null,
   prevViewErrors: ReadonlyMap<string, FloorError> | null = null,
   prevUndef: ReadonlyMap<string, TupleSet> | null = null,
+): EvalResult {
+  const given = prog, work = prog.interp.allowance, before = work.tried;
+  for (;;) {
+    try {
+      return evaluateWith(prog, prog !== given, base, prev, changes, oldBase, prevAggs, prevViewErrors, prevUndef);
+    } catch (e) {
+      if (!(e instanceof TooManyFacts) || !prog.interp.demand?.candidates.has(e.rel)) throw e;
+      try { prog = prog.unlist(e.rel); } catch (x) { throw x instanceof FloorError ? e : x; }
+      work.tried = before;
+    }
+  }
+}
+
+/**
+ * `afresh`: the last tick was evaluated with other rules. Theirs may add fractions up in
+ * another order, and a fact is found again by its exact value, so nothing is updated from
+ * the last tick's facts. They are still what the changes are told from.
+ */
+function evaluateWith(
+  prog: CompiledProgram, afresh: boolean, base: Map<string, TupleSet>, prev: Map<string, TupleSet> | null, changes: Map<string, Delta>, oldBase: Map<string, TupleSet> | null,
+  prevAggs: AggState | null, prevViewErrors: ReadonlyMap<string, FloorError> | null, prevUndef: ReadonlyMap<string, TupleSet> | null,
 ): EvalResult {
   const viewErrors = new Map<string, FloorError>();
   const undef = new Map<string, TupleSet>();
@@ -109,7 +133,7 @@ export function evaluate(
   for (const s of prog.strata) {
     if (s.onDemand) {
       const [r] = s.rels;
-      const same = prev && ![...s.inputs].some(changedNonEmpty);
+      const same = prev && !afresh && ![...s.inputs].some(changedNonEmpty);
       derived.set(r, same ? prev.get(r)! : onDemand(prog, s.rules[0], { get: (rel) => derived.get(rel) ?? base.get(rel) }));
       stats.push({ index: s.index, rels: s.rels, mode: "skipped", reason: "too many facts to list, so they are worked out where they are used", derivations: 0, rounds: 0 });
       continue;
@@ -118,7 +142,7 @@ export function evaluate(
       // Recomputed whenever an input changed, or has or had undefined facts (a change to
       // those isn't in the changes). Skipped otherwise, keeping its undefined facts.
       const changed = [...s.inputs].filter(changedNonEmpty);
-      if (prev && !changed.length && ![...s.inputs].some((r) => undef.has(r) || prevUndef?.has(r))) {
+      if (prev && !afresh && !changed.length && ![...s.inputs].some((r) => undef.has(r) || prevUndef?.has(r))) {
         for (const r of s.rels) {
           derived.set(r, prev.get(r)!);
           const u = prevUndef?.get(r);
@@ -167,6 +191,7 @@ export function evaluate(
     const view = s.rels.length === 1 && !!prog.rels.get(s.rels[0])!.view;
     const lattice = s.rels.find((r) => prog.rels.get(r)!.lattice);
     if (!prev) { mode = "recomputed"; reason = "first evaluation"; }
+    else if (afresh) { mode = "recomputed"; reason = "a relation has become too large to list, so the rules that use it work out its facts themselves"; }
     else if (view && prevViewErrors?.has(s.rels[0])) { mode = "recomputed"; reason = "its query failed last time"; }
     else if (changedInputs.length === 0) { mode = "skipped"; reason = "no inputs changed"; }
     else if (lattice) {
@@ -196,6 +221,9 @@ export function evaluate(
     }
 
     const newDb: DbView = { get: (rel) => derived.get(rel) ?? base.get(rel) };
+    // if an input grew by much, since the last answer says little about how many there are now
+    const grown = mode === "recomputed" || changedInputs.some((r) => 10 * allChanges.get(r)!.added.length >= (newDb.get(r)?.size ?? 0));
+    if (grown && certainlyTooMany(prog, s.rels[0], newDb)) throw tooMany(prog, s.rels[0]);
     let result: { cur: Map<string, TupleSet>; derivations: number; rounds: number };
     try {
       if (mode === "incremental" && !s.recursive && !lattice) {
@@ -251,7 +279,7 @@ export function evaluate(
     }
     stats.push({ index: s.index, rels: s.rels, mode, reason, derivations, rounds });
   }
-  return { derived, deltas, stats, aggs, viewErrors, undef };
+  return { prog, derived, deltas, stats, aggs, viewErrors, undef };
 }
 
 type Get = (rel: string) => TupleSet | undefined;
@@ -330,8 +358,52 @@ function wellFounded(
 
 const env0 = new Env(new Map());
 
+class TooManyFacts extends FloorError { rel = ""; }
+
 function tooMany(prog: CompiledProgram, rel: string, hint = "Give its query fewer values to try, or one more condition", loc?: Loc) {
-  return new FloorError(`'${relLabel(prog, rel)}' has more than ${MAX_FACTS.toLocaleString("en-US")} facts, so they can't be listed. ${hint}`, loc);
+  const e = new TooManyFacts(`'${relLabel(prog, rel)}' has more than ${MAX_FACTS.toLocaleString("en-US")} facts, so they can't be listed. ${hint}`, loc);
+  e.rel = rel;
+  return e;
+}
+
+/** How many facts of a relation can be listed. */
+function mostFacts(prog: CompiledProgram, rel: string): number {
+  const { demand } = prog.interp;
+  return demand?.candidates.has(rel) ? demand.most : MAX_FACTS;
+}
+
+/** How many candidates to try to find out, without listing them, that a relation has too many facts. */
+const COUNT_FIRST = 50_000;
+
+/**
+ * Has a relation too many facts to list, as far as that is quick to see? Its facts are
+ * counted one variable at a time (eliminate.ts), which takes little for a join of many
+ * small tables, where listing would only find out at the last fact that fits.
+ */
+function certainlyTooMany(prog: CompiledProgram, rel: string, db: DbView): boolean {
+  const { interp } = prog, c = interp.demand?.candidates.get(rel);
+  if (!c?.count) return false;
+  const most = mostFacts(prog, rel);
+  let bound = 1;
+  for (const it of c.body) {
+    if (it.k === "atom") {
+      const set = db.get(it.atom.rel), n = set instanceof LazySet ? Infinity : set?.size ?? 0;
+      if (!n) return false;
+      bound *= n;
+    } else if (it.k === "in") bound = Infinity;
+  }
+  if (!(bound > most)) return false;
+  const way = interp.elimination(c.count, "len", new Set());
+  if (!way) return false;
+  const work = interp.allowance, before = work.tried;
+  try {
+    const n = interp.within(COUNT_FIRST, () => way.run(env0, { db }));
+    return n !== undefined && n > most;
+  } catch (e) {
+    if (!(e instanceof FloorError)) throw e;
+    delete work.spent; // listing it reports that
+    return false;
+  } finally { work.tried = before; }
 }
 
 /** The facts of a relation with too many to list: runs its rule for the ones asked for. */
@@ -537,7 +609,7 @@ function incremental(
   for (const [rel, m] of fresh) {
     const set = cur.get(rel)!;
     for (const t of m.values()) set.add(t);
-    if (set.size > MAX_FACTS) throw tooMany(prog, rel);
+    if (set.size > mostFacts(prog, rel)) throw tooMany(prog, rel);
   }
   for (const [rel, m] of candidates) {
     const set = cur.get(rel)!;
@@ -728,6 +800,7 @@ function runStratum(
     const l = prog.rels.get(r)!.lattice;
     return l ? [[r, { ...l, group: prog.rels.get(r)!.cols.map((_, i) => i).filter((i) => i !== l.col) }] as const] : [];
   }));
+  const most = new Map(s.rels.map((r) => [r, mostFacts(prog, r)]));
   const cur = new Map<string, TupleSet>();
   for (const r of s.rels) {
     const arity = prog.rels.get(r)!.arity;
@@ -780,7 +853,7 @@ function runStratum(
         }
         derivations++;
         onNew?.(rule.head.rel, t);
-        if (set.size > MAX_FACTS) {
+        if (set.size > most.get(rule.head.rel)!) {
           throw tooMany(prog, rule.head.rel, s.recursive ? "Does a recursive rule keep inventing new values?" : undefined, rule.decl.loc);
         }
         let d = into.get(rule.head.rel);

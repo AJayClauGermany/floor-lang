@@ -140,7 +140,8 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
     return {
       id: `${rule.id}:${sites.length}`, rule, call, fn: call.fn.name as AggFn, comp, group, places,
       local: full.locals.filter((n) => !group.includes(n)), full, deltas, rels,
-      eliminates: interp.elimination(call, call.fn.name, new Set(group)) !== null,
+      // also if a relation with too many facts to list was put in place here (demand.ts)
+      eliminates: [...bodyRefs].some((n) => n.startsWith("_%")) || interp.elimination(call, call.fn.name, new Set(group)) !== null,
     };
   };
 

@@ -72,7 +72,7 @@ A calculus specialist could take priority for a supported problem, but installin
 
 - It only leaves out values that some condition certainly rejects, and the reference method checks the rest. So duplicate or invalid candidates can't arise, and a mistake would show as a missing row. [The tests](../tests/search.test.ts) look for that against the reference.
 - It declines one condition at a time: one with a fraction, a very large number, text or an unknown function narrows nothing, and is still checked.
-- Through a rule, it takes over only where the reference can't: a relation that would pass 200,000 facts ([demand.ts](../src/lang/semantics/demand.ts)). On small relations, where both can run, [the tests](../tests/demand.test.ts) compare them.
+- Through a rule, it takes over only where the reference can't: a relation that would pass 200,000 facts, known before the program runs or found while it does ([demand.ts](../src/lang/semantics/demand.ts)). On small relations, where both can run, [the tests](../tests/demand.test.ts) compare them.
 - A cutoff rejects the tick, or is reported as `complete: false` to a host that asked for what was found so far. The host sets it.
 
 This is what was asked of it:

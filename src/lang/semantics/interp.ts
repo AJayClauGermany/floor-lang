@@ -222,7 +222,8 @@ export class Interp {
   /** Functions declared `! reads` -> every relation they read (see effects.ts). */
   fnReads: ReadonlyMap<string, ReadonlySet<string>> = new Map();
   private depth = 0;
-  private wilds = 0;
+  /** Numbers for names nobody else has. Variants share them. */
+  private readonly ids = { wild: 0, place: 0, scratch: 0 };
   /** What is being evaluated now, and how much more it may try: see `allow`. */
   allowance: Allowance = { tried: 0, limit: SEARCH_LIMIT };
   /** For tests: try every candidate, without narrowing (search.ts). */
@@ -269,6 +270,12 @@ export class Interp {
   }
   /** The relations with too many facts to list, once the checker has found them (demand.ts). */
   demand?: Demand;
+  /** The same interpreter, with other relations worked out where they are used. */
+  variant(demand: Demand): Interp {
+    const v = Object.assign(Object.create(Interp.prototype) as Interp, this, { demand, eliminations: new WeakMap() });
+    (v as { solver: Solver }).solver = this.solver.for(v);
+    return v;
+  }
   private planCache = new WeakMap<BodyItem[], Map<string, Plan>>();
   private normCache = new WeakMap<BodyItem, BodyItem>();
   private atomItems = new WeakMap<Atom, BodyItem[]>();
@@ -618,7 +625,7 @@ export class Interp {
     }
     if (out.k === "bind" && (hasWildExpr(out.pat) || hasWildExpr(out.e))) {
       // `email(u, _) = a`: inside an expression to solve, each _ is an unknown nobody reads
-      const named = (e: Expr): Expr => (isPattern(e) ? e : nameWilds(e, () => `_%${++this.wilds}`));
+      const named = (e: Expr): Expr => (isPattern(e) ? e : nameWilds(e, () => `_%${++this.ids.wild}`));
       out = { ...out, pat: named(out.pat), e: named(out.e) };
     }
     this.normCache.set(it, out);
@@ -807,7 +814,6 @@ export class Interp {
   }
 
   private placeNames = new WeakMap<BodyItem, string>();
-  private placeCount = 0;
   /**
    * The items of a comprehension or `for` that go through a list, each with a hidden
    * variable for the position. A query's solutions are told apart, and sorted, by their
@@ -831,7 +837,7 @@ export class Interp {
 
   private placeOf(it: BodyItem): string {
     let name = this.placeNames.get(it);
-    if (!name) { name = `%place${++this.placeCount}`; this.placeNames.set(it, name); }
+    if (!name) { name = `%place${++this.ids.place}`; this.placeNames.set(it, name); }
     return name;
   }
   /** `b` is `a` rewritten. */
@@ -874,17 +880,18 @@ export class Interp {
     return p;
   }
 
-  private scratches = 0;
   /**
    * An atom that reads a table worked out along the way: some variables, and a weight for
    * them (eliminate.ts). The table is no relation of the program, so only this atom knows it.
    */
   scratch(vars: string[], loc: Loc): { rel: string; weight: string; item: BodyItem } {
-    const n = ++this.scratches, rel = `%sum${n}`, weight = `_%w${n}`;
+    const n = ++this.ids.scratch, rel = `%sum${n}`, weight = `_%w${n}`;
     const item: BodyItem = { k: "atom", atom: { rel, args: [...vars, weight].map((name) => ({ k: "var", name, loc })), loc }, loc };
-    this.normCache.set(item, item);
+    this.asIs(item);
     return { rel, weight, item };
   }
+  /** An item made from a normalized one: there is nothing more to do to it. */
+  asIs(item: BodyItem): BodyItem { this.normCache.set(item, item); return item; }
 
   private eliminations = new WeakMap<Expr, Map<string, Elimination | null>>();
   /** How `sum`, `len` or `count` of a comprehension can be worked out one variable at a time, if it can. */
@@ -1112,10 +1119,12 @@ export class Interp {
     err.named = true;
     const names = new Set<string>();
     exprs.forEach((e) => refs(e, names));
-    const vals = [...names].filter((n) => env.has(n) && !n.startsWith("_%") && !n.startsWith("%")).slice(0, 4).map((n) => [n, env.get(n)!] as const).filter(([, v]) => !isFn(v));
+    // a variable of a rule that was put in place here (demand.ts) goes by its name there
+    const plain = (n: string) => n.replace(/^_%\d+\./, "");
+    const vals = [...names].filter((n) => env.has(n) && !plain(n).startsWith("_%") && !n.startsWith("%")).slice(0, 4).map((n) => [n, env.get(n)!] as const).filter(([, v]) => !isFn(v));
     if (!vals.length) return;
     const short = (v: Value) => { const t = show(v); return t.length > 60 ? `${t.slice(0, 57)}...` : t; };
-    const said = vals.map(([n, v]) => `${ownName(n)} = ${short(v)}`);
+    const said = vals.map(([n, v]) => `${ownName(plain(n))} = ${short(v)}`);
     err.message += `, where ${said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said[said.length - 1]}` : said[0]}`;
   }
 
