@@ -99,7 +99,7 @@ const MAX_SOLUTIONS = 20000;
 export class Explainer {
   private orders = new Map<string, Map<string, Map<string, number>>>();
 
-  constructor(private readonly prog: CompiledProgram, private readonly history: readonly TickRecord[]) {}
+  constructor(readonly prog: CompiledProgram, private readonly history: readonly TickRecord[]) {}
 
   private db(r: TickRecord): DbView {
     const get = (rel: string) => r.derived.get(rel) ?? r.base.get(rel);
@@ -285,14 +285,13 @@ export class Explainer {
       cols.push(j);
       vals.push(interp.eval(a, env, { db }));
     });
-    for (const t of set.lookup(cols, vals)) {
-      if (open.every((j) => interp.match(step.args[j], t[j], env))) return t;
-    }
-    return null;
+    let found: Tuple | null = null;
+    set.some(cols, vals, (t) => open.every((j) => interp.match(step.args[j], t[j], env)) && !!(found = t));
+    return found;
   }
 
   private premises(rule: RuleInfo, e: Env, db: DbView, r: TickRecord, depth: number, budget: { nodes: number }): Premise[] {
-    const steps = [...rule.plan.steps].sort((a, b) => a.loc.offset - b.loc.offset);
+    const steps = [...(rule.written ?? rule).plan.steps].sort((a, b) => a.loc.offset - b.loc.offset);
     const out: Premise[] = [];
     for (const s of steps) {
       if (s.k === "atom") {
@@ -379,15 +378,17 @@ export class Explainer {
     if (!set) return [];
     const cols: number[] = [], vals: Value[] = [];
     pattern.forEach((v, i) => { if (v !== null) { cols.push(i); vals.push(v); } });
-    return [...set.lookup(cols, vals)].slice(0, 20);
+    const out: Tuple[] = [];
+    set.some(cols, vals, (t) => out.push(t) >= 20);
+    return out;
   }
 
   /** Why a query has no answers at a tick: the first of its items that rules out every candidate. */
   whyNotQuery(body: BodyItem[], src: string, tick: number): WhyNot {
     const r = this.record(tick);
-    const plan = this.prog.interp.cachedPlan(body, new Set());
+    const plan = this.prog.interp.cachedPlan(body, new Set()), written = { plan: this.prog.interp.writtenPlan(body, new Set()) };
     const loc = body[0]?.loc ?? { line: 1, col: 1, offset: 0, end: 0 };
-    const rule = { id: -1, src, plan, head: { rel: "", args: [], loc }, decl: { loc } } as unknown as RuleInfo;
+    const rule = { id: -1, src, plan, written, head: { rel: "", args: [], loc }, decl: { loc } } as unknown as RuleInfo;
     const db = this.db(r);
     const present: Tuple[] = [];
     try {
@@ -419,15 +420,16 @@ export class Explainer {
     }
     const ctx: Ctx = { db, now };
     let frontier: Env[] = [env!];
-    const steps = rule.plan.steps;
+    const { steps } = (rule.written ?? rule).plan;
     for (let i = 0; i < steps.length; i++) {
       const s = steps[i];
       const next: Env[] = [];
       let error: FloorError | null = null;
       for (const e of frontier) {
         try {
-          interp.run([s], 0, e, ctx, (e2) => { if (next.length < MAX_FRONTIER) next.push(e2); });
+          interp.run([s], 0, e, ctx, (e2) => { if (next.push(e2) >= MAX_FRONTIER) throw STOP; });
         } catch (err) {
+          if (err === STOP) break;
           if (!(err instanceof FloorError)) throw err;
           error ??= err;
         }
@@ -499,12 +501,12 @@ export class Explainer {
   private columnHints(rel: string, pattern: Pattern, db: DbView): string[] {
     const set = db.get(rel);
     const info = this.prog.rels.get(rel)!;
-    if (!set || !set.size) return [`${relLabel(this.prog, rel)} is empty`];
+    if (!set?.some([], [], () => true)) return [`${relLabel(this.prog, rel)} is empty`];
     const printed = columnTypes(this.prog, rel);
     const tys = info.kind === "state" ? [{ refs: new Set([info.owner!]) }, this.prog.typing.fields.get(rel)] : this.prog.typing.rels.get(rel);
     const out: string[] = [];
     pattern.forEach((v, i) => {
-      if (v === null || set.lookup([i], [v]).length) return;
+      if (v === null || set.some([i], [v], () => true)) return;
       const col = !info.cols[i] || /^c\d+$/.test(info.cols[i]) ? `column ${i + 1}` : `'${info.cols[i]}'`;
       const ty = tys?.[i];
       const clash = ty && !isEmpty(ty) && !fits(v, ty) ? ` (${article(typeName(v))}; the column holds ${printed[i]})` : "";

@@ -231,6 +231,7 @@ rt.step();                                         // advance one tick
 rt.query("line(item, cost)");                      // query any tick: rt.query(q, tick)
 rt.select("line", ["apple", null]);               // match a row without parsing source; null leaves a column open
 rt.why("line(item, cost)");                        // why each answer holds; rt.whyNot(q) when there is none
+rt.runUntil("total(t), t > 100");                  // run ticks until it has an answer, and say how it ended
 rt.history;                                        // every tick: messages, effects, changes, state
 ```
 
@@ -278,6 +279,9 @@ npm test
 | `src/lang/semantics/relations.ts` | The relation catalog shared by tables, derived views, actor fields and computed graphs |
 | `src/lang/semantics/generics.ts`, `src/lang/std/relations.ts` | Rules that take relations, each use expanded into an ordinary relation before checking; and Floor's library of relations (closure, inverse, transitivity_gap, reflexive, sets, integer spans, possible worlds, evidence and weights), written that way in Floor |
 | `src/lang/semantics/interp.ts` | Expressions, patterns, and the query planner/solver shared by every part of the language |
+| `src/lang/semantics/search.ts` | Narrows a search over whole numbers before values are tried |
+| `src/lang/semantics/demand.ts` | Relations with too many facts to list, such as a joint distribution, worked out where they are used together with the conditions there |
+| `src/lang/semantics/eliminate.ts` | Large sums of products and counts, worked out one variable at a time |
 | `src/lang/semantics/solve.ts` | Running functions backwards in queries: `square(x) = 16` gives x = -4 and x = 4, checked forwards; what can't be solved is a planning error |
 | `src/lang/semantics/checker.ts` | Checker: names, arities, safety, stratification |
 | `src/lang/semantics/temporal.ts`, `formulas.ts`, `clauses.ts` | Compiled away before checking: `once`, `historically` and `since` to rules over `prev`; `forall`, `or` and `not (…)` to ordinary queries; handler clauses to one handler with a `match` |
@@ -292,7 +296,7 @@ npm test
 | `src/tools/` | What every tool shares, in terms of the semantic model rather than any syntax: programs in Markdown (`literate.ts`), parsing past errors (`parse.ts`), what each name refers to (`symbols.ts`), and checking a file with its tests (`check.ts`) |
 | `src/check.ts`, `src/lsp/`, `editors/vscodium/` | The tools: the checker on the command line, the language server, and the VSCodium extension that starts it ([tooling](docs/tooling.md)) |
 | `src/playground/` | The web playground (`lessons.ts` is the tutorial's content and checks, `tutorial.ts` its pane, `layout.ts` the resizable panels) |
-| `examples/` | The whole language in one program (`00-learn.floor`), then tutorial programs, one per paradigm, then all four together, then effects, then a program driven by its host, then other logics written in Floor's rules, equations, a round-trip story, and rules that take relations (`11-relations.floor`), replayable randomness (`13-random.floor`), and a game in three files (`14-imports/`) |
+| `examples/` | The whole language in one program (`00-learn.floor`), then tutorial programs, one per paradigm, then all four together, then effects, then a program driven by its host, then other logics written in Floor's rules, equations, a round-trip story, and rules that take relations (`11-relations.floor`), replayable randomness (`13-random.floor`), a game in three files (`14-imports/`), and probability models (`15-probability.floor`) |
 | `examples/exercism/`, [docs/exercism.md](docs/exercism.md) | 74 [Exercism](https://github.com/exercism/problem-specifications) exercises solved in Floor, to see how ordinary programs read, and what that showed about the language: what reads well, what gets in the way, and idioms to decide on |
 | `docs/learn.md`, `docs/learn/` | Learn X in Y minutes, where X = Floor: the whole language at a glance, the same program in every syntax, and front matter. `scripts/learn.ts` (`npm run learn`) writes them from `examples/00-learn.floor` |
 | `docs/language.md` | Language reference |
@@ -302,7 +306,7 @@ npm test
 | `docs/syntax-survey.md` | How 40 other languages write Floor's concepts, what Floor took from them, and the two-letter challenge |
 | `docs/embedding.md` | Embedding: what the host brings and what the language keeps, host-driven ticks, and WebAssembly as a target, with the prototype and next steps |
 | `docs/equations.md` | Functions are relations: how definitions, equality and updates differ, and how queries run functions backwards. `tests/equations.test.ts` pins it down |
-| [Solvers and the runtime](docs/solvers.md) | Proposed solver contract, specialist fallback, completeness and a finite reference experiment |
+| [Solvers and the runtime](docs/solvers.md) | The solver contract, why correct answers can be incomplete, and how narrowing a search keeps to it |
 | `docs/logics.md` | Other logics (modal, deontic, fuzzy, probabilistic, epistemic, three-valued, argumentation, future-time temporal logic in tests, ASP and more) written in Floor: which run, and where Floor breaks down. `tests/logics.test.ts` pins each verdict |
 | [Trying relations that take relations](docs/relations-guide.md) | A hands-on walkthrough of rules over relations and the relation library, step by step, with what to look for while trying it |
 | [Relation research and roadmap](docs/relation-roadmap.md) | The unifying goal (ordinary, possible, constrained, weighted and probabilistic values as relations), the decisions taken and their reasons, runnable experiments on relations as data, finite models and alternative worlds, a staged implementation and testing plan, and the open questions |

@@ -319,7 +319,7 @@ const SIGS: Record<string, { args: Arg[]; ret: (a: Ty[], fnRet: Ty) => Ty; lambd
   upper: { args: ["s"], ret: () => STR }, lower: { args: ["s"], ret: () => STR }, trim: { args: ["s"], ret: () => STR },
   split: { args: ["s", "s"], ret: () => listOf(STR) }, join: { args: ["l", "s"], ret: () => STR },
   startsWith: { args: ["s", "s"], ret: () => BOOL },
-  len: { args: ["sl"], ret: () => NUM }, count: { args: ["l"], ret: () => NUM, lambda: 1 }, empty: { args: ["l"], ret: () => BOOL }, "%empty": { args: ["l"], ret: () => BOOL }, "%noclause": { args: ["s", "l"], ret: () => BOT }, "%random": { args: ["*"], ret: () => NUM },
+  len: { args: ["sl"], ret: () => NUM }, count: { args: ["l"], ret: () => NUM, lambda: 1 }, empty: { args: ["l"], ret: () => BOOL }, "%empty": { args: ["l"], ret: () => BOOL }, "%noclause": { args: ["s", "l"], ret: () => BOT }, "%random": { args: ["*"], ret: () => NUM }, "%log": { args: ["n"], ret: () => NUM }, "%exp": { args: ["n"], ret: () => NUM },
   contains: { args: ["sl"], ret: () => BOOL },
   map: { args: ["l"], ret: (_, f) => listOf(f), lambda: 1 },
   filter: { args: ["l"], ret: (a) => sameList(a[0]), lambda: 1 },
@@ -680,7 +680,7 @@ class Typer {
       }
     }
     for (const r of p.rules) {
-      const env = this.plan(r.plan, { env: new Map(), now: false });
+      const env = this.plan((r.written ?? r).plan, { env: new Map(), now: false });
       if (env) this.produce(r.head.rel, r.head.args.map((a) => this.expr(a, { env, now: false })), r.head.args, { env, now: false });
     }
     for (const c of p.checks) {
@@ -1031,7 +1031,7 @@ class Typer {
       case "comp": {
         let plan: Plan;
         const bound = new Set([...c.env.keys()].filter((n) => bodyMentions(e.body, n)));
-        try { plan = this.p.interp.cachedPlan(e.body, bound); } catch { return listOf(ANY); }
+        try { plan = this.p.interp.writtenPlan(e.body, bound); } catch { return listOf(ANY); }
         const env = this.plan(plan, c);
         return listOf(env ? this.expr(e.head, { ...c, env }) : BOT);
       }
@@ -1223,7 +1223,7 @@ class Typer {
       }
       case "for": {
         let plan: Plan;
-        try { plan = this.p.interp.cachedPlan(s.body, new Set([...c.env.keys()].filter((n) => bodyMentions(s.body, n)))); } catch { return; }
+        try { plan = this.p.interp.writtenPlan(s.body, new Set([...c.env.keys()].filter((n) => bodyMentions(s.body, n)))); } catch { return; }
         const env = this.plan(plan, c);
         if (env) this.stmts(s.block, { ...c, env });
         return;

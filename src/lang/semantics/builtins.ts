@@ -97,6 +97,9 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
   ["%noclause", 2, ([m, xs]) => fail(`No clause of '${str(m, "noclause")}' handles ${str(m, "noclause")}(${list(xs, "noclause").map(show).join(", ")})`)],
   // what the standard library's random functions are made of (lang/std/random.ts)
   ["%random", 1, ([x]) => hash01(key(seed(x)))],
+  // for products of many small numbers (lang/std/probability.ts)
+  ["%log", 1, ([x]) => { const n = num(x, "log"); return n > 0 ? Math.log(n) : fail(`${show(n)} has no logarithm: only numbers above 0 do`); }],
+  ["%exp", 1, ([x]) => Math.exp(num(x, "exp"))],
   ["contains", 2, ([xs, x]) =>
     typeof xs === "string" ? xs.includes(str(x, "contains")) : list(xs, "contains").some((y) => equals(x, y))],
   ["map", 2, ([xs, f], call) => list(xs, "map").map((x) => call(fnv(f, "map"), [x]))],

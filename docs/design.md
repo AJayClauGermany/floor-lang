@@ -64,7 +64,7 @@ Decisions behind it:
 - **Messages are the boundary.** Values from outside (the host, the console) can only enter as messages, so that is where annotations are enforced at run time (`semantics/contracts.ts`): a message whose arguments don't fit its handler's declared types is refused before the handler runs, and the error names the sender and the line it was sent from, like Typed Racket's contracts with blame. Inside the program, annotated code is checked statically, so the check costs one test per message and none per operation.
 - **Messages arrive next tick.** A send is a request about the future, never a synchronous call: you can see cause and effect on the timeline. Inputs from `at` blocks and the host arrive in the tick they're given for.
 - **Side effects run at the edge.** `emit` produces effect values; the host runs them after the tick commits. A recomputation can't repeat them, and a rolled-back tick never produces them.
-- **Ticks are transactions.** A `never` check that fails rolls back all of the tick's changes, messages and effects; the clock still advances. A failing handler is skipped as a whole. A rule error rolls back the tick too.
+- **Ticks are transactions.** A `never` check that fails rolls back all of the tick's changes, messages and effects; the clock still advances. A failing handler is skipped as a whole. A rule error rolls back the tick too, and so does a `never` check that can't be worked out. On the initial state there is nothing to go back to, so the program stops (`rt.stopped`).
 - **Reactions are edge-triggered**: a `when` fires for each answer that becomes true, once, and again only after it stops being true and comes back. They can only send messages and emit effects. They can't change facts themselves: rules request actions, objects make changes. This keeps a single owner for every change and makes feedback loops visible as messages on the timeline. A loop that never settles is stopped after a cap on ticks.
 
 ## The reactive core
@@ -114,7 +114,7 @@ The checker turns each `never`, `warn`, `when` and `watch` into a hidden derived
 - a `watch` in the program shows its view's rows;
 - `rt.watch(query, (rows, tick, { added, removed }) => …)` gives the host the change as well as the full answer, and is called only when the answer changed.
 
-A view can fail where a rule can't stop the tick: if evaluating a check's query fails, the error is reported against the check, as before, and the tick is not rolled back. The view keeps its last good answer and is evaluated from scratch the next tick. A query that reads `now` changes every tick by definition, so it gets no view and runs as before.
+A view can fail where a rule can't stop the tick: if evaluating a check's query fails, the error is reported. For `never` the tick is rolled back, because the check can't say that nothing is wrong; for a `warn`, a reaction or a watch it is not. The view keeps its last good answer and is evaluated from scratch the next tick. A query that reads `now` changes every tick by definition, so it gets no view and runs as before.
 
 The test suite checks, for every example at every tick, that the incremental result is identical to evaluating everything from scratch. `tests/incremental.test.ts` does the same for 40 random programs that use `not`, grouped and global aggregates, recursion, checks, reactions and watches, under random inserts and deletes.
 
@@ -166,8 +166,10 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 - Annotations are optional. Annotated code is checked strictly before running and messages at delivery, but unannotated code is inferred (`semantics/types.ts`), and there only errors certain to happen are reported, so most mistakes involving values from outside are still found at run time.
 - A recursive group is recomputed when an input it reads under `not`, in an aggregate or through a lookup changes. When it loses facts and most of it depended on them, as in a dense graph, it is recomputed too; Backward/Forward would do less work there.
 - Min/max columns assume monotone rules, which is not checked, and are recomputed when an input loses facts.
-- Comprehensions have set semantics over their own variables (standard for Datalog, but a common surprise when summing).
-- Arithmetic in rule heads can make a relation infinite; the engine stops at 200,000 facts per relation.
+- Comprehensions over facts have set semantics over their own variables (standard for Datalog, but a common surprise when summing). Lists keep their repeats.
+- A search over whole numbers is narrowed by the conditions of its own query (`semantics/search.ts`), and through the rules it uses only where a rule has too many facts to list (`semantics/demand.ts`). That takes a relation with one rule, not recursive, that only joins, compares and calculates; any other is an error at 200,000 facts. It isn't narrowed through the program's functions.
+- A large sum of products is worked out one variable at a time (`semantics/eliminate.ts`), with the factors in the sum or in a rule too large to list. The largest term isn't: `max` still goes through every solution. The variables are written out, so a chain whose length is data can't be one sum.
+- Arithmetic in rule heads can make a relation infinite; the engine stops at 200,000 facts per relation, unless it can work them out where they are used.
 - A query passed to `rt.watch` at run time is not part of the compiled program, so it is evaluated from scratch every tick (the callback still runs only on a change). So is a check, reaction or watch that reads `now`.
 - Every tick is kept in memory, which is right for a playground and wrong for a long-running service (a budget a host should set; see [embedding.md](embedding.md#what-the-prototype-exposed)).
 - Message order within a tick is first-in, first-out. It only matters for messages to the same actor, and for the order of `insert`/`delete` of the same fact.

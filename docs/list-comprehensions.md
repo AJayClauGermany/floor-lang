@@ -1,8 +1,8 @@
-# List comprehensions: a proposal
+# List comprehensions keep order and repeats
 
-**Status: proposal, with a prototype. No language change.** The prototype is in [experiments/](../experiments/README.md), and [its tests](../tests/comprehensions.test.ts) check each result below that is marked *tested*. It follows from [writing Exercism's exercises in Floor](exercism.md), and the [last part](#other-changes-the-solutions-suggest) covers what else they suggest.
+**Status: decided and implemented (option A), December 2026.** This records why. [The reference](language.md#queries) says what the language does now, and [the tests](../tests/comprehensions.test.ts) check it. "Today" below means before the change. It follows from [writing Exercism's exercises in Floor](exercism.md), and the [last part](#other-changes-the-solutions-suggest) covers what else they suggest, which is still open.
 
-To see it in the playground's editor, with both answers side by side:
+To see those other suggestions in the playground's editor:
 
 ```sh
 npx vite experiments/preview
@@ -12,7 +12,7 @@ npx vite experiments/preview
 
 What does someone who doesn't know Floor expect this to give?
 
-```floor
+```floor sketch
 test "today" {
   expect [x for x in [3, 1, 3]] = [1, 3]
   expect [c for c in "hello".split("")].join() = "ehlo"
@@ -21,7 +21,7 @@ test "today" {
 
 Most will say `[3, 1, 3]` and `"hello"`. A comprehension gives one element for each distinct solution, sorted. That is right for facts, which have no order or repeats. A list has both, and loses them without a word. A `for` block does the same: told `["R", "A", "A", "L"]`, a robot does `A`, `L`, `R` (*tested*).
 
-## The proposal
+## The rule
 
 > **A list gives every element, in order. Facts come sorted, each once.** With several sources, the first one written changes slowest.
 
@@ -48,7 +48,7 @@ The prototype rewrites each `x in xs` to carry the element's position, then runs
 
 | | Result |
 |---|---|
-| 175 programs in the README, docs, examples and tutorial | 3 change: `perfect-numbers`, `word-count`, and the block in [exercism.md](exercism.md#1-a-comprehension-over-a-list-isnt-a-list-comprehension) that shows today's behaviour |
+| 175 programs in the README, docs, examples and tutorial | 3 change: `perfect-numbers`, `word-count`, and the block in [exercism.md](exercism.md#1-a-comprehension-over-a-list-wasnt-a-list-comprehension) that shows today's behaviour |
 | The other tests | 1 more fails, on the wording of an error that the rewrite itself changes. (This leaves out the check that `src/` never imports an experiment, which this trial had to do) |
 | Comprehensions over facts (52 of 87) | None change |
 
@@ -60,7 +60,7 @@ for [i, letter] in zip(range(0, len(instructions)), instructions.split("")) { se
 for letter in instructions.split("") { self <- step(letter) }
 ```
 
-The seven rewritten solutions are in [experiments/comprehensions](../experiments/comprehensions). They pass their tests under the proposal, and six of them fail today (*tested*).
+The seven rewritten solutions are now the ones in [examples/exercism](../examples/exercism).
 
 ## What it costs
 
@@ -73,9 +73,9 @@ The seven rewritten solutions are in [experiments/comprehensions](../experiments
 
 Each reads correctly from left to right, but [the reference](language.md#queries) says that order doesn't matter. It would still hold for rules, `when`, checks and watches, whose answers are sets. For a list, today's order already decides the sorting. No program in the repository has the second form.
 
-**A sum can change without an error**, in a program that relied on repeats being dropped: `sum([x for x in [2, 2, 2]])` goes from 2 to 6. For one release, a hint could mark each comprehension over a list that isn't known to be free of repeats.
+**A sum can change without an error**, in a program that relied on repeats being dropped: `sum([x for x in [2, 2, 2]])` goes from 2 to 6. For one release, a hint marks each sum or count over a list that isn't known to be free of repeats.
 
-**The real version is a small change in several places**, not a rewrite: where solutions are told apart and sorted (`Interp.solutions`), incremental aggregates that combine facts with a list, the hints, and the reference. `or`, `forall` and `not (…)` are compiled to comprehensions over lists, and must keep today's meaning.
+**How it works:** each `x in xs` that goes through a list carries the element's position as a hidden variable (`Interp.places`). Solutions were already told apart and sorted by their variables, so nothing else had to change, and incremental aggregates over facts and a list count the same way. `or`, `forall` and `not (…)` are compiled to comprehensions over lists, and keep their meaning.
 
 ## The alternatives
 
@@ -87,15 +87,24 @@ Each reads correctly from left to right, but [the reference](language.md#queries
 | Existing programs | 2 to fix | All 52 comprehensions over facts to rewrite | None |
 | Both sources in one | Works | Which word? | Works, sorted |
 
-**Recommended: A**, because the expected reading becomes the right one. B is clearer about which half of the language you are in, but the editor can show that without new syntax: colour `for` as functional when it goes through a list and as logic when it goes through facts. The preview does this, and you can switch it off there.
+**Recommended: A**, because the expected reading becomes the right one. B is clearer about which half of the language you are in, but the editor can show that without new syntax: colour `for` as functional when it goes through a list and as logic when it goes through facts.
 
-This doesn't reopen [decision 5](relation-roadmap.md#5-comprehensions-aggregation-and-evidence-identity), which keeps one element per distinct answer for relations. That stays.
+This didn't reopen [decision 5](relation-roadmap.md#5-comprehensions-aggregation-and-evidence-identity), which keeps one element per distinct answer for relations. That stays.
 
-## To decide
+## What was decided
 
-1. Is A the direction?
-2. Should `for` blocks change with it? Recommended: yes, or the same words would mean two things.
-3. Is the left-to-right reading of `x in xs` acceptable? The alternative is that a list always repeats, even as a test, so that `x in stop_words` counts a word twice if the list has it twice.
+1. **A is the direction.**
+2. **`for` blocks change with it**, or the same words would mean two things.
+3. **`x in xs` reads left to right.** The alternative was that a list always repeats, even as a test, so that `x in stop_words` would count a word twice if the list has it twice.
+
+**Later: more kinds of collection.** Lists and relations are two corners of a square. A collection can keep an order or not, and allow repeats or not:
+
+| | Keeps repeats | Each element once |
+|---|---|---|
+| **Keeps an order** | A list | A unique list: `xs.unique()` gives one, but it is an ordinary list, so nothing keeps it unique |
+| **No order** | A bag. Floor has none: name the column that tells rows apart ([decision 12](relation-roadmap.md#12-defaults-that-now-stand)) | A set: a relation with one column |
+
+What a comprehension gave before was a fifth thing, a sorted list without repeats: a set, written down. Whether sets and unique lists become types of their own is open. Nothing here stands in the way: a set would go through its elements as a relation does, sorted and each once.
 
 ## Other changes the solutions suggest
 

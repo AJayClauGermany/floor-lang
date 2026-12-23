@@ -5,20 +5,24 @@
 // relation costs memory only for what changed. Indexes are kept up to date as rows
 // are added and removed, in clones too.
 
+import { FloorError } from "../core/errors.ts";
 import * as H from "./hamt.ts";
 import { compareLists, key, tupleKey, type Value } from "./values.ts";
 
 export type Tuple = readonly Value[];
+
+/** The most facts of a derived relation that are kept. */
+export const MAX_FACTS = 200_000;
 
 /** A read-only view of a relation's rows, keyed by tupleKey. */
 export class Rows {
   constructor(private readonly set: TupleSet) {}
   get size() { return this.set.size; }
   has(k: string) { return this.set.hasKey(k); }
-  get(k: string) { return H.get(this.set.root, k); }
-  keys() { return [...H.entries(this.set.root)].map(([k]) => k)[Symbol.iterator](); }
-  values() { return H.collect(this.set.root, [] as Tuple[])[Symbol.iterator](); }
-  [Symbol.iterator]() { return H.entries(this.set.root); }
+  get(k: string) { return H.get(this.set.all(), k); }
+  keys() { return [...H.entries(this.set.all())].map(([k]) => k)[Symbol.iterator](); }
+  values() { return H.collect(this.set.all(), [] as Tuple[])[Symbol.iterator](); }
+  [Symbol.iterator]() { return H.entries(this.set.all()); }
 }
 
 type Index = H.Root<H.Root<Tuple>>; // index key -> (tuple key -> tuple)
@@ -99,6 +103,14 @@ export class TupleSet {
     return H.collect(H.get(index, k) ?? null, []);
   }
 
+  /** Does `f` hold for a tuple whose columns `cols` equal `vals`? Stops at the first. */
+  some(cols: number[], vals: Value[], f: (t: Tuple) => boolean): boolean {
+    return this.lookup(cols, vals).some(f);
+  }
+
+  /** @internal */
+  all(): H.Root<Tuple> { return this.root; }
+
   sorted(): Tuple[] {
     return H.collect(this.root, [] as Tuple[]).sort(compareLists);
   }
@@ -120,6 +132,56 @@ function indexKey(cols: string, t: Tuple): string {
   return k;
 }
 
+/**
+ * A relation with too many facts to list: they are worked out when something asks for
+ * them (see demand.ts). `find` calls `emit` for each fact whose columns `cols` equal
+ * `vals`, maybe more than once.
+ */
+export class LazySet extends TupleSet {
+  private full = false;
+  constructor(arity: number, private readonly name: string, private readonly find: (cols: number[], vals: Value[], emit: (t: Tuple) => void) => void) { super(arity); }
+
+  private fill() {
+    if (this.full) return;
+    const all: Tuple[] = [];
+    this.some([], [], (t) => {
+      if (all.push(t) > MAX_FACTS) throw new FloorError(`'${this.name}' has more than ${MAX_FACTS.toLocaleString("en-US")} facts, so they can't be listed. Ask for some of them: give a column a value, or add a condition`);
+      return false;
+    });
+    this.full = true;
+    for (const t of all) super.add(t);
+  }
+
+  override some(cols: number[], vals: Value[], f: (t: Tuple) => boolean): boolean {
+    const seen = new Set<string>();
+    try {
+      this.find(cols, vals, (t) => {
+        const k = tupleKey(t);
+        if (seen.has(k)) return;
+        seen.add(k);
+        if (f(t)) throw FOUND;
+      });
+    } catch (e) {
+      if (e === FOUND) return true;
+      throw e;
+    }
+    return false;
+  }
+  override lookup(cols: number[], vals: Value[]): readonly Tuple[] {
+    const out: Tuple[] = [];
+    this.some(cols, vals, (t) => { out.push(t); return false; });
+    return out;
+  }
+  override has(t: Tuple): boolean { return this.some(t.map((_, i) => i), [...t], () => true); }
+  override get size() { this.fill(); return super.size; }
+  override hasKey(k: string) { this.fill(); return super.hasKey(k); }
+  override all() { this.fill(); return super.all(); }
+  override sorted() { this.fill(); return super.sorted(); }
+  override clone() { this.fill(); return super.clone(); }
+}
+
+const FOUND = Symbol("found");
+
 /** Difference between two versions of a relation. */
 export interface Delta {
   added: Tuple[];
@@ -131,7 +193,7 @@ export function diff(before: TupleSet | undefined, after: TupleSet | undefined):
   const removed: Tuple[] = [];
   if (before === after) return { added, removed };
   // versions of one relation share structure, so this costs time proportional to the change
-  H.difference(before?.root ?? null, after?.root ?? null, (_, t) => removed.push(t), (_, t) => added.push(t));
+  H.difference(before?.all() ?? null, after?.all() ?? null, (_, t) => removed.push(t), (_, t) => added.push(t));
   added.sort(compareLists);
   removed.sort(compareLists);
   return { added, removed };

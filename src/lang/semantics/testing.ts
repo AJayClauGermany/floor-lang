@@ -57,6 +57,8 @@ export interface TestResult {
 export interface TestOptions {
   /** the tick limit of each run (default 200) */
   maxTicks?: number;
+  /** how many candidates each tick may try (see RuntimeOptions.searchLimit) */
+  searchLimit?: number;
 }
 
 export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestResult[] {
@@ -75,7 +77,7 @@ export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestRes
         });
         p = compileProgram({ ...prog.source, decls }, prog.frontend, { actorOnly: prog.actorOnly, library: prog.library, builtins: prog.builtins, offer: prog.interp.offer });
       }
-      rt = new Runtime(p, { maxTicks: opts.maxTicks });
+      rt = new Runtime(p, { maxTicks: opts.maxTicks, searchLimit: opts.searchLimit });
       rt.run(opts.maxTicks);
       runs.set(k, rt);
     }
@@ -103,6 +105,8 @@ export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestRes
       return res(false, `without 'at ${without.join("' and 'at ")}', the program doesn't compile: ${errs.map((x) => x.message).join("; ")}`);
     }
     const last = rt.tick;
+    // a program that stopped has no state to test from there on
+    if (rt.stopped !== undefined && !(it.at !== undefined && it.at < last)) return res(false, rt.stopped);
     const rows = (t: number) => rt.queryItems(it.body, t);
     const holds = (t: number) => (rows(t).rows.length > 0) !== it.neg;
     const answers = (t: number) => {

@@ -313,6 +313,19 @@ describe("checks, reactions and watches as views", () => {
 });
 
 describe("aggregate state", () => {
+  it("isn't used for a count that depends on the comprehension around it", () => {
+    const rt = Floor.run(`
+      fact n(1), n(2), n(3), e(1, 1), e(2, 1), e(2, 2)
+      rule each(xs) if xs = [[x, len([y for e(x, y)])] for n(x)]
+      rule some(xs) if xs = [x for n(x), len([y for e(x, y)]) > 1]
+      rule same(xs) if xs = [[x, len([y for e(_, y)])] for n(x)]
+      at 1 { insert e(3, 7)  insert e(1, 2)  delete e(2, 1) }
+    `);
+    const at = (rel: string) => [0, 1].map((t) => show(rt.relation(rel, t)[0][0]));
+    expect(at("each")).toEqual(["[[1, 1], [2, 2], [3, 0]]", "[[1, 2], [2, 1], [3, 1]]"]);
+    expect(at("some")).toEqual(["[2]", "[1]"]);
+    expect(at("same")).toEqual(["[[1, 2], [2, 2], [3, 2]]", "[[1, 3], [2, 3], [3, 3]]"]);
+  });
   it("doesn't fail because of a group no rule asks about", () => {
     const rt = Floor.run(`
       fact item(1, 2), item(1, 5), item(2, 0)

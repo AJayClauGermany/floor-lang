@@ -20,8 +20,9 @@
 // change can affect.
 
 import type { BodyItem, Expr } from "../core/model.ts";
+import { FloorError } from "../core/errors.ts";
 import type { CompiledProgram, RuleInfo } from "./checker.ts";
-import { itemRel, exprRelations, isPattern, patVars, refs, type Ctx, type DbView, type Plan } from "./interp.ts";
+import { itemRel, exprRelations, isPattern, patVars, queryNames, refs, type Ctx, type DbView, type Plan } from "./interp.ts";
 import * as H from "./hamt.ts";
 import { compare, key, type Env, type Value } from "./values.ts";
 
@@ -39,13 +40,19 @@ export interface AggSite {
   comp: Comp;
   /** rule variables the comprehension uses: its group key */
   group: string[];
-  /** the comprehension's other variables, which tell its solutions apart */
+  /** the comprehension's other variables, which tell its solutions apart (positions in lists among them) */
   local: string[];
+  /** which of its items go through a list (see Interp.places) */
+  places: Map<number, string>;
   /** the comprehension's query with the group key unbound */
   full: Plan;
   /** the same, reading one atom (by normalized item index) from the delta */
   deltas: Map<number, Plan>;
   rels: Set<string>;
+  /** Its value can be worked out one variable at a time (eliminate.ts), so its solutions needn't be gone through if there are many. */
+  eliminates: boolean;
+  /** There were too many: no state is kept, and each use evaluates it. */
+  abandoned?: boolean;
 }
 
 /** A read of a relation other than as a positive atom of the rule body. */
@@ -124,18 +131,22 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
     if ([...refs(comp.head)].some((n) => vars.has(n) && !group.includes(n))) return null;
     let full: Plan;
     const deltas = new Map<number, Plan>();
+    const places = interp.places(comp.body, new Set(group));
     try {
-      full = interp.plan(comp.body, new Set());
-      items.forEach((it, i) => { if (it.k === "atom") deltas.set(i, interp.plan(comp.body, new Set(), i)); });
+      full = interp.plan(comp.body, new Set(), undefined, [], undefined, places);
+      items.forEach((it, i) => { if (it.k === "atom") deltas.set(i, interp.plan(comp.body, new Set(), i, [], undefined, places)); });
     } catch { return null; }
     if (!group.every((g) => full.locals.includes(g))) return null;
     return {
-      id: `${rule.id}:${sites.length}`, rule, call, fn: call.fn.name as AggFn, comp, group,
+      id: `${rule.id}:${sites.length}`, rule, call, fn: call.fn.name as AggFn, comp, group, places,
       local: full.locals.filter((n) => !group.includes(n)), full, deltas, rels,
+      // also if a relation with too many facts to list was put in place here (demand.ts)
+      eliminates: [...bodyRefs].some((n) => n.startsWith("_%")) || interp.elimination(call, call.fn.name, new Set(group)) !== null,
     };
   };
 
-  // reads inside an expression; `shadow` holds names rebound by lambdas, let and match
+  // reads inside an expression; `shadow` holds names bound around it that aren't the rule's:
+  // by lambdas, let and match, and by a comprehension's query
   const walk = (e: Expr, shadow: ReadonlySet<string>) => {
     const key = (args: Expr[], rel: string) => {
       const i = args.findIndex((a) => a.k === "var" && vars.has(a.name) && !shadow.has(a.name));
@@ -144,7 +155,8 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
     const plus = (names: Iterable<string>) => new Set([...shadow, ...names]);
     switch (e.k) {
       case "call": {
-        if (!shadow.size) {
+        // one state per group of the rule's variables: no use if the answer depends on any other
+        if (![...refs(e)].some((n) => shadow.has(n))) {
           const site = trySite(e);
           if (site) { sites.push(site); return; }
         }
@@ -170,16 +182,18 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
         e.keys.forEach((a) => walk(a, shadow));
         return;
       }
-      case "comp":
+      case "comp": {
+        const sh = plus([...queryNames(e.body)].filter((n) => !vars.has(n)));
         for (const it of e.body) {
           if (it.k === "atom" || it.k === "not") {
             if (isRel(itemRel(it))) key(it.atom.args, itemRel(it));
-            it.atom.args.forEach((a) => walk(a, shadow));
-          } else if (it.k === "guard") walk(it.e, shadow);
-          else if (it.k !== "forall") { walk(it.pat, shadow); walk(it.e, shadow); }
+            it.atom.args.forEach((a) => walk(a, sh));
+          } else if (it.k === "guard") walk(it.e, sh);
+          else if (it.k !== "forall") { walk(it.pat, sh); walk(it.e, sh); }
         }
-        walk(e.head, shadow);
+        walk(e.head, sh);
         return;
+      }
       case "str": e.parts.forEach((p) => typeof p !== "string" && walk(p, shadow)); return;
       case "list": e.items.forEach((a) => walk(a, shadow)); if (e.rest) walk(e.rest, shadow); return;
       case "record": if (e.spread) walk(e.spread, shadow); e.fields.forEach((f) => walk(f.value, shadow)); return;
@@ -282,17 +296,22 @@ export function valueOf(site: AggSite, g: Group | undefined): Value | undefined 
 type Run = (plan: Plan, db: DbView, emit: (env: Env) => void) => void;
 
 /** Group the comprehension's solutions from scratch. */
-export function build(site: AggSite, db: DbView, run: Run, evalHead: (env: Env, ctx: Ctx) => Value | undefined): H.Root<Group> {
+export function build(site: AggSite, db: DbView, run: Run, evalHead: (env: Env, ctx: Ctx) => Value | undefined, most: number): H.Root<Group> {
+  if (site.abandoned) throw new FloorError("Too many solutions to keep a state for");
   const owner = {};
   let table: H.Root<Group> = null;
   const seen = new Set<string>();
+  let fractions = false;
   run(site.full, db, (env) => {
     const gk = groupKey(site.group.map((n) => env.get(n)!));
     const sk = gk + "\u0002" + groupKey(site.local.map((n) => env.get(n)!));
     if (seen.has(sk)) return;
     seen.add(sk);
-    const g = H.get(table, gk) ?? EMPTY;
-    table = H.set(table, gk, apply(site, g, evalHead(env, { db }), 1, owner), owner);
+    const g = H.get(table, gk) ?? EMPTY, v = evalHead(env, { db });
+    fractions ||= typeof v === "number" && !Number.isInteger(v);
+    // a running total of fractions is no use, and whole numbers may be too many to go through
+    if (site.eliminates && seen.size > (fractions ? most / 5 : (most * 200) / site.full.locals.length)) { site.abandoned = true; throw new FloorError("Too many solutions to keep a state for"); }
+    table = H.set(table, gk, apply(site, g, v, 1, owner), owner);
   });
   return table;
 }

@@ -4,6 +4,7 @@ import type { BodyItem } from "../lang/core/model.ts";
 import { exprRelations } from "../lang/semantics/interp.ts";
 import { relLabel, type CompiledProgram } from "../lang/semantics/checker.ts";
 import type { TickRecord } from "../lang/semantics/runtime.ts";
+import { LazySet } from "../lang/semantics/tuples.ts";
 
 interface Node {
   id: string;
@@ -40,8 +41,9 @@ export function renderFlow(prog: CompiledProgram, rec: TickRecord): string {
   const sinks: { id: string; label: string; kind: Node["kind"]; active: boolean }[] = [];
   for (const r of prog.rules) {
     if (prog.rels.get(r.head.rel)?.view) continue; // drawn below as the check's, reaction's or watch's sink
-    for (const { rel } of r.posAtoms) edges.push({ from: rel, to: r.head.rel, neg: false });
-    for (const rel of r.nonPos) edges.push({ from: rel, to: r.head.rel, neg: true });
+    const { posAtoms, nonPos } = r.written ?? r;
+    for (const { rel } of posAtoms) edges.push({ from: rel, to: r.head.rel, neg: false });
+    for (const rel of nonPos) edges.push({ from: rel, to: r.head.rel, neg: true });
   }
   const addSink = (id: string, label: string, kind: Node["kind"], body: BodyItem[], active: boolean) => {
     const { pos, neg } = bodyRels(prog, body);
@@ -67,7 +69,7 @@ export function renderFlow(prog: CompiledProgram, rec: TickRecord): string {
   const depth = new Map<string, number>();
   for (const r of prog.rels.values()) if (r.kind !== "derived") depth.set(r.name, 0);
   for (const s of prog.strata) {
-    const d = 1 + Math.max(0, ...s.rules.flatMap((r) => [...r.posAtoms.map((a) => a.rel), ...r.nonPos])
+    const d = 1 + Math.max(0, ...s.rules.map((r) => r.written ?? r).flatMap((r) => [...r.posAtoms.map((a) => a.rel), ...r.nonPos])
       .filter((x) => !s.rels.includes(x)).map((x) => depth.get(x) ?? 0));
     for (const r of s.rels) depth.set(r, d);
   }
@@ -92,7 +94,7 @@ export function renderFlow(prog: CompiledProgram, rec: TickRecord): string {
     const fill = info.kind === "derived" ? "var(--pure-bg)" : info.kind === "state" ? "var(--obj-bg)" : "var(--panel2)";
     nodes.set(name, {
       id: name, label: info.kind === "prev" || info.past || info.instance ? relLabel(prog, name) : name, kind: info.kind, col: depth.get(name) ?? 0, row: 0,
-      sub: `${set?.size ?? 0} facts${chg}${info.kind === "derived" && mode ? ` · ${mode}` : ""}`,
+      sub: set instanceof LazySet ? "worked out where used" : `${set?.size ?? 0} facts${chg}${info.kind === "derived" && mode ? ` · ${mode}` : ""}`,
       stroke, fill,
     });
   }
@@ -124,7 +126,7 @@ export function renderFlow(prog: CompiledProgram, rec: TickRecord): string {
   const W = 178, H = 42, GX = 64, GY = 12, PAD = 8;
   const colCount = cols.length;
   if (!colCount) return `<p class="muted">This program has no relations, rules, checks or reactions to draw.</p>`;
-  const rowsMax = Math.max(1, ...cols.map((c) => c?.length ?? 0));
+  const rowsMax = Math.max(1, ...Array.from(cols, (c) => c?.length ?? 0)); // a column can be empty: no facts
   const width = PAD * 2 + colCount * W + (colCount - 1) * GX;
   const height = PAD * 2 + rowsMax * (H + GY);
   const pos = (n: Node) => {

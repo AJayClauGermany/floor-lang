@@ -52,7 +52,7 @@ show area(Rect(2, 3))
 - Expressions: `if c then a else b`, `let pat is e in body`, `match e { pat [if guard] => e, ... }`, lambdas, calls, field access (`r.name`, or a constructor's field `Rect(2, 3).h`).
 - Method-style calls: `x.f(a)` is the call `f(x, a)`, so calls chain left to right: `xs.filter(odd).map(square).sum()`. Nothing is looked up on `x`; any function works this way, and so does any relation (see [Subject first](#subject-first)).
 - Operators, loosest first: `or`, `and`, `not`, comparisons `= != < <= > >=` (not chained), `++` (join strings or lists), `+ -` (`+` joins a string with anything), `* / %`, unary `-`.
-- Comprehensions: `[expr for query]` builds a list from every distinct solution of a query (see below). Over lists: `[x * 2 for x in xs if x > 1]`. The query's items can be separated by `for`, `,` or `if`, so the Python form reads as you'd expect.
+- Comprehensions: `[expr for query]` builds a list from the solutions of a query ([see below](#queries)). Over a list it gives every element, in order: `[x * 2 for x in [3, 1, 3] if x > 1]` is `[6, 6]`. The query's items can be separated by `for`, `,` or `if`, so the Python form reads as you'd expect.
 - `show expr` prints a value when the program loads.
 - Functions are **pure**: the checker rejects a function that reads a relation, uses `now` or uses `self`, unless it declares `! reads` or `! time` (see [Effects](#effects)).
 
@@ -145,7 +145,7 @@ These are errors, each saying what to do: a missing file or name, a private defi
 What a program can name without defining it comes in three layers:
 
 1. **The prelude** is in every program: types such as `Number` and `Option`, `Some` and `None`, `now`, and the [functions](#built-in-functions) programs can hardly be written without. Importing one is an error that says so.
-2. **The environment** is what whoever runs the program brings into scope. The JavaScript one, used by the command line and the playground, brings in every library except `unstable_random`.
+2. **The environment** is what whoever runs the program brings into scope. The JavaScript one, used by the command line and the playground, brings in every library except `unstable_random` and `unstable_probability`.
 3. **Libraries** can be imported in any environment.
 
 | Library | Holds |
@@ -153,6 +153,7 @@ What a program can name without defining it comes in three layers:
 | `unstable_math`, `unstable_strings`, `unstable_lists`, `unstable_values` | [Built-in functions](#built-in-functions) |
 | `unstable_relations` | [The library of relations](#relations-that-take-relations): `closure`, `transitive`, … |
 | `unstable_random` | Choices that look random |
+| `unstable_probability` | [Logarithms and checks](#probability) for probability models |
 
 **Names starting with `unstable_` can change or go in any version.** A library loses the prefix when it is finished.
 
@@ -285,7 +286,53 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`,
 
 **Order doesn't matter.** Floor plans each query so every variable is bound before an item needs it, and reports a query it can't plan ("'y' is never bound").
 
+**Searching.** A query can look for whole numbers that fit its conditions. Say where each comes from, and what must hold:
+
+```floor
+test "looking for numbers" {
+  expect [[x, y] for x in range(0, 1000), y in range(0, 1000), x + y = 10, x - y = 2] = [[6, 4]]
+  expect [[a, b, c] for a in range(1, 20), b in range(a, 20), c in range(b, 20), a * a + b * b = c * c] =
+    [[3, 4, 5], [5, 12, 13], [6, 8, 10], [8, 15, 17], [9, 12, 15]]
+}
+```
+
+This doesn't try a million pairs. Each condition narrows the numbers the others have to look at (the first here says that neither can be over 10), so the first query tries ten. It works for `+ - * %`, `abs` and comparisons of whole numbers, whether they come from `range`, a list or facts. It never changes an answer, only how many candidates are tried: one that might be right is tried in full. Other conditions work too, but narrow nothing.
+
+The candidates can have a rule of their own:
+
+```floor
+rule sides(a, b, c) if a in range(1, 1000), b in range(a, 1000), c in range(b, 1000)
+rule triple(a, b, c) if sides(a, b, c), a + b + c = 1000, a * a + b * b = c * c
+
+test "a rule with too many facts to list" {
+  expect triple(200, 375, 425)
+}
+```
+
+Floor lists a rule's facts and then reads them, but `sides` has 166 million. A relation that would pass 200,000 is worked out where it is used instead, together with the conditions there, as if its query had been written in place. A hint says so. This works for a relation with one rule that isn't recursive and only joins, compares and calculates: no comprehension, `let`, `match` or lambda in it. It can draw on ranges, as here, or on facts, such as [a probability model](#probability). A calculation in it then fails only if something needs that fact. Anything else with that many facts is an error, and so is asking for all of them.
+
+A search can still be too large. A tick may try 10 million candidates, unless its host says otherwise. One that needs more is [rejected](#one-tick): an unfinished search has no answer, and "none found yet" must not become "there is none".
+
 **Aggregation** uses comprehensions: `n = len([c for parent(p, c)])`, `t = sum([cost for line(item, cost)])`, `oldest = min([y for born(_, y)])`. Read `[c for parent(p, c)]` as "every `c`, for each answer to `parent(p, c)`". A comprehension produces one element per distinct solution of its own variables, so name every variable that tells rows apart (`line(item, cost)`, not `line(_, cost)`, or two items with the same cost count once). Variables that also appear outside the comprehension are inputs: they group the result.
+
+**Large sums and counts.** `sum([p * q * r for start(a, p), step(a, b, q), step(b, c, r)])` doesn't have to go through every `a`, `b` and `c`. If that takes long, Floor adds up one variable at a time: `a` first, which leaves one number for each `b`, and so on. So a sum over 60 variables with two values each takes under a second. This works for `sum` of a product, `len` and `count`, where the conditions link only a few variables at a time. Whole numbers give the same answer either way. With fractions the last few digits can differ, because they are rounded in another order.
+
+**Lists and facts.** Facts have no order and no repeats, so a comprehension or `for` block over a relation goes through its rows sorted, each once. A list has both, and keeps them:
+
+```floor
+fact owns("bo", "car"), owns("al", "car"), owns("al", "bike")
+
+test "lists and facts" {
+  expect [who for owns(who, _)] = ["al", "bo"]
+  expect [x for x in [3, 1, 3]] = [3, 1, 3]
+  expect [[who, job] for owns(who, "car"), job in ["wash", "drive"]] =
+    [["al", "wash"], ["al", "drive"], ["bo", "wash"], ["bo", "drive"]]
+}
+```
+
+- With several sources, the one written first changes slowest.
+- `x in xs` goes through the list if it is what gives `x` its value. If something written before it does, it asks whether `x` is in the list, and repeats don't matter: `[x for x in [2, 1, 2], good(x)]` can be `[2, 1, 2]`, and `[x for good(x), x in [2, 1, 2]]` is then `[1, 2]`. This is the one place where the order of a query's items shows, and only in a list. Rules, checks, reactions and watches have sets of answers.
+- To drop repeats or sort, say so: `xs.unique()`, `xs.sort()`.
 
 **Stratification.** A rule may use an aggregate only over relations that don't depend on its own result: the checker rejects cycles through aggregation, so results never flip back and forth. `not` can go through a cycle (see below).
 
@@ -446,7 +493,7 @@ relation back(to, from) is reach(road, from, to)  // and its columns in another 
 |---|---|
 | Transformations | `inverse(r)`, `compose(r, s)`, `union(r, s)`, `intersection(r, s)`, `difference(r, s)`, `closure(r)`, `symmetric_closure(r)` |
 | Properties, and their counterexamples | `transitive(r)` / `transitivity_gap(r, x, y, z)`, `symmetric` / `symmetry_gap`, `antisymmetric` / `antisymmetry_gap`, `functional` / `functional_gap`, `subset(r, s)` / `subset_gap`, `equal(r, s)` |
-| Relative to a domain `d` | `identity(d)`, `restrict(r, d)`, `domain_gap(r, d)`, `reflexive(r, d)` / `reflexivity_gap`, `irreflexive` / `irreflexivity_gap`, `total(r, d)` / `totality_gap`, `complement(r, d)`, `reflexive_closure(r, d)`, `preorder(r, d)`, `partial_order(r, d)`, `equivalence(r, d)` |
+| Relative to a domain `d` | `identity(d)`, `restrict(r, d)`, `domain_gap(r, d)`, `reflexive(r, d)` / `reflexivity_gap`, `irreflexive` / `irreflexivity_gap`, `connex(r, d)` / `connexity_gap`, `complement(r, d)`, `reflexive_closure(r, d)`, `preorder(r, d)`, `partial_order(r, d)`, `equivalence(r, d)` |
 | Sets (one column) | `set_union(a, b, x)`, `set_intersection`, `set_difference`, `set_complement(a, d, x)`, `set_product(a, b, x, y)`, `set_image(r, a, y)`, `set_subset(a, b)` / `set_subset_gap(a, b, x)`, `set_equal`, `set_disjoint` |
 | Spans of integers: `s(lo, hi)` holds `lo` to `hi` inclusive | `span_values(s, x)`, `span_restrict(s, c, x)` / `span_gap(s, c, x)`, `span_union(a, b, lo, hi)`, `span_intersection`, `span_difference`, `span_normal(s, lo, hi)`, `span_size(s, n)` |
 | Worlds, given `valid(w)` and `holds(w, a)` | `possibly(valid, holds, a)`, `necessarily(valid, holds, a)` (false when no world is valid), `satisfiable(valid)` |
@@ -455,6 +502,56 @@ relation back(to, from) is reach(road, from, to)  // and its columns in another 
 A property says yes or no; its gap says why not. `transitivity_gap(trusts, a, b, c)` lists each `a` trusting `b` trusting `c` without `a` trusting `c`, so a query can show them, a `watch` follow them and `never` forbid them. Nothing adds the missing pair: that is `closure`. Reflexivity, totality and complement need a domain, because they depend on which individuals exist: spawning an actor with no edges makes `reflexive(knows, Person)` false.
 
 Set operations take one-column relations, so `union` keeps meaning the union of binary relations. Span operations work from the ends: `span_difference` of `[0, 1000000]` and the single days 3 and 5 is three spans, with nothing listed; only `span_values` lists a span's integers. Weights are summed per hypothesis, so two hypotheses of equal weight both count, and a hypothesis derived twice is still one row. `normalize` keeps a zero weight, with probability 0, and gives nothing when every weight is zero, which `no_support` reports.
+
+### Probability
+
+A model with several unknowns needs no type of its own. A **factor** is a relation from an assignment to a weight. Join the factors, multiply, add up over what isn't asked about, and normalize:
+
+```floor
+fact ben("harbour", 0.5), ben("lighthouse", 0.5)
+fact cara("harbour", 0.5), cara("lighthouse", 0.5)
+relation seen(place)
+
+// they are together, and Ben may have been seen
+rule both(b, c, p * q) if ben(b, p), cara(c, q), b = c, forall seen(place) { b = place }
+rule cara_weight(c, sum([w for both(b, c, w)])) if cara(c, _)
+
+at 1 { insert seen("harbour") }
+
+test "seeing Ben says where Cara is" {
+  expect normalize(cara_weight, "harbour", 0.5) at 0
+  expect normalize(cara_weight, "harbour", 1) at 1
+}
+```
+
+So write the whole model once, as a rule like `both`, and ask each question as a short sum over it. It can be large. Here are a million ways to put six people in ten rooms, where each is probably near the next:
+
+```floor
+rule room(r) if r in range(0, 10)
+rule near(r, s, 1 / pow(4, abs(r - s))) if room(r), room(s)
+rule party(a, b, c, d, e, f, p * q * r * s * t) if
+  near(a, b, p), near(b, c, q), near(c, d, r), near(d, e, s), near(e, f, t)
+
+// the first is in room 0: where is the last?
+rule last_weight(f, sum([w for party(0, b, c, d, e, f, w)])) if room(f)
+
+test "a million arrangements" {
+  expect len([0 for party(a, b, c, d, e, f, w)]) = 1000000
+  expect [[f, round(p * 100)] for normalize(last_weight, f, p), p > 0.1] = [[0, 30], [1, 30], [2, 20], [3, 11]]
+}
+```
+
+A model with more than 200,000 facts isn't listed. Its rule takes the place of each `party(…)`, and the sum is done [one variable at a time](#queries), as if the factors had been written there. So the size to watch isn't the number of assignments, but how many variables the factors tie together at once. A question that isn't a sum or a count, such as the largest weight, still goes through every assignment.
+
+`unstable_probability` has what else a model may need. It has to be imported:
+
+| | |
+|---|---|
+| `log(x)`, `exp(x)` | The natural logarithm, and its inverse. `log(0)` is an error: leave out the row of what can't be |
+| `normalize_log(weight, h, p)`, `normalize_log_by(weight, g, h, p)` | `normalize` and `normalize_by` over logarithms of weights. The product of a few hundred small chances rounds to 0, which looks impossible. The sum of their logarithms doesn't |
+| `distribution_gap(weight, g, z)` | The groups of `weight(g, h, w)` whose weights don't add up to 1 |
+
+[15-probability.floor](../examples/15-probability.floor) has more: competing causes, tracking something that moves, and a lot of evidence.
 
 ### Subject first
 
@@ -657,6 +754,19 @@ Inside `remember`, `edits` sees the draft, but `Reader.edits[self]` and `note[se
 
 Tick 0 is the initial state: facts, top-level spawns, and their consequences. A program runs until no messages are pending and no `at` blocks remain (the playground stops at 200 ticks).
 
+**When a calculation fails.** `1 / (x - 4)` fails for `x = 4`. What that stops depends on where it is:
+
+| Where | What happens |
+|---|---|
+| A handler | That message is skipped as a whole and logged. |
+| A rule, or the query of a `never` check | The tick is rejected: nothing in it happens, and time moves on. The error names the row: `Division by zero, where x = 4`. |
+| The initial state, or time passing by itself | The program stops there, because it has no good state to go back to. |
+| The query of a `warn`, `when` or `watch` | It is reported. The tick stands. |
+
+One thing always rejects the tick, wherever it happens before the tick is accepted: running out of the candidates it [may try](#queries).
+
+A missing row would be worse than a rejected tick: `not q(x)` would become true because of an error. To leave a row out on purpose, say so in the query: `x != 4, y = 1 / (x - 4)`. A failure counts only if the query's other conditions hold, so it doesn't matter which is written first.
+
 ### Tests
 
 <!--
@@ -736,7 +846,7 @@ Warnings don't stop the program:
 
 Hints are milder: they point out something legitimate that may not be what you meant.
 
-- a program's own definition of a library name: `'total' is also the name of a library definition, total(r, d). Here 'total' means this program's own; rename it to use the library's.`;
+- a program's own definition of a library name: `'subset' is also the name of a library definition, subset(r, s). Here 'subset' means this program's own; rename it to use the library's.`;
 - a comprehension whose `_` merges rows before they are added or multiplied: `In [1 - q for cause(_, q)], rows of 'cause' that differ only at '_' give one element, so product combines equal values once. If each row should count, name that column: cause(source, q)`.
 
 The CLI prints hints with `(hint)`, and the playground shows them below the warnings.

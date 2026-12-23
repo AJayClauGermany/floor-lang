@@ -13,7 +13,7 @@ import {
   readSource, frontMatterFor, parseFrontMatter, resolvePath,
 } from "../lang/index.ts";
 import type { CompiledProgram, Loc, TickRecord, Value, SyntaxOptions, Group, TestResult } from "../lang/index.ts";
-import type { Tuple } from "../lang/semantics/tuples.ts";
+import { LazySet, type Tuple } from "../lang/semantics/tuples.ts";
 
 // ---------- examples ----------
 /** A file of a program. The first page is the program: the others are there to import from. */
@@ -255,7 +255,7 @@ function fingerprint(rec: TickRecord): string {
   const parts: string[] = [];
   for (const m of [rec.base, rec.derived]) {
     for (const [name, set] of [...m].sort((a, b) => a[0].localeCompare(b[0]))) {
-      if (name === "now") continue;
+      if (name === "now" || set instanceof LazySet) continue;
       parts.push(name + ":" + [...set.rows.keys()].sort().join(","));
     }
   }
@@ -290,6 +290,7 @@ function runProgram(fresh: boolean) {
     if (!(e instanceof FloorError)) throw e;
     errors = [e];
   }
+  prog = rt.prog; // running it can find that a relation is too large to list
   const prints = rt.history.map(fingerprint);
   rippled = new Set();
   if (prevPrints && !fresh) {
@@ -438,7 +439,12 @@ function tickView(rec: TickRecord): string {
   const title = `Tick ${rec.tick}${rec.labels.length ? ` · ${esc(rec.labels.join(" · "))}` : ""}`;
   let h = `<h2>${title}${rec.rejected ? `<span class="badge bad">rolled back</span>` : ""}</h2>`;
   if (rec.tick === 0) h += `<p class="muted">The initial state: facts, spawned actors and everything the rules derive from them.</p>`;
-  if (rec.rejected) h += `<p>A <code>${esc(syntax.word("never"))}</code> check failed, so none of this tick's changes, messages or effects happened. Time still moved on.</p>`;
+  if (rec.rejected) {
+    const why = rec.violations.some((v) => v.level === "never") ? `A <code>${esc(syntax.word("never"))}</code> check failed` : "A calculation failed";
+    h += rt?.stopped !== undefined && rec === rt.history[rt.history.length - 1]
+      ? `<p>${esc(rt.stopped)}. There is no earlier state to go back to, so no tick runs after this one.</p>`
+      : `<p>${why}, so none of this tick's changes, messages or effects happened. Time still moved on.</p>`;
+  }
 
   if (rec.messages.length) {
     h += `<h3>Messages delivered</h3><ul class="rows">` + rec.messages.map((m) =>
@@ -491,6 +497,10 @@ function relTable(name: string, rec: TickRecord, prev: TickRecord | null, cols: 
   const types = columnTypes(prog!, name);
   const set = rec.derived.get(name) ?? rec.base.get(name);
   if (!set) return "";
+  if (set instanceof LazySet) {
+    return `<div class="rel"><div class="rel-h"><span class="name">${esc(relLabel(prog!, name))}</span><span class="kind">rule · too many facts to list</span></div>` +
+      `<p class="muted">Worked out where they are used, together with the conditions there.</p></div>`;
+  }
   const d = rec.changes.get(name);
   const added = new Set((d?.added ?? []).map(tupleText));
   const rows = set.sorted();
@@ -807,6 +817,7 @@ function runConsole(input: string) {
     if (stmts && stmts.some((x) => x.k !== "let")) {
       if (sel !== rt.tick) sel = rt.tick;
       const rec = rt.performStmts(stmts);
+      prog = rt.prog;
       consoleInputs.push(line);
       prevPrints?.push(fingerprint(rec));
       sel = rec.tick;

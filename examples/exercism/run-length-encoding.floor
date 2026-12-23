@@ -1,14 +1,12 @@
 // Run-Length Encoding: "WWWB" is "3WB", and back.
 
-fn encode(text) is text.split("").runs().map(show_run).join()
+fn encode(text) is
+  [if n = 1 then c else "{n}{c}" for [c, n] in text.split("").runs()].join()
 
 // "WWWB" is the runs [["W", 3], ["B", 1]].
 fn runs(letters) is letters.fold([], add_letter).reverse()
 fn add_letter([[c, n], ...before], c) is [[c, n + 1], ...before]
 fn add_letter(before, c) is [[c, 1], ...before]
-
-fn show_run([c, 1]) is c
-fn show_run([c, n]) is "{n}{c}"
 
 fn decode(code) is read(code.split(""), "")
 

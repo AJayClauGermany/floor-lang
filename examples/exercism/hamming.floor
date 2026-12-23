@@ -1,9 +1,7 @@
 // Hamming: at how many places do two strands of DNA differ?
 
-fn differ([a, b]) is a != b
-
 fn distance(a, b) if len(a) != len(b) is None
-fn distance(a, b) is Some(zip(a.split(""), b.split("")).count(differ))
+fn distance(a, b) is Some(len([1 for [x, y] in zip(a.split(""), b.split("")), x != y]))
 
 test "hamming distance" {
   expect distance("", "") = Some(0)

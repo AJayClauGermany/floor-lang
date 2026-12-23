@@ -131,11 +131,12 @@ describe("outcomes that are not values stay apart", () => {
     expect(o.values).toEqual([-0.125]);
     expect(o.errors).toEqual(["Division by zero (when choice 0 is 4)"]);
     expect(single(o)).toBeUndefined();
-    // Lowered into a rule, one failing binding fails the rule's evaluation that tick: the
-    // other root's row is lost too. Recorded as a finding, not a behaviour to keep.
+    // Lowered into a rule, one failing binding rejects the tick, and here the program can't
+    // start. That is Floor's decision (roadmap, decision 8): a missing row would make
+    // `not q(x)` true because of an error.
     const s = scoped("let x where square(x, 16)\nlet q = 1 / (x - 4)\nobserve q");
     expect(s.observed(0)).toEqual([]);
-    expect(s.rt.history[0].errors.map((e) => e.message)).toEqual(["Division by zero"]);
+    expect(s.rt.history[0].errors.map((e) => e.message)).toEqual(["Division by zero, where x = 4"]);
   });
 
   it("says when no strategy supports a query, rather than finding nothing", () => {

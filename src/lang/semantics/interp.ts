@@ -7,11 +7,14 @@ import type { Atom, BinOp, BodyItem, Expr } from "../core/model.ts";
 import { BUILTINS } from "./builtins.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
-import type { TupleSet } from "./tuples.ts";
+import type { Demand } from "./demand.ts";
+import { Elimination } from "./eliminate.ts";
+import { LazySet, type Tuple, type TupleSet } from "./tuples.ts";
 import {
   Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type Value, ownName } from "./values.ts";
 import { Solver } from "./solve.ts";
 import { RelationCatalog } from "./relations.ts";
+import { RANGE, Search, type Bounds } from "./search.ts";
 
 /** Read access to relations. Absent in pure functions. */
 export interface DbView {
@@ -41,11 +44,27 @@ export type Step =
   | { k: "not"; rel: string; args: Expr[]; loc: Loc }
   /** `solve`: `pat` is an expression with unknowns, run backwards from the value of `e` (see solve.ts). */
   | { k: "bind"; pat: Expr; e: Expr; solve?: true; loc: Loc }
-  | { k: "in"; pat: Expr; e: Expr; loc: Loc }
+  /** `place`: a hidden variable for the element's position, where a list's order and repeats count (see `places`). */
+  | { k: "in"; pat: Expr; e: Expr; place?: string; loc: Loc }
   | { k: "guard"; e: Expr; loc: Loc };
 
+/** What a query's evaluation has tried so far, and may try. */
+export interface Allowance {
+  /** Candidates: elements and rows a query's steps have looked at, one by one. */
+  tried: number;
+  limit: number;
+  /** It ran out: whatever asked for one more is unfinished. */
+  spent?: true;
+  /** For part of a larger allowance: the limit to name in an error. */
+  whole?: number;
+}
+
+/** How many candidates one tick, or one query from the host, may try unless the host says otherwise. */
+export const SEARCH_LIMIT = 10_000_000;
+
 export interface Plan {
-  steps: Step[];
+  /** With what can narrow the values they try, if anything can (search.ts). */
+  steps: Step[] & { search?: Search };
   /** variables the plan binds that were not bound on entry */
   locals: string[];
 }
@@ -203,7 +222,43 @@ export class Interp {
   /** Functions declared `! reads` -> every relation they read (see effects.ts). */
   fnReads: ReadonlyMap<string, ReadonlySet<string>> = new Map();
   private depth = 0;
-  private wilds = 0;
+  /** Numbers for names nobody else has. Variants share them. */
+  private readonly ids = { wild: 0, place: 0, scratch: 0 };
+  /** What is being evaluated now, and how much more it may try: see `allow`. */
+  allowance: Allowance = { tried: 0, limit: SEARCH_LIMIT };
+  /** For tests: try every candidate, without narrowing (search.ts). */
+  exhaustive = false;
+  /** How many candidates a sum tries before it is worked out one variable at a time instead (see `total`). For tests: 0. */
+  addFirst = 5_000;
+
+  /** Start counting candidates again. The runtime does this for each tick and each query from the host. */
+  allow(limit = SEARCH_LIMIT): Allowance {
+    return this.allowance = { tried: 0, limit };
+  }
+
+  /** Has the current allowance run out? Whatever was being evaluated is unfinished, not false. */
+  get spent(): boolean { return this.allowance.spent === true; }
+
+  /** Count a candidate. An unfinished search has no answer, so running out stops everything (`fatal`). */
+  private count(loc: Loc) {
+    const a = this.allowance;
+    if (a.tried < a.limit) { a.tried++; return; }
+    a.spent = true;
+    const err = new FloorError(`The search stopped after trying ${(a.whole ?? a.limit).toLocaleString("en-US")} candidates, before it was finished. Give the query fewer values to try, or let the host allow more (searchLimit)`, loc);
+    err.fatal = err.named = true;
+    throw err;
+  }
+  /** Do something that may try `most` candidates of what is left. Nothing if that isn't enough for it. */
+  within<T>(most: number, f: () => T): T | undefined {
+    const all = this.allowance, left = all.limit - all.tried;
+    const part: Allowance = this.allowance = { tried: 0, limit: Math.min(most, left), whole: all.whole ?? all.limit };
+    try { return f(); } catch (e) {
+      if (!part.spent) throw e;
+      if (most < left) return undefined;
+      all.spent = true;
+      throw e;
+    } finally { all.tried += part.tried; this.allowance = all; }
+  }
   /**
    * Functions that run somewhere else, such as compiled to WebAssembly (wasm/functions.ts).
    * Each gets the caller's arguments, facts and clock, and the current depth of calls;
@@ -212,6 +267,14 @@ export class Interp {
   readonly native = new WeakMap<Closure, (args: Value[], ctx: Ctx, depth: number) => Value | undefined>();
   private tooDeep(name: string, loc?: Loc): FloorError {
     return new FloorError(`Recursion too deep in ${name}: does it call itself forever, or on an argument that never gets smaller?`, loc);
+  }
+  /** The relations with too many facts to list, once the checker has found them (demand.ts). */
+  demand?: Demand;
+  /** The same interpreter, with other relations worked out where they are used. */
+  variant(demand: Demand): Interp {
+    const v = Object.assign(Object.create(Interp.prototype) as Interp, this, { demand, eliminations: new WeakMap() });
+    (v as { solver: Solver }).solver = this.solver.for(v);
+    return v;
   }
   private planCache = new WeakMap<BodyItem[], Map<string, Plan>>();
   private normCache = new WeakMap<BodyItem, BodyItem>();
@@ -314,6 +377,7 @@ export class Interp {
           throw new FloorError(this.unknown("function or relation", e.fn.name, e.fn.loc), e.fn.loc);
         }
         const f = this.eval(e.fn, env, ctx);
+        if (f instanceof Builtin && ctx.db && !this.exhaustive && e.args.length === 1 && TOTALS.has(f.name) && e.args[0].k === "comp" && e.args[0].body.length > 1) return this.total(e, f, env, ctx);
         // `forall` and `not (...)` compile to %empty, a negation: when facts may be
         // undefined, it is certainly empty when no answer may hold (see DbView.flipped)
         const c = isEmptyCall(e) && ctx.db?.flipped ? { ...ctx, db: ctx.db.flipped } : ctx;
@@ -356,7 +420,8 @@ export class Interp {
         return f;
       }
       case "comp": {
-        const sols = this.solutions(e.body, env, ctx, e.loc);
+        if (e.once) return this.holds(e.body, env, ctx) ? [this.eval(e.head, env, ctx)] : [];
+        const sols = this.solutions(e.body, env, ctx, e.loc, true);
         return sols.map((s) => this.eval(e.head, s, ctx));
       }
       case "lookup": {
@@ -514,7 +579,11 @@ export class Interp {
     let out = it;
     if ((it.k === "atom" || it.k === "not") && it.prev) {
       // the checker declared %prev.rel for every relation read with prev
-      if (!this.relations.has(itemRel(it))) throw new FloorError(this.unknownRel(it.atom.rel, it.atom.loc), it.atom.loc);
+      if (!this.relations.has(itemRel(it))) {
+        // a query from the host, about a past that the program doesn't keep
+        const known = this.relations.has(it.atom.rel), prev = this.frontend?.word("prev") ?? "prev";
+        throw new FloorError(known ? `Nothing in the program reads ${prev} ${it.atom.rel}(...), so it isn't kept. Read it in a rule, and query that` : this.unknownRel(it.atom.rel, it.atom.loc), it.atom.loc);
+      }
       out = { k: it.k, atom: { ...it.atom, rel: itemRel(it) }, loc: it.loc };
     } else if ((it.k === "atom" || it.k === "not") && !this.relations.has(it.atom.rel)) {
       const isFnName = this.globals.has(it.atom.rel);
@@ -556,7 +625,7 @@ export class Interp {
     }
     if (out.k === "bind" && (hasWildExpr(out.pat) || hasWildExpr(out.e))) {
       // `email(u, _) = a`: inside an expression to solve, each _ is an unknown nobody reads
-      const named = (e: Expr): Expr => (isPattern(e) ? e : nameWilds(e, () => `_%${++this.wilds}`));
+      const named = (e: Expr): Expr => (isPattern(e) ? e : nameWilds(e, () => `_%${++this.ids.wild}`));
       out = { ...out, pat: named(out.pat), e: named(out.e) };
     }
     this.normCache.set(it, out);
@@ -582,7 +651,7 @@ export class Interp {
    * Order a body's items so every expression's variables are bound before it runs.
    * This is what lets body order not matter, as in Datalog.
    */
-  plan(rawItems: BodyItem[], bound0: ReadonlySet<string>, forced?: number, mustBind: Expr[] = [], readLast?: ReadonlySet<string>): Plan {
+  plan(rawItems: BodyItem[], bound0: ReadonlySet<string>, forced?: number, mustBind: Expr[] = [], readLast?: ReadonlySet<string>, places?: ReadonlyMap<number, string>): Plan {
     const items = rawItems.map((it) => this.normalize(it));
     // Variables of this body: pattern variables (outside comprehensions) plus names bound on entry.
     const vars = new Set<string>(bound0);
@@ -654,7 +723,7 @@ export class Interp {
             break;
           }
           case "in":
-            if (allBound(deps(it.e))) { score = 50; s = { k: "in", pat: it.pat, e: it.e, loc: it.loc }; }
+            if (allBound(deps(it.e))) { score = 50; s = { k: "in", pat: it.pat, e: it.e, ...(places?.has(i) ? { place: places.get(i)! } : {}), loc: it.loc }; }
             break;
           case "atom": {
             const exprArgs = it.atom.args.filter((a) => !isPattern(a));
@@ -713,6 +782,7 @@ export class Interp {
       if (step.k === "atom") step.args.forEach((a) => isPattern(a) && patVars(a, bound));
       if (step.k === "bind" && step.solve) deps(step.pat).forEach((n) => bound.add(n));
       else if (step.k === "bind" || step.k === "in") patVars(step.pat, bound);
+      if (step.k === "in" && step.place) bound.add(step.place);
     }
     for (const h of mustBind) {
       for (const n of refs(h)) {
@@ -728,7 +798,11 @@ export class Interp {
       }
     }
     const order = new Set<string>();
-    for (const it of items) itemRefs(it, order, new Set());
+    items.forEach((it, i) => {
+      if (places?.has(i)) order.add(places.get(i)!);
+      itemRefs(it, order, new Set());
+    });
+    (steps as Plan["steps"]).search = Search.of(steps, bound0, this);
     return { steps, locals: [...order, ...bound].filter((n, i, a) => a.indexOf(n) === i && bound.has(n) && !bound0.has(n) && !n.startsWith("_%")) };
   }
 
@@ -739,39 +813,202 @@ export class Interp {
     throw new FloorError(this.unknown("name", n, loc, ". Variables must be bound by a relation, 'x = ...' or 'x in list'."), loc);
   }
 
-  cachedPlan(items: BodyItem[], bound0: ReadonlySet<string>): Plan {
+  private placeNames = new WeakMap<BodyItem, string>();
+  /**
+   * The items of a comprehension or `for` that go through a list, each with a hidden
+   * variable for the position. A query's solutions are told apart, and sorted, by their
+   * variables in the order they are written, so a position in front of the pattern keeps
+   * the list's order and its repeats.
+   *
+   * `x in xs` goes through the list if it is what gives x its value. If something written
+   * before it does, or the code around it (`outer`), it asks whether x is in the list.
+   */
+  places(body: BodyItem[], outer: ReadonlySet<string>): Map<number, string> {
+    const out = new Map<number, string>();
+    const known = new Set(outer);
+    body.map((it) => this.normalize(it)).forEach((it, i) => {
+      if (it.k === "in" && !it.once && (hasWild(it.pat) || [...patVars(it.pat)].some((n) => !known.has(n)))) out.set(i, this.placeOf(it));
+      if (it.k === "atom") it.atom.args.forEach((a) => patVars(a, known));
+      else if (it.k === "in") patVars(it.pat, known);
+      else if (it.k === "bind") for (const side of [it.pat, it.e]) for (const n of isPattern(side) ? patVars(side) : refs(side)) known.add(n);
+    });
+    return out;
+  }
+
+  private placeOf(it: BodyItem): string {
+    let name = this.placeNames.get(it);
+    if (!name) { name = `%place${++this.ids.place}`; this.placeNames.set(it, name); }
+    return name;
+  }
+  /** `b` is `a` rewritten. */
+  samePlace(a: BodyItem, b: BodyItem) { this.placeNames.set(b, this.placeOf(a)); }
+
+  /**
+   * The plan to run a query with. `lists`: go through lists in order, keeping repeats (see
+   * `places`). A relation that is worked out where it is used (demand.ts) is replaced, but
+   * the query keeps its errors and its variables, whose order is the order of its answers.
+   */
+  cachedPlan(items: BodyItem[], bound0: ReadonlySet<string>, lists = false): Plan {
+    const written = this.demand?.written(items) ?? items, body = this.demand?.body(items) ?? items;
+    const p = this.writtenPlan(written, bound0, lists);
+    return body === written ? p : this.planned(body, bound0, lists, "", () =>
+      ({ ...this.plan(body, bound0, undefined, [], undefined, this.placesIn(body, written, bound0, lists)), locals: p.locals }));
+  }
+  /** The places of a rewritten query: those of the query as it is written. */
+  private placesIn(body: BodyItem[], written: BodyItem[], bound0: ReadonlySet<string>, lists: boolean): Map<number, string> {
+    if (!lists) return new Map();
+    const places = this.places(written, bound0);
+    if (body === written) return places;
+    const through = new Set(places.values());
+    return new Map(body.flatMap((it, i) => { const n = this.placeNames.get(it); return n && through.has(n) ? [[i, n] as const] : []; }));
+  }
+  /** A comprehension's query as it is run: its items, their places, and the variables that tell its solutions apart. */
+  expanded(items: BodyItem[], bound0: ReadonlySet<string>): { items: BodyItem[]; places: Map<number, string>; locals: string[] } {
+    const written = this.demand?.written(items) ?? items, body = this.demand?.body(items) ?? items;
+    return { items: body.map((it) => this.normalize(it)), places: this.placesIn(body, written, bound0, true), locals: this.writtenPlan(written, bound0, true).locals };
+  }
+  /** The plan of a query as it is written. */
+  writtenPlan(items: BodyItem[], bound0: ReadonlySet<string>, lists = false): Plan {
+    return this.planned(items, bound0, lists, "=", () => this.plan(items, bound0, undefined, [], undefined, lists ? this.places(items, bound0) : undefined));
+  }
+  private planned(items: BodyItem[], bound0: ReadonlySet<string>, lists: boolean, as: string, make: () => Plan): Plan {
     let m = this.planCache.get(items);
     if (!m) { m = new Map(); this.planCache.set(items, m); }
-    const k = [...bound0].sort().join(",");
+    const k = as + (lists ? "%" : "") + [...bound0].sort().join(",");
     let p = m.get(k);
-    if (!p) { p = this.plan(items, bound0); m.set(k, p); }
+    if (!p) { p = make(); m.set(k, p); }
     return p;
   }
 
-  /** Run a planned body, calling `emit` for each solution (may repeat). */
-  run(steps: Step[], i: number, env: Env, ctx: Ctx, emit: (env: Env) => void): void {
+  /**
+   * An atom that reads a table worked out along the way: some variables, and a weight for
+   * them (eliminate.ts). The table is no relation of the program, so only this atom knows it.
+   */
+  scratch(vars: string[], loc: Loc): { rel: string; weight: string; item: BodyItem } {
+    const n = ++this.ids.scratch, rel = `%sum${n}`, weight = `_%w${n}`;
+    const item: BodyItem = { k: "atom", atom: { rel, args: [...vars, weight].map((name) => ({ k: "var", name, loc })), loc }, loc };
+    this.asIs(item);
+    return { rel, weight, item };
+  }
+  /** An item made from a normalized one: there is nothing more to do to it. */
+  asIs(item: BodyItem): BodyItem { this.normCache.set(item, item); return item; }
+
+  private eliminations = new WeakMap<Expr, Map<string, Elimination | null>>();
+  /** How `sum`, `len` or `count` of a comprehension can be worked out one variable at a time, if it can. */
+  elimination(e: Extract<Expr, { k: "call" }>, fn: string, bound: ReadonlySet<string>): Elimination | null {
+    if (!TOTALS.has(fn)) return null;
+    let m = this.eliminations.get(e);
+    if (!m) { m = new Map(); this.eliminations.set(e, m); }
+    const k = [...bound].sort().join(",");
+    let out = m.get(k);
+    if (out === undefined) { out = Elimination.of(this, e, fn, bound); m.set(k, out); }
+    return out;
+  }
+
+  /**
+   * `sum`, `len` or `count` of a comprehension. Its solutions are added up as they come, but
+   * if there turn out to be many, one variable at a time may take far less (eliminate.ts).
+   * Which is quicker can't be told ahead, so each gets a share of the candidates in turn.
+   */
+  private total(e: Extract<Expr, { k: "call" }>, f: Builtin, env: Env, ctx: Ctx): Value {
+    const comp = e.args[0] as Extract<Expr, { k: "comp" }>;
+    const each = () => this.call(f, [this.eval(comp, env, ctx)], e.loc, ctx);
+    const names = env.names(), used = refs(comp);
+    const way = this.elimination(e, f.name, new Set([...used].filter((n) => names.has(n))));
+    if (!way) return each();
+    let tooMany: FloorError | undefined;
+    for (let most = this.addFirst; ; most = Math.max(most, 5_000) * 40) {
+      if (!tooMany) try {
+        const v = this.within(most, each);
+        if (v !== undefined) return v;
+      } catch (err) {
+        if (!(err instanceof TooManyResults)) throw err;
+        tooMany = err;
+      }
+      let gaveUp = false;
+      const v = this.within(tooMany ? Infinity : 20 * Math.max(most, 5_000), () => { const n = way.run(env, ctx); gaveUp = n === undefined; return n; });
+      if (v !== undefined) return v;
+      if (gaveUp) { if (tooMany) throw tooMany; return each(); }
+    }
+  }
+
+  /** The rows an atom step looks at, if they are listed. */
+  rows(s: Extract<Step, { k: "atom" }>, env: Env, ctx: Ctx): readonly Tuple[] | undefined {
+    const set = s.delta ? ctx.db?.delta?.(s.rel) : ctx.db?.get(s.rel);
+    if (set instanceof LazySet) return undefined;
+    const cols: number[] = [], vals: Value[] = [];
+    s.args.forEach((a, j) => {
+      if (a.k === "wild" || (isPattern(a) && (hasWild(a) || ![...patVars(a)].every((n) => env.has(n))))) return;
+      cols.push(j);
+      vals.push(this.eval(a, env, ctx));
+    });
+    return set?.lookup(cols, vals) ?? [];
+  }
+
+  /**
+   * Run a planned body, calling `emit` for each solution (may repeat). `b`: what is known
+   * about the variables still to come, once a search has started (search.ts).
+   */
+  run(steps: Plan["steps"], i: number, env: Env, ctx: Ctx, emit: (env: Env) => void, b?: Bounds): void {
     if (i === steps.length) { emit(env); return; }
-    const s = steps[i];
+    const s = steps[i], search = this.exhaustive ? undefined : steps.search;
+    if (search && !b && i === search.start) {
+      const begun = search.begin(steps, env, ctx, this);
+      if (!begun) return;
+      b = begun;
+    }
+    /** Go on with a candidate's values, unless they leave nothing for a later step. */
+    const go = (env2: Env) => {
+      const b2 = b && search!.after(b, i, env2);
+      if (b2 !== null) this.run(steps, i + 1, env2, ctx, emit, b2);
+    };
     switch (s.k) {
-      case "guard":
-        if (this.truth(this.eval(s.e, env, ctx), s.loc, "A condition")) this.run(steps, i + 1, env, ctx, emit);
+      case "guard": {
+        let ok: boolean;
+        try { ok = this.truth(this.eval(s.e, env, ctx), s.loc, "A condition"); } catch (err) { this.failed(err, steps, i, env, ctx); return; }
+        if (ok) this.run(steps, i + 1, env, ctx, emit, b);
         return;
+      }
       case "bind": {
         if (s.solve) {
-          for (const env2 of this.solver.solve(s.pat, this.eval(s.e, env, ctx), env, ctx)) this.run(steps, i + 1, env2, ctx, emit);
+          let found: Env[];
+          try { found = this.solver.solve(s.pat, this.eval(s.e, env, ctx), env, ctx); } catch (err) { this.failed(err, steps, i, env, ctx); return; }
+          for (const env2 of found) { this.count(s.loc); go(env2); }
           return;
         }
-        const env2 = this.match(s.pat, this.eval(s.e, env, ctx), env);
-        if (env2) this.run(steps, i + 1, env2, ctx, emit);
+        let env2: Env | null;
+        try { env2 = this.match(s.pat, this.eval(s.e, env, ctx), env); } catch (err) { this.failed(err, steps, i, env, ctx); return; }
+        if (env2) go(env2);
         return;
       }
       case "in": {
-        const xs = this.eval(s.e, env, ctx);
-        if (!Array.isArray(xs)) throw new FloorError(`'in' needs a list but got ${typeName(xs)} ${show(xs)}`, s.e.loc);
-        for (const x of xs) {
-          const env2 = this.match(s.pat, x, env);
-          if (env2) this.run(steps, i + 1, env2, ctx, emit);
+        const only = s.place === undefined ? undefined : env.get(s.place); // looking for the element at one position
+        const element = (v: Value, j: number) => {
+          if (only !== undefined && only !== j) return;
+          this.count(s.loc);
+          const env2 = this.match(s.pat, v, env);
+          if (env2) go(s.place === undefined || only !== undefined ? env2 : env2.with(s.place, j));
+        };
+        if (s.pat.k === "var") {
+          // x has its value already: is it in the range?
+          const v = env.get(s.pat.name), ends = v === undefined ? undefined : this.ends(s.e, env, ctx);
+          if (ends) {
+            if (typeof v === "number" && Number.isInteger(v) && v >= ends[0] && v < ends[1]) element(v, v - ends[0]);
+            return;
+          }
         }
+        const r = b && search!.range(b, i);
+        if (r) {
+          for (let v = r.from; v <= r.to; v++) element(v, v - r.first);
+          return;
+        }
+        let xs: Value | undefined = b?.lists.get(i);
+        if (!xs) try {
+          xs = this.eval(s.e, env, ctx);
+          if (!Array.isArray(xs)) throw new FloorError(`'in' needs a list but got ${typeName(xs)} ${show(xs)}`, s.e.loc);
+        } catch (err) { this.failed(err, steps, i, env, ctx); return; }
+        const list = xs as Value[];
+        for (let j = 0; j < list.length; j++) if (!b || search!.element(b, i, list[j])) element(list[j], j);
         return;
       }
       case "atom": case "not": {
@@ -780,60 +1017,156 @@ export class Interp {
         const cols: number[] = [];
         const vals: Value[] = [];
         const free: number[] = [];
-        s.args.forEach((a, j) => {
-          if (a.k === "wild") return;
-          if (isPattern(a) && (hasWild(a) || ![...patVars(a)].every((n) => env.has(n)))) { free.push(j); return; }
-          cols.push(j);
-          vals.push(this.eval(a, env, ctx));
-        });
+        try {
+          s.args.forEach((a, j) => {
+            if (a.k === "wild") return;
+            if (isPattern(a) && (hasWild(a) || ![...patVars(a)].every((n) => env.has(n)))) { free.push(j); return; }
+            cols.push(j);
+            vals.push(this.eval(a, env, ctx));
+          });
+        } catch (err) { this.failed(err, steps, i, env, ctx); return; }
         if (s.k === "not") {
           let found = false;
           if (set) {
-            for (const t of set.lookup(cols, vals)) {
-              if (free.every((j) => this.match(s.args[j], t[j], env))) { found = true; break; }
-            }
+            found = set.some(cols, vals, (t) => free.every((j) => this.match(s.args[j], t[j], env)));
           }
-          if (!found) this.run(steps, i + 1, env, ctx, emit);
+          if (!found) this.run(steps, i + 1, env, ctx, emit, b);
           return;
         }
         if (!set) return;
-        for (const t of [...set.lookup(cols, vals)]) {
+        const row = (t: Tuple) => {
+          if (b && !search!.row(b, i, t)) return;
+          this.count(s.loc);
           let env2: Env | null = env;
           for (const j of free) {
             env2 = this.match(s.args[j], t[j], env2);
             if (!env2) break;
           }
-          if (env2) this.run(steps, i + 1, env2, ctx, emit);
-        }
+          if (env2) go(env2);
+        };
+        if (set instanceof LazySet) set.some(cols, vals, (t) => { row(t); return false; });
+        else for (const t of [...set.lookup(cols, vals)]) row(t);
         return;
       }
     }
   }
 
+  /** The ends of `range(a, b)`, if that is what an expression is and it doesn't fail. */
+  private ends(e: Expr, env: Env, ctx: Ctx): [number, number] | undefined {
+    if (e.k !== "call" || e.fn.k !== "var" || e.args.length !== 2 || env.has(e.fn.name)) return undefined;
+    const f = this.globals.get(e.fn.name);
+    if (!(f instanceof Builtin) || f.name !== "range") return undefined;
+    try {
+      const [from, to] = e.args.map((a) => this.eval(a, env, ctx)) as [number, number];
+      return Number.isSafeInteger(from) && Number.isSafeInteger(to) && to - from <= RANGE ? [from, to] : undefined;
+    } catch (err) {
+      if (err instanceof FloorError && !err.fatal) return undefined; // evaluating it again reports it
+      throw err;
+    }
+  }
+
+  private rests = new WeakMap<Step[], Map<string, Plan["steps"]>>();
+  /**
+   * Step `i` failed for these bindings. The failure counts only if the rest of the query
+   * holds for them: `1 / x > 2, x != 0` has no answer for x = 0, whichever condition is
+   * tried first. So run the other steps, leaving out what needs a value the failed step
+   * should have given, and report the failure at the first answer.
+   */
+  private failed(err: unknown, steps: Step[], i: number, env: Env, ctx: Ctx): void {
+    if (!(err instanceof FloorError) || err.fatal) throw err;
+    const s = steps[i];
+    this.nameRow(err, s.k === "atom" || s.k === "not" ? s.args : [s.e], env);
+    const gives = (x: Step): Set<string> => {
+      const out = new Set<string>();
+      if (x.k === "bind" && x.solve) refs(x.pat, out);
+      else if (x.k === "bind" || x.k === "in") patVars(x.pat, out);
+      else if (x.k === "atom") x.args.forEach((a) => isPattern(a) && patVars(a, out));
+      return out;
+    };
+    const needs = (x: Step): Set<string> => {
+      const out = new Set<string>();
+      if (x.k === "atom") x.args.forEach((a) => !isPattern(a) && refs(a, out));
+      else if (x.k === "not") x.args.forEach((a) => refs(a, out));
+      else refs(x.e, out);
+      if (x.k === "bind" && !x.solve && !isPattern(x.pat)) refs(x.pat, out);
+      return out;
+    };
+    const lost = new Set([...gives(s)].filter((n) => !env.has(n) && !(s.k === "bind" && s.solve && this.globals.has(n))));
+    const without = [...lost].join(","), left = steps.slice(i + 1);
+    const rest: Plan["steps"] = [];
+    for (;;) {
+      const j = left.findIndex((x) => ![...needs(x)].some((n) => lost.has(n)));
+      if (j < 0) break;
+      const [x] = left.splice(j, 1);
+      gives(x).forEach((n) => lost.delete(n));
+      rest.push(x);
+    }
+    if (rest.length) {
+      // narrow what is left too: with one condition gone, it can be a large search
+      const bound = new Set(rest.flatMap((x) => [...needs(x), ...gives(x)]).filter((n) => env.has(n)));
+      const k = `${i}:${without}:${[...bound].sort().join(",")}`;
+      let m = this.rests.get(steps);
+      if (!m) { m = new Map(); this.rests.set(steps, m); }
+      let known = m.get(k);
+      if (!known) { known = rest; known.search = Search.of(rest, bound, this); m.set(k, known); }
+      this.run(known, 0, env, ctx, () => { throw err; });
+    } else throw err;
+  }
+
+  /** Say which values an expression failed for: `Division by zero, where x = 4`. */
+  nameRow(err: FloorError, exprs: Expr[], env: Env): void {
+    if (err.named) return;
+    err.named = true;
+    const names = new Set<string>();
+    exprs.forEach((e) => refs(e, names));
+    // a variable of a rule that was put in place here (demand.ts) goes by its name there
+    const plain = (n: string) => n.replace(/^_%\d+\./, "");
+    const vals = [...names].filter((n) => env.has(n) && !plain(n).startsWith("_%") && !n.startsWith("%")).slice(0, 4).map((n) => [n, env.get(n)!] as const).filter(([, v]) => !isFn(v));
+    if (!vals.length) return;
+    const short = (v: Value) => { const t = show(v); return t.length > 60 ? `${t.slice(0, 57)}...` : t; };
+    const said = vals.map(([n, v]) => `${ownName(plain(n))} = ${short(v)}`);
+    err.message += `, where ${said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said[said.length - 1]}` : said[0]}`;
+  }
+
   /**
    * All distinct solutions of a query body, in a deterministic order. Names already
-   * bound in `env` act as inputs; every other variable is an output.
+   * bound in `env` act as inputs; every other variable is an output. With `lists`, an
+   * element of a list is a solution of its own, and they come in the list's order.
    */
-  solutions(body: BodyItem[], env: Env, ctx: Ctx, loc?: Loc): Env[] {
+  solutions(body: BodyItem[], env: Env, ctx: Ctx, loc?: Loc, lists = false): Env[] {
+    return this.search(body, env, ctx, loc, lists).found;
+  }
+
+  /**
+   * The solutions; with `partial`, those found before the allowance ran out if it does.
+   * Each is an answer, checked in full, but a missing one means nothing.
+   */
+  search(body: BodyItem[], env: Env, ctx: Ctx, loc?: Loc, lists = false, partial = false): { found: Env[]; complete: boolean } {
     const mentioned = new Set<string>();
     for (const it of body) itemRefs(it, mentioned, new Set());
     const envNames = env.names();
     const bound0 = new Set([...mentioned].filter((n) => envNames.has(n)));
     let plan: Plan;
     try {
-      plan = this.cachedPlan(body, bound0);
+      plan = this.cachedPlan(body, bound0, lists);
     } catch (err) {
       if (err instanceof FloorError && !err.loc) err.loc = loc;
       throw err;
     }
     const seen = new Map<string, { env: Env; vals: Value[] }>();
-    this.run(plan.steps, 0, env, ctx, (e) => {
-      const vals = plan.locals.map((n) => e.get(n)!);
-      const k = vals.map((v) => key(v)).join("\u0001");
-      if (!seen.has(k)) seen.set(k, { env: e, vals });
-      if (seen.size > 100000) throw new FloorError("Query produced more than 100000 results", loc);
-    });
-    return [...seen.values()].sort((a, b) => compareLists(a.vals, b.vals)).map((x) => x.env);
+    let complete = true;
+    try {
+      this.run(plan.steps, 0, env, ctx, (e) => {
+        const vals = plan.locals.map((n) => e.get(n)!);
+        const k = vals.map((v) => key(v)).join("\u0001");
+        if (!seen.has(k)) seen.set(k, { env: e, vals });
+        if (seen.size > 100000) throw new TooManyResults("Query produced more than 100000 results", loc);
+      });
+    } catch (err) {
+      if (!partial || !(err instanceof FloorError) || !err.fatal) throw err;
+      complete = false;
+    }
+    return { found: [...seen.values()].sort((a, b) => compareLists(a.vals, b.vals)).map((x) => x.env), complete };
   }
 
   /** `rel(args)` used as a true/false expression: does any matching tuple exist? */
@@ -841,9 +1174,13 @@ export class Interp {
     if (!ctx.db) throw new FloorError(PURE_MSG, atom.loc);
     let items = this.atomItems.get(atom);
     if (!items) { items = [{ k: "atom", atom, loc: atom.loc }]; this.atomItems.set(atom, items); }
+    return this.holds(items, env, ctx);
+  }
+
+  /** Does a query have a solution? Stops at the first. */
+  private holds(items: BodyItem[], env: Env, ctx: Ctx): boolean {
     let found = false;
-    const mentioned = new Set<string>();
-    atom.args.forEach((a) => refs(a, mentioned));
+    const mentioned = queryNames(items);
     const envNames = env.names();
     const plan = this.cachedPlan(items, new Set([...mentioned].filter((n) => envNames.has(n))));
     try {
@@ -856,6 +1193,11 @@ export class Interp {
 }
 
 const STOP = Symbol("stop");
+
+/** The functions of a list that a large comprehension needn't be listed for (see Interp.total). */
+const TOTALS = new Set(["sum", "len", "count"]);
+
+class TooManyResults extends FloorError {}
 
 /** What rel[key] gives for a row: its one other column, or a record of the other columns. */
 export function keyedValue(row: readonly Value[], k: { keys: number[]; cols: string[] }): Value {

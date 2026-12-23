@@ -1,6 +1,6 @@
 # How far can Floor's relations go?
 
-Research report and implementation plan. Original baseline: `c7b4362`. Experiment E and the weighted root calculations were verified on `04ea12e`. Stages 1 to 3 were implemented on top of `ad960b8` and released with [a hands-on guide](relations-guide.md). The seven questions that release left open have since been reviewed; the [decisions](#decisions) record what was decided, why, and what was done about each. Stages not marked implemented are proposals, not a language specification.
+Research report and implementation plan. Original baseline: `c7b4362`. Experiment E and the weighted root calculations were verified on `04ea12e`. Stages 1 to 3 were implemented on top of `ad960b8` and released with [a hands-on guide](relations-guide.md). The seven questions that release left open have since been reviewed; the [decisions](#decisions) record what was decided, why, and what was done about each. A second round, in December 2026, answered the [open questions](#open-questions) and did stages 6, 6a and 6b. Stages not marked implemented are proposals, not a language specification.
 
 **Start by making one relational definition reusable across several named relations.** Floor already knows how to check a mathematical law, compute a closure, and compare small possible worlds. What it could not do was accept an arbitrary table as an argument to a rule. That came first, before any solver or keyword for each law. The first deliverable was a single definition of transitive closure used on two different graphs, producing the same answers, explanations and reactive updates as two handwritten definitions. Compile-time substitution sufficed, so there is no runtime predicate dispatch.
 
@@ -35,7 +35,7 @@ What has been built and tested so far points to the same structure under each ro
 | Ordinary value | One known result. | A relation with one row and no choice columns. | Implemented (every value) |
 | Alternative value | Several possible results. | Rows over a choice's identity: `root(x)` has rows `-4`, `4`. | Implemented in queries (experiment D); prototype for expressions ([parallel values](parallel-values.md)) |
 | Domain | Which values are admissible. | A one-column relation, a test, or integer spans `s(lo, hi)`. | Implemented (stage 3, `set_*`, `span_*`) |
-| Constrained value | Values satisfying relationships or conditions. | The rows of a join, filtered by the constraints. | Implemented in queries; propagation is stage 6 |
+| Constrained value | Values satisfying relationships or conditions. | The rows of a join, filtered by the constraints. | Implemented in queries. Conditions on whole numbers narrow each other before values are tried, also through a rule too large to list (stage 6) |
 | Weighted value | Results with explicit weights. | Rows with a weight column, keyed by assignment. | Implemented as library definitions (`normalize`, `weight_gap`) |
 | Probabilistic value | Results with a justified distribution. | Weights normalized over disjoint, exhaustive assignments, under a stated model. | Stage 5a baselines and `normalize_by`; joint distributions are stage 5b |
 | Expression value | A computation stored, composed or evaluated later. | A relation from its free variables to its result. | Research ([first-class](first-class.md)) |
@@ -72,14 +72,14 @@ The same row structure carries the distinctions the language must not lose:
 | Undefined | The well-founded semantics: neither true nor false (`undefinedFacts`). |
 | Not yet computed | A query not yet asked; in the prototype, rows not yet observed. |
 | Cannot be computed | "Can't be listed", "never bound": refused, with the reason. Never an empty answer. |
-| Search incomplete | A budget ran out. Some answers, not all; never "none". (Prototype; no Floor query has a budget yet.) |
+| Search incomplete | A budget ran out. Some answers, not all; never "none". The tick is rejected; only the host can ask for what was found ([decision 9](#9-a-search-that-is-too-large)). |
 | Hypothetical | A world id. Evaluating a world never makes it the actual one. |
 
 The aim is that a user can start with ordinary calculation, introduce an unknown when needed, relate unknowns, constrain them step by step, attach evidence or weights, and keep deriving conclusions with the same expressions, without switching paradigms. It is not to make Floor an unrestricted solver, make every computation reversible, or make every operation uncertain. Unsupported operations, incomplete searches and resource limits stay explicit.
 
 ## Decisions
 
-The seven questions of the first release, as reviewed. Each records the decision, its label, the reasoning, the alternatives and what became of them, what was done, and what is left.
+The seven questions of the first release, as reviewed, then (from 8) the second round's. Each records the decision, its label, the reasoning, the alternatives and what became of them, what was done, and what is left.
 
 ### 1. Relation parameter annotations
 
@@ -117,11 +117,11 @@ rule by_road(x, y, d) if shortest(road, x, y, d)
 
 **Current behaviour: the library is `unstable_relations`, which can be [imported](language.md#the-standard-library) and which the JavaScript environment also brings into scope. The program's own definition wins. Implemented: a hint, and explanations that name the library.**
 
-- **What it means.** A program that gives a library name a meaning of its own gets a non-blocking hint, in the CLI (`… (hint)`) and the playground: `'total' is also the name of a library definition, total(r, d). Here 'total' means this program's own; rename it to use the library's.` It compiles and runs as before. An explanation through a library rule names that rule at the line that used it (`by the library's rule closure(r, x, z) if closure(r, x, y), r(y, z), used at line 2`), and an error inside one says `(in the library's closure(sq), used on line 2)`.
+- **What it means.** A program that gives a library name a meaning of its own gets a non-blocking hint, in the CLI (`… (hint)`) and the playground: `'closure' is also the name of a library definition, closure(r, x, y). Here 'closure' means this program's own; rename it to use the library's.` It compiles and runs as before. An explanation through a library rule names that rule at the line that used it (`by the library's rule closure(r, x, z) if closure(r, x, y), r(y, z), used at line 2`), and an error inside one says `(in the library's closure(sq), used on line 2)`.
 - **Reasoning.** Learners shouldn't need an import before the first `closure`, so the environment has it; a host that wants imports to be explicit passes `env: []`. Shadowing must never stop a program, but it shouldn't be silent either.
 - **Alternatives.** Requiring an import everywhere: possible now that there are modules, and an [open question](design-next.md#modules). A prefix on every name: rejected. A warning: rejected, because shadowing is legitimate.
 - **Longer term (research).** A wider standard library, as Python's: relational algebra, sets, integer domains, mathematics, probability and statistics, constraints and solving, written in Floor or natively, with the difference invisible where the observable semantics are the same. The library is already grouped that way (relations, domains, sets, spans, worlds, evidence), so each group can become a module.
-- **Known effect.** Two learner examples define `total` ([00-learn](../examples/00-learn.floor), [03-reactive](../examples/03-reactive.floor)) and now show the hint. See [open question 8](#open-questions).
+- **Known effect, since removed.** Two learner examples define `total` ([00-learn](../examples/00-learn.floor), [03-reactive](../examples/03-reactive.floor)) and showed the hint. The library now says `connex` ([decision 11](#11-connex-not-total)).
 - **Tests.** [library tests](../tests/library.test.ts).
 
 ### 4. Arity, set operations and domains
@@ -143,7 +143,7 @@ rule by_road(x, y, d) if shortest(road, x, y, d)
 
 - **What it means.** `[p for cause(_, p)]` merges equal `p`; `[p for cause(id, p)]` keeps one element per source. The hint appears where `_` is in what a comprehension queries and the list goes straight to `sum`, `avg`, `fold` or one of the program's functions: `In [1 - q for cause(_, q)], rows of 'cause' that differ only at '_' give one element, so product combines equal values once. If each row should count, name that column: cause(source, q)`. `min`, `max` and counts of distinct names get none.
 - **Identity until aggregation.** Two independent causes of `0.5` give `noisy_or(cause, p)` = `0.75`; two retellings of one cause give `0.5`, because the cause relation is keyed by source, not by teller. Two hypotheses of equal weight keep both contributions in `normalize`, which sums over the named hypothesis. Several derivations of one assignment are one row, so they add no mass. All four are tested.
-- **Alternatives.** Bag semantics everywhere: rejected, because it changes existing aggregates (`len([y for edge(x, y)])` counts distinct `y`). An explicit form for row-counting collections: deferred until it is needed ([open question 7](#open-questions)).
+- **Alternatives.** Bag semantics everywhere: rejected, because it changes existing aggregates (`len([y for edge(x, y)])` counts distinct `y`). An explicit form for row-counting collections: [deferred](#12-defaults-that-now-stand) until it is needed.
 - **Tests.** [library tests](../tests/library.test.ts), "comprehensions over evidence"; [roadmap tests](../tests/roadmap.test.ts), stage 5.
 
 ### 6. Parallel values and alternative-valued expressions
@@ -152,7 +152,7 @@ rule by_road(x, y, d) if shortest(road, x, y, d)
 
 - **What was compared.** Today's queries; a scoped `let x where …` lowered into one ordinary rule; and expressions that carry their alternatives as rows over the choices they depend on. Every behaviour the review listed is tested in each approach that can express it, and the second and third agree on 25 random scopes.
 - **Finding.** An alternative-valued expression *is* a relation over its choices: combining is a join on shared choices, a constraint selects assignments, observing projects. Approach 3 adds expressiveness only where alternatives leave a scope (returned from a function, passed to `map`, stored), and those are relation-valued values: question 7.
-- **Recommendation.** Adopt the semantics as the reference for stages 4 to 6 now; consider the scoped notation for expression positions (the console, `show`, function bodies), where a query can't go today; defer alternative-valued expressions until first-class relations are designed. Two findings affect Floor today: an arithmetic error in one binding fails the whole rule for the tick ([open question 2](#open-questions)), and spans make symbolic narrowing cheap (stage 6).
+- **Recommendation.** Adopt the semantics as the reference for stages 4 to 6 now; consider the scoped notation for expression positions (the console, `show`, function bodies), where a query can't go today; defer alternative-valued expressions until first-class relations are designed. Two findings affect Floor today: an arithmetic error in one binding fails the whole rule for the tick (since settled, [decision 8](#8-a-calculation-that-fails)), and spans make symbolic narrowing cheap (stage 6).
 
 ### 7. First-class relations, functions and expressions
 
@@ -161,6 +161,82 @@ rule by_road(x, y, d) if shortest(road, x, y, d)
 - **Reasoning.** No example needs a relation chosen at run time. Importing a relation from a module needs a name resolved at compile time, not a runtime value.
 - **Finding.** Every construct in question is a relation with some columns as inputs, distinguished by capabilities the planner already tracks (listable, callable, directions, what it reads). Facts can't hold functions today, deliberately: a row needs equality, order and a printed form.
 - **Next experiments, if wanted.** Compiled dispatch over a finite set of known relations; then pure closures in rows, with equality by code. Relations built at run time and expression values wait until parallel values or constraints need them.
+
+### 8. A calculation that fails
+
+**Accepted, implemented: a failure in a rule or a `never` check rejects the tick, and names the row. To consider: a third truth value for it.**
+
+- **What was wrong.** This document said that an error "fails the rule for the tick". What happened was worse. At tick 0 an error emptied *every* derived relation. Later, an incremental update could commit a tick with rows silently missing. And a `never` check that failed let through the very row it was there to stop.
+- **What it means now.** `1 / (x - 4)` in a rule rejects the tick, as a broken `never` does: `Division by zero, where x = 4`. On the initial state, or when time passing is what fails, there is no good state to go back to, so the program stops and says why. A failing `warn`, `when` or `watch` is reported, and the tick stands. The [reference](language.md#one-tick) has the table.
+- **Which failures count.** Only one where the query's other conditions hold. So `x != 4, y = 1 / (x - 4)` never fails, in either order.
+- **Reasoning.** Dropping just the failing row makes `not q(x)` true because of an error.
+- **To consider.** Making the row *undefined*, neither true nor false, as the well-founded semantics already does for some loops. Everything that doesn't depend on it would go on, and `not` of it would not be true. That fits the aim that independent logic runs independently. It needs an answer to what a reaction, a check and a sum do with an undefined row.
+- **Tests.** [error tests](../tests/errors.test.ts), including 60 random programs that must fail on the same ticks incrementally as from scratch.
+
+### 9. A search that is too large
+
+**Accepted, implemented: a limit that the host sets. Reaching it rejects the tick. Only the host can ask for partial answers.**
+
+- **What it means.** A *candidate* is a row or list element that a query tries. A tick may try 10 million, and so may each query from the host: `searchLimit` in the runtime's options, `--search-limit` on the command line. `TickRecord.tried` says how many a tick tried.
+- **Reasoning.** How far to search depends on the host's time and machine, not on what the program means. An unfinished search must never look like "no answer". So the limit isn't an ordinary failure: it stops the evaluation whatever the other conditions say, in a handler, check or watch too.
+- **Partial answers.** `rt.search(query, { limit })` gives the rows found so far and `complete: false`. Each row is an answer; a missing one means nothing. Rules can't ask, because they would be wrong wherever a search was unfinished.
+- **What it doesn't count.** Work inside functions (`map` over a long list), compiled or not. The limits on depth, rows and rounds are still separate.
+- **Tests.** [search tests](../tests/search.test.ts), "a search that is too large".
+
+### 10. Lists keep their order and repeats
+
+**Accepted, implemented.** `[x for x in [3, 1, 3]]` is `[3, 1, 3]`, and a `for` block runs once per element. Facts still come sorted, each once. See [why, and how](list-comprehensions.md).
+
+- **Left to do.** The hint on a sum or count over a list with repeats is for one release. Whether sets, and lists whose elements are unique, become types of their own is [open](list-comprehensions.md#what-was-decided).
+
+### 11. `connex`, not `total`
+
+**Accepted, unstable: the library's `total(r, d)` is now `connex(r, d)`, with `connexity_gap`.** Programs want `total` for a sum, and learners met the hint in their first lessons. `connex` is the usual word for "any two are related, one way or the other", but not a familiar one. A better word may still replace it.
+
+### 12. Defaults that now stand
+
+Asked as open questions, and answered with the default. Each says what would reopen it.
+
+| Question | Answer | Reopens if |
+|---|---|---|
+| A notation `let x where …` | No. A comprehension already solves equations in `show`, functions and tests: `[x for square(x) = 16]`. | A program needs several unknowns shared across expressions, outside a rule. |
+| Functions in facts; choosing a relation by data | Deferred. | An example can't be written with a tag column. |
+| Open-ended and real-valued spans | Deferred. | A search needs a domain without an end. |
+| Weights combined along recursive rules | Deferred. A `max` column already finds the best path in a graph with cycles. | A model needs the *sum* over paths. |
+| A form that counts rows | No. Name the column that tells rows apart. | Bags become a type (decision 10). |
+| Marks on relation parameters (`&edge`) | No. `: Relation` is the optional mark. | Readers mistake them for values. |
+| Probability factors as ordinary relations | Yes: [decision 14](#14-joint-distributions-are-ordinary-rules), at any size: [decision 15](#15-a-large-joint-rule-is-worked-out-where-it-is-used). | |
+
+### 13. Conditions narrow a search in another rule
+
+**Decided:** narrow across rules now, and build joint probabilities (stage 5b) after it.
+
+- **What it means.** `rule sides(a, b, c)` can name every candidate and `rule triple(a, b, c)` can pick from them, without `sides` being listed first.
+- **How.** The rule is put in place of the atom that uses it, so both are one query. Passing bounds down into a call (magic sets) would also reach recursive rules, but needs a relation for each way of asking. Nothing here rules it out.
+- **When.** Only for a relation that would certainly pass 200,000 facts, which was an error. So no program that worked before is evaluated differently. The checker finds out with a short trial, and gives a hint. Where that depends on facts, the program finds out as it runs ([decision 15](#15-a-large-joint-rule-is-worked-out-where-it-is-used)).
+- **What stays the same.** Answers, their order, errors and explanations are those of listing it. `why triple(200, 375, 425)` still shows `sides(200, 375, 425)`.
+- **What a host sees.** `rt.query` and `rt.select` work, with conditions. `rt.relation("sides")` is an error, because an incomplete list must not look complete.
+
+### 14. Joint distributions are ordinary rules
+
+**Decided:** no new type or syntax. A factor is a relation from an assignment to a weight, a joint distribution is a join of factors, and a question is a sum over the variables it doesn't mention.
+
+- **What was missing.** Only size. Rules gave the right answers from the start, but going through every assignment of 16 two-valued variables took 2.5 s, and of 20 was an error.
+- **What was built.** `sum` of a product, `len` and `count` are worked out one variable at a time when they are large ([eliminate.ts](../src/lang/semantics/eliminate.ts)). It is variable elimination, the exact method for such models, but it is general: it also counts colourings, orderings and paths.
+- **When.** After 5,000 candidates, so a small sum is added up as before and keeps its digits. Neither way is always quicker, and which one is can't be told ahead, so each then gets a share of the candidates in turn.
+- **What can differ.** The last few digits of a sum of fractions. Whole numbers are the same.
+- **When it declines.** If a calculation fails, a number overflows, or a product is too small to be a number, everything is added up after all. So an error means what it always did.
+- **Too small to be a number.** `unstable_probability` works with logarithms, for evidence whose chance would round to 0 and look impossible. It has to be imported, so `log` and `exp` clash with nobody's names.
+
+### 15. A large joint rule is worked out where it is used
+
+**Decided:** `rule joint(a, b, c, p * q * r) if …` is put in place in the queries that use it once it is too large to list. So a model is written once, and each question is a short sum over it. There is no new word.
+
+- **When.** Its size depends on facts, so it isn't known until the program runs. When it is evaluated afresh, or an input has grown by a tenth, its facts are first counted one variable at a time, which is quick for a join of small tables. If that can't tell, it is listed until it passes 200,000. Either way it was an error before, so no program that worked is evaluated differently.
+- **For good.** From then on the program does without the list, also if the facts get fewer again. A tick that is rejected changes nothing.
+- **Which rules.** The relation's only rule, not recursive, which joins, compares and calculates. A comprehension, `let`, `match` or lambda in it needs the list, and so do `prev`, a key, a `min` column and a use inside a function.
+- **A fact counts once.** Two ways to the same fact are one fact. So a sum over `joint` is done one variable at a time only if each hidden weight follows from the variables that are named, which is checked against the tables. A table with two weights for one assignment is added up in full, as it means something else.
+- **What can differ.** The last digits of a sum of fractions, as in decision 14; in the tick where the rule gets too large, that can show as a change. And a calculation in the rule that fails is an error only if something needs that fact. The list needed them all.
 
 ## Progress
 
@@ -176,11 +252,11 @@ rule by_road(x, y, d) if shortest(road, x, y, d)
 | 3a. Parallel values | **Research and prototype**; recommendation recorded. [Array programming comparison](#array-programming-comparison) still open. No syntax. | [parallel values](parallel-values.md), [experiments](../experiments/README.md), [alternatives tests](../tests/alternatives.test.ts) |
 | 4. Hypothetical worlds | **Implemented**: `possibly`, `necessarily`, `satisfiable` as library definitions, matching the baselines (two-colouring of a path, a triangle with none, a unique solution, an unsupported positive loop, experiment C). Enumerating stable models is **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
 | 5. Evidence and aggregation | **Implemented**: `noisy_or` over causes keyed by source. Combining along recursive derivations (semirings) is **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
-| 5a. Bayesian refinement | **Implemented**: `normalize`, `normalize_by`, `weight_gap`, `no_support(_by)`, matching experiment E per observer and the weighted roots. Movement models and delayed reports are **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
-| [5b. Joint distributions and inference](#5b-joint-distributions-and-inference) | **Parked**, not started. | |
-| [6. Constraint propagation](#6-constraint-propagation) | **Parked**. Stage 3a narrows a single choice by comparison; propagation across linked domains is still proposed. | [prototype tests](../tests/alternatives.test.ts) |
-| [6a. Iterative refinement and convergence](#6a-iterative-refinement-and-convergence) | **Parked**, proposed experiment. | |
-| [6b. Interchangeable solvers](#6b-interchangeable-solvers) | **Proposed**. Compare a specialist with finite enumeration in one runtime. | [Solver design](solvers.md) |
+| 5a. Bayesian refinement | **Implemented**: `normalize`, `normalize_by`, `weight_gap`, `no_support(_by)`, matching experiment E per observer and the weighted roots, and `distribution_gap`. A movement model is in [the example](../examples/15-probability.floor). Delayed reports are **proposed**. | [roadmap tests](../tests/roadmap.test.ts) |
+| [5b. Joint distributions and inference](#5b-joint-distributions-and-inference) | **Implemented**, exactly, for a fixed set of variables with finitely many values ([decision 14](#14-joint-distributions-are-ordinary-rules)), also of a model that a rule lists ([decision 15](#15-a-large-joint-rule-is-worked-out-where-it-is-used)). Approximate inference and the most likely assignment are **deferred**. | [eliminate.ts](../src/lang/semantics/eliminate.ts), [probability.ts](../src/lang/std/probability.ts), [probability tests](../tests/probability.test.ts), [example](../examples/15-probability.floor) |
+| [6. Constraint propagation](#6-constraint-propagation) | **Implemented** for whole numbers, within a query and [through rules too large to list](#13-conditions-narrow-a-search-in-another-rule). Through functions, and for other domains, it is **research**. | [search.ts](../src/lang/semantics/search.ts), [demand.ts](../src/lang/semantics/demand.ts), [search tests](../tests/search.test.ts), [demand tests](../tests/demand.test.ts) |
+| [6a. Iterative refinement and convergence](#6a-iterative-refinement-and-convergence) | **Implemented** in the host: `rt.runUntil(query)`, `--until`. No syntax. | [until tests](../tests/until.test.ts) |
+| [6b. Interchangeable solvers](#6b-interchangeable-solvers) | **First experiment done**: narrowing against trying everything, in one runtime. Choosing solvers from outside is still **proposed**. | [Solver design](solvers.md#first-experiment), [search tests](../tests/search.test.ts) |
 | [7. Optional solver integration](#7-optional-solver-integration) | **Parked**, not started. | |
 
 ### What stage 1 became
@@ -240,28 +316,26 @@ Domains are unary relations, Boolean tests or integer spans. Spawning an actor w
 - **A comprehension keeps distinct bindings of its named variables, not distinct rows.** `[1 - p for cause(_, p)]` over two independent causes of `0.5` has one element, so noisy-or gives `0.5`, not `0.75`. The same applies to `sum([w for weight(_, w)])`: two hypotheses of equal weight count once. This is exactly the early projection the weighted-projection paragraph of stage 2 warns about. Writing the source or hypothesis as a named variable fixes it; the fixtures pin both forms, and a [hint](#5-comprehensions-aggregation-and-evidence-identity) now points it out.
 - **A weight relation must have one row per hypothesis.** `same(d, w)` with rows `(0, 1)` and `(0, 9)` normalizes into two posteriors for `d = 0`. The library's `weight_gap(weight, h, w)` lists such rows, and negative weights.
 - **One definition of possible and necessary serves every world set.** `necessarily(valid, holds, a)`, guarded by `possibly`, gives the same answer for experiment C's stable models as its hand-written `certain`, and nothing for a triangle with no colouring. It is now in the library.
-- **An error in one binding fails its rule for the whole tick** (found while prototyping stage 3a): `q = 1 / (x - 4)` over `x` in `{-4, 4}` derives no row at all. See [open question 2](#open-questions).
+- **An error in one binding fails its rule for the whole tick** (found while prototyping stage 3a): `q = 1 / (x - 4)` over `x` in `{-4, 4}` derives no row at all. Looking closer found worse; both are settled in [decision 8](#8-a-calculation-that-fails).
 
 ## Open questions
 
-These are the decisions that would unblock the next round. Each has a default that holds until it is answered, and says what the answer changes. Nothing below blocks what is already implemented.
+The ten questions that stood here are answered: 2 in [decision 8](#8-a-calculation-that-fails), 8 in [decision 11](#11-connex-not-total) (the other library names stay), and the rest in [decision 12](#12-defaults-that-now-stand). Narrowing across rules, raised since, is [decision 13](#13-conditions-narrow-a-search-in-another-rule), probability [decision 14](#14-joint-distributions-are-ordinary-rules), and large joint rules [decision 15](#15-a-large-joint-rule-is-worked-out-where-it-is-used). These remain. None blocks what is implemented.
 
-1. **Should the scoped notation for alternatives be added, and where?**
-   - *Default now:* no syntax; alternatives live in queries. The [prototype](parallel-values.md) lowers `let x where q` into one rule.
-   - *Open:* inside a rule it equals the premise `q`, so the notation only helps where a query can't go: the console, `show`, function bodies, tests. Which of these, and how should it read in each syntax preset?
-   - *Unblocks:* stage 3a's next step, without committing to alternative-valued expressions.
-2. **Should an error in one binding drop only that binding?**
-   - *Default now:* an arithmetic error in a rule fails that rule's evaluation for the tick, and the tick records the error.
-   - *Alternative:* report the error with its bindings and keep the rule's other rows, as the prototype does for alternatives.
-   - *Cost:* a tick that fails today would commit with fewer rows and a reported error. That changes what programs mean when they hit an error, so it needs a decision, and a check against rollback and `never`.
-3. **Pure closures in rows** ([first-class](first-class.md), experiment 2). Allow `fact operation("square", x => x * x)`, with equality, order and printing by code? *Default now:* facts can't store functions.
-4. **Choosing among known relations by data** ([first-class](first-class.md), experiment 1). A tag read from a row picks one of a fixed set of relations, compiled to one instance per candidate. Wanted, and with what notation? *Default now:* encode it with a tag column (experiment A).
-5. **Open-ended and real-valued spans.** How should an unbounded end be written (`None`, a separate relation, a sentinel)? Are real-valued intervals needed, or only integers? *Default now:* integer spans with both ends given.
-6. **Recursion with weights (stage 5).** Should a rule combine weights along recursive derivations (most probable path, shortest distance with more than `min`)? That needs user-defined combination operators with stated monotonicity, duplicate handling and termination. *Default now:* weights combine only over completed results, plus the existing `min`/`max` columns.
-7. **An explicit row-counting collection.** If bag-like aggregation is wanted, should it be an explicit form? *Default now:* name the identifying column; the hint suggests it.
-8. **Library names.** Are `set_*`, `span_*`, `possibly`/`necessarily`/`satisfiable`, `noisy_or` and `normalize`/`normalize_by` the names to carry into a future standard library? Should the learner examples rename their `total`, or should the library's `total(r, d)` be renamed (for example `connex`), so that learners don't see a hint in their first lessons? *Default now:* keep both; the hint shows.
-9. **Relation marks in the sigil profiles.** Should the explicit profile mark relation parameters (`&edge`), as it marks function values? *Default now:* unmarked, with `: Relation` as the optional mark.
-10. **Joint distributions (stage 5b).** Accept factors as relations from a tuple of variables to a weight, as the stage proposes, before an implementation starts? *Default now:* parked.
+1. **Should a relation that can be listed be worked out where it is used too?** Listing 40,000 pairs so that one rule can keep one of them takes about 290 ms, and working them out there 0.3 ms. But listing is done once, and shows the facts in the playground.
+   - *Options:* a word on the rule that asks for it; or let the planner decide from how it is used, which makes speed harder to predict.
+   - *Default now:* only relations that can't be listed. A smaller one can have its conditions written in one query.
+2. **Should two equations be solved together without a domain?** `x + y = 10, x - y = 2` has one answer, and Floor says that neither can be solved alone. Elimination would find it for linear equations.
+   - *Cost:* over floating-point numbers, a solution that is exact on paper may not check, and one that checks may be missed ([solvers](solvers.md#correct-answers-can-still-be-incomplete)).
+   - *Default now:* give each variable a domain.
+3. **Should a failed calculation be undefined instead of rejecting the tick?** See [decision 8](#8-a-calculation-that-fails). *Default now:* reject.
+4. **Is 10 million the right limit?** It takes a few seconds on a laptop, which is long for a user interface and short for a batch job. *Default now:* 10 million, set by the host.
+5. **Is there a better word than `connex`?** See [decision 11](#11-connex-not-total).
+6. **Should the most likely assignment be found one variable at a time too?** `max([w for joint(a, b, c, w)])` goes through every assignment. The same method works with "largest" in place of "sum", but a program mostly wants to know *which* assignment, and there may be several.
+   - *Options:* make `max` and `min` of a product quick, and leave finding the assignment to a query `joint(a, b, c, w), w = best`, which narrows nothing today; or a library relation that gives the best assignments.
+   - *Default now:* only for a model small enough to go through.
+7. **Should a model's variables be data?** A chain with one variable for each day, or a network that is itself a set of facts, can't be written as one sum. Over ticks it can be done with `prev`, as in [the example](../examples/15-probability.floor).
+   - *Default now:* no. It needs an algorithm over factors as data, and an example that asks for it.
 
 ## Findings
 
@@ -493,7 +567,7 @@ The order below is a sequence of experiments. Stages 1 to 3 form the first usefu
 
 ### 3. Explicit domains
 
-**Status: implemented** for domains given as relations, Boolean tests and integer spans, with set operations on each ([decision 4](#4-arity-set-operations-and-domains)). Unbounded ends, real-valued intervals, interval arithmetic and symbolic narrowing are **research** ([open question 5](#open-questions)).
+**Status: implemented** for domains given as relations, Boolean tests and integer spans, with set operations on each ([decision 4](#4-arity-set-operations-and-domains)). Unbounded ends, real-valued intervals, interval arithmetic and symbolic narrowing are **research**, and deferred ([decision 12](#12-defaults-that-now-stand)).
 
 **Goal:** Give reflexivity, identity, totality and complement a precise universe. A type describes admissible values; it need not provide a way to enumerate them.
 
@@ -511,7 +585,7 @@ Distinguish the **domain** (admissible values), **support** (currently positive 
 
 ### 3a. Parallel values in pure expressions
 
-**Status: research, with prototypes.** Steps 1 to 4 below were carried out outside the language: see [Parallel values](parallel-values.md) and [decision 6](#6-parallel-values-and-alternative-valued-expressions). The semantics are recommended as the reference for stages 4 to 6; whether to add the scoped notation, and where, is [open question 1](#open-questions). No syntax is committed.
+**Status: research, with prototypes.** Steps 1 to 4 below were carried out outside the language: see [Parallel values](parallel-values.md) and [decision 6](#6-parallel-values-and-alternative-valued-expressions). The semantics are recommended as the reference for stages 4 to 6; the scoped notation [isn't added](#12-defaults-that-now-stand). No syntax is committed.
 
 **Goal:** Investigate carrying zero, one or many numeric alternatives through ordinary arithmetic without explicit collection operations. Revisit the [equation design's single-answer boundary](equations.md#next-steps) without changing the default behavior of functions, lists or handlers.
 
@@ -569,7 +643,7 @@ For weighted worlds, specify which mutually exclusive assignments carry prior ma
 
 ### 5. Evidence and aggregation
 
-**Status: implemented in part.** Comprehensions keep their semantics, and identity is kept by naming the source ([decision 5](#5-comprehensions-aggregation-and-evidence-identity)). `noisy_or(cause, p)` gives `0.75` for two independent causes of `0.5` and `0.5` for a retelling, and follows deletions tick by tick. Weights combined along recursive derivations (semirings, user-defined operators) are **proposed** ([open question 6](#open-questions)).
+**Status: implemented in part.** Comprehensions keep their semantics, and identity is kept by naming the source ([decision 5](#5-comprehensions-aggregation-and-evidence-identity)). `noisy_or(cause, p)` gives `0.75` for two independent causes of `0.5` and `0.5` for a retelling, and follows deletions tick by tick. Weights combined along recursive derivations (semirings, user-defined operators) are [deferred](#12-defaults-that-now-stand).
 
 **Goal:** Separate how evidence combines along a derivation from how competing derivations combine. Keep confidence decay as a normal function. Start with existing operations, not a probability keyword.
 
@@ -601,7 +675,7 @@ Use the [round-trip story](../examples/10-roundtrip.floor) to distinguish a tell
 
 ### 5a. Bayesian refinement per actor
 
-**Status: implemented in part.** `normalize(weight, h, p)` and `normalize_by(weight, group, h, p)` reproduce the weighted roots and experiment E's beliefs per observer at every tick, and `no_support_by` reproduces Ben's conflict; `weight_gap` lists duplicate and negative weights (step 1). Movement, delayed reports and full validation of likelihood tables (steps 1 to 4 in full) are **proposed**.
+**Status: implemented in part.** `normalize(weight, h, p)` and `normalize_by(weight, group, h, p)` reproduce the weighted roots and experiment E's beliefs per observer at every tick, and `no_support_by` reproduces Ben's conflict; `weight_gap` lists duplicate and negative weights (step 1). `distribution_gap` finds conditional distributions that don't add up to 1 (step 1), and [the example](../examples/15-probability.floor) tracks something that moves, with ticks where nothing is seen (step 4). Delayed reports, and finding rows that are missing altogether, are **proposed**.
 
 **Goal:** Derive beliefs from actor-owned observations, not by overwriting the world or repeatedly multiplying yesterday's posterior by the entire history. Start with finite, mutually exclusive and exhaustive hypotheses. Group by observer, subject and question, including the time the question refers to. Experiment E fixes all but the observer.
 
@@ -618,7 +692,40 @@ Use the [round-trip story](../examples/10-roundtrip.floor) to distinguish a tell
 
 ### 5b. Joint distributions and inference
 
-**Status: parked**, not started.
+**Status: implemented** for exact answers over a fixed set of variables ([decision 14](#14-joint-distributions-are-ordinary-rules)). The first test below, and the standard alarm network, are in [the example](../examples/15-probability.floor).
+
+| Sum | Added up | One variable at a time |
+|---|---|---|
+| Chain of 16 variables, two values each | 2.5 s | 0.06 s |
+| Chain of 20 | Error, after 26 s | 0.07 s |
+| Chain of 60 | Error | 0.4 s |
+| 4 by 4 grid, which has cycles | 1.9 s | 0.6 s |
+| Colourings of a ring of 14 | 0.33 s | 0.20 s |
+| `a < b < c < d` below 200: 64,684,950 | Error | 0.09 s |
+
+These include the 5,000 candidates that are tried first, and most of the time is spent there.
+
+**Which variable first.** The one that brings the fewest others together. Taking them as written is as good for a chain or a grid, but for a hub with 14 arms that is written first, the largest table has 16,384 rows instead of 2.
+
+**Checked against:** adding everything up, on 2,500 random programs over three ticks (shared causes, conditions, `not`, lists with repeats, groups, disconnected parts, divisions, failures); and independent calculations for the chain, the grid, the alarm, the moving boat and the counts.
+
+**A model as one rule.** With `joint` as a rule of its own, and one sum over it:
+
+| Question | Time |
+|---|---|
+| Chain of 24 (16,777,216 assignments): the last variable | 0.17 s |
+| The first variable, given the last, through a second rule | 0.31 s |
+| How many assignments | 0.82 s |
+| Chain of 60: the last variable | 1.2 s |
+| One cause with 20 effects, two of them seen | 0.2 s |
+
+Each was an error before. A chain takes longer than with the factors in the sum, because the rule is counted first and its query is planned again. For the last one, each effect has to be summed out by itself first: taking the cause first would make a table of every combination.
+
+[The tests](../tests/probability.test.ts) compare small joint rules, listed and put in place, on random programs over four ticks: two weights for one assignment, conditions, `not`, `or`, `forall`, swapped names, evidence through a second rule. That found that a changed sum could leave its old row behind in the tick where a rule got too large, because the old sum came out with another last digit. That tick is now evaluated afresh.
+
+**Rescaling or logarithms?** Both. Each table is scaled by a power of two, which is exact, so a long sum doesn't fade out on the way. It doesn't help if the answer itself is too small to be a number, or if a program multiplies a list of chances. That is what `normalize_log` is for.
+
+**Compared with others.** ProbLog gives a fact a probability and derives the probability of a query, also through recursion, by compiling proofs. Floor can't do that through recursion. WebPPL and Anglican sample, which reaches continuous and unbounded models, approximately. Floor stays finite and exact, and its facts don't become likely: a probability is a column.
 
 **Goal:** Represent a factor as a relation from a tuple of variables to a finite nonnegative weight. Join factors on shared variables, multiply compatible factors once, sum over hidden variables and normalize the requested results. Start with explicit joint rows as the correctness reference. Keep a distinction between a Bayesian network's conditional distributions and a general factor graph's weights.
 
@@ -630,11 +737,42 @@ Use the [round-trip story](../examples/10-roundtrip.floor) to distinguish a tell
 
 ### 6. Constraint propagation
 
-**Status: parked**, and the natural next stage: integer spans (stage 3) give it domains to narrow, and the stage 3a prototype already narrows a choice's spans by a comparison without listing them.
+**Status: implemented for whole numbers**, within a query ([search.ts](../src/lang/semantics/search.ts)) and through rules too large to list ([demand.ts](../src/lang/semantics/demand.ts)), without new syntax. The deferred research below is still open.
+
+**What was built.** When a query reaches the first variable that has something to gain, it takes the bounds of every variable whose values can be known ahead: from `range`, from a list, or from a column of facts. Each condition narrows the bounds of its variables, which can narrow another's, until nothing changes. This is repeated after every choice. So the parts of a query constrain each other, whichever order they are written in.
+
+It covers `+ - * %`, `abs`, comparisons, equations and values worked out on the way (`z = x * y`), where every number is whole and no result can pass 2^53. Outside that a condition narrows nothing, and is still checked. It only leaves out candidates that a condition certainly rejects. The query's own steps check the rest, so its answers, their order and its errors are those of trying everything.
+
+| Query | Candidates before | After | Time |
+|---|---|---|---|
+| `x + y = 10, x - y = 2`, each to 1,000 | 1,003,002 | 10 | 271 ms → 0.1 ms |
+| `x + y + z = 6`, each to 200 | 8,040,200 | 24 | 3.0 s → 0.1 ms |
+| `x < y, y < 3`, each to 1,000 | 1,001,000 | 5 | 224 ms → 0.1 ms |
+| Pairs of 600 facts with `x < y` | 360,601 | 180,300 | 305 → 255 ms |
+| 5,000 small searches, nine pairs each, where nothing is ruled out | 65,000 | 64,943 | 82 → 118 ms |
+
+The last row is the cost: looking ahead takes about 7 µs each time a search starts. These are best of four on one machine, not a benchmark.
+
+**Through rules.** A relation with too many facts to list is worked out where it is used ([decision 13](#13-conditions-narrow-a-search-in-another-rule)). Each of these was an error before:
+
+| Rules | Candidates | Time |
+|---|---|---|
+| All `a <= b <= c` below 1,000; then `a + b + c = 1000` and Pythagoras | 62,390 | 54 ms |
+| All pairs up to 1,000; then `x + y = 10, x - y = 2` | 10 | 0.3 ms |
+| The same, counting pairs with `x + y = 50` | 102 | 3 ms |
+| All triples below 500; then a sum that is a fact, with two facts changing each tick | 65 a tick | 1.3 ms a tick |
+
+The trial costs the checker 30 to 90 ms for each such relation, and 280 ms in the slowest chain measured. A rule whose ranges multiply to 200,000 or less has no trial.
+
+To find that out before the program runs takes one rule that isn't recursive, with ranges and lists written in the program, whole-number conditions that can't fail, facts apart from those numbers, and `not`. Two rules for one relation, `prev`, a key or a `min` column, and a use inside a function still need it listed. Rules over facts are found out about [as it runs](#15-a-large-joint-rule-is-worked-out-where-it-is-used).
+
+On 4,100 random programs over five ticks, with small relations treated this way too, every fact, effect, error, violation and host query matched listing them. The comparison also found a wrong answer that was there before: a count inside a comprehension that depended on the comprehension's own variable (`[[x, len([y for e(x, y)])] for n(x)]`) counted for every `x` at once. That is fixed.
+
+**What it doesn't do.** Narrow through a function of the program's own or a comprehension's result; remember single values that are ruled out, only bounds (so five queens gains little); choose which variable to try first; or prune by the best answer so far, for `min` and `max`. Weighted search, below, is untried.
 
 **Goal:** Reduce candidate generation without changing the solution set. Start with finite integer domains, equalities and bounds. Treat general simultaneous equations and continuous models as separate research problems.
 
-**Before coding:** Compare [MiniZinc](https://www.minizinc.org/), [CLP(FD)](https://www.swi-prolog.org/pldoc/man?section=clpfd) and [Modelica's acausal equations](https://modelica.org/). Distinguish narrowing a domain, eliminating an unknown algebraically and searching remaining assignments. Decide how integer restrictions interact with Floor's floating-point numbers, division and rounding.
+**Before going further:** Compare [MiniZinc](https://www.minizinc.org/), [CLP(FD)](https://www.swi-prolog.org/pldoc/man?section=clpfd) and [Modelica's acausal equations](https://modelica.org/). Distinguish narrowing a domain, eliminating an unknown algebraically and searching remaining assignments. Decide how integer restrictions interact with Floor's floating-point numbers, division and rounding.
 
 **Prototype and tests:** Extend the [equation solver](../src/lang/semantics/solve.ts) only after recording the current candidate counts. Narrow supported finite domains until stable, branch on remaining choices, then check answers forwards. Compare with exhaustive search on small random systems, the `(6, 4)` example, five queens (10 solutions), tied optima, inconsistent bounds and unconstrained variables.
 
@@ -648,7 +786,13 @@ Use stage 3's integer domains and stage 3a's binding semantics together. With `x
 
 ### 6a. Iterative refinement and convergence
 
-**Status: parked**, not started. Experiment alongside stage 6, independently of solver implementation.
+**Status: implemented in the host**, as `rt.runUntil(query, { maxTicks })` and `--until` on the command line. The experiments below are [tests](../tests/until.test.ts), and pass. No syntax: a host that decides when time moves can also decide when it stops, and the condition is an ordinary query.
+
+**What was learned.**
+
+- It ends in one of four ways: `match`, `idle` (nothing is left to happen), `limit` or `stopped` (the program can't go on). Only a match says anything about the query.
+- Going on afterwards gives the same history as stepping by hand. Messages in flight stay queued.
+- "Nothing has changed since the last tick" needs no mechanism. It is a rule with `prev`, `rule settled() if forall Player.move(p, m) { prev Player.move(p, m) }`, and the condition is `settled()`. A longer cycle, such as the dilemma's moves every two ticks, is found by querying earlier ticks from the host.
 
 **Question:** Can an ordinary relational query tell the host when to stop advancing the world? Stage 6 narrows domains within a solve. Here an actor or algorithm produces successive estimates across ticks. The stopping condition observes progress; it neither chooses the next estimate nor guarantees convergence.
 
@@ -664,7 +808,7 @@ Use stage 3's integer domains and stage 3a's binding semantics together. With `x
 
 ### 6b. Interchangeable solvers
 
-**Status: proposed.** Test the [solver contract](solvers.md#proposed-contract) before choosing any external solver. This can start alongside stage 6 without a second runtime or new Floor syntax.
+**Status: first experiment done.** Stage 6's narrowing is the specialist and trying everything is the reference, with `interp.exhaustive` to choose the reference. They agree on 600 random queries, on 25 ticks of changing facts, and on a whole history with a negation, a sum, a check, a watch and a reaction. Where the specialist can't help it declines, one condition at a time. An unfinished search follows [decision 9](#9-a-search-that-is-too-large). Choosing solvers from outside the runtime is still proposed, and has no user yet.
 
 **First experiment:** Run [one bounded problem](solvers.md#first-experiment) with exhaustive forward evaluation and a specialist. Give the planner access to both methods. Test fallback when the specialist declines or stops early, and compare candidate counts with stage 6's baseline.
 

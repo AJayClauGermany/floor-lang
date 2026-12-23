@@ -1,86 +1,88 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { Runtime, compileModel, runTests, show } from "../src/lang/index.ts";
-import { readSource } from "../src/lang/syntax/index.ts";
+import { Floor, compile, show } from "../src/lang/index.ts";
+import { evaluate } from "../src/lang/semantics/engine.ts";
 import { checkFile } from "../src/tools/check.ts";
-import { keepLists } from "../experiments/comprehensions.ts";
 
-// docs/list-comprehensions.md: what a comprehension gives today, and what it would give if
-// it kept a list's order and repeats (option A). Nothing in src/ does this.
+// Going through a list gives every element, in order. Going through facts gives each row
+// once, sorted. Why: docs/list-comprehensions.md.
 
-const program = (src: string, proposed: boolean) => {
-  const { syntax, body } = readSource(src);
-  const ast = syntax.parse(body);
-  return compileModel(proposed ? keepLists(ast).ast : ast, { syntax });
-};
-const run = (src: string, proposed: boolean) => {
-  const rt = new Runtime(program(src, proposed));
-  rt.run();
-  return rt;
-};
-/** The value of an expression today, and under the proposal. */
-const shows = (e: string, extra = "") => [false, true].map((proposed) => show(run(`${extra}\nrule out(v) if v = ${e}`, proposed).query("out(v)").rows[0][0]));
+const value = (e: string, extra = "") => show(Floor.run(`${extra}\nrule out(v) if v = ${e}`).query("out(v)").rows[0][0]);
+const owns = 'fact owns("bo", "car"), owns("al", "car"), owns("al", "bike")';
 
-describe("a comprehension over a list, today and proposed", () => {
+describe("a comprehension", () => {
   it.each([
-    ["[x for x in [3, 1, 3]]", "[1, 3]", "[3, 1, 3]"],
-    ['[c for c in "hello".split("")].join()', '"ehlo"', '"hello"'],
-    ["[x * 2 for x in [3, 1, 3], x > 1]", "[6]", "[6, 6]"],
-    ["[1 for _ in [5, 5, 5]]", "[1]", "[1, 1, 1]"],
-    ["[[a, b] for a in [2, 1], b in [9, 8]]", "[[1, 8], [1, 9], [2, 8], [2, 9]]", "[[2, 9], [2, 8], [1, 9], [1, 8]]"],
-    ["[x for [x, _] in [[2, 0], [1, 0], [2, 1]]]", "[1, 2]", "[2, 1, 2]"],
-    ["[y for x in [2, 1], y = x * x]", "[1, 4]", "[4, 1]"],
-    ["[[x for x in xs] for xs in [[2, 1], [1, 1]]]", "[[1], [1, 2]]", "[[2, 1], [1, 1]]"],
-    ["sum([x for x in [2, 2, 2]])", "2", "6"],
-  ])("%s", (e, today, proposed) => {
-    expect(shows(e)).toEqual([today, proposed]);
-  });
+    ["[x for x in [3, 1, 3]]", "[3, 1, 3]"],
+    ['[c for c in "hello".split("")].join()', '"hello"'],
+    ["[x * 2 for x in [3, 1, 3], x > 1]", "[6, 6]"],
+    ["[1 for _ in [5, 5, 5]]", "[1, 1, 1]"],
+    ["[[a, b] for a in [2, 1], b in [9, 8]]", "[[2, 9], [2, 8], [1, 9], [1, 8]]"],
+    ["[x for [x, _] in [[2, 0], [1, 0], [2, 1]]]", "[2, 1, 2]"],
+    ["[y for x in [2, 1], y = x * x]", "[4, 1]"],
+    ["[[x for x in xs] for xs in [[2, 1], [1, 1]]]", "[[2, 1], [1, 1]]"],
+    ["[x + r for x in [10, 0], r * r = 4]", "[8, 12, -2, 2]"],
+    ["sum([x for x in [2, 2, 2]])", "6"],
+  ])("goes through a list in order, keeping repeats: %s", (e, want) => expect(value(e)).toBe(want));
 
-  const owns = 'fact owns("bo", "car"), owns("al", "car"), owns("al", "bike")';
-  it("changes nothing where the source is a relation", () => {
-    expect(shows("[who for owns(who, _)]", owns)).toEqual(['["al", "bo"]', '["al", "bo"]']);
-    expect(shows("len([1 for owns(who, _)])", owns)).toEqual(["2", "2"]);
+  it("goes through facts sorted, each row once", () => {
+    expect(value("[who for owns(who, _)]", owns)).toBe('["al", "bo"]');
+    expect(value("len([1 for owns(who, _)])", owns)).toBe("2");
   });
-  it("takes a relation's rows sorted and a list's elements in order when it has both", () => {
-    expect(shows('[[who, x] for owns(who, "car"), x in [2, 1, 2]]', owns)).toEqual([
-      '[["al", 1], ["al", 2], ["bo", 1], ["bo", 2]]', '[["al", 2], ["al", 1], ["al", 2], ["bo", 2], ["bo", 1], ["bo", 2]]']);
+  it("does each source its own way when it has both, the first written changing slowest", () => {
+    expect(value('[[who, x] for owns(who, "car"), x in [2, 1, 2]]', owns)).toBe('[["al", 2], ["al", 1], ["al", 2], ["bo", 2], ["bo", 1], ["bo", 2]]');
+    expect(value('[[x, who] for x in [2, 1], owns(who, "car")]', owns)).toBe('[[2, "al"], [2, "bo"], [1, "al"], [1, "bo"]]');
   });
   it("asks whether a value that is already known is in the list, once", () => {
-    expect(shows("[x for x in [2, 1, 2], x in [2, 2, 3]]")).toEqual(["[2]", "[2, 2]"]);
-    expect(shows("f(2)", "fn f(n) is [1 for n in [2, 2]]")).toEqual(["[1]", "[1]"]);
-  });
-  it("gives repeats or not by which source comes first: the cost of the proposal", () => {
     const facts = "fact good(1), good(2)";
-    expect(shows("[x for x in [2, 1, 2], good(x)]", facts)).toEqual(["[1, 2]", "[2, 1, 2]"]);
-    expect(shows("[x for good(x), x in [2, 1, 2]]", facts)).toEqual(["[1, 2]", "[1, 2]"]);
+    expect(value("[x for x in [2, 1, 2], good(x)]", facts)).toBe("[2, 1, 2]");
+    expect(value("[x for good(x), x in [2, 1, 2]]", facts)).toBe("[1, 2]");
+    expect(value("[x for x in [2, 1, 2], x in [2, 2, 3]]")).toBe("[2, 2]");
+    expect(value("f(2)", "fn f(n) is [1 for n in [2, 2]]")).toBe("[1]");
   });
-  it("runs a for block once for each element, in order", () => {
-    const src = 'actor Robot() { pub on go(moves) { for m in moves { emit step(m) } } }\nspawn @r is Robot()\nscene "go" { @r <- go(["R", "A", "A", "L"]) }';
-    const steps = (proposed: boolean) => run(src, proposed).history.flatMap((t) => t.effects.map((e) => e.args[0]));
-    expect(steps(false)).toEqual(["A", "L", "R"]);
-    expect(steps(true)).toEqual(["R", "A", "A", "L"]);
+  it("counts an answer of both sides of an `or` once", () => {
+    const facts = "fact a(1), a(2), b(2), b(3)";
+    expect(value("[x for (a(x) or b(x))]", facts)).toBe("[1, 2, 3]");
+    expect(value("len([x for (a(x) or b(x))])", facts)).toBe("3");
   });
-  it("is the same as map and filter", () => {
-    const law = (proposed: boolean) => runTests(program('fn xs() is [3, 1, 3, 2]\ntest "laws" {\n  expect [x for x in xs()] = xs()\n  expect [x + 1 for x in xs()] = xs().map(x => x + 1)\n  expect [x for x in xs(), x > 1] = xs().filter(x => x > 1)\n}', proposed))[0].expects.map((x) => x.passed);
-    expect(law(false)).toEqual([false, false, false]);
-    expect(law(true)).toEqual([true, true, true]);
+  it("keeps the laws of map and filter", () => {
+    const [t] = Floor.test('fn xs() is [3, 1, 3, 2]\ntest "laws" {\n  expect [x for x in xs()] = xs()\n  expect [x + 1 for x in xs()] = xs().map(x => x + 1)\n  expect [x for x in xs(), x > 1] = xs().filter(x => x > 1)\n}');
+    expect(t.expects.map((x) => x.passed)).toEqual([true, true, true]);
   });
 });
 
-describe("the Exercism solutions, rewritten for the proposal", () => {
-  const dir = new URL("../experiments/comprehensions/", import.meta.url);
-  const failures = (src: string, proposed: boolean) => runTests(program(src, proposed)).flatMap((t) => t.expects).filter((x) => !x.passed).length;
-  // today's versions of these lean on repeats being dropped, so the proposal would break them
-  const breaks = ["perfect-numbers.floor", "word-count.floor"];
-  it.each(readdirSync(dir))("%s", (name) => {
-    const after = readFileSync(new URL(name, dir), "utf8");
-    const before = readFileSync(new URL(`../examples/exercism/${name}`, import.meta.url), "utf8");
-    expect(failures(after, true)).toBe(0);
-    expect(failures(before, false)).toBe(0);
-    expect(failures(before, true) > 0).toBe(breaks.includes(name));
-    // `unique` in perfect-numbers does no harm today; the others need the proposal
-    expect(failures(after, false) > 0).toBe(name !== "perfect-numbers.floor");
-  });
+it("a for block runs once for each element, in order", () => {
+  const rt = Floor.run('actor Robot() { pub on go(moves) { for m in moves { emit step(m) } } }\nspawn @r is Robot()\nscene "go" { @r <- go(["R", "A", "A", "L"]) }');
+  expect(rt.history.flatMap((t) => t.effects.map((e) => e.args[0]))).toEqual(["R", "A", "A", "L"]);
+});
+
+it("aggregates over facts and a list stay right as the facts change", () => {
+  const rt = Floor.run(`
+    relation box(s, name, items)
+    actor S() { pub on put(n, xs) { insert box(self, n, xs) }  pub on drop(n) { delete box(self, n, _) } }
+    spawn @s is S()
+    fact box(@s, "a", [2, 1, 2])
+    rule total(sum([x for box(_, n, xs), x in xs])) if S(_)
+    rule size(n, len([1 for x in xs])) if box(_, n, xs)
+    rule each(n, k) if box(_, n, _), k = len([1 for box(_, n, xs), _ in xs])
+    rule biggest(max([x for box(_, n, xs), x in xs])) if S(_)
+    scene "more" { @s <- put("b", [2, 2]) }
+    scene "less" { @s <- drop("a") }
+    scene "three" { @s <- put("c", [5, 5, 5]) }`);
+  expect([0, 1, 2, 3].map((t) => ["total", "each", "biggest"].map((r) => rt.relation(r, t).map((x) => x.map(show).join(" ")).join(", ")))).toEqual([
+    ["5", '"a" 3', "2"], ["9", '"a" 3, "b" 2', "2"], ["4", '"b" 2', "2"], ["19", '"b" 2, "c" 3', "5"]]);
+  for (const rec of rt.history) {
+    const scratch = evaluate(rt.prog, rec.base, null, new Map());
+    for (const [r, set] of scratch.derived) expect(rec.derived.get(r)!.sorted(), r).toEqual(set.sorted());
+    expect(rec.stats.filter((s) => s.rels.includes("total")).every((s) => rec.tick === 0 || s.mode === "incremental")).toBe(true);
+  }
+});
+
+it("a hint marks sums and counts that may have changed", () => {
+  const hints = (src: string) => compile(src).hints.map((h) => h.message);
+  expect(hints("fn f(xs) is sum([x for x in xs])")).toEqual([
+    "In [x for x in xs], equal elements of xs each count, where they used to count once. If once is meant, go through xs.unique()."]);
+  expect(hints("fn f(xs) is len([1 for [a, b] in xs, a < b])")).toHaveLength(1);
+  expect(hints(`${owns}\nfn f(xs) is [[x for x in xs], sum([x for x in xs.unique()]), sum([x for x in range(0, 3)]), sum([x for x in [1, 2]])]\nrule n(len([1 for owns(w, _), w in ["al", "al"]])) if owns(_, _)`)).toEqual([]);
 });
 
 it("the text and list library passes its own tests", () => {

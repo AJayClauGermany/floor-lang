@@ -4,7 +4,7 @@
 
 **Floor can do most of it.** 74 of the 139 current exercises are solved. Exercism's own test data passes in 1,179 of 1,184 cases across 72 of them, and the [five that fail](#the-five-cases-that-fail) are limits of the language. The other two (`react`, `robot-name`) have no data that fits, so they have only their own tests. The median solution is 9 lines.
 
-**The one to fix first is the list comprehension.** It looks like Python's and means something else. Two of these solutions were wrong at first because of it, though they were written with the reference open.
+**The one to fix first was the list comprehension.** It looked like Python's and meant something else. Two of these solutions were wrong at first because of it, though they were written with the reference open. It has been [fixed since](list-comprehensions.md).
 
 ## Where to start reading
 
@@ -32,11 +32,13 @@ These show the range. The question for each is whether you can follow it without
 
 In order of how much each would mislead a reader. The programs below are checked with the rest of the docs, so this page fails the tests when one of them stops being true.
 
-### 1. A comprehension over a list isn't a list comprehension
+### 1. A comprehension over a list wasn't a list comprehension
 
-It has one element for each distinct *solution*, sorted by its variables. So it drops repeats, changes the order, and can still give the same value twice:
+**Fixed:** `[x * 2 for x in [3, 1, 3]]` is now `[6, 2, 6]`. See [why and how](list-comprehensions.md). What it was:
 
-```floor
+It had one element for each distinct *solution*, sorted by its variables. So it dropped repeats, changed the order, and could still give the same value twice:
+
+```floor sketch
 test "a comprehension over a list" {
   expect [c for c in "hello".split("")] = ["e", "h", "l", "o"]   // sorted, and one l
   expect [x * 2 for x in [3, 1, 3]] = [2, 6]
@@ -44,9 +46,9 @@ test "a comprehension over a list" {
 }
 ```
 
-That is right for a query over a relation, which has no order or repeats. The reference says "distinct solution" but doesn't mention sorting, and its "Over lists" example hides both. The first `sum-of-multiples` here counted 15 twice, for the last reason. The first `perfect-numbers` relied on repeats going away, called 6 abundant, and still passed the tests in its file.
+That is right for a query over a relation, which has no order or repeats, and is still what one gives. The first `sum-of-multiples` here counted 15 twice, for the last reason. The first `perfect-numbers` relied on repeats going away, called 6 abundant, and still passed the tests in its file.
 
-The solutions use `map` and `filter` wherever order or repeats matter. *To decide:* see [the proposal](list-comprehensions.md), which keeps a list's order and repeats, and compares that with a warning and with two notations.
+Many of the solutions use `map` and `filter` because of this. Seven have been rewritten.
 
 ### 2. Text is awkward
 

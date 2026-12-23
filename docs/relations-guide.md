@@ -133,17 +133,17 @@ The whole library:
 |---|---|
 | Transformations | `inverse(r)`, `compose(r, s)`, `union(r, s)`, `intersection(r, s)`, `difference(r, s)`, `closure(r)`, `symmetric_closure(r)` |
 | Properties, with gaps | `transitive` / `transitivity_gap`, `symmetric` / `symmetry_gap`, `antisymmetric` / `antisymmetry_gap`, `functional` / `functional_gap`, `subset(r, s)` / `subset_gap`, `equal(r, s)` |
-| Relative to a domain `d` | `identity(d)`, `restrict(r, d)`, `domain_gap(r, d)`, `reflexive(r, d)` / `reflexivity_gap`, `irreflexive` / `irreflexivity_gap`, `total(r, d)` / `totality_gap`, `complement(r, d)`, `reflexive_closure(r, d)`, `preorder(r, d)`, `partial_order(r, d)`, `equivalence(r, d)` |
+| Relative to a domain `d` | `identity(d)`, `restrict(r, d)`, `domain_gap(r, d)`, `reflexive(r, d)` / `reflexivity_gap`, `irreflexive` / `irreflexivity_gap`, `connex(r, d)` / `connexity_gap` (any two are related, one way or the other), `complement(r, d)`, `reflexive_closure(r, d)`, `preorder(r, d)`, `partial_order(r, d)`, `equivalence(r, d)` |
 | Sets (one column) | `set_union(a, b)`, `set_intersection`, `set_difference`, `set_complement(a, d)`, `set_product(a, b)`, `set_image(r, a)`, `set_subset` / `set_subset_gap`, `set_equal`, `set_disjoint` |
 | Spans of integers `s(lo, hi)` | `span_values(s)`, `span_restrict(s, c)`, `span_gap(s, c)`, `span_union(a, b)`, `span_intersection`, `span_difference`, `span_normal(s)`, `span_size(s)` |
 | Worlds | `possibly(valid, holds)`, `necessarily(valid, holds)`, `satisfiable(valid)` |
-| Evidence and weights | `noisy_or(cause)`, `normalize(weight)`, `normalize_by(weight)`, `weight_gap(weight)`, `no_support(weight)`, `no_support_by(weight)` |
+| Evidence and weights | `noisy_or(cause)`, `normalize(weight)`, `normalize_by(weight)`, `weight_gap(weight)`, `no_support(weight)`, `no_support_by(weight)`; more in [`unstable_probability`](language.md#probability) |
 
 They're ordinary Floor, in [src/lang/std/relations.ts](../src/lang/std/relations.ts). Read them to see how each is defined.
 
 ## 4. Domains: properties that depend on who exists
 
-Reflexivity, totality and complement depend on *which* individuals there are, so they take a domain. A domain can be an actor class:
+Reflexivity, connexity and complement depend on *which* individuals there are, so they take a domain. A domain can be an actor class:
 
 ```floor
 actor Person(name) {
@@ -292,15 +292,15 @@ npm run floor -- examples/11-relations.floor --ticks
 
 ## What isn't there yet
 
-Parallel values (stage 3a) and relations as values (question 7) are research, with notes and prototypes: [Parallel values](parallel-values.md) and [Relations, functions, expressions and constraints as values](first-class.md). Constraint propagation, joint distributions and a solver (stages 5b to 7) are not started. The [roadmap](relation-roadmap.md#progress) says what each stage became, and its [open questions](relation-roadmap.md#open-questions) are what would unblock the next round.
+Parallel values (stage 3a) and relations as values (question 7) are research, with notes and prototypes: [Parallel values](parallel-values.md) and [Relations, functions, expressions and constraints as values](first-class.md). Searches over whole numbers are [narrowed](language.md#queries) by their conditions (stage 6). [Joint distributions](language.md#probability) are ordinary rules (stage 5b). External solvers (stage 7) are not started. The [roadmap](relation-roadmap.md#progress) says what each stage became, and its [open questions](relation-roadmap.md#open-questions) are what would unblock the next round.
 
 ## What to look for while trying it
 
 Notes on any of these help decide the roadmap's open questions:
 
 1. Did you mark relation parameters with `: Relation`? Did it help a reader, or was it noise?
-2. Did the shadowing hint appear where you meant your own name? Would you rather the library's name were different ([open question 8](relation-roadmap.md#open-questions))?
+2. Did the shadowing hint appear where you meant your own name? Would you rather the library's name were different? `total` became `connex` for that reason ([decision 11](relation-roadmap.md#11-connex-not-total)), and there may be a better word.
 3. Did the `_` hint catch a real mistake, or warn about a merge you wanted?
-4. Did you want an open-ended span, or one over real numbers ([open question 5](relation-roadmap.md#open-questions))?
-5. Did you want to write `let x where …` in the console or a function body ([open question 1](relation-roadmap.md#open-questions))?
-6. Did you want to store a function in a fact, or pick a relation by a value in a row ([open questions 3 and 4](relation-roadmap.md#open-questions))?
+4. Did you want an open-ended span, or one over real numbers ([deferred](relation-roadmap.md#12-defaults-that-now-stand))?
+5. Did you want to write `let x where …` in the console or a function body ([answered no](relation-roadmap.md#12-defaults-that-now-stand), so far)?
+6. Did you want to store a function in a fact, or pick a relation by a value in a row ([deferred](relation-roadmap.md#12-defaults-that-now-stand))?

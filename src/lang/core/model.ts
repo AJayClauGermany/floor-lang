@@ -68,7 +68,8 @@ export type Expr =
   | { k: "let"; pat: Expr; value: Expr; body: Expr; loc: Loc }
   | { k: "match"; e: Expr; arms: Arm<Expr>[]; loc: Loc }
   | { k: "lambda"; params: string[]; body: Expr; loc: Loc }
-  | { k: "comp"; head: Expr; body: BodyItem[]; loc: Loc } // a list built from a query's solutions
+  /** A list built from a query's solutions. `once`: written by the compiler, where one solution is enough. */
+  | { k: "comp"; head: Expr; body: BodyItem[]; once?: true; loc: Loc }
   | { k: "lookup"; rel: string; keys: Expr[]; loc: Loc }; // in_cart[item]: Some(the other columns) or None, for a relation with key columns
 
 // ---------- type annotations ----------
@@ -137,7 +138,8 @@ export type BodyItem =
   /** `forall cond { then }`: every solution of `cond` is also a solution of `then` (see semantics/formulas.ts). */
   | { k: "forall"; cond: BodyItem[]; then: BodyItem[]; loc: Loc }
   | { k: "bind"; pat: Expr; e: Expr; loc: Loc } // unify a pattern with a value
-  | { k: "in"; pat: Expr; e: Expr; loc: Loc } // one solution per list element
+  /** One solution per list element. `once`: written by the compiler for an `or`, so equal elements are one solution everywhere. */
+  | { k: "in"; pat: Expr; e: Expr; once?: true; loc: Loc }
   | { k: "guard"; e: Expr; loc: Loc }; // a condition
 
 // ---------- statements (actor handlers, `at` blocks, `when` blocks) ----------
