@@ -43,7 +43,7 @@ const ref = {
   domain_gap: (r: Rel, d: number[]) => pairs(r).filter(([x, y]) => !d.includes(x) || !d.includes(y)).map(([x, y]) => pair(x, y)),
   reflexivity_gap: (r: Rel, d: number[]) => d.filter((x) => !r.has(pair(x, x))).map(String),
   irreflexivity_gap: (r: Rel, d: number[]) => d.filter((x) => r.has(pair(x, x))).map(String),
-  totality_gap: (r: Rel, d: number[]) => d.flatMap((x) => d.filter((y) => !r.has(pair(x, y)) && !r.has(pair(y, x))).map((y) => pair(x, y))),
+  connexity_gap: (r: Rel, d: number[]) => d.flatMap((x) => d.filter((y) => !r.has(pair(x, y)) && !r.has(pair(y, x))).map((y) => pair(x, y))),
   complement: (r: Rel, d: number[]) => new Set(d.flatMap((x) => d.filter((y) => !r.has(pair(x, y))).map((y) => pair(x, y)))),
   reflexive_closure: (r: Rel, d: number[]) => new Set([...r, ...ref.identity(d)]),
 };
@@ -72,13 +72,13 @@ watch restrict(r, d, x, y)
 watch domain_gap(r, d, x, y)
 watch reflexivity_gap(r, d, x)
 watch irreflexivity_gap(r, d, x)
-watch totality_gap(r, d, x, y)
+watch connexity_gap(r, d, x, y)
 watch complement(r, d, x, y)
 watch reflexive_closure(r, d, x, y)
 rule properties(t, sy, an, fu, sub, eq) if
   t = transitive(r), sy = symmetric(r), an = antisymmetric(r), fu = functional(r), sub = subset(r, s), eq = equal(r, s)
 rule orders(re, ir, to, pre, po, ev) if
-  re = reflexive(r, d), ir = irreflexive(r, d), to = total(r, d), pre = preorder(r, d), po = partial_order(r, d), ev = equivalence(r, d)
+  re = reflexive(r, d), ir = irreflexive(r, d), to = connex(r, d), pre = preorder(r, d), po = partial_order(r, d), ev = equivalence(r, d)
 `;
 }
 
@@ -102,7 +102,7 @@ describe("the library of relations", () => {
       for (const op of ["symmetry_gap", "antisymmetry_gap"] as const) expect(got(rt, `${op}(r, x, y)`), `${at} ${op}`).toBe(fmt(new Set(ref[op](r))));
       expect(got(rt, "identity(d, x, y)"), at).toBe(fmt(ref.identity(d)));
       for (const op of ["restrict", "complement", "reflexive_closure"] as const) expect(got(rt, `${op}(r, d, x, y)`), `${at} ${op}`).toBe(fmt(ref[op](r, d)));
-      for (const op of ["domain_gap", "totality_gap"] as const) expect(got(rt, `${op}(r, d, x, y)`), `${at} ${op}`).toBe(fmt(new Set(ref[op](r, d))));
+      for (const op of ["domain_gap", "connexity_gap"] as const) expect(got(rt, `${op}(r, d, x, y)`), `${at} ${op}`).toBe(fmt(new Set(ref[op](r, d))));
       for (const op of ["reflexivity_gap", "irreflexivity_gap"] as const) expect(got(rt, `${op}(r, d, x)`), `${at} ${op}`).toBe(fmt(new Set(ref[op](r, d))));
       // each property holds exactly when it has no counterexamples
       const none = (xs: unknown[]) => xs.length === 0;
@@ -111,7 +111,7 @@ describe("the library of relations", () => {
       expect(got(rt, "properties(t, sy, an, fu, sub, eq)"), at).toBe([tr, sy, an, none(ref.functional_gap(r)), sub, eq].join(","));
       const re = none(ref.reflexivity_gap(r, d));
       expect(got(rt, "orders(re, ir, to, pre, po, ev)"), at)
-        .toBe([re, none(ref.irreflexivity_gap(r, d)), none(ref.totality_gap(r, d)), re && tr, re && tr && an, re && tr && sy].join(","));
+        .toBe([re, none(ref.irreflexivity_gap(r, d)), none(ref.connexity_gap(r, d)), re && tr, re && tr && an, re && tr && sy].join(","));
     }
   });
 
@@ -231,9 +231,11 @@ describe("the library of relations", () => {
     ]);
     expect(own.prog.warnings).toEqual([]);
     expect(own.relation("q")).toEqual([[2]]);
-    const fn = compile(`fn total(xs) = xs.fold(0, (a, b) => a + b)\nshow total([1, 2])`);
+    const fn = compile(`fn equal(a, b) = a == b\nshow equal(1, 2)`);
     expect(fn.hints.map((h) => h.loc?.line)).toEqual([1]);
-    expect(fn.hints[0].message).toMatch(/total\(r, d\)/);
+    expect(fn.hints[0].message).toMatch(/equal\(r, s\)/);
+    // `total` is left to programs, which want it for a sum: the library says `connex`
+    expect(compile("fn total(xs) = xs.fold(0, (a, b) => a + b)\nshow total([1, 2])").hints).toEqual([]);
     // a program that uses the library, or names nothing it has, gets no hint
     expect(compile(`fact e(1, 2)\nrule q(y) if closure(e, 1, y)`).hints).toEqual([]);
     expect(compile(`fact e(1, 2)`).hints).toEqual([]);
