@@ -8,6 +8,7 @@ import { BUILTINS } from "./builtins.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import type { Demand } from "./demand.ts";
+import { Elimination } from "./eliminate.ts";
 import { LazySet, type Tuple, type TupleSet } from "./tuples.ts";
 import {
   Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type Value, ownName } from "./values.ts";
@@ -54,6 +55,8 @@ export interface Allowance {
   limit: number;
   /** It ran out: whatever asked for one more is unfinished. */
   spent?: true;
+  /** For part of a larger allowance: the limit to name in an error. */
+  whole?: number;
 }
 
 /** How many candidates one tick, or one query from the host, may try unless the host says otherwise. */
@@ -224,6 +227,8 @@ export class Interp {
   allowance: Allowance = { tried: 0, limit: SEARCH_LIMIT };
   /** For tests: try every candidate, without narrowing (search.ts). */
   exhaustive = false;
+  /** How many candidates a sum tries before it is worked out one variable at a time instead (see `total`). For tests: 0. */
+  addFirst = 5_000;
 
   /** Start counting candidates again. The runtime does this for each tick and each query from the host. */
   allow(limit = SEARCH_LIMIT): Allowance {
@@ -238,9 +243,20 @@ export class Interp {
     const a = this.allowance;
     if (a.tried < a.limit) { a.tried++; return; }
     a.spent = true;
-    const err = new FloorError(`The search stopped after trying ${a.limit.toLocaleString("en-US")} candidates, before it was finished. Give the query fewer values to try, or let the host allow more (searchLimit)`, loc);
+    const err = new FloorError(`The search stopped after trying ${(a.whole ?? a.limit).toLocaleString("en-US")} candidates, before it was finished. Give the query fewer values to try, or let the host allow more (searchLimit)`, loc);
     err.fatal = err.named = true;
     throw err;
+  }
+  /** Do something that may try `most` candidates of what is left. Nothing if that isn't enough for it. */
+  within<T>(most: number, f: () => T): T | undefined {
+    const all = this.allowance, left = all.limit - all.tried;
+    const part: Allowance = this.allowance = { tried: 0, limit: Math.min(most, left), whole: all.whole ?? all.limit };
+    try { return f(); } catch (e) {
+      if (!part.spent) throw e;
+      if (most < left) return undefined;
+      all.spent = true;
+      throw e;
+    } finally { all.tried += part.tried; this.allowance = all; }
   }
   /**
    * Functions that run somewhere else, such as compiled to WebAssembly (wasm/functions.ts).
@@ -354,6 +370,7 @@ export class Interp {
           throw new FloorError(this.unknown("function or relation", e.fn.name, e.fn.loc), e.fn.loc);
         }
         const f = this.eval(e.fn, env, ctx);
+        if (f instanceof Builtin && ctx.db && !this.exhaustive && e.args.length === 1 && TOTALS.has(f.name) && e.args[0].k === "comp" && e.args[0].body.length > 1) return this.total(e, f, env, ctx);
         // `forall` and `not (...)` compile to %empty, a negation: when facts may be
         // undefined, it is certainly empty when no answer may hold (see DbView.flipped)
         const c = isEmptyCall(e) && ctx.db?.flipped ? { ...ctx, db: ctx.db.flipped } : ctx;
@@ -828,11 +845,21 @@ export class Interp {
   cachedPlan(items: BodyItem[], bound0: ReadonlySet<string>, lists = false): Plan {
     const written = this.demand?.written(items) ?? items, body = this.demand?.body(items) ?? items;
     const p = this.writtenPlan(written, bound0, lists);
-    return body === written ? p : this.planned(body, bound0, lists, "", () => {
-      const through = new Set(lists ? this.places(written, bound0).values() : []);
-      const places = new Map(body.flatMap((it, i) => { const n = this.placeNames.get(it); return n && through.has(n) ? [[i, n] as const] : []; }));
-      return { ...this.plan(body, bound0, undefined, [], undefined, places), locals: p.locals };
-    });
+    return body === written ? p : this.planned(body, bound0, lists, "", () =>
+      ({ ...this.plan(body, bound0, undefined, [], undefined, this.placesIn(body, written, bound0, lists)), locals: p.locals }));
+  }
+  /** The places of a rewritten query: those of the query as it is written. */
+  private placesIn(body: BodyItem[], written: BodyItem[], bound0: ReadonlySet<string>, lists: boolean): Map<number, string> {
+    if (!lists) return new Map();
+    const places = this.places(written, bound0);
+    if (body === written) return places;
+    const through = new Set(places.values());
+    return new Map(body.flatMap((it, i) => { const n = this.placeNames.get(it); return n && through.has(n) ? [[i, n] as const] : []; }));
+  }
+  /** A comprehension's query as it is run: its items, their places, and the variables that tell its solutions apart. */
+  expanded(items: BodyItem[], bound0: ReadonlySet<string>): { items: BodyItem[]; places: Map<number, string>; locals: string[] } {
+    const written = this.demand?.written(items) ?? items, body = this.demand?.body(items) ?? items;
+    return { items: body.map((it) => this.normalize(it)), places: this.placesIn(body, written, bound0, true), locals: this.writtenPlan(written, bound0, true).locals };
   }
   /** The plan of a query as it is written. */
   writtenPlan(items: BodyItem[], bound0: ReadonlySet<string>, lists = false): Plan {
@@ -845,6 +872,57 @@ export class Interp {
     let p = m.get(k);
     if (!p) { p = make(); m.set(k, p); }
     return p;
+  }
+
+  private scratches = 0;
+  /**
+   * An atom that reads a table worked out along the way: some variables, and a weight for
+   * them (eliminate.ts). The table is no relation of the program, so only this atom knows it.
+   */
+  scratch(vars: string[], loc: Loc): { rel: string; weight: string; item: BodyItem } {
+    const n = ++this.scratches, rel = `%sum${n}`, weight = `_%w${n}`;
+    const item: BodyItem = { k: "atom", atom: { rel, args: [...vars, weight].map((name) => ({ k: "var", name, loc })), loc }, loc };
+    this.normCache.set(item, item);
+    return { rel, weight, item };
+  }
+
+  private eliminations = new WeakMap<Expr, Map<string, Elimination | null>>();
+  /** How `sum`, `len` or `count` of a comprehension can be worked out one variable at a time, if it can. */
+  elimination(e: Extract<Expr, { k: "call" }>, fn: string, bound: ReadonlySet<string>): Elimination | null {
+    if (!TOTALS.has(fn)) return null;
+    let m = this.eliminations.get(e);
+    if (!m) { m = new Map(); this.eliminations.set(e, m); }
+    const k = [...bound].sort().join(",");
+    let out = m.get(k);
+    if (out === undefined) { out = Elimination.of(this, e, fn, bound); m.set(k, out); }
+    return out;
+  }
+
+  /**
+   * `sum`, `len` or `count` of a comprehension. Its solutions are added up as they come, but
+   * if there turn out to be many, one variable at a time may take far less (eliminate.ts).
+   * Which is quicker can't be told ahead, so each gets a share of the candidates in turn.
+   */
+  private total(e: Extract<Expr, { k: "call" }>, f: Builtin, env: Env, ctx: Ctx): Value {
+    const comp = e.args[0] as Extract<Expr, { k: "comp" }>;
+    const each = () => this.call(f, [this.eval(comp, env, ctx)], e.loc, ctx);
+    const names = env.names(), used = refs(comp);
+    const way = this.elimination(e, f.name, new Set([...used].filter((n) => names.has(n))));
+    if (!way) return each();
+    let tooMany: FloorError | undefined;
+    for (let most = this.addFirst; ; most = Math.max(most, 5_000) * 40) {
+      if (!tooMany) try {
+        const v = this.within(most, each);
+        if (v !== undefined) return v;
+      } catch (err) {
+        if (!(err instanceof TooManyResults)) throw err;
+        tooMany = err;
+      }
+      let gaveUp = false;
+      const v = this.within(tooMany ? Infinity : 20 * Math.max(most, 5_000), () => { const n = way.run(env, ctx); gaveUp = n === undefined; return n; });
+      if (v !== undefined) return v;
+      if (gaveUp) { if (tooMany) throw tooMany; return each(); }
+    }
   }
 
   /** The rows an atom step looks at, if they are listed. */
@@ -1073,7 +1151,7 @@ export class Interp {
         const vals = plan.locals.map((n) => e.get(n)!);
         const k = vals.map((v) => key(v)).join("\u0001");
         if (!seen.has(k)) seen.set(k, { env: e, vals });
-        if (seen.size > 100000) throw new FloorError("Query produced more than 100000 results", loc);
+        if (seen.size > 100000) throw new TooManyResults("Query produced more than 100000 results", loc);
       });
     } catch (err) {
       if (!partial || !(err instanceof FloorError) || !err.fatal) throw err;
@@ -1106,6 +1184,11 @@ export class Interp {
 }
 
 const STOP = Symbol("stop");
+
+/** The functions of a list that a large comprehension needn't be listed for (see Interp.total). */
+const TOTALS = new Set(["sum", "len", "count"]);
+
+class TooManyResults extends FloorError {}
 
 /** What rel[key] gives for a row: its one other column, or a record of the other columns. */
 export function keyedValue(row: readonly Value[], k: { keys: number[]; cols: string[] }): Value {

@@ -217,7 +217,7 @@ export function evaluate(
         }
       } else {
         for (const site of sites) {
-          const t = tryState(prog, () => build(site, newDb, runner(prog), headOf(prog, site)));
+          const t = tryState(prog, () => build(site, newDb, runner(prog), headOf(prog, site), prog.interp.addFirst));
           if (t !== FAILED) aggs.set(site.id, t);
         }
         const seed = mode === "incremental"
@@ -457,7 +457,7 @@ function incremental(
     if (!touches && prevTable !== undefined) { aggs.set(site.id, prevTable); continue; }
     const all = new Map([["*", []]]); // unknown: treat every group as changed
     if (prevTable === undefined) {
-      const t = tryState(prog, () => build(site, newDb, run, headOf(prog, site)));
+      const t = tryState(prog, () => build(site, newDb, run, headOf(prog, site), prog.interp.addFirst));
       if (t !== FAILED) aggs.set(site.id, t);
       groupsChanged.set(site, all);
       continue;
