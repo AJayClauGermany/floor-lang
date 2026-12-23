@@ -26,10 +26,11 @@ interface Account { deposit(amount) }
 actor Savings(owner) : Account {
   pub state balance = 0             // pub: rules can read it
   state notes = []                  // private: only this actor can
+  pub relation ledger(amount, tick) // a table of its own
   pub on clear() { balance := 0 }      // next fields, computed together
   pub on deposit(amount) {
     balance := balance + amount     // the actor's own state
-    insert ledger(self, amount, now) // a fact, applied at the end of the tick
+    insert ledger(amount, now)      // a row, added at the end of the tick
     emit print("{owner} +{amount}") // an effect for the outside world
     @bank <- audit(self)            // a message, delivered next tick
   }
@@ -59,7 +60,7 @@ export function guideHtml(syntax: Syntax): string {
 
 <div class="diagram" aria-label="How the parts fit together">
   <div class="box world">Outside world: at blocks, the console, a host program</div>
-  <div class="box objs">Actors receive messages, change their own state and facts, emit effects</div>
+  <div class="box objs">Actors receive messages, change their own state and tables, emit effects</div>
   <div class="core">
     <div class="box pure">Facts<br><small>immutable relations</small></div>
     <div class="box pure">Rules<br><small>Datalog-style logic</small></div>
@@ -79,11 +80,11 @@ ${code("logic")}
 
 <h3 class="p-obj">Objects: records and actors</h3>
 ${code("objects")}
-<p>A record is an immutable value with named fields. An actor has a stable identity and owns its state across ticks. No one else can write its state, and rules can read only what is marked ${f.kw("pub")}. Messages are private too: without ${f.kw("pub")}, or an interface that has it, a message is one the actor can only send itself. Interfaces give polymorphism without inheritance, and are relations too: ${f.q("Account(a)")}.</p>
+<p>A record is an immutable value with named fields. An actor has a stable identity and owns its state and its tables across ticks. No one else can write them, and rules can read only what is marked ${f.kw("pub")}: ${f.q("Savings.balance(a, b)")}, ${f.q("Savings.ledger(a, amount, tick)")}. Facts outside actors are the world, which every actor can read and none can change. Messages are private too: without ${f.kw("pub")}, or an interface that has it, a message is one the actor can only send itself. Interfaces give polymorphism without inheritance, and are relations too: ${f.q("Account(a)")}.</p>
 
 <h3 class="p-react">Reactive: ticks and reactions</h3>
 ${code("reactive")}
-<p>Named <code>at</code> blocks run in source order, one per tick. In a program that has them, only actors change their fields and rows beginning with their own identity. Use numbered <code>at</code> blocks instead for sparse schedules.</p>
+<p>Named <code>at</code> blocks run in source order, one per tick. They are your own hand on the program, so they may change any fact. Use numbered <code>at</code> blocks instead for sparse schedules.</p>
 
 <h3>Imports: libraries and other files</h3>
 ${code("imports")}
@@ -98,7 +99,7 @@ ${code("imports")}
   <tr><td>pure</td><td>functions, initial values</td><td>compute a value</td></tr>
   <tr><td>reads</td><td>rules, checks, <code>show</code></td><td>+ read this tick's facts (<code>reads</code>) and, except rules, the clock (<code>time</code>)</td></tr>
   <tr><td>requests</td><td><code>when</code> reactions, the console</td><td>+ send messages (<code>sends</code>), emit effects (<code>emits</code>)</td></tr>
-  <tr><td>changes</td><td>handlers (and <code>at</code> blocks)</td><td>+ insert and delete facts (<code>writes</code>), create actors (<code>spawns</code>), change their own state (<code>state</code>)</td></tr>
+  <tr><td>changes</td><td>handlers (and <code>at</code> blocks)</td><td>+ insert and delete rows of their own tables (<code>writes</code>; an <code>at</code> block, any facts), create actors (<code>spawns</code>), change their own state (<code>state</code>)</td></tr>
 </table>
 <p>A function can declare <code>${lisp ? "(! reads)" : "! reads"}</code> or <code>${lisp ? "(! time)" : "! time"}</code> to read facts or the clock; it can then only be used where that is allowed. A handler can declare what it does, <code>${lisp ? "(on lend [t] (! reads writes) …)" : "on lend(t) ! reads, writes { … }"}</code>, and Floor checks it. See the <a href="#effects" data-example="effects">Effects example</a>.</p>
 

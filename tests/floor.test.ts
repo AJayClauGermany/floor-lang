@@ -188,13 +188,12 @@ describe("actors and time", () => {
         pub on clone() { let c = spawn P(name ++ "'")  c <- rename("copy") }
       }
       spawn @a = P("a")
-      rel tag(who, t)
-      fact tag(@a, 1), tag(@a, 2), tag(@a, 3)
-      actor Cleaner() { pub on clean(w) { retract tag(w, _) } }
+      fact Cleaner.tag(@cl, @a, 1), Cleaner.tag(@cl, @a, 2), Cleaner.tag(@cl, @a, 3)
+      actor Cleaner() { pub rel tag(who, t)  pub on clean(w) { retract tag(w, _) } }
       spawn @cl = Cleaner()
       at 1 { @a <- clone()  @cl <- clean(@a) }
     `);
-    expect(rt.relation("tag").length).toBe(0);
+    expect(rt.relation("Cleaner.tag").length).toBe(0);
     expect(rows(rt, `Named(x)`)).toEqual(["@a", "@p1"]);
     expect(rows(rt, `P.name(@p1, n)`)).toEqual([`"a'"`]);
     expect(rt.history[2].messages[0]).toMatchObject({ name: "rename", status: "handled" });

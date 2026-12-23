@@ -5,7 +5,7 @@
 // `<=`, `!=`, `self.field`) becomes plain model nodes.
 
 import { EFFECTS, isRelationType } from "../core/model.ts";
-import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, EffectKind, Expr, Handler, Given, ImportItem, Lattice, MessageSig, Program, StateField, Stmt, TestItem, TestQuery, Trivia, TypeExpr } from "../core/model.ts";
+import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, EffectKind, Expr, Handler, Given, ImportItem, Lattice, MessageSig, Program, StateField, Table, Stmt, TestItem, TestQuery, Trivia, TypeExpr } from "../core/model.ts";
 import { lex, FloorError, type Lexed, type Loc, type Token } from "./lexer.ts";
 import { activeWords, computedArrow, LAST_OLDER, recordWord, type SyntaxOptions, type Word } from "./options.ts";
 import { handlerNames, patNames } from "../core/rewrite.ts";
@@ -573,6 +573,14 @@ class Parser {
     }
   }
 
+  /** The relation an alias stands for: `trusts`, or an actor's own, `Desk.loan`. */
+  private aliased(): string {
+    if (this.t.kind !== "upper" || !this.isP(".", this.peek())) return this.expectIdent("the name of the relation it stands for").value;
+    const cls = this.next().value;
+    this.next();
+    return `${cls}.${this.expectIdent("the name of the table").value}`;
+  }
+
   /** A column, or a relation given to a definition: `trusts`, `Character`, `Character.place`. */
   private aliasArg(): string {
     if (this.t.kind === "upper") {
@@ -647,7 +655,7 @@ class Parser {
       const name = this.expectIdent("a relation name").value;
       if (this.isDefinition()) {
         this.next();
-        const of = this.expectIdent("the name of the relation it stands for").value;
+        const of = this.aliased();
         if (!this.isP("(")) return { k: "alias", name, of, loc: this.span(start) };
         // relation trust_reach = reach(trusts): a definition given the relations it takes
         this.next();
@@ -672,7 +680,7 @@ class Parser {
         // relation child_of(c, p) = parent(p, c)
         if (cols.types || cols.keys || cols.lattice) this.err(`An alias can't declare types or keys: they belong to the relation it stands for`);
         this.next();
-        const of = this.expectIdent("the name of the relation it stands for").value;
+        const of = this.aliased();
         this.expectP("(", `after '${of}': give its columns, like ${of}(${cols.names.join(", ")})`);
         const args = this.commaList(")", () => this.aliasArg());
         return { k: "alias", name, of, cols: cols.names, args, loc: this.span(start) };
@@ -752,6 +760,8 @@ class Parser {
       if (!o.words.fn && (this.isDefinition(sep) || annotated)) return this.fnRest(start);
       if (!o.clauseKeywords) return this.isNeck(after) ? this.ruleRest(start) : this.factRest(start);
     }
+    // Desk.loan(@desk, "Dune"): a fact in an actor's table
+    if (!o.clauseKeywords && this.atTable()) return this.factRest(start);
     const kinds = [o.words.fn, o.words.let, o.words.type, o.words.rel, o.clauseKeywords ? o.words.fact : "", o.clauseKeywords ? o.words.rule : "",
       o.words.never, o.words.warn, o.words.when, o.words.actor, o.words.interface, o.words.spawn, "at", o.words.show, o.words.from].filter(Boolean);
     this.err(`Expected a declaration (${kinds.join(", ")}) but found ${this.describe(t)}`);
@@ -767,6 +777,9 @@ class Parser {
     if (!this.isWord("use")) return false;
     return a.kind === "upper" || a.kind === "ref" || (a.kind === "ident" && (!this.isDefinition(a) || this.isP(",", b) || this.isFixed("as", b) || this.isWord("from", b)));
   }
+
+  /** `Desk.loan(` */
+  private atTable() { return this.t.kind === "upper" && this.isP(".", this.peek()) && this.peek(2).kind === "ident" && this.isP("(", this.peek(3)); }
 
   /** `pub` is only a word right before what it makes public, so it can still be a name. */
   private atPub(): boolean {
@@ -904,7 +917,7 @@ class Parser {
       }
       return { k: "without", ...what, ...(this.atBlock() ? { items: this.block(() => this.testItem()) } : {}), loc: this.span(start) };
     }
-    if (GIVEN.some((c) => this.isWord(c)) || this.isFixed("at") || this.t.kind === "ref" || (!this.o.clauseKeywords && this.t.kind === "ident" && this.isP("(", this.peek()))) {
+    if (GIVEN.some((c) => this.isWord(c)) || this.isFixed("at") || this.t.kind === "ref" || (!this.o.clauseKeywords && (this.atTable() || (this.t.kind === "ident" && this.isP("(", this.peek()))))) {
       const decl = this.decl();
       if (decl.k !== "fact" && decl.k !== "spawn" && decl.k !== "at") throw new FloorError(NOT_GIVEN, decl.loc, "syntax");
       return { k: "given", decl: decl satisfies Given, loc: decl.loc };
@@ -1034,8 +1047,9 @@ class Parser {
     }
     const state: StateField[] = [];
     const handlers: Handler[] = [];
-    const order: ("s" | "h")[] = [];
-    type Member = { c?: Trivia; m: StateField | Handler; kind: "s" | "h" };
+    const tables: Table[] = [];
+    const order: ("s" | "t" | "h")[] = [];
+    type Member = { c?: Trivia; m: StateField | Table | Handler; kind: "s" | "t" | "h" };
     const members = this.block<Member>(() => {
       const mstart = this.t.loc;
       if (this.t.kind === "ident" && this.t.value === "private" && this.peek().kind !== "punct" && !this.isDefinition(this.peek())) {
@@ -1043,6 +1057,15 @@ class Parser {
       }
       const pub = this.atPub() ? { pub: true as const } : {};
       if (pub.pub) this.next();
+      if (this.isWord("rel") && this.peek().kind === "ident") {
+        this.next();
+        const table = this.expectIdent("a relation name").value;
+        const cols = this.typedParams("a column name", true);
+        if (cols.lattice) this.err(`A min or max column is for rules to compute, and an actor's table is written by its handlers. Declare it outside the actor`);
+        if (this.isFixed("if") || this.isDefinition() || this.isP("=>")) this.err(`A table in an actor only says which columns there are. A rule or a function goes outside the actor, and reads it as ${name}.${table}(…)`);
+        return { kind: "t", m: { name: table, cols: cols.names, ...(cols.types ? { types: cols.types } : {}), ...(cols.keys ? { keys: cols.keys } : {}), ...pub, loc: this.span(mstart) } };
+      }
+      if (this.isWord("fact") && this.peek().kind === "ident") this.err(`Facts go outside the actor, and say whose they are: ${o.words.fact} ${name}.${this.peek().value}(@someone, …)`);
       const stateKw = o.words.state ? this.isWord("state") : this.marked("$") || this.t.kind === "ident" && (this.isDefinition(this.peek()) || this.isP(":", this.peek()));
       if (stateKw) {
         if (o.words.state) this.next();
@@ -1067,12 +1090,12 @@ class Parser {
       }
       const st = o.words.state ? `'${o.words.state}'` : "a field";
       const on = o.words.on ? `'${o.words.on}'` : "a handler";
-      this.err(`Inside an actor, expected ${st} or ${on} but found ${this.describe(this.t)}`);
+      this.err(`Inside an actor, expected ${st}, '${o.words.rel}' or ${on} but found ${this.describe(this.t)}`);
     });
     for (const mem of members) {
       mem.m.c = mem.c;
       if (!mem.m.c) delete mem.m.c;
-      if (mem.kind === "s") state.push(mem.m as StateField); else handlers.push(mem.m as Handler);
+      if (mem.kind === "s") state.push(mem.m as StateField); else if (mem.kind === "t") tables.push(mem.m as Table); else handlers.push(mem.m as Handler);
       order.push(mem.kind);
     }
     if (o.assign === "self") {
@@ -1083,7 +1106,7 @@ class Parser {
         if (h.guard) h.guard = desugarSelfExpr(h.guard, fields, names);
       }
     }
-    return { k: "actor", name, params, ...(ps.pubs ? { pubs: ps.pubs } : {}), ...(ps.types ? { types: ps.types } : {}), implements: impls, state, handlers, order, loc: this.span(start) };
+    return { k: "actor", name, params, ...(ps.pubs ? { pubs: ps.pubs } : {}), ...(ps.types ? { types: ps.types } : {}), implements: impls, state, ...(tables.length ? { tables } : {}), handlers, order, loc: this.span(start) };
   }
 
   /** `=> { n: n + 1 }`: the fields of the next state. */

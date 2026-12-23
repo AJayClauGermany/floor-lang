@@ -473,13 +473,14 @@ rule big(c) if Counter.count(c, n), n >= 10
   <li>Rules are brought up to date.</li>
   <li>Messages sent during the tick wait for the <em>next</em> one.</li>
 </ol>
-<p>So two players hitting a ball back and forth take one tick per hit. ${f.kw("insert")} adds a fact (here, which player hit the ball, and when: ${f.kw("now")} is the current tick). ${f.kw("emit")} sends something to the outside world; the playground prints it in the Output.</p>
+<p>So two players hitting a ball back and forth take one tick per hit. ${f.kw("insert")} adds a row to a table of the actor's own (here, each player's hits, and when: ${f.kw("now")} is the current tick). Rules read it as ${f.q("Player.hit(p, t)")}, with the player first. ${f.kw("emit")} sends something to the outside world; the playground prints it in the Output.</p>
 <p>Click a tick in the timeline: the ${f.tab("tick", "Tick")} tab lists the messages it delivered and what changed.</p>`,
     code: `actor Player(name) {
   pub state hits is 0
+  pub relation hit(tick)
   pub on ball(from, n) {
     hits := hits + 1
-    insert hit(self, now)
+    insert hit(now)
     emit print("{name} hits the ball ({n})")
     if n < 5 { from <- ball(self, n + 1) }
   }
@@ -493,8 +494,8 @@ at 1 "Serve" { @ben <- ball(@ana, 1) }
     tasks: [
       { text: () => `Step through ticks 1 to 5. Each tick delivers one message, and each message sends the next one.` },
       {
-        text: (f) => `Serve again at tick 10, this time from Ben to Ana. ${f.e("len([t for hit(p, t)])")} becomes 10.`,
-        check: (c) => n(c.value("len([t for hit(p, t)])")) === 10,
+        text: (f) => `Serve again at tick 10, this time from Ben to Ana. ${f.e("len([t for Player.hit(p, t)])")} becomes 10.`,
+        check: (c) => n(c.value("len([t for Player.hit(p, t)])")) === 10,
         answer: [{ add: `at 10 "Second serve" { @ana <- ball(@ben, 1) }` }],
       },
       {
@@ -587,13 +588,14 @@ at 3 { @acct <- withdraw(5) }
     tab: "state",
     body: (f) => `
 <p>A ${f.kw("rel")} declaration names a relation's columns, and can say what each one holds:</p>
-${f.code("relation stock(item: String key, qty: Number)")}
+${f.code("relation price(item: String key, cents: Number)")}
+<p>Inside an actor it is a table of the actor's own, as <code>stock</code> is here. Only the shop can change it, and rules read it as ${f.q("Shop.stock(s, item, qty)")}, with the shop first. Facts outside actors are the <em>world</em>: every actor can read them, and none can change them.</p>
 <p>Types are optional. Floor infers them anyway (the State tab shows them under the column names), but a declared one is checked strictly.</p>
-<p>${f.kw("key")} means one row per item. Inserting a row for an item that is already there replaces it, so the table works like a dictionary. ${f.e(`stock["apple"]`)} looks a row up: ${f.e("Some(3)")}, or ${f.e("None")} if there is none. Use ${f.e(`stock["apple"].getOr(0)`)} to give a default.</p>`,
-    code: `relation stock(item: String key, qty: Number)
-fact stock("apple", 3), stock("pear", 1)
+<p>${f.kw("key")} means one row per item. Inserting a row for an item that is already there replaces it, so the table works like a dictionary. ${f.e(`Shop.stock[@shop, "apple"]`)} looks a row up: ${f.e("Some(3)")}, or ${f.e("None")} if there is none. Use ${f.e(`Shop.stock[@shop, "apple"].getOr(0)`)} to give a default.</p>`,
+    code: `fact Shop.stock(@shop, "apple", 3), Shop.stock(@shop, "pear", 1)
 
 actor Shop() {
+  pub relation stock(item: String key, qty: Number)
   pub on sell(item: String) {
     let q is stock[item].getOr(0)
     if q > 0 { insert stock(item, q - 1) } else { emit print("Out of {item}") }
@@ -606,13 +608,13 @@ at 2 { @shop <- sell("pear") }
 `,
     tasks: [
       {
-        text: (f) => `Look up the apples in the console: ${f.console(`stock["apple"]`, "expr")}.`,
-        check: (c) => c.lookedUp("stock"),
-        answer: [{ console: `stock["apple"]`, kind: "expr" }],
+        text: (f) => `Look up the apples in the console: ${f.console(`Shop.stock[@shop, "apple"]`, "expr")}.`,
+        check: (c) => c.lookedUp("Shop.stock"),
+        answer: [{ console: `Shop.stock[@shop, "apple"]`, kind: "expr" }],
       },
       {
         text: () => `Sell two apples, at ticks 3 and 4. The apple row is replaced each time: <code>3</code>, then <code>2</code>, then <code>1</code>.`,
-        check: (c) => c.has(`stock("apple", 1)`),
+        check: (c) => c.has(`Shop.stock(@shop, "apple", 1)`),
         answer: [{ add: `at 3 { @shop <- sell("apple") }\nat 4 { @shop <- sell("apple") }` }],
       },
       { text: (f) => `Try sending a number instead of a name: ${f.s("@shop <- sell(5)")}. The message is <em>refused</em>, because the handler says <code>item: String</code>.` },
@@ -631,7 +633,7 @@ at 2 { @shop <- sell("pear") }
   <tr><td>${f.kw("fn")}</td><td>compute a value, nothing else</td></tr>
   <tr><td>${f.kw("rule")}, ${f.kw("never")}, ${f.kw("show")}</td><td>+ read facts</td></tr>
   <tr><td>${f.kw("when")}, the console</td><td>+ send messages and emit</td></tr>
-  <tr><td>${f.kw("on")} (handlers), <code>at</code></td><td>+ change facts and state</td></tr>
+  <tr><td>${f.kw("on")} (handlers), <code>at</code></td><td>+ change the actor's own state and tables (<code>at</code>: any facts)</td></tr>
 </table>
 <p>This program doesn't run: <code>loans_of</code> reads a relation, and functions are pure unless they say otherwise. Read the error above the inspector.</p>`,
     code: `relation loan(title, who)
@@ -755,9 +757,10 @@ fn hear(mood, news) is if news = "storm" then Worried else mood
 actor Villager(name) {
   pub state place is "{name}'s house"
   pub state mood is Calm
+  pub relation knows(news)
   pub on go(to) { place := to }
   pub on learn(news) {
-    insert knows(self, news)
+    insert knows(news)
     mood := hear(mood, news)
   }
 }
@@ -767,7 +770,7 @@ spawn @cy is Villager("Cy")
 
 rule together(a, b) if Villager.place(a, p), Villager.place(b, p), a != b
 
-when together(a, b), knows(a, news), not knows(b, news) { b <- learn(news) }
+when together(a, b), Villager.knows(a, news), not Villager.knows(b, news) { b <- learn(news) }
 
 at 1 "Ana hears the forecast" { @ana <- learn("storm") }
 at 2 "Market day" { @ana <- go("market")  @ben <- go("market") }

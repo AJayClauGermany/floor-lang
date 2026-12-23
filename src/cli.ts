@@ -6,7 +6,6 @@
 // --effects prints what each declaration can do besides compute a value, from pure to changes.
 // --env none runs with only the prelude in scope, so all else has to be imported; --env a,b names
 // the libraries to have in scope instead (default: what the JavaScript runtime has).
-// --actor-only restricts mutation to actors and their own rows.
 // --why explains, at the last tick, why a fact holds or why nothing matches it.
 // --until stops at the first tick where a query has an answer, and says so.
 // --search-limit <n> is how many candidates each tick may try before it is rejected (default 10 million).
@@ -36,7 +35,7 @@ const presetSyntax = (id: string | undefined) => {
   return new Syntax(p.options);
 };
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--env none|<library,...>] [--actor-only] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--until <query>] [--search-limit <n>] [--step-limit <n>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
+  console.error("usage: npm run floor -- <file.floor> [--env none|<library,...>] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--until <query>] [--search-limit <n>] [--step-limit <n>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
   process.exit(2);
 }
 const searchLimit = opt("--search-limit") === undefined ? undefined : Number(opt("--search-limit"));
@@ -71,7 +70,7 @@ if (opt("--convert")) {
 }
 let prog;
 try {
-  prog = compile(src, { syntax, effects: "listed", actorOnly: args.includes("--actor-only"), file, read, ...(args.includes("--env") ? { env: (opt("--env") ?? "").split(",").filter((x) => x && x !== "none") } : {}) });
+  prog = compile(src, { syntax, effects: "listed", file, read, ...(args.includes("--env") ? { env: (opt("--env") ?? "").split(",").filter((x) => x && x !== "none") } : {}) });
 } catch (e) {
   if (e instanceof CompileErrors) {
     for (const err of e.errors) console.error(place(err));

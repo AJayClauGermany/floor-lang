@@ -196,11 +196,10 @@ describe("incremental evaluation", () => {
 
   it("keeps an element while another solution still gives it", () => {
     const rt = Floor.start(`
-      relation w(x, v)
-      fact w(1, 100), w(2, 100), w(3, 50)
-      rule top(x) if w(x, v), v == max([u for w(_, u)])
-      rule n(c) if c = len([u for w(_, u)])
-      actor A() { pub on drop(x) { delete w(x, _) } }
+      fact A.w(@a, 1, 100), A.w(@a, 2, 100), A.w(@a, 3, 50)
+      rule top(x) if A.w(_, x, v), v == max([u for A.w(_, _, u)])
+      rule n(c) if c = len([u for A.w(_, _, u)])
+      actor A() { pub relation w(x, v)  pub on drop(x) { delete w(x, _) } }
       spawn @a = A()
     `);
     rt.send("@a", "drop", [1]);
@@ -211,10 +210,9 @@ describe("incremental evaluation", () => {
 
   it("falls back to ordinary evaluation where a running total would not be exact", () => {
     const rt = Floor.start(`
-      relation w(x, v)
-      fact w(1, 0.1), w(2, 0.2), w(3, 0.3)
-      rule tot(t) if t = sum([v for w(_, v)])
-      actor A() { pub on add(x, v) { insert w(x, v) } }
+      fact A.w(@a, 1, 0.1), A.w(@a, 2, 0.2), A.w(@a, 3, 0.3)
+      rule tot(t) if t = sum([v for A.w(_, _, v)])
+      actor A() { pub relation w(x, v)  pub on add(x, v) { insert w(x, v) } }
       spawn @a = A()
     `);
     rt.send("@a", "add", [4, 0.4]);
@@ -225,13 +223,12 @@ describe("incremental evaluation", () => {
 
 describe("checks, reactions and watches as views", () => {
   const src = `
-    relation light(room, on)
-    fact light("hall", false), light("den", false)
-    rule lit(r) if light(r, true)
+    fact Switch.light(@s, "hall", false), Switch.light(@s, "den", false)
+    rule lit(r) if Switch.light(_, r, true)
     warn "{r} is lit" if lit(r)
     when lit(r) { emit turned_on(r) }
     show lit(r)
-    actor Switch() { pub on set(r, v) { delete light(r, _)  insert light(r, v) } }
+    actor Switch() { pub relation light(room, on)  pub on set(r, v) { delete light(r, _)  insert light(r, v) } }
     spawn @s = Switch()
   `;
 
@@ -284,16 +281,15 @@ describe("checks, reactions and watches as views", () => {
 
   it("report a query that fails like a failed check, without rolling the tick back", () => {
     const rt = Floor.start(`
-      relation v(x)
-      warn "odd {x}" if v(x), x % 2 == 1
-      actor A() { pub on put(x) { insert v(x) } pub on drop(x) { delete v(x) } }
+      warn "odd {x}" if A.v(_, x), x % 2 == 1
+      actor A() { pub relation v(x)  pub on put(x) { insert v(x) } pub on drop(x) { delete v(x) } }
       spawn @a = A()
     `);
     rt.send("@a", "put", ["s"]); // "s" % 2 fails
     let rec = rt.step();
     expect(rec.rejected).toBe(false);
     expect(rec.errors.map((e) => e.from)).toEqual(["warn"]);
-    expect(rt.relation("v").map((t) => show(t[0]))).toEqual([`"s"`]);
+    expect(rt.relation("A.v").map((t) => show(t[1]))).toEqual([`"s"`]);
     rt.send("@a", "drop", ["s"]);
     rt.send("@a", "put", [3]);
     rec = rt.step();

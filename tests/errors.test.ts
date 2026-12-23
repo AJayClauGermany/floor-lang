@@ -10,12 +10,11 @@ const rows = (rt: ReturnType<typeof Floor.run>, rel: string, tick?: number) => r
 const messages = (rt: ReturnType<typeof Floor.run>) => rt.history.map((r) => r.errors.map((e) => e.message));
 
 const world = `
-relation r(who, x)
-actor A() { pub on add(x) { insert r(self, x) }  pub on drop(x) { delete r(self, x) } }
+actor A() { pub relation r(x)  pub on add(x) { insert r(x) }  pub on drop(x) { delete r(x) } }
 spawn @a is A()
 spawn @b is A()
-rule q(x, y) if r(_, x), y = 1 / (x - 4)
-rule copy(x) if r(_, x)
+rule q(x, y) if A.r(_, x), y = 1 / (x - 4)
+rule copy(x) if A.r(_, x)
 `;
 
 describe("an error in a rule", () => {
@@ -32,7 +31,7 @@ describe("an error in a rule", () => {
 
   it("on the initial state stops the program, rather than leaving relations empty", () => {
     const rt = Floor.run(`${world}
-      fact r(@a, 4)
+      fact A.r(@a, 4)
       rule safe() if not q(_, _)
       when safe() { emit print("safe") }
       at "later" { @a <- add(2) }`);
@@ -75,22 +74,21 @@ describe("an error in a rule", () => {
 
 describe("an error in a check, reaction or watch", () => {
   const src = (level: string) => `
-    relation r(who, x)
-    actor A() { pub on add(x) { insert r(self, x) } }
+    actor A() { pub relation r(x)  pub on add(x) { insert r(x) } }
     spawn @a is A()
-    ${level} "too negative" if r(_, x), 1 / (x - 4) < -0.9
+    ${level} "too negative" if A.r(_, x), 1 / (x - 4) < -0.9
     at "both" { @a <- add(3), @a <- add(4) }
     at "fine" { @a <- add(9) }`;
   it("rejects the tick if the check is `never`: it can't say that nothing is wrong", () => {
     const rt = Floor.run(src("never"));
     expect(rt.history.map((r) => r.rejected)).toEqual([false, true, false]);
     expect(messages(rt)[1]).toEqual(["Division by zero, where x = 4 (tick rolled back)"]);
-    expect(rows(rt, "r")).toEqual(["@a,9"]);
+    expect(rows(rt, "A.r")).toEqual(["@a,9"]);
   });
   it("is only reported if the check is `warn`", () => {
     const rt = Floor.run(src("warn"));
     expect(rt.history.map((r) => r.rejected)).toEqual([false, false, false]);
-    expect(rows(rt, "r")).toHaveLength(3);
+    expect(rows(rt, "A.r")).toHaveLength(3);
   });
 });
 
@@ -107,19 +105,17 @@ it("incremental evaluation fails on exactly the ticks where evaluation from scra
       return `at_ { @s <- ${rnd(3) ? "add" : "drop"}_${rel}(${rnd(4)}${rel === "c" ? `, ${rnd(4)}` : ""}) }`;
     }).map((s, t) => s.replace("at_", `at ${t + 1}`));
     const rt = Floor.run(`
-      relation ra(s, x)
-      relation rb(s, x)
-      relation rc(s, x, y)
       actor S() {
-        pub on add_a(x) { insert ra(self, x) }  pub on drop_a(x) { delete ra(self, x) }
-        pub on add_b(x) { insert rb(self, x) }  pub on drop_b(x) { delete rb(self, x) }
-        pub on add_c(x, y) { insert rc(self, x, y) }  pub on drop_c(x, y) { delete rc(self, x, y) }
+        pub relation ra(x)  pub relation rb(x)  pub relation rc(x, y)
+        pub on add_a(x) { insert ra(x) }  pub on drop_a(x) { delete ra(x) }
+        pub on add_b(x) { insert rb(x) }  pub on drop_b(x) { delete rb(x) }
+        pub on add_c(x, y) { insert rc(x, y) }  pub on drop_c(x, y) { delete rc(x, y) }
       }
       spawn @s is S()
-      fact ra(@s, 1), rb(@s, 3), rc(@s, 1, 3), rc(@s, 3, 1)
-      rule a(x) if ra(_, x)
-      rule b(x) if rb(_, x)
-      rule c(x, y) if rc(_, x, y)
+      fact S.ra(@s, 1), S.rb(@s, 3), S.rc(@s, 1, 3), S.rc(@s, 3, 1)
+      rule a(x) if S.ra(_, x)
+      rule b(x) if S.rb(_, x)
+      rule c(x, y) if S.rc(_, x, y)
       rule out(x, y) if ${body.join(", ")}
       ${steps.join("\n")}`);
     for (const [t, rec] of rt.history.entries()) {
@@ -129,9 +125,9 @@ it("incremental evaluation fails on exactly the ticks where evaluation from scra
         const base = new Map(rt.history[t - 1].base);
         const [{ name, args }] = rec.messages;
         const [op, rel] = name.split("_");
-        const set = base.get(`r${rel}`)!.clone();
+        const set = base.get(`S.r${rel}`)!.clone();
         set[op === "add" ? "add" : "delete"]([new Ref("s"), ...args]);
-        base.set(`r${rel}`, set);
+        base.set(`S.r${rel}`, set);
         expect(() => evaluate(rt.prog, base, null, new Map()), body.join(", ")).toThrow("Division by zero");
         continue;
       }

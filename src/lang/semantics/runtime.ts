@@ -12,6 +12,7 @@
 //      messages (delivered next tick) and emit effects
 //   7. effects are handed to the host, after the tick is committed
 
+import { privateReads } from "./owned.ts";
 import { SENDER } from "./clauses.ts";
 import { NONE, SOME } from "./builtins.ts";
 import { checkInputEffects } from "./effects.ts";
@@ -905,6 +906,7 @@ export class Runtime {
    * relations as people read it, `reach(trusts)`, as well as by its internal name `reach[trusts]`.
    */
   private relName(name: string): string {
+    if (this.prog.interp.hidden.has(this.alias(name))) throw new FloorError(this.prog.interp.unknownRel(this.alias(name)));
     if (this.relInfo(name)) return name;
     const plain = this.alias(name);
     if (plain !== name) return plain;
@@ -920,6 +922,8 @@ export class Runtime {
       r = resolveInstances(lowerInput(x, interp.constants, interp.events), this.prog.generics, this.alias);
       r = resolvePast(aliases.size ? resolveAliases(r, aliases) : r, this.hidden, this.prog.frontend?.word("once")) as T;
       r = resolveFormulas(r, { isRel: (n) => interp.relations.has(n), isFn: (n) => interp.globals.has(n), isKind: (n) => interp.kinds.has(n) });
+      const secret = privateReads(r, interp.hidden)[0];
+      if (secret) throw new FloorError(interp.unknownRel(secret.rel), secret.loc);
       this.resolved.set(x, r);
     }
     return r;

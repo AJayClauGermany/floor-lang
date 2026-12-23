@@ -2,6 +2,7 @@
 // bodies (the shared logic core used by rules, comprehensions, for-loops, when-
 // reactions, checks and watches).
 
+import { wrongColumns } from "./owned.ts";
 import { isEvent, isPattern } from "../core/rewrite.ts";
 import type { EventNames } from "./events.ts";
 import type { Alias } from "./aliases.ts";
@@ -242,7 +243,7 @@ const sameChoice = (a: Value, b: Value) =>
 
 export class Interp {
   /** The private parameters and state of actor classes, as `Class.name`: no relation, so a query can't read them. */
-  readonly hidden = new Map<string, "parameter" | "state">();
+  readonly hidden = new Map<string, "parameter" | "state" | "table">();
   readonly globals = new Map<string, Value>(BUILTINS);
   /** For a name the program doesn't have: where it could import it from, if somewhere (lang/modules.ts). */
   offer?: (name: string, file?: string) => string | undefined;
@@ -739,7 +740,7 @@ export class Interp {
     if (out.k === "atom" || out.k === "not") {
       const ar = this.relations.get(out.atom.rel)!.arity;
       if (ar !== out.atom.args.length) {
-        throw new FloorError(`Relation '${out.atom.rel}' has ${ar} column${ar === 1 ? "" : "s"} but is used with ${out.atom.args.length}`, out.atom.loc);
+        throw new FloorError(wrongColumns(out.atom.rel, ar, out.atom.args), out.atom.loc);
       }
     }
     if (out.k === "bind" && (hasWildExpr(out.pat) || hasWildExpr(out.e))) {
@@ -756,7 +757,7 @@ export class Interp {
     if (hidden) {
       const [cls, field] = name.split(".");
       const pub = this.frontend?.word("pub") ?? "pub", state = this.frontend?.word("state") ?? "state";
-      return `'${field}' is private to ${cls}: only the actor itself can read it. To let rules and queries read it, write ${pub} before it: ${hidden === "state" ? [pub, state, field].filter(Boolean).join(" ") : `${this.frontend?.word("actor") ?? "actor"} ${cls}(${pub} ${field})`}`;
+      return `'${field}' is private to ${cls}: only the actor itself can read it. To let rules and queries read it, write ${pub} before it: ${hidden === "table" ? `${pub} ${this.frontend?.word("rel") ?? "relation"} ${field}(…)` : hidden === "state" ? [pub, state, field].filter(Boolean).join(" ") : `${this.frontend?.word("actor") ?? "actor"} ${cls}(${pub} ${field})`}`;
     }
     const near = [...this.relations.keys(), ...this.aliases.keys(), ...this.globals.keys()]
       .filter((r) => !r.startsWith("%")) // hidden views of checks, reactions and watches

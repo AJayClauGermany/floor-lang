@@ -91,15 +91,15 @@ describe("since", () => {
   });
   it("keeps the right side's variables", () => {
     const rt = Floor.run(`${v3("")}
-      relation arrived(c, t)
-      relation home(c)
       actor A() {
+        pub relation arrived(c, t)
+        pub relation home(c)
         pub on arrive(c) { insert arrived(c, now)  insert home(c) }
         pub on settle(c) { delete arrived(c, _) }
         pub on leave(c) { delete home(c) }
       }
       spawn @a = A()
-      rule home_since(c, t) if home(c) since arrived(c, t)
+      rule home_since(c, t) if A.home(_, c) since A.arrived(_, c, t)
       at 1 { @a <- arrive("ana") }
       at 2 { @a <- settle("ana") }
       at 4 { @a <- leave("ana") }

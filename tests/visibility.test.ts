@@ -86,7 +86,14 @@ describe("the prelude and the environment", () => {
   });
 
   it("is the same when a test runs the program again without a scene", () => {
-    const src = `from unstable_math use sqrt as root\nrelation p(x)\nactor A() { pub on go(x) { insert p(root(x)) } }\nspawn @a is A()\nat 1 { @a <- go(4) }\nat 2 { @a <- go(9) }\ntest "t" { expect p(2)\n without at 1 { expect not p(2)\n expect p(3) } }`;
+    const src = `from unstable_math use sqrt as root
+actor A() { pub relation p(x)  pub on go(x) { insert p(root(x)) } }
+spawn @a is A()
+at 1 { @a <- go(4) }
+at 2 { @a <- go(9) }
+test "t" { expect A.p(_, 2)
+ without at 1 { expect not A.p(_, 2)
+ expect A.p(_, 3) } }`;
     expect(Floor.test(src, opts({}, [])).map((t) => t.passed)).toEqual([true]);
   });
 

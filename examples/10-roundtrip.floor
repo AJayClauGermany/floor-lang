@@ -4,15 +4,17 @@
 
 actor Person() {
   pub state visiting is None
+  pub relation heard(secret key, origin key, teller key, weight)
+  pub relation confirmed(listener, secret, origin)
 
-  pub on witness(secret) { insert heard(self, secret, self, self, 1) }
+  pub on witness(secret) { insert heard(secret, self, self, 1) }
   pub on visit(other) { visiting := Some(other) }
   pub on leave() { visiting := None }
 
   pub on share(other) {
     for strongest(self, secret, origin, p) {
       // Once the listener has acknowledged this story, repeat it more cautiously.
-      let weight is if confirmed(self, other, secret, origin) then p / 4 else p / 2
+      let weight is if confirmed(other, secret, origin) then p / 4 else p / 2
       other <- learn(secret, origin, weight)
     }
   }
@@ -20,7 +22,7 @@ actor Person() {
   pub on learn(secret, origin, weight) {
     match sender {
       Some(teller) => {
-        insert heard(self, secret, origin, teller, weight)
+        insert heard(secret, origin, teller, weight)
         sender <- acknowledged(secret, origin)
       }
       None => {}  // No actor sent this report.
@@ -29,7 +31,7 @@ actor Person() {
 
   pub on acknowledged(secret, origin) {
     match sender {
-      Some(listener) => { insert confirmed(self, listener, secret, origin) }
+      Some(listener) => { insert confirmed(listener, secret, origin) }
       None => {}
     }
   }
@@ -41,10 +43,8 @@ spawn @cara is Person()
 spawn @dov is Person()
 
 // Keep the latest weight from each teller, then count each eyewitness only once.
-relation heard(listener key, secret key, origin key, teller key, weight)
-relation confirmed(teller, listener, secret, origin)
 relation strongest(listener, secret, origin, weight: max)
-rule strongest(b, s, source, p) if heard(b, s, source, _, p)
+rule strongest(b, s, source, p) if Person.heard(b, s, source, _, p)
 
 // This example assumes distinct eyewitnesses are independent.
 fn combine(weights) is 1 - weights.fold(1, (remaining, p) => remaining * (1 - p))
@@ -70,22 +70,22 @@ at "Cara speaks" { @cara <- leave() }
 at "Ben hears Cara" {}
 at "Cara gets a reply" {}
 
-show heard(@ben, secret, origin, teller, weight)
-show confirmed(teller, listener, secret, origin)
+show Person.heard(@ben, secret, origin, teller, weight)
+show Person.confirmed(teller, listener, secret, origin)
 show confidence(@ben, secret, p)
 
 test "The reply reaches the teller, not necessarily the eyewitness" {
-  expect not confirmed(@ana, @ben, _, _) at "Ben hears Ana"
-  expect confirmed(@ana, @ben, _, @ana) at "Ana gets a reply and revisits Ben"
-  expect confirmed(@dov, @ben, _, @ana) at "An independent witness"
-  expect not confirmed(@cara, @ben, _, _) at "Ben hears Cara"
-  expect confirmed(@cara, @ben, _, @cara) at "Cara gets a reply"
+  expect not Person.confirmed(@ana, @ben, _, _) at "Ben hears Ana"
+  expect Person.confirmed(@ana, @ben, _, @ana) at "Ana gets a reply and revisits Ben"
+  expect Person.confirmed(@dov, @ben, _, @ana) at "An independent witness"
+  expect not Person.confirmed(@cara, @ben, _, _) at "Ben hears Cara"
+  expect Person.confirmed(@cara, @ben, _, @cara) at "Cara gets a reply"
 }
 
 test "A retelling is not a second witness" {
   expect confidence(@ben, _, 0.5) at "Ben hears Ana"
   expect confidence(@ben, _, 0.25) at "Ben hears Ana again"
-  expect heard(@ben, _, @ana, @dov, 0.25) at "Dov repeats Ana's story"
+  expect Person.heard(@ben, _, @ana, @dov, 0.25) at "Dov repeats Ana's story"
   expect confidence(@ben, _, 0.25) at "Dov repeats Ana's story"
   expect confidence(@ben, _, 0.625) at "Ben hears Cara"
   without "An independent witness" { expect confidence(@ben, _, 0.25) }

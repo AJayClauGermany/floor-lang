@@ -57,9 +57,9 @@ describe("conditions narrow a search in another rule", () => {
       warn "{x} and {y}" if n(k), pair(x, y), x + y = k, x > y + 4
       when n(k), pair(x, y), x * y = k { emit product(x, y) }
       show n(k), pair(x, y), x + y = k, x = 2
-      actor A() { pub on go(k) { insert n(k) for pair(x, y), x + y = k, x < 2 { emit sum(x, y) } if pair(k, 3) { emit yes(k) } } }
+      actor A() { pub relation more(k)  pub on go(k) { insert more(k) for pair(x, y), x + y = k, x < 2 { emit sum(x, y) } if pair(k, 3) { emit yes(k) } } }
       spawn @a is A()
-      at 1 { @a <- go(6) @a <- go(6007) }
+      at 1 { @a <- go(6) @a <- go(6007) insert n(6) insert n(6007) }
       test "t" { expect pair(3, 4)  expect not pair(3, 4000) }`);
     rt.step();
     const said = (t: number) => [rt.history[t].violations.map((v) => v.message), rt.history[t].effects.map((e) => `${e.name} ${e.args.map(show).join(" ")}`)];

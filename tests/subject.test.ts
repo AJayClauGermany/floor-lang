@@ -5,13 +5,14 @@ import { DEFAULT_SYNTAX, Floor, PRESETS, samePrograms, show, Syntax, type Runtim
 const rows = (rt: Runtime, q: string, tick?: number) => rt.query(q, tick).rows.map((r) => r.map(show).join(" ")).sort();
 
 const dotted = `
-relation friends(a, b)
+relation friends = Person.likes
 fact @ana.friends(@cara), friends(@ben, @ana)
 rule a.friend(b) if a.friends(b)
 rule friend(a, b) if b.friends(a)
 rule lonely(a) if a.friends_with_nobody()
 rule a.friends_with_nobody() if Person(a), not a.friend(_)
 actor Person(pub name) {
+  pub relation likes(other)
   pub on befriend(other) { insert self.friends(other) }
   pub on unfriend(other) { delete self.friends(other) }
 }
@@ -26,13 +27,14 @@ show x.friend(y)
 `;
 
 const prefix = `
-relation friends(a, b)
+relation friends = Person.likes
 fact friends(@ana, @cara), friends(@ben, @ana)
 rule friend(a, b) if friends(a, b)
 rule friend(a, b) if friends(b, a)
 rule lonely(a) if friends_with_nobody(a)
 rule friends_with_nobody(a) if Person(a), not friend(a, _)
 actor Person(pub name) {
+  pub relation likes(other)
   pub on befriend(other) { insert friends(self, other) }
   pub on unfriend(other) { delete friends(self, other) }
 }

@@ -57,15 +57,15 @@ describe("why", () => {
 
   it("names the message that inserted a fact or changed an actor's state", () => {
     const rt = Floor.run(`
-      relation seen(who, what)
       actor Eye(name) {
         pub state looks = 0
+        pub relation seen(who, what)
         pub on see(x) { insert seen(name, x)  looks := looks + 1 }
       }
       spawn @e = Eye("eve")
       at 2 { @e <- see("owl") }
     `);
-    const [w] = rt.why(`seen("eve", "owl")`);
+    const [w] = rt.why(`Eye.seen(@e, "eve", "owl")`);
     expect(w.how).toMatchObject({ k: "input", since: 2, by: { from: "@e", message: 0 } });
     expect(rt.history[2].messages[0].name).toBe("see");
     const [s] = rt.why(`Eye.looks(@e, n)`);
@@ -157,16 +157,15 @@ describe("why not", () => {
 
   it("says when an input fact was deleted, and by whom", () => {
     const r = Floor.run(`
-      relation lamp(on)
-      fact lamp(true)
-      actor K() { pub on off() { delete lamp(true) } }
+      fact K.lamp(@k, true)
+      actor K() { pub relation lamp(on)  pub on off() { delete lamp(true) } }
       spawn @k = K()
       at 1 { @k <- off() }
     `);
-    const w = r.whyNot("lamp(true)");
+    const w = r.whyNot("K.lamp(@k, true)");
     expect(w.removed).toMatchObject({ tick: 1, kind: "deleted", by: { from: "@k", message: 0 } });
-    expect(formatWhyNot(w)).toBe("lamp(true) is not there: it was deleted at tick 1 by @k");
-    expect(formatWhyNot(r.whyNot("lamp(false)"))).toBe("lamp(false) is not there: it is not a fact, and nothing has inserted it");
+    expect(formatWhyNot(w)).toBe("K.lamp(@k, true) is not there: it was deleted at tick 1 by @k");
+    expect(formatWhyNot(r.whyNot("K.lamp(@k, false)"))).toBe("K.lamp(@k, false) is not there: it is not a fact, and nothing has inserted it");
   });
 
   it("explains a whole query", () => {

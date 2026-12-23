@@ -68,7 +68,7 @@ export type { SourceToken, SourceTokenKind } from "./syntax/tokens.ts";
 export { readSource, frontMatterFor, parseFrontMatter, printFrontMatter, isDefault, SYNTAX_VERSIONS, SYNTAX_VERSION } from "./syntax/index.ts";
 export type { SyntaxOptions, Preset, Feature, Word, Group, Source, ConvertOptions, FrontMatter, FrontMatterOptions } from "./syntax/index.ts";
 
-export interface CompileOptions extends Pick<CheckOptions, "actorOnly"> {
+export interface CompileOptions {
   /**
    * The notation the source is written in, if it has no front matter that says
    * (default: the latest default syntax). Front matter always wins.
@@ -134,7 +134,7 @@ export function compileModel(ast: Program, opts: CompileOptions = {}): CompiledP
     try {
       offers = texts && new Map(texts.map((t) => readOffer(t, parse)).map((o) => [o.name, o]));
     } catch (e) { throw e instanceof FloorError ? new CompileErrors([e]) : e; }
-    const prog = compileProgram(linked.ast, syntax, { offers, listed, actorOnly: opts.actorOnly, library: linked.library, builtins: linked.builtins, offer: linked.offer, most: opts.most });
+    const prog = compileProgram(linked.ast, syntax, { offers, listed, library: linked.library, builtins: linked.builtins, offer: linked.offer, most: opts.most });
     prog.warnings.forEach(tidy);
     prog.hints.forEach(tidy);
     if (opts.needs?.steps !== undefined) prog.steps = opts.needs.steps;

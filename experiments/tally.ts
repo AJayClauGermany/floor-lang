@@ -27,8 +27,8 @@ rule firsts(c, len([1 for b in all, nth(b, 0) = Some(c)])) if candidate(c), Box.
 rule prefer(a, b, len([1 for v in all, i in range(0, 4), nth(v, i) = Some(a), contains(drop(v, i + 1), b)])) if candidate(a), candidate(b), a != b, Box.ballots(@box, all)
 `,
   rows: `${COMMON}
-relation rank(ballot, c, place)
 actor Box() {
+  pub relation rank(ballot, c, place)
   state n is 0
   pub on fill(all) {
     n := len(all)
@@ -40,19 +40,19 @@ actor Box() {
   }
 }
 spawn @box is Box()
-rule firsts(c, len([1 for rank(v, c, 0)])) if candidate(c)
-rule prefer(a, b, len([1 for rank(v, a, i), rank(v, b, j), i < j])) if candidate(a), candidate(b), a != b
+rule firsts(c, len([1 for Box.rank(_, v, c, 0)])) if candidate(c)
+rule prefer(a, b, len([1 for Box.rank(_, v, a, i), Box.rank(_, v, b, j), i < j])) if candidate(a), candidate(b), a != b
 `,
   grouped: `${COMMON}
-relation votes(order key, n)
 actor Box() {
+  pub relation votes(order key, n)
   pub on fill(all) { for [order, n] in all { insert votes(order, n) } }
   pub on add(order) { insert votes(order, 1 + sum([n for votes(order, n)])) }
 }
 spawn @box is Box()
-rule before(order, a, b) if votes(order, _), i in range(0, 4), nth(order, i) = Some(a), b in drop(order, i + 1)
-rule firsts(c, sum([n for votes(order, n), nth(order, 0) = Some(c)])) if candidate(c)
-rule prefer(a, b, sum([n for votes(order, n), before(order, a, b)])) if candidate(a), candidate(b), a != b
+rule before(order, a, b) if Box.votes(_, order, _), i in range(0, 4), nth(order, i) = Some(a), b in drop(order, i + 1)
+rule firsts(c, sum([n for Box.votes(_, order, n), nth(order, 0) = Some(c)])) if candidate(c)
+rule prefer(a, b, sum([n for Box.votes(_, order, n), before(order, a, b)])) if candidate(a), candidate(b), a != b
 `,
 };
 

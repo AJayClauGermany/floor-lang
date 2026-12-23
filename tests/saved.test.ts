@@ -3,8 +3,8 @@ import { compile, convert, DEFAULT_SYNTAX, frontMatterFor, PRESETS, samePrograms
 import { markPublic } from "../src/playground/saved.ts";
 import story from "../examples/05-story.floor?raw";
 
-// Before `pub`, an actor's parameters, state and messages were public unless marked `private`.
-const unmarked = (src: string) => src.replace(/\bpub /g, "");
+// Before `pub`, an actor's parameters, state and messages were public unless marked `private`. There were no tables in actors.
+const unmarked = (src: string) => src.replace(/\bpub (?!relation)/g, "");
 
 describe("programs the playground saved before pub", () => {
   it("makes The Lighthouse compile again, as it is now", () => {

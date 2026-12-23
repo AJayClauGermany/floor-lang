@@ -2,23 +2,22 @@
 import { describe, expect, it } from "vitest";
 import { compile, Floor, show } from "../src/lang/index.ts";
 
-const actor = (handlers: string, more = "") => `relation seat(n key, who)
-relation guest(who, room)
-${more}
-actor Desk(limit) {
+const actor = (handlers: string) => `actor Desk(limit) {
+  pub relation seat(n key, who)
+  pub relation guest(who, room)
   state sold is 0
   ${handlers}
 }
 spawn @desk is Desk(2)`;
 const warnings = (src: string) => compile(src).warnings.map((w) => `${w.loc!.line}: ${w.message}`);
-const BOTH = /^\d+: Two book messages in one tick can both pass this check, and both insert into 'seat'/;
+const BOTH = /^\d+: Two book messages in one tick can both pass this check, and both insert into 'Desk.seat'/;
 
 describe("a check that two messages can both pass", () => {
   it("is what happens", () => {
     const rt = Floor.start(actor("pub on book(n, who) if seat[n] = None { insert seat(n, who) }\n  pub on book(_, _) { }"));
     rt.send("@desk", "book", [1, "Ann"]); rt.send("@desk", "book", [1, "Ben"]);
     expect(rt.step().messages.map((m) => m.status)).toEqual(["handled", "handled"]);
-    expect(rt.relation("seat").map((r) => r.map(show).join())).toEqual(['1,"Ben"']);
+    expect(rt.relation("Desk.seat").map(([, ...r]) => r.map(show).join())).toEqual(['1,"Ben"']);
   });
 
   it.each([
@@ -46,6 +45,6 @@ describe("a check that two messages can both pass", () => {
 
   it("points at the check", () => {
     const [w] = compile(actor("pub on book(n, who) {\n    if seat[n] = None { insert seat(n, who) }\n  }")).warnings;
-    expect([w.loc!.line, w.loc!.col]).toEqual([7, 8]);
+    expect([w.loc!.line, w.loc!.col]).toEqual([6, 8]);
   });
 });

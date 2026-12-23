@@ -124,7 +124,8 @@ describe("narrowing doesn't change what a program means", () => {
     expect(saved.some).toBeLessThan(saved.all * 0.9);
   }, 30_000);
   it("agrees as facts change, rule by rule", () => {
-    const src = `relation n(x)\nactor S() { pub on add(x) { insert n(x) }  pub on drop(x) { delete n(x) } }\nspawn @s is S()\nfact n(1), n(4), n(9)
+    const src = `actor S() { pub relation n(x)  pub on add(x) { insert n(x) }  pub on drop(x) { delete n(x) } }\nspawn @s is S()\nfact S.n(@s, 1), S.n(@s, 4), S.n(@s, 9)
+      rule n(x) if S.n(_, x)
       rule sum(x, y, x + y) if n(x), n(y), x < y, x + y < 12
       rule more(x) if n(x)\nrule more(y) if more(x), y in range(0, 20), y > x, y < x + 3, y * y < 100
       rule many(x, k) if n(x), k = len([y for n(y), z in range(0, 9), y + z = x])
@@ -150,29 +151,31 @@ describe("a search that is too large", () => {
   const big = "x in range(0, 300), y in range(0, 300), x * y % 7.5 = 1";
   it("rejects the tick, whichever part of the program was searching", () => {
     const uses: [string, string][] = [
-      ["a rule", `rule out(x, y) if on(_), ${big}`],
-      ["a check", `warn "found" if on(_), ${big}`],
-      ["a watch", `show on(_), ${big}`],
-      ["an inner query that others hide", `rule out(1) if on(k), len([x for ${big}, y >= k]) > 0`],
+      ["a rule", `rule out(x, y) if A.on(_, _), ${big}`],
+      ["a check", `warn "found" if A.on(_, _), ${big}`],
+      ["a watch", `show A.on(_, _), ${big}`],
+      ["an inner query that others hide", `rule out(1) if A.on(_, k), len([x for ${big}, y >= k]) > 0`],
     ];
     for (const [what, rule] of uses) {
-      const rt = new Runtime(compile(`relation on(x)\nactor A() { pub on go(x) { insert on(x) } }\nspawn @a is A()\n${rule}`), { searchLimit: 5000 });
+      const rt = new Runtime(compile(`actor A() { pub relation on(x)  pub on go(x) { insert on(x) } }\nspawn @a is A()\n${rule}`), { searchLimit: 5000 });
       rt.init();
       const rec = rt.perform("@a <- go(1)");
       expect(rec.rejected, what).toBe(true);
       expect(rec.errors[0].message, what).toMatch(/^The search stopped after trying 5,000 candidates, before it was finished.*\(tick rolled back\)$/);
-      expect(rt.query("on(x)").rows, what).toEqual([]);
+      expect(rt.query("A.on(_, x)").rows, what).toEqual([]);
       // and the program goes on
       expect(rt.stopped, what).toBeUndefined();
       expect(rt.step().rejected, what).toBe(false);
     }
   });
   it("rejects the whole tick when a handler was searching", () => {
-    const rt = new Runtime(compile(`relation on(x)\nactor A() { pub on go(x) { insert on(x) }  pub on seek() { for ${big} { insert on(x) } } }\nspawn @a is A()\nspawn @b is A()`), { searchLimit: 5000 });
+    const rt = new Runtime(compile(`actor A() { pub relation on(x)  pub on go(x) { insert on(x) }  pub on seek() { for ${big} { insert on(x) } } }
+spawn @a is A()
+spawn @b is A()`), { searchLimit: 5000 });
     rt.init();
     rt.send("a", "go", [1]); rt.send("b", "seek"); rt.send("a", "go", [2]);
     expect(rt.step().rejected).toBe(true);
-    expect(rt.query("on(x)").rows).toEqual([]);
+    expect(rt.query("A.on(_, x)").rows).toEqual([]);
   });
   it("doesn't count work done ahead for an answer that no rule asks for", () => {
     const rt = new Runtime(compile(`relation on(x)\nrule out(1) if on(k), len([x for ${big}, y >= k]) > 0`), { searchLimit: 5000 });

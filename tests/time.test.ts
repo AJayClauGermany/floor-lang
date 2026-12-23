@@ -135,6 +135,7 @@ const DESK = `
 // customers ask; the clerk answers one question per tick, the next one after
 actor Clerk() {
   state queue = []
+  pub relation answered(who, q)
   pub on ask(who, q) {
     if empty(queue) { self <- work() }
     queue := queue ++ [[who, q]]
@@ -152,16 +153,15 @@ actor Clerk() {
 }
 spawn @clerk = Clerk()
 relation asked(who, q)
-relation answered(who, q)
 at 1 { insert asked("ana", "hours")  @clerk <- ask("ana", "hours") }
 at 2 { insert asked("ben", "price")  insert asked("cy", "parking")  @clerk <- ask("ben", "price")  @clerk <- ask("cy", "parking") }
 at 3 { insert asked("dee", "lost") }
 
 test "always and eventually" {
   expect always Clerk(@clerk)
-  expect always not answered(_, "lost")
-  expect eventually answered("cy", _)
-  expect always answered(_, _)
+  expect always not Clerk.answered(_, _, "lost")
+  expect eventually Clerk.answered(_, "cy", _)
+  expect always Clerk.answered(_, _, _)
   expect eventually not Clerk(@clerk)
 }
 `;
@@ -199,7 +199,7 @@ describe("future-time temporal logic in tests", () => {
       const syn = new Syntax(p.options);
       const text = syn.print(core);
       const w = p.options.words;
-      expect(text, p.id).toContain(p.options.lisp ? '(expect always not (answered _ "lost"))' : `${w.expect} ${w.always} ${p.options.logicOps === "words" ? "not " : "!"}answered(_, "lost")`);
+      expect(text, p.id).toContain(p.options.lisp ? '(expect always not (Clerk.answered _ _ "lost"))' : `${w.expect} ${w.always} ${p.options.logicOps === "words" ? "not " : "!"}Clerk.answered(_, _, "lost")`);
       expect(samePrograms(core, syn.parse(text)), p.id).toBe(true);
     }
   });

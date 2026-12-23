@@ -70,11 +70,11 @@ describe("constructors have the order of their declaration", () => {
     expect(problems(`${P}type Size is Small | Big\nshow Low < Big`)).toMatch(/Can't compare Low with Big/);
   });
   it("whoever made the value", () => {
-    const rt = Floor.run(`${P}relation got(x)\nactor A() { pub on hear(x) { insert got(x) } }\nspawn @a is A()\nrule top(m) if got(_), m = max([x for got(x)])`);
+    const rt = Floor.run(`${P}actor A() { pub relation got(x)  pub on hear(x) { insert got(x) } }\nspawn @a is A()\nrule top(m) if A.got(_, _), m = max([x for A.got(_, x)])`);
     for (const l of ["High", "Low", "Medium"]) rt.send("@a", "hear", [new Ctor(l, [])]);
     rt.step(); rt.step();
     expect(rt.query("top(m)").rows.map((r) => show(r[0]))).toEqual(["High"]);
-    expect(rt.relation("got").map((r) => show(r[0]))).toEqual(["Low", "Medium", "High"]);
+    expect(rt.relation("A.got").map((r) => show(r[1]))).toEqual(["Low", "Medium", "High"]);
   });
   it("by constructor first, then by what they hold", () => {
     expect(value("[Circle(2), Square(9), Dot, Circle(1)].sort()", "type Shape is Square(s) | Circle(r) | Dot")).toBe("[Square(9), Circle(1), Circle(2), Dot]");
@@ -109,10 +109,10 @@ fn deep(n) is if n = 0 then 0 else 1 + deep(n - 1)
     expect(convert("---\nsteps: 1000\n---\nshow 1", new Syntax(), new Syntax(preset("python")))).toContain("steps: 1000\n---");
   });
   it("gives the next call a new allowance, so one that loops stops nothing else", () => {
-    const rt = Floor.start(`${LOOPS}relation done(x)\nactor A() { pub on a() { insert done(forever(1)) }  pub on b() { insert done(count(500, 0)) } }\nspawn @a is A()`, { stepLimit: 1000 });
+    const rt = Floor.start(`${LOOPS}actor A() { pub relation done(x)  pub on a() { insert done(forever(1)) }  pub on b() { insert done(count(500, 0)) } }\nspawn @a is A()`, { stepLimit: 1000 });
     rt.send("@a", "a"); rt.send("@a", "b");
     expect(rt.step().errors.map((e) => e.message)).toEqual([expect.stringMatching(/^A handling a: forever was stopped/)]);
-    expect(rt.relation("done")).toEqual([[500]]);
+    expect(rt.query("A.done(@a, x)").rows).toEqual([[500]]);
   });
   it("says what to do when calls wait for each other", () => {
     expect(() => Floor.run(LOOPS).evalExpr("deep(100000)")).toThrow(/Recursion too deep in deep: .* pass the result so far along as an argument/);

@@ -163,7 +163,7 @@ describe("fixed-length lists", () => {
     expect(warnings("fn f(p: [Number]) is match p {\n [a, b] => a + b\n}")).toEqual(["This match doesn't handle []"]);
   });
   it("is checked at the boundary", () => {
-    const rt = run("relation pos(who key, xy: [Number, Number])\nactor A() { pub on put(p: [Number, Number]) { insert pos(self, p) } }\nspawn @a is A()");
+    const rt = run("actor A() { pub relation pos(xy: [Number, Number])  pub on put(p: [Number, Number]) { insert pos(p) } }\nspawn @a is A()");
     rt.send("@a", "put", [[1, 2, 3]]);
     expect(rt.step().errors.map((e) => e.message).join()).toMatch(/expects a \[Number, Number\] for p, but got \[1, 2, 3\] \(it has 3 elements, not 2\)/);
   });

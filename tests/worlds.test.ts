@@ -113,10 +113,12 @@ test "no second" { without "Second"  expect A.said(@a, [["one", 1], ["three", 3]
   });
 
   it("doesn't change who may change what in the program", () => {
-    // without named blocks, 'at' may insert; a test's own named block leaves that as it is
-    const src = `relation r(x)\nactor A() { pub on go() { insert r(1) } }\ntest "t" { spawn @a is A()  at "Go" { @a <- go() }  expect r(1) }`;
+    // 'at' blocks are the author's, in a program and in a test, and may set anything up; an actor may not
+    const src = `actor A() { pub relation r(x)  pub on go() { insert r(1) } }
+test "t" { spawn @a is A()  at "Go" { @a <- go() }  expect A.r(_, 1) }`;
     expect(passed(src)).toEqual([true]);
-    expect(problems(`relation r(x)\nat "Go" { }\ntest "t" { at "Next" { insert r(1) }  expect r(1) }`)[0]).toMatch(/^3: .*through actors/);
+    expect(passed(`relation r(x)\nat "Go" { }\ntest "t" { at "Next" { insert r(1) }  expect r(1) }`)).toEqual([true]);
+    expect(problems(`relation r(x)\nactor A() { pub on go() { insert r(1) } }`)[0]).toMatch(/^2: 'r' belongs to the world/);
   });
 
   it("is checked with the program, before anything runs", () => {

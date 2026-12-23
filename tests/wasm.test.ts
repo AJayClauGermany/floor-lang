@@ -31,7 +31,6 @@ function bothWays(src: string, ticks = 30) {
 }
 
 const numeric = `
-relation reading(sensor: String key, value: Number)
 relation limit(sensor: String key, high: Number)
 fact limit("a", 30), limit("b", 50)
 
@@ -40,19 +39,20 @@ fn ratio(a, b) = a / b
 fn band(v) = match round(v / 10) { 0 => "cold", 1 => "mild", n if n > 3 => "hot", _ => "warm" }
 fn hot(s, v) ! reads = (limit(s, 30) and v > 30) or (limit(s, 50) and v > 50)
 fn too_hot(s, v) ! reads = match limit[s] { _ => v > 40 }
-fn over(v) ! reads = len([s for reading(s, v)])
-fn readings() ! reads = len([s for reading(s, _)])
+fn over(v) ! reads = len([s for Sensor.reading(_, s, v)])
+fn readings() ! reads = len([s for Sensor.reading(_, s, _)])
 fn known(s) ! reads = limit[s] != None
 fn fib(n) = if n < 2 then n else fib(n - 1) + fib(n - 2)
 fn late(t) ! time = now > t
 
-rule alarm(s, v, f) if reading(s, v), hot(s, v), f = c_to_f(v)
-rule label(s, b) if reading(s, v), b = band(v)
+rule alarm(s, v, f) if Sensor.reading(_, s, v), hot(s, v), f = c_to_f(v)
+rule label(s, b) if Sensor.reading(_, s, v), b = band(v)
 rule stats(n, k, o) if now(_), n = readings(), k = known("a"), o = over(35)
-rule fibs(n, fib(n)) if reading(_, v), n = clamp(round(v / 5), 0, 15)
+rule fibs(n, fib(n)) if Sensor.reading(_, _, v), n = clamp(round(v / 5), 0, 15)
 
 actor Sensor(name) {
   state last = 0
+  pub relation reading(sensor: String key, value: Number)
   pub on read(v: Number) {
     last := v
     insert reading(name, v)

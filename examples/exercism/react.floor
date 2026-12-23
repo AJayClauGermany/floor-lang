@@ -13,8 +13,7 @@ rule product(a * b) if plus_one(a), minus_one(b)
 rule difference(a - b) if plus_one(a), minus_one(b)
 
 // A callback is a `when`. This one is called twice; `difference` never changes, so its callback isn't.
-actor Log() { pub on changed(cell, x) { insert called(self, cell, x) } }
-relation called(log, cell, value)
+actor Log() { pub relation called(cell, value)  pub on changed(cell, x) { insert called(cell, x) } }
 spawn @log is Log()
 when product(x), not prev product(x), not now(0) { @log <- changed("product", x) }
 when difference(x), not prev difference(x), not now(0) { @log <- changed("difference", x) }
@@ -25,7 +24,7 @@ at "Five" { @input <- set(5) }
 test "react" {
   expect product(8) at "Three"
   expect product(24)
-  expect called(@log, "product", 8)
-  expect called(@log, "product", 24)
-  expect not called(@log, "difference", _)
+  expect Log.called(@log, "product", 8)
+  expect Log.called(@log, "product", 24)
+  expect not Log.called(@log, "difference", _)
 }

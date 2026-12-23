@@ -9,11 +9,11 @@ const problems = (f: () => unknown): string => {
 };
 
 const STORY = `
-relation knows(who, secret)
-relation dead(who)
 actor Character(name) {
-  pub on learn(secret, teller) { insert knows(self, secret)  emit print("{name} learns {secret}") }
-  pub on die() { insert dead(self) }
+  pub relation knows(secret)
+  pub relation dead()
+  pub on learn(secret, teller) { insert knows(secret)  emit print("{name} learns {secret}") }
+  pub on die() { insert dead() }
   pub on wait() { }
   on think(x) { }
 }
@@ -81,8 +81,8 @@ describe("received and emitted", () => {
   expect eventually emitted(print(_))
   expect emitted(print("Ben learns map")) at "Ann tells"
   expect always not emitted(print("Ann learns map"))
-  expect forall received(who, learn(s, _)) at t { knows(who, s) at u, u >= t }
-  expect forall dead(who) at t { received(who, die()) at u, u <= t }
+  expect forall received(who, learn(s, _)) at t { Character.knows(who, s) at u, u >= t }
+  expect forall Character.dead(who) at t { received(who, die()) at u, u <= t }
 }`;
     const [r] = Floor.test(TOLD + tests);
     expect(r.expects.filter((e) => !e.passed)).toEqual([]);
@@ -94,7 +94,7 @@ describe("received and emitted", () => {
     const rt = Floor.run(`${TOLD}
 rule heard(who, secret) if received(who, learn(secret, _))
 relation log(who, what)
-never "{a} acted while dead" if received(a, m), prev dead(a)
+never "{a} acted while dead" if received(a, m), prev Character.dead(a)
 when received(a, learn(s, teller)) { emit print("{teller} told {a} of {s}") }
 at "Too late" { @ben <- learn("key", @ann), @ann <- learn("key", @ben) }`);
     expect(rt.history.map((h) => [...(h.derived.get("heard")?.rows.values() ?? [])].map((r) => r.map(show).join()))).toEqual([[], ['@ben,"map"'], [], [], [], [], []].slice(0, rt.history.length));
@@ -122,8 +122,8 @@ at "Too late" { @ben <- learn("key", @ann), @ann <- learn("key", @ben) }`);
     expect(bad(`received(@ben, learn(_))`)).toMatch(/learn has 2 arguments, but here it has 1/);
     expect(bad(`emitted(prnt(_))`)).toMatch(/Nothing in this program emits 'prnt'. Did you mean print\?/);
     expect(bad(`received(@ben, "learn")`)).toMatch(/received is asked about a message, written as it is sent/);
-    expect(bad(`dead(_)`, `\nrule said(x) if emitted(print(x))`)).toMatch(/only tests and questions from outside can read emitted/);
-    expect(bad(`dead(_)`, `\nfact received("tea", 1)`)).toBe(""); // a relation of the program's own
+    expect(bad(`Character.dead(_)`, `\nrule said(x) if emitted(print(x))`)).toMatch(/only tests and questions from outside can read emitted/);
+    expect(bad(`Character.dead(_)`, `\nfact received("tea", 1)`)).toBe(""); // a relation of the program's own
   });
 
   it("are the program's own, if it has something by that name", () => {

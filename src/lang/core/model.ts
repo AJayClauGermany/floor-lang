@@ -52,7 +52,8 @@ export type Expr =
   | { k: "str"; parts: (string | Expr)[]; loc: Loc } // "total: {t}"
   | { k: "bool"; v: boolean; loc: Loc }
   | { k: "ref"; name: string; loc: Loc } // an actor identity, @ana
-  | { k: "self"; loc: Loc }
+  /** `implied`: the owner of a row in an actor's own table, which nobody wrote (semantics/owned.ts). */
+  | { k: "self"; implied?: true; loc: Loc }
   | { k: "now"; loc: Loc }
   | { k: "wild"; loc: Loc } // matches anything (patterns only)
   /** `1 | 2`: one of several patterns that bind the same names. Only in a match arm or a clause (semantics/lower.ts). */
@@ -199,6 +200,17 @@ export interface StateField {
   c?: Trivia;
 }
 
+/** A table that belongs to an actor: only it can change its rows. Others read it, if it is public, as `Class.table(actor, …)`. */
+export interface Table {
+  name: string;
+  cols: string[];
+  types?: Annotations;
+  keys?: number[];
+  pub?: true;
+  loc: Loc;
+  c?: Trivia;
+}
+
 export interface MessageSig {
   name: string;
   params: string[];
@@ -218,7 +230,8 @@ export type Decl = (
   | { k: "fn"; name: string; params: string[]; pats?: Expr[]; guard?: Expr; types?: Annotations; ret?: TypeExpr; effects?: EffectKind[]; body: Expr; loc: Loc; constant?: true }
   /** `keys`: the indexes of the key columns: at most one row per key, and inserting replaces. */
   /** `lattice`: a `min`/`max` column: one row per value of the other columns, keeping the best. */
-  | { k: "rel"; name: string; cols: string[]; types?: Annotations; keys?: number[]; lattice?: Lattice; loc: Loc }
+  /** `owner`: the actor class a table belongs to, once it is written out (semantics/owned.ts); `shown`: others can read it. */
+  | { k: "rel"; name: string; cols: string[]; types?: Annotations; keys?: number[]; lattice?: Lattice; owner?: string; shown?: true; loc: Loc }
   /**
    * `relation friends_with = friends`: a second name for a relation, with the same rows.
    * With columns, `relation child_of(c, p) = parent(p, c)`, it may put them in another
@@ -245,9 +258,10 @@ export type Decl = (
       types?: Annotations;
       implements: string[];
       state: StateField[];
+      tables?: Table[];
       handlers: Handler[];
-      /** Source order of members, for printing: "s" state, "h" handler. */
-      order?: ("s" | "h")[];
+      /** Source order of members, for printing: "s" state, "t" table, "h" handler. */
+      order?: ("s" | "t" | "h")[];
       loc: Loc;
     }
   | { k: "spawn"; name: string; cls: string; args: Expr[]; loc: Loc }

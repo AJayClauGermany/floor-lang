@@ -1,6 +1,6 @@
 // Lisp declarations map directly to the same model as the other Floor syntaxes.
 import { numberScenes } from "../core/scenes.ts";
-import { isRelationType, type Decl, type EffectKind, type Expr, type Given, type Handler, type TestItem, type TestQuery } from "../core/model.ts";
+import { isRelationType, type Decl, type EffectKind, type Expr, type Given, type Handler, type Table, type TestItem, type TestQuery } from "../core/model.ts";
 import { atom, atomText, body, goals, statement, stmt } from "./lisp-body.ts";
 import { ex, expr, params, paramsText, typeExpr, typeText } from "./lisp-expr.ts";
 import { block, check, fail, head, list, name, str, type Form } from "./lisp-reader.ts";
@@ -175,7 +175,7 @@ function parseDecl(f: Form, src?: string): Decl {
 function actor(f: Form, src?: string): Decl {
   check(f, 3, Infinity);
   const [, id, ps, ...members] = f.items;
-  const order: ("s" | "h")[] = [];
+  const order: ("s" | "t" | "h")[] = [], tables: Table[] = [];
   const d: Extract<Decl, { k: "actor" }> = {
     k: "actor", name: name(id), ...params(ps, false, true), implements: [], state: [], handlers: [], order, loc: f.loc,
   };
@@ -208,9 +208,14 @@ function actor(f: Form, src?: string): Decl {
       h.body = xs.slice(i).map(stmt);
       d.handlers.push(h);
       order.push("h");
-    } else fail(m, "Expected implements, state or on inside an actor, or one of the last two inside (pub ...)");
+    } else if (k === "rel") {
+      const r = parseDecl(m) as Extract<Decl, { k: "rel" }>;
+      if (r.lattice) fail(m, "A min or max column is for rules to compute, and an actor's table is written by its handlers. Declare it outside the actor");
+      tables.push({ name: r.name, cols: r.cols, ...(r.types ? { types: r.types } : {}), ...(r.keys ? { keys: r.keys } : {}), ...pub, loc: outer.loc, c });
+      order.push("t");
+    } else fail(m, "Expected implements, state, rel or on inside an actor, or one of the last three inside (pub ...)");
   }
-  return d;
+  return tables.length ? { ...d, tables } : d;
 }
 
 function tick(f: Form): number {
@@ -293,11 +298,13 @@ function start(d: Extract<Decl, { k: "actor" | "interface" | "at" | "test" | "wh
   }
 }
 
+const tableText = (t: Table) => `(rel ${t.name} ${paramsText(t.cols, t.types)}${t.keys ? ` (key ${t.keys.map((i) => t.cols[i]).join(" ")})` : ""})`;
+
 function actorText(d: Extract<Decl, { k: "actor" }>): string {
   const lines: string[] = [];
   if (d.implements.length) lines.push(`(implements ${d.implements.join(" ")})`);
-  const order = d.order ?? [...d.state.map(() => "s"), ...d.handlers.map(() => "h")];
-  let si = 0, hi = 0;
+  const order = d.order ?? [...d.state.map(() => "s"), ...(d.tables ?? []).map(() => "t"), ...d.handlers.map(() => "h")];
+  let si = 0, ti = 0, hi = 0;
   for (const kind of order) {
     if (kind === "s") {
       const s = d.state[si++];
@@ -305,6 +312,11 @@ function actorText(d: Extract<Decl, { k: "actor" }>): string {
       const ty = s.ty ? `: ${typeText(s.ty)}` : "";
       const text = compact(`(state ${s.name}${ty}`, [ex(s.init)]);
       lines.push(s.pub ? `(pub ${text})` : text);
+    } else if (kind === "t") {
+      const t = d.tables![ti++];
+      if (t.c?.before?.includes(null)) lines.push("");
+      const text = tableText(t);
+      lines.push(t.pub ? `(pub ${text})` : text);
     } else {
       const h = d.handlers[hi++];
       if (h.c?.before?.includes(null)) lines.push("");

@@ -2,39 +2,35 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { Floor, show } from "../src/lang/index.ts";
 
-const actorOnly = { actorOnly: true };
-
-describe("actor-only transitions", () => {
-  it("checks ownership after alias expansion, including deletes and nested writes", () => {
+describe("what actors change", () => {
+  it("is their own, also through an alias, in deletes and in nested blocks", () => {
     const program = (body: string) => `
-      relation knows(who, what)
-      relation known_by(what, who) = knows(who, what)
-      actor Person() { pub on hear(x) { ${body} } }
+      relation known_by(what, who) = Person.knows(who, what)
+      actor Person() { pub relation knows(what)  pub on hear(x) { ${body} } }
     `;
-    for (const body of ["insert knows(@other, x)", "if true { delete knows(_, x) }", "insert known_by(self, x)"]) {
-      expect(() => Floor.compile(program(body), actorOnly)).toThrow(/Only the owner/);
+    for (const body of ["insert Person.knows(@other, x)", "if true { delete Person.knows(_, x) }", "insert known_by(self, x)"]) {
+      expect(() => Floor.compile(program(body))).toThrow(/another Person's row, and an actor changes only its own/);
     }
-    expect(() => Floor.compile(program("insert known_by(x, self)  delete knows(self, _)"), actorOnly)).not.toThrow();
-    expect(() => Floor.compile(`relation slot(who, k key, v)
-      actor A() { pub on save() { insert slot(self, 1, 2) } }`, actorOnly)).toThrow(/key .* must include its owner/);
+    expect(() => Floor.compile(program("insert known_by(x, self)  delete knows(_)"))).not.toThrow();
   });
 
-  it("lets scenes request changes but not perform them", () => {
-    for (const stmt of ["insert p(1)", "delete p(_)", "let a = spawn A() "]) {
-      const src = `actor A() {}\nrelation p(x)\nat 1 { ${stmt} }`;
-      expect(() => Floor.compile(src, actorOnly)).toThrow(/Facts change through actors/);
-      expect(() => Floor.compile(src)).not.toThrow();
-    }
+  it("is not what 'at' blocks are limited to: they are the author's", () => {
+    const rt = Floor.run(`actor A() { pub relation q(x) }\nspawn @a = A()\nrelation p(x)\nfact p(2)\nat "Setting up" { insert p(1)  delete p(2)  insert A.q(@a, 3)  let a = spawn A() }`);
+    expect(rt.relation("p")).toEqual([[1]]);
+    expect(rt.query("A.q(@a, x)").rows).toEqual([[3]]);
+    expect(rt.actors.size).toBe(2);
   });
 
-  it("infers local changes without hiding them or permitting undeclared sends", () => {
+  it("is in what a handler declares, like its sends", () => {
     const src = `actor A() {
       pub state n = 0
-      pub on bump() ! emits { n := n + 1  insert count_at(self, n)  emit saw(n) }
+      pub relation count_at(n)
+      pub on bump() ! state, writes, emits { n := n + 1  insert count_at(n)  emit saw(n) }
     }`;
-    const prog = Floor.compile(src, actorOnly);
+    const prog = Floor.compile(src);
     expect(prog.effects.rows.find(r => r.label === "on A.bump")?.effects).toEqual(["state", "writes", "emits"]);
-    expect(() => Floor.compile(src.replace("emit saw(n)", "self <- bump()"), actorOnly)).toThrow(/sends 'bump'/);
+    expect(() => Floor.compile(src.replace("emit saw(n)", "self <- bump()"))).toThrow(/sends 'bump'/);
+    expect(() => Floor.compile(src.replace("writes, ", ""))).toThrow(/inserts into 'A.count_at'/);
   });
 
   it("reads fields as keyed snapshot relations even while the owner edits its draft", () => {
@@ -47,14 +43,14 @@ describe("actor-only transitions", () => {
       spawn @a = Counter("A")
       rule doubled(c, n * 2) if Counter(c), Some(n) = Counter.n[c]
       at 1 { @a <- bump()  @a <- bump() }
-    `, actorOnly);
+    `);
     expect(rt.history[1].effects.map(e => e.args.map(show))).toEqual([["1", "Some(0)"], ["2", "Some(0)"]]);
     expect(rt.query("doubled(@a, x)").rows).toEqual([[4]]);
     expect(show(rt.evalExpr("Counter.n[@a]", 0))).toBe("Some(0)");
     expect(show(rt.evalExpr("Counter.label[@a]"))).toBe('Some("A")');
     expect(show(rt.evalExpr("Counter.n[@missing]"))).toBe("None");
     expect(() => rt.evalExpr("Counter.hidden[@a]")).toThrow(/private to Counter/);
-    expect(() => Floor.compile("actor A() { pub state n = 1 }\nfn bad(a) = A.n[a]", actorOnly)).toThrow(/functions are pure/);
+    expect(() => Floor.compile("actor A() { pub state n = 1 }\nfn bad(a) = A.n[a]")).toThrow(/functions are pure/);
   });
 
   it("publishes input, handler and reaction effects together, or none on rejection", () => {
@@ -63,20 +59,21 @@ describe("actor-only transitions", () => {
       actor Child() {}
       actor Parent() {
         pub state n = 0
+        pub relation adopted(child)
         pub on set(x) {
           n := x
           let child = spawn Child()
-          insert adopted(self, child)
+          insert adopted(child)
           emit changed(x)
         }
       }
       spawn @p = Parent()
       never "negative" if Parent.n(_, n), n < 0
       when now(t), t > 0 { emit clock(t)  @p <- set(t) }
-    `, { ...actorOnly, onEffect: e => seen.push(`${e.tick}:${e.name}:${show(rt.evalExpr("Parent.n[@p]"))}`) });
+    `, { onEffect: e => seen.push(`${e.tick}:${e.name}:${show(rt.evalExpr("Parent.n[@p]"))}`) });
     const bad = rt.perform("emit input()  @p <- set(-1)");
     expect(bad).toMatchObject({ rejected: true, effects: [], spawned: [], reactions: [], sent: 0 });
-    expect(rt.relation("adopted")).toEqual([]);
+    expect(rt.relation("Parent.adopted")).toEqual([]);
     expect(seen).toEqual([]);
     const good = rt.perform("emit input()  @p <- set(3)");
     expect(good.spawned).toEqual(["child1"]);
@@ -86,8 +83,8 @@ describe("actor-only transitions", () => {
 
   it("propagates only credible reports and rejects invalid evidence in The Lighthouse", () => {
     const src = readFileSync(new URL("../examples/05-story.floor", import.meta.url), "utf8");
-    expect(Floor.test(src, actorOnly).map(t => t.passed)).toEqual([true, true, true]);
-    const rt = Floor.run(src, actorOnly);
+    expect(Floor.test(src).map(t => t.passed)).toEqual([true, true, true]);
+    const rt = Floor.run(src);
     const strongest = 0.75 / (1 + 1 / 64);
     expect(rt.query("report(@ben, _, p)", 4).rows).toEqual([[0.5625], [strongest]]);
     expect(rt.query("confidence(@ben, _, p)", 5).rows).toEqual([[strongest / (1 + 1 / 64)]]);
@@ -110,7 +107,7 @@ describe("actor-only transitions", () => {
         pub on put(xs) { items := xs  emit saved(items) }
       }
       spawn @box = Box()
-    `, { ...actorOnly, onEffect: e => (e.args[0] as number[]).push(99) });
+    `, { onEffect: e => (e.args[0] as number[]).push(99) });
     const removed: string[] = [];
     rt.watch("Box.items(@box, xs)", (result, _, change) => {
       removed.push(...change.removed.map(row => show(row[0])));

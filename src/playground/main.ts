@@ -550,9 +550,11 @@ function stateView(rec: TickRecord, prev: TickRecord | null): string {
   }
   const rels = [...p.rels.values()].filter((r) => !filter || r.name.toLowerCase().includes(filter));
   const derived = rels.filter((r) => r.kind === "derived" && !r.view && !r.past); // views and temporal operators are hidden
-  const base = rels.filter((r) => r.kind === "base");
+  const base = rels.filter((r) => r.kind === "base" && !r.owner);
+  const owned = rels.filter((r) => r.kind === "base" && r.owner);
   const other = rels.filter((r) => r.kind === "state" || r.kind === "kind" || r.kind === "clock");
   if (derived.length) h += `<h3>Derived by rules</h3>` + derived.map((r) => relTable(r.name, rec, prev, r.cols)).join("");
+  if (owned.length) h += `<h3>Actors' own tables</h3>` + owned.map((r) => relTable(r.name, rec, prev, r.cols)).join("");
   if (base.length) h += `<h3>Facts</h3>` + base.map((r) => relTable(r.name, rec, prev, r.cols)).join("");
   if (other.length) h += `<h3>Actor state and the clock, as relations rules can read</h3>` + other.map((r) => relTable(r.name, rec, prev, r.cols)).join("");
   return h;

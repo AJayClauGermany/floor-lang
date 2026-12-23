@@ -4,7 +4,7 @@
 // same model. Sugar is chosen here (pipes or method chains, <= and !=, self.field),
 // and comments and blank lines are put back where they were.
 
-import type { Annotations, Arm, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, StateField, Stmt, TestItem, TestQuery, Trivia, TypeExpr } from "../core/model.ts";
+import type { Annotations, Arm, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, StateField, Table, Stmt, TestItem, TestQuery, Trivia, TypeExpr } from "../core/model.ts";
 import { recordWord, type SyntaxOptions } from "./options.ts";
 import { handlerNames, isEvent } from "../core/rewrite.ts";
 import { sugarSelf, sugarSelfExpr } from "./sugar.ts";
@@ -246,12 +246,13 @@ export class Printer {
     let header = `${w.actor} ${d.name}${d.params.length ? this.params(d.params, d.types, undefined, undefined, d.pubs) : ""}`;
     if (d.implements.length) header += o.implements === "colon" ? ` : ${d.implements.join(", ")}` : ` ${w.implements} ${d.implements.join(", ")}`;
     const fields = new Set([...d.params, ...d.state.map((s) => s.name)]);
-    type M = { c?: Trivia; s?: StateField; h?: Handler };
+    type M = { c?: Trivia; s?: StateField; t?: Table; h?: Handler };
     const members: M[] = [];
-    const order = d.order ?? [...d.state.map(() => "s" as const), ...d.handlers.map(() => "h" as const)];
-    let si = 0, hi = 0;
+    const order = d.order ?? [...d.state.map(() => "s" as const), ...(d.tables ?? []).map(() => "t" as const), ...d.handlers.map(() => "h" as const)];
+    let si = 0, ti = 0, hi = 0;
     for (const k of order) {
       if (k === "s") { const s = d.state[si++]; if (s) members.push({ c: s.c, s }); }
+      else if (k === "t") { const t = d.tables?.[ti++]; if (t) members.push({ c: t.c, t }); }
       else { const h = d.handlers[hi++]; if (h) members.push({ c: h.c, h }); }
     }
     const inner = this.nodes(members, lvl + 1, (m) => {
@@ -261,6 +262,7 @@ export class Printer {
         const kw = [s.pub ? w.pub : "", w.state].filter(Boolean).join(" ");
         return [`${p}${kw ? kw + " " : ""}${this.stateName(s.name)}${s.ty ? `: ${this.type(s.ty)}` : ""} ${this.definition} ${this.ex(s.init, { lvl: lvl + 1, min: 0, tail: true, oneLine: false })}`];
       }
+      if (m.t) return [`${p}${m.t.pub ? `${w.pub} ` : ""}${w.rel} ${m.t.name}${this.params(m.t.cols, m.t.types, m.t.keys)}`];
       const h = m.h!;
       const names = handlerNames(h);
       const body = o.assign === "self" ? sugarSelf(h.body, fields, names) : h.body;
@@ -270,7 +272,7 @@ export class Printer {
       const signature = this.kw(h.pub ? w.pub : "", "") + this.kw(w.on, `${h.name}${params}${effectList(h.effects)}${guard}`);
       return this.block(signature, this.stmts(body, lvl + 2), lvl + 1, this.simpleStmts(body));
     });
-    return this.block(header, inner, lvl, members.length === 1 && !!members[0].s && !this.hasTrivia(members[0]));
+    return this.block(header, inner, lvl, members.length === 1 && !members[0].h && !this.hasTrivia(members[0]));
   }
 
   // ---------- statements ----------

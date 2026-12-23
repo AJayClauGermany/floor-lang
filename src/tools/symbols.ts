@@ -130,7 +130,8 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
         globals.set(i.as ?? i.name, k);
       } break;
     }
-    walk(d, (o) => { if (o.k === "insert" || o.k === "retract") { const n = (o.atom as Atom).rel; if (!globals.has(n)) claim(n, "relation"); } });
+    const own = new Set(d.k === "actor" ? d.tables?.map((t) => t.name) : []);
+    walk(d, (o) => { if (o.k === "insert" || o.k === "retract") { const n = (o.atom as Atom).rel; if (!globals.has(n) && !own.has(n)) claim(n, "relation"); } });
   }
   const rules = ast.decls.filter((d): d is Extract<Decl, { k: "rule" }> => d.k === "rule");
   const { params: relational } = relationParams(rules, declaredParams(ast.decls));
@@ -195,8 +196,8 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
     const loc = find(name, node, from);
     if (isUpper(name)) upper(name, loc);
     else {
-      const id = scope.find(name); // a relation this definition is given
-      if (id && !globals.has(name)) { const s = symbols.get(id); if (s) { if (loc) s.uses.push(loc); } else if (loc) define(id, name, "parameter", loc, loc); }
+      const id = scope.find(name); // a relation this definition is given, or a table of this actor
+      if (id && (id.includes(".") || !globals.has(name))) { const s = symbols.get(id); if (s) { if (loc) s.uses.push(loc); } else if (loc) define(id, name, "parameter", loc, loc); }
       else if (name !== "now" && !events.includes(name)) lower(name, loc, isFn(name) ? undefined : "relation");
     }
     return loc;
@@ -447,6 +448,7 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
       }
       case "fact":
         for (const a of d.atoms) {
+          if (a.rel.includes(".")) { atom(a, top); continue; } // a row of an actor's table, which its class declares
           const loc = find(a.rel, a.loc, a.dot && a.args[0] ? a.args[0].loc.end : undefined);
           if (!symbols.get(a.rel)?.defs.length) entry(a.rel, "relation", loc, d.loc);
           symbol(a.rel, a.rel, globals.get(a.rel) ?? "relation").defs.push(...(loc ? [{ loc, whole: d.loc, ...docIf(d.c) }] : []));
@@ -510,6 +512,13 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
         });
         for (const i of d.implements) { const at = find(i, d.loc, from); upper(i, at, "interface"); from = at?.end ?? from; }
         for (const s of d.state) { const at = find(s.name, s.loc); field(s.name, at, s.loc, s.c); entry(s.name, "field", at, s.loc, o.children); }
+        for (const t of d.tables ?? []) {
+          const at = find(t.name, t.loc), id = `${d.name}.${t.name}`;
+          define(id, t.name, "relation", at, t.loc, t.c);
+          entry(t.name, "relation", at, t.loc, o.children);
+          fields.names.set(t.name, id);
+          names(t.cols, t.loc, at?.end ?? t.loc.offset, new Scope(), t.types);
+        }
         for (const s of d.state) { if (s.ty) type(s.ty); expr(s.init, fields); }
         for (const h of d.handlers) {
           const at = find(h.name, h.loc);

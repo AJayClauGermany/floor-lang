@@ -17,11 +17,12 @@ fact run(1)
 
 actor Player(name: String) {
   state score is 0
+  pub relation rolled(tick, n)
   pub on turn() {
     for run(r) {
       let n is roll(6, [r, now, name])
       score := score + n
-      insert rolled(now, name, n)
+      insert rolled(now, n)
       emit print("{name} rolls {n}, {score} in all")
     }
   }
@@ -41,8 +42,8 @@ show rains(day)
 rule prize(p) if run(r), Some(p) = pick(["a cake", "a kite", "a goat"], r)
 show prize(p)
 
-rule off_the_die(n) if rolled(_, _, n), n < 1 or n > 6
+rule off_the_die(n) if Player.rolled(_, _, n), n < 1 or n > 6
 test "a roll is on the die" {
-  expect rolled(1, "Ana", _)
+  expect Player.rolled(@ana, 1, _)
   expect not off_the_die(_)
 }

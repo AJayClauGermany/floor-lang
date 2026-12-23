@@ -97,6 +97,7 @@ function looked(e: Expr, tables: Tables, scope: ReadonlySet<string>): Look[] {
   };
   walk(e, (x) => {
     if (x.k === "call" && x.fn.k === "var" && !scope.has(x.fn.name)) at(x.fn.name, x.args, x.loc);
+    if (x.k === "qcall") at(`${x.cls}.${x.name}`, x.args, x.loc);
     if (x.k === "lookup") {
       const t = tables.get(x.rel);
       if (t?.keys?.length === x.keys.length) out.push({ rel: x.rel, loc: x.loc, cols: Array.from({ length: t.arity }, (_, i) => x.keys[t.keys!.indexOf(i)]) });

@@ -70,7 +70,6 @@ describe("records, actors and scenes", () => {
 
   it("changes only the receiving actor's next fields", () => {
     const rt = Floor.run(src);
-    expect(rt.prog.actorOnly).toBe(true);
     expect(rt.actors.size).toBe(1);
     expect(show(rt.evalExpr("flip(Pair(1, 2))"))).toBe("Pair(2, 1)");
     expect(rt.history.map(t => t.labels[0])).toEqual(["initial state", "Before", "Swap", "After"]);
@@ -80,8 +79,7 @@ describe("records, actors and scenes", () => {
   });
 
   it("guards scene ownership and scheduling", () => {
-    expect(() => Floor.compile(src + 'at "Test" { insert p(1) }')).toThrow(/through actors/);
-    expect(() => Floor.compile(src + 'actor X() { pub on steal() { delete p(@s) } }')).toThrow(/Only the owner/);
+    expect(() => Floor.compile(src + 'actor X() { pub on steal() { delete Switch.a(@s, _) } }')).toThrow(/only Switch's handlers can change it/);
     expect(() => Floor.compile(src + 'at "Before" {}')).toThrow(/two 'at' blocks called "Before"/);
     expect(() => Floor.compile(src + 'at 4 {}')).toThrow(/not both/);
     expect(() => Floor.compile(src.replace('without "Swap"', 'without "Missing"'))).toThrow(/no 'at' block called "Missing"/);

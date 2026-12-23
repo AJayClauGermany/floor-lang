@@ -29,6 +29,7 @@ import { declaredParams, relationParams, relationRefs } from "./semantics/generi
 import { editDistance, isPattern, patVars } from "./semantics/interp.ts";
 import { DEFAULT_SYNTAX, Syntax, readSource } from "./syntax/index.ts";
 import { rewriteDecl, rewriteExpr, type Rewrite } from "./core/rewrite.ts";
+import { writeOutTables } from "./semantics/owned.ts";
 import { relationsLibrary } from "./std/relations.ts";
 import { JS_ENV, PRELUDE, STD } from "./std/index.ts";
 
@@ -189,6 +190,7 @@ function ownNames(ast: Program): Map<string, Named> {
 /** Replaces a program's imports with the definitions they name. Problems are reported, and the rest linked. */
 export function link(program: Program, opts: LinkOptions, report: (e: FloorError) => void): Linked {
   const syntax = opts.syntax ?? DEFAULT_SYNTAX;
+  program = writeOutTables(program);
   const env = new Set(opts.env ?? JS_ENV);
   const fromStd = (name: string, have = env.has(RELATIONS)) => {
     if (have && stdNames(RELATIONS).includes(name)) return "It takes relations, so it has answers only where the program gives it some. Use it there, in a watch or a rule, to ask about it.";
@@ -281,7 +283,7 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
       return null;
     }
     failed.delete(key);
-    const mod = load(path, placed(ast, path), { syntax: written });
+    const mod = load(path, writeOutTables(placed(ast, path)), { syntax: written });
     modules.set(key, mod);
     follow(mod);
     return mod;
@@ -528,7 +530,8 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
     const scoped = (): Decl => {
       const r = rewriteDecl(d, top);
       switch (r.k) {
-        case "fn": case "rel": return { ...r, name: lower(mod, r.name).name };
+        case "fn": return { ...r, name: lower(mod, r.name).name };
+        case "rel": return { ...r, name: relation(mod, r.name).name, ...(r.owner ? { owner: cls(mod, r.owner).name } : {}) };
         case "alias": return { ...r, name: lower(mod, r.name).name, of: use(relation(mod, r.of)) };
         case "type": {
           const def = mod.own.get(r.name)!;
@@ -584,12 +587,13 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
     };
     for (const d of mod.ast.decls) {
       if (d.k === "rule") add(d.head.rel, d);
-      if (d.k === "fact") for (const a of d.atoms) add(a.rel, d.atoms.length === 1 ? d : { ...d, atoms: [a] });
+      // a row of an actor's own table is about a particular actor, which stays with its program
+      if (d.k === "fact") for (const a of d.atoms) if (!a.rel.includes(".")) add(a.rel, d.atoms.length === 1 ? d : { ...d, atoms: [a] });
     }
   }
   while (queue.length) {
     const def = queue.shift()!;
-    for (const d of def.mod.ast.decls) if ("name" in d && d.k !== "spawn" && d.k !== "test" && d.name === def.name) take(def.mod, d);
+    for (const d of def.mod.ast.decls) if ("name" in d && d.k !== "spawn" && d.k !== "test" && (d.name === def.name || (d.k === "rel" && d.owner === def.name))) take(def.mod, d);
     for (const { mod, decl } of adds.get(def) ?? []) take(mod, decl);
   }
 

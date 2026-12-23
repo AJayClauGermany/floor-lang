@@ -118,7 +118,7 @@ const order = (s: Iterable<EffectKind>): EffectKind[] => EFFECTS.filter((e) => [
  * doesn't handle it. `fail` receives each error; it is called once per declaration
  * at most (the first problem), so one mistake doesn't produce a cascade.
  */
-export function checkEffects(decls: Decl[], interp: Interp, frontend: Frontend | null, fail: (e: FloorError, d: Decl) => void, actorOnly = false): EffectResult {
+export function checkEffects(decls: Decl[], interp: Interp, frontend: Frontend | null, fail: (e: FloorError, d: Decl) => void): EffectResult {
   const fnEffects = new Map<string, EffectKind[]>();
   const fnDecls = new Map<string, Extract<Decl, { k: "fn" }>>();
   for (const d of decls) {
@@ -126,7 +126,7 @@ export function checkEffects(decls: Decl[], interp: Interp, frontend: Frontend |
     fnDecls.set(d.name, d);
     fnEffects.set(d.name, d.effects ? order(d.effects) : []);
   }
-  const ctx = new Ctxt(interp, frontend, fnEffects, actorOnly);
+  const ctx = new Ctxt(interp, frontend, fnEffects);
 
   // Relations a reading function reads, through other reading functions too.
   const fnReads = new Map<string, Set<string>>();
@@ -231,7 +231,7 @@ type Found = Use & { rel?: string; fn?: string };
 
 /** The inference itself: walks expressions, queries and statements, listing every use of an effect. */
 class Ctxt {
-  constructor(readonly interp: Interp, readonly fe: Frontend | null, readonly fnEffects: Map<string, EffectKind[]>, readonly actorOnly = false) {}
+  constructor(readonly interp: Interp, readonly fe: Frontend | null, readonly fnEffects: Map<string, EffectKind[]>) {}
 
   q = (c: Concept, fallback?: string) => quoteWord(this.fe, c, fallback);
   /** Fill in `{q:word}` (quoted) and `{w:word}` placeholders with the program's own spelling. */
@@ -260,7 +260,7 @@ class Ctxt {
     const walk = (x: Expr, b: ReadonlySet<string>) => {
       const plus = (names: Iterable<string>) => new Set([...b, ...names]);
       switch (x.k) {
-        case "self": out.push({ effect: "state", what: `uses ${this.q("self")}`, loc: x.loc }); return;
+        case "self": if (!x.implied) out.push({ effect: "state", what: `uses ${this.q("self")}`, loc: x.loc }); return;
         case "now": out.push({ effect: "time", what: `uses ${this.q("now")}`, loc: x.loc }); return;
         case "var": out.push(...this.named(x.name, x.loc, b)); return;
         case "str": x.parts.forEach((p) => typeof p !== "string" && walk(p, b)); return;
@@ -371,16 +371,11 @@ class Ctxt {
 
   /** The first effect a row uses that its context (or its declaration) doesn't allow, as an error. */
   judge(r: EffectRow): FloorError | null {
-    const input = this.actorOnly && r.context === "at";
-    const info = CONTEXTS[input ? "console" : r.context];
-    // In actor-only programs the checker proves that writes are local. Keep
-    // them visible in reports without requiring them in a handler's contract.
-    const allowed: readonly EffectKind[] = r.declared && this.actorOnly && r.context === "handler"
-      ? [...r.declared, "state", "writes"] : r.declared ?? info.allows;
+    const allowed: readonly EffectKind[] = r.declared ?? CONTEXTS[r.context].allows;
     const use = r.uses.find((u) => !allowed.includes(u.effect));
     if (!use) return null;
     const who = cap(this.who(r));
-    const tip = this.spell(hint(input ? "console" : r.context, use.effect, r.label));
+    const tip = this.spell(hint(r.context, use.effect, r.label));
     let msg: string;
     if (r.declared && r.context === "handler") {
       // a handler's declaration narrows what it may do

@@ -212,7 +212,7 @@ export class Explainer {
       const messages = at.messages.flatMap((m, i) => (m.to.id === actor && m.status === "handled" ? [i] : []));
       return { k: "state", since, actor, messages };
     }
-    if (info.kind === "kind" || info.owner) return { k: "spawned", since };
+    if (info.kind === "kind") return { k: "spawned", since };
     if (since === 0) {
       const f = this.prog.facts.find((f) => f.rel === rel && tupleKey(f.tuple) === k);
       if (f) return { k: "fact", loc: f.loc };

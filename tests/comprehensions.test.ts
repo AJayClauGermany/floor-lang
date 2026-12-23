@@ -57,14 +57,13 @@ it("a for block runs once for each element, in order", () => {
 
 it("aggregates over facts and a list stay right as the facts change", () => {
   const rt = Floor.run(`
-    relation box(s, name, items)
-    actor S() { pub on put(n, xs) { insert box(self, n, xs) }  pub on drop(n) { delete box(self, n, _) } }
+    actor S() { pub relation box(name, items)  pub on put(n, xs) { insert box(n, xs) }  pub on drop(n) { delete box(n, _) } }
     spawn @s is S()
-    fact box(@s, "a", [2, 1, 2])
-    rule total(sum([x for box(_, n, xs), x in xs])) if S(_)
-    rule size(n, len([1 for x in xs])) if box(_, n, xs)
-    rule each(n, k) if box(_, n, _), k = len([1 for box(_, n, xs), _ in xs])
-    rule biggest(max([x for box(_, n, xs), x in xs])) if S(_)
+    fact S.box(@s, "a", [2, 1, 2])
+    rule total(sum([x for S.box(_, n, xs), x in xs])) if S(_)
+    rule size(n, len([1 for x in xs])) if S.box(_, n, xs)
+    rule each(n, k) if S.box(_, n, _), k = len([1 for S.box(_, n, xs), _ in xs])
+    rule biggest(max([x for S.box(_, n, xs), x in xs])) if S(_)
     at "more" { @s <- put("b", [2, 2]) }
     at "less" { @s <- drop("a") }
     at "three" { @s <- put("c", [5, 5, 5]) }`);

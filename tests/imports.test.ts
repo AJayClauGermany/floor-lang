@@ -57,20 +57,21 @@ show back(from, use)`)).toEqual(["2"]);
 
   it.each(PRESETS.map((p) => [p.id, p] as const))("reads from and use as names in %s too", (_, p) => {
     const ast = DEFAULT_SYNTAX.parse(`relation route(from, to)
-relation use(x)
 relation from(x)
-fact route(1, 2), use(1), from(2)
+fact route(1, 2), A.use(@a, 1), from(2)
 fn import(from) is from + 1
 fn fr(use) is use + 1
-rule back(from, use) if route(use, from), not use(from), from(from)
-rule us(use) if use(use)
+rule back(from, use) if route(use, from), not A.use(_, from), from(from)
+rule us(use) if A.use(_, use)
 relation also = use
 relation use_of(from, use) = route(use, from)
-actor A(from) { state use is from\n pub on from(use) { self <- use(from), let from is use, insert use(from) } }
-when use(from) { @a <- from(from) }
+actor A(from) { state use is from
+ pub relation use(x)
+ pub on from(use) { self <- use(from), let from is use, insert use(from) } }
+when A.use(_, from) { @a <- from(from) }
 spawn @a is A(1)
-never "{from}" if use(from), from(from)
-show use(from)`);
+never "{from}" if A.use(_, from), from(from)
+show A.use(_, from)`);
     for (const sigils of p.options.lisp ? ["current"] as const : ["current", "explicit"] as const) {
       const s = new Syntax({ ...p.options, sigils });
       if (s.clashes(ast).length) { expect(s.clashes(ast)).toEqual(["import"]); continue; }

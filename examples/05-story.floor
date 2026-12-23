@@ -35,28 +35,32 @@ actor Character(pub name) {
   pub state mood is Calm
   pub state place is "village"
   pub state alive is true
+  pub relation role(duty)
+  pub relation evidence(secret: String, account: Report)
+  pub relation went(place, tick)
+  pub relation died(tick)
 
   pub on go(to: String) {
     place := to
-    insert went(self, to, now)
+    insert went(to, now)
     emit print("{name} goes to the {to}.")
   }
   pub on experience(event: Event) { mood := feel(mood, event) }
   pub on witness(secret: String) {
-    insert evidence(self, secret, Report(1, now))
+    insert evidence(secret, Report(1, now))
     emit print("{name} sees that {secret}.")
   }
   pub on learn(secret: String, teller: String, p: Number) {
-    insert evidence(self, secret, Report(p, now))
+    insert evidence(secret, Report(p, now))
     emit print("{teller} tells {name} that {secret}.")
   }
   pub on die() {
     alive := false
-    insert died(self, now)
+    insert died(now)
     emit print("{name} dies.")
   }
   pub on take_over(duty: String) {
-    insert role(self, duty)
+    insert role(duty)
     emit print("{name} becomes the {duty}.")
   }
 }
@@ -67,18 +71,14 @@ spawn @cara is Character("Cara")
 spawn @dov  is Character("Dov")
 
 // ── Logic: facts and rules about the world ───────────────────────
-relation role(who, duty)
-relation evidence(who: Character, secret: String, account: Report)
-relation went(who, place, tick)
-relation died(who, tick)
-fact role(@cara, "keeper")
+fact Character.role(@cara, "keeper")
 fact friends(@ana, @cara), friends(@ben, @ana), friends(@ben, @cara)
 
 // A report is a fact; belief is a conclusion. Keep the strongest account,
 // not a sum: Ana and Cara's accounts of the lamp have the same source.
-rule report(c, s, p) if evidence(c, s, Report(p, _))
+rule report(c, s, p) if Character.evidence(c, s, Report(p, _))
 relation confidence(who, secret, p: max)
-rule confidence(c, s, p) if evidence(c, s, Report(initial, heard)), now(t), fade(initial, t - heard, p)
+rule confidence(c, s, p) if Character.evidence(c, s, Report(initial, heard)), now(t), fade(initial, t - heard, p)
 rule knows(c, s) if confidence(c, s, p), p >= 0.5
 
 rule friend(a, b) if friends(a, b) or friends(b, a)
@@ -87,7 +87,7 @@ rule alive(c) if Character.alive(c, true)
 // Two living characters in the same place are together.
 rule together(a, b) if Character.place(a, p), Character.place(b, p), a != b, alive(a), alive(b)
 
-rule light_is_on() if role(c, "keeper"), alive(c)
+rule light_is_on() if Character.role(c, "keeper"), alive(c)
 
 // A readable view of everyone, using a pure function inside a rule.
 rule status(name, place, feeling) if
@@ -100,7 +100,7 @@ rule status(name, place, feeling) if
 rule invalid_report(c, s, p) if report(c, s, p), (p < 0 or p > 1)
 never "Confidence {p} must be between zero and one" if invalid_report(_, _, p)
 never "{who} walks to the {p} after dying" if
-  died(c, t1), went(c, p, t2), t2 > t1, Character.name(c, who)
+  Character.died(c, t1), Character.went(c, p, t2), t2 > t1, Character.name(c, who)
 warn "The light is out: the lighthouse has no living keeper" if now(_), not light_is_on()
 
 // ── Reactive: consequences ripple forward ────────────────────────
@@ -114,7 +114,7 @@ when together(@dov, x), knows(x, "the lamp was put out on purpose") {
   x <- experience(Threat(@dov))
 }
 // Friends grieve.
-when died(c, _), friend(c, f), alive(f) {
+when Character.died(c, _), friend(c, f), alive(f) {
   f <- experience(Loss(c))
 }
 when Character.mood(c, m), prev Character.mood(c, old), m != old, Character.name(c, name) {
