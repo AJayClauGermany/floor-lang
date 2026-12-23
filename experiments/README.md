@@ -6,6 +6,5 @@ Prototypes for research questions in the [relation roadmap](../docs/relation-roa
 |---|---|---|---|
 | [alternatives.ts](alternatives.ts) | Stage 3a, approach 3: can an expression carry its alternatives, as rows over the choices it depends on, beyond the query that made them? | [alternatives tests](../tests/alternatives.test.ts) | [Parallel values](../docs/parallel-values.md) |
 | [scoped.ts](scoped.ts) | Stage 3a, approach 2: a scoped `let x where …` notation lowered into one ordinary Floor rule. | the same | the same |
-| [comprehensions.ts](comprehensions.ts), [comprehensions/](comprehensions) | Should a comprehension over a list keep its order and repeats? A rewrite into today's Floor, and Exercism solutions rewritten for it. | [comprehensions tests](../tests/comprehensions.test.ts) | [List comprehensions](../docs/list-comprehensions.md) |
-| [library/text-and-lists.floor](library/text-and-lists.floor) | Which helpers should a library have, so that programs stop writing their own? | in the file, and the same | [the same](../docs/list-comprehensions.md#other-changes-the-solutions-suggest) |
-| [preview/](preview) | How would both look in the playground's editor? Run `npx vite experiments/preview`. | none | the same |
+| [library/text-and-lists.floor](library/text-and-lists.floor) | Which helpers should a library have, so that programs stop writing their own? | in the file, and [comprehensions tests](../tests/comprehensions.test.ts) | [Other changes](../docs/list-comprehensions.md#other-changes-the-solutions-suggest) |
+| [preview/](preview) | How would the other changes look in the playground's editor? Run `npx vite experiments/preview`. | none | the same |

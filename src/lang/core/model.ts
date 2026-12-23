@@ -137,7 +137,8 @@ export type BodyItem =
   /** `forall cond { then }`: every solution of `cond` is also a solution of `then` (see semantics/formulas.ts). */
   | { k: "forall"; cond: BodyItem[]; then: BodyItem[]; loc: Loc }
   | { k: "bind"; pat: Expr; e: Expr; loc: Loc } // unify a pattern with a value
-  | { k: "in"; pat: Expr; e: Expr; loc: Loc } // one solution per list element
+  /** One solution per list element. `once`: written by the compiler for an `or`, so equal elements are one solution everywhere. */
+  | { k: "in"; pat: Expr; e: Expr; once?: true; loc: Loc }
   | { k: "guard"; e: Expr; loc: Loc }; // a condition
 
 // ---------- statements (actor handlers, `at` blocks, `when` blocks) ----------

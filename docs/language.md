@@ -52,7 +52,7 @@ show area(Rect(2, 3))
 - Expressions: `if c then a else b`, `let pat is e in body`, `match e { pat [if guard] => e, ... }`, lambdas, calls, field access (`r.name`, or a constructor's field `Rect(2, 3).h`).
 - Method-style calls: `x.f(a)` is the call `f(x, a)`, so calls chain left to right: `xs.filter(odd).map(square).sum()`. Nothing is looked up on `x`; any function works this way, and so does any relation (see [Subject first](#subject-first)).
 - Operators, loosest first: `or`, `and`, `not`, comparisons `= != < <= > >=` (not chained), `++` (join strings or lists), `+ -` (`+` joins a string with anything), `* / %`, unary `-`.
-- Comprehensions: `[expr for query]` builds a list from every distinct solution of a query (see below). Over lists: `[x * 2 for x in xs if x > 1]`. The query's items can be separated by `for`, `,` or `if`, so the Python form reads as you'd expect.
+- Comprehensions: `[expr for query]` builds a list from the solutions of a query ([see below](#queries)). Over a list it gives every element, in order: `[x * 2 for x in [3, 1, 3] if x > 1]` is `[6, 6]`. The query's items can be separated by `for`, `,` or `if`, so the Python form reads as you'd expect.
 - `show expr` prints a value when the program loads.
 - Functions are **pure**: the checker rejects a function that reads a relation, uses `now` or uses `self`, unless it declares `! reads` or `! time` (see [Effects](#effects)).
 
@@ -287,6 +287,23 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`,
 
 **Aggregation** uses comprehensions: `n = len([c for parent(p, c)])`, `t = sum([cost for line(item, cost)])`, `oldest = min([y for born(_, y)])`. Read `[c for parent(p, c)]` as "every `c`, for each answer to `parent(p, c)`". A comprehension produces one element per distinct solution of its own variables, so name every variable that tells rows apart (`line(item, cost)`, not `line(_, cost)`, or two items with the same cost count once). Variables that also appear outside the comprehension are inputs: they group the result.
 
+**Lists and facts.** Facts have no order and no repeats, so a comprehension or `for` block over a relation goes through its rows sorted, each once. A list has both, and keeps them:
+
+```floor
+fact owns("bo", "car"), owns("al", "car"), owns("al", "bike")
+
+test "lists and facts" {
+  expect [who for owns(who, _)] = ["al", "bo"]
+  expect [x for x in [3, 1, 3]] = [3, 1, 3]
+  expect [[who, job] for owns(who, "car"), job in ["wash", "drive"]] =
+    [["al", "wash"], ["al", "drive"], ["bo", "wash"], ["bo", "drive"]]
+}
+```
+
+- With several sources, the one written first changes slowest.
+- `x in xs` goes through the list if it is what gives `x` its value. If something written before it does, it asks whether `x` is in the list, and repeats don't matter: `[x for x in [2, 1, 2], good(x)]` can be `[2, 1, 2]`, and `[x for good(x), x in [2, 1, 2]]` is then `[1, 2]`. This is the one place where the order of a query's items shows, and only in a list. Rules, checks, reactions and watches have sets of answers.
+- To drop repeats or sort, say so: `xs.unique()`, `xs.sort()`.
+
 **Stratification.** A rule may use an aggregate only over relations that don't depend on its own result: the checker rejects cycles through aggregation, so results never flip back and forth. `not` can go through a cycle (see below).
 
 **Negation through a cycle: true, false or undefined.** A rule may use a relation under a plain `not` even when that relation depends on the rule's own result:
@@ -446,7 +463,7 @@ relation back(to, from) is reach(road, from, to)  // and its columns in another 
 |---|---|
 | Transformations | `inverse(r)`, `compose(r, s)`, `union(r, s)`, `intersection(r, s)`, `difference(r, s)`, `closure(r)`, `symmetric_closure(r)` |
 | Properties, and their counterexamples | `transitive(r)` / `transitivity_gap(r, x, y, z)`, `symmetric` / `symmetry_gap`, `antisymmetric` / `antisymmetry_gap`, `functional` / `functional_gap`, `subset(r, s)` / `subset_gap`, `equal(r, s)` |
-| Relative to a domain `d` | `identity(d)`, `restrict(r, d)`, `domain_gap(r, d)`, `reflexive(r, d)` / `reflexivity_gap`, `irreflexive` / `irreflexivity_gap`, `total(r, d)` / `totality_gap`, `complement(r, d)`, `reflexive_closure(r, d)`, `preorder(r, d)`, `partial_order(r, d)`, `equivalence(r, d)` |
+| Relative to a domain `d` | `identity(d)`, `restrict(r, d)`, `domain_gap(r, d)`, `reflexive(r, d)` / `reflexivity_gap`, `irreflexive` / `irreflexivity_gap`, `connex(r, d)` / `connexity_gap`, `complement(r, d)`, `reflexive_closure(r, d)`, `preorder(r, d)`, `partial_order(r, d)`, `equivalence(r, d)` |
 | Sets (one column) | `set_union(a, b, x)`, `set_intersection`, `set_difference`, `set_complement(a, d, x)`, `set_product(a, b, x, y)`, `set_image(r, a, y)`, `set_subset(a, b)` / `set_subset_gap(a, b, x)`, `set_equal`, `set_disjoint` |
 | Spans of integers: `s(lo, hi)` holds `lo` to `hi` inclusive | `span_values(s, x)`, `span_restrict(s, c, x)` / `span_gap(s, c, x)`, `span_union(a, b, lo, hi)`, `span_intersection`, `span_difference`, `span_normal(s, lo, hi)`, `span_size(s, n)` |
 | Worlds, given `valid(w)` and `holds(w, a)` | `possibly(valid, holds, a)`, `necessarily(valid, holds, a)` (false when no world is valid), `satisfiable(valid)` |
@@ -747,7 +764,7 @@ Warnings don't stop the program:
 
 Hints are milder: they point out something legitimate that may not be what you meant.
 
-- a program's own definition of a library name: `'total' is also the name of a library definition, total(r, d). Here 'total' means this program's own; rename it to use the library's.`;
+- a program's own definition of a library name: `'subset' is also the name of a library definition, subset(r, s). Here 'subset' means this program's own; rename it to use the library's.`;
 - a comprehension whose `_` merges rows before they are added or multiplied: `In [1 - q for cause(_, q)], rows of 'cause' that differ only at '_' give one element, so product combines equal values once. If each row should count, name that column: cause(source, q)`.
 
 The CLI prints hints with `(hint)`, and the playground shows them below the warnings.

@@ -3,47 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Floor list comprehensions</title>
-<meta name="claude:search" content="A design preview for the Floor programming language. Code editors show list comprehensions as they work today beside a proposed rule that keeps a list's order and repeats, with both answers worked out live. Further editors show other possible changes to the language. Plain white or dark code-editor look.">
+<title>Floor: changes to consider</title>
+<meta name="claude:search" content="A design preview for the Floor programming language: editors show possible changes to the language beside how the same program is written now. Plain white or dark code-editor look.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 </head>
 <body>
 <header>
-  <h1>A list should stay in order</h1>
-  <p>Floor's <code>[x for x in xs]</code> sorts the list and drops repeats. The proposal: going through a list gives every element, in order. Going through facts stays as it is. The language hasn't changed. This page runs the proposal as a rewrite, in the playground's editor.</p>
+  <h1>Changes to consider</h1>
+  <p>What writing 74 Exercism solutions in Floor suggested, in the playground's editor. None of it is in the language.</p>
 </header>
 
 <main>
-<section aria-labelledby="h-try">
-  <h2 id="h-try">The same code, both ways</h2>
-  <p>Edit anything. Each answer is listed by the line that gives it, and the ones that differ are marked.</p>
-  <div class="try">
-    <div class="pane"><div id="try" class="code"></div></div>
-    <div class="scroll answers"><table><thead><tr><th>Line</th><th>Today</th><th>Proposed</th></tr></thead><tbody id="answers"></tbody></table></div>
-  </div>
-  <label class="cue"><input type="checkbox" id="cue" checked> <span>Colour <code>for</code> by what it goes through: <b class="fun">a list</b> or <b class="logic">facts</b>. Today it is always the second colour.</span></label>
-</section>
-
-<section aria-labelledby="h-solutions">
-  <h2 id="h-solutions">What the Exercism solutions become</h2>
-  <div class="tabs" id="solutions" role="group" aria-label="Solution"></div>
-  <p id="solution-note" aria-live="polite"></p>
-  <div class="pair">
-    <figure><figcaption>Now <span id="before-tests"></span></figcaption><div class="pane"><div id="before" class="code"></div></div></figure>
-    <figure><figcaption>With the proposal <span id="after-tests"></span></figcaption><div class="pane"><div id="after" class="code"></div></div></figure>
-  </div>
-</section>
-
-<section aria-labelledby="h-options">
-  <h2 id="h-options">Three ways to settle it</h2>
-  <p>The same three questions, written under each option.</p>
-  <div class="three" id="options"></div>
-</section>
-
 <section aria-labelledby="h-more">
-  <h2 id="h-more">Other changes the solutions suggest</h2>
+  <h2 id="h-more">Now, and what it could be</h2>
   <div class="tabs" id="more" role="group" aria-label="Change"></div>
   <p id="more-note" aria-live="polite"></p>
   <div class="pair">

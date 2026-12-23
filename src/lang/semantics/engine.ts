@@ -338,7 +338,7 @@ function headOf(prog: CompiledProgram, site: AggSite) {
 /** Does the comprehension still have this solution (its group and local variables as in env)? */
 function solutionExists(prog: CompiledProgram, site: AggSite) {
   const names = [...site.group, ...site.local];
-  const plan = prog.interp.cachedPlan(site.comp.body, new Set(names));
+  const plan = prog.interp.plan(site.comp.body, new Set(names), undefined, [], undefined, site.places);
   return (db: DbView, env: Env): boolean => {
     const bound = env0.extend(new Map(names.map((n) => [n, env.get(n)!])));
     try {

@@ -39,8 +39,10 @@ export interface AggSite {
   comp: Comp;
   /** rule variables the comprehension uses: its group key */
   group: string[];
-  /** the comprehension's other variables, which tell its solutions apart */
+  /** the comprehension's other variables, which tell its solutions apart (positions in lists among them) */
   local: string[];
+  /** which of its items go through a list (see Interp.places) */
+  places: Map<number, string>;
   /** the comprehension's query with the group key unbound */
   full: Plan;
   /** the same, reading one atom (by normalized item index) from the delta */
@@ -124,13 +126,14 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
     if ([...refs(comp.head)].some((n) => vars.has(n) && !group.includes(n))) return null;
     let full: Plan;
     const deltas = new Map<number, Plan>();
+    const places = interp.places(comp.body, new Set(group));
     try {
-      full = interp.plan(comp.body, new Set());
-      items.forEach((it, i) => { if (it.k === "atom") deltas.set(i, interp.plan(comp.body, new Set(), i)); });
+      full = interp.plan(comp.body, new Set(), undefined, [], undefined, places);
+      items.forEach((it, i) => { if (it.k === "atom") deltas.set(i, interp.plan(comp.body, new Set(), i, [], undefined, places)); });
     } catch { return null; }
     if (!group.every((g) => full.locals.includes(g))) return null;
     return {
-      id: `${rule.id}:${sites.length}`, rule, call, fn: call.fn.name as AggFn, comp, group,
+      id: `${rule.id}:${sites.length}`, rule, call, fn: call.fn.name as AggFn, comp, group, places,
       local: full.locals.filter((n) => !group.includes(n)), full, deltas, rels,
     };
   };

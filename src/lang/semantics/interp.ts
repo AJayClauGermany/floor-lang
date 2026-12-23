@@ -41,7 +41,8 @@ export type Step =
   | { k: "not"; rel: string; args: Expr[]; loc: Loc }
   /** `solve`: `pat` is an expression with unknowns, run backwards from the value of `e` (see solve.ts). */
   | { k: "bind"; pat: Expr; e: Expr; solve?: true; loc: Loc }
-  | { k: "in"; pat: Expr; e: Expr; loc: Loc }
+  /** `place`: a hidden variable for the element's position, where a list's order and repeats count (see `places`). */
+  | { k: "in"; pat: Expr; e: Expr; place?: string; loc: Loc }
   | { k: "guard"; e: Expr; loc: Loc };
 
 export interface Plan {
@@ -356,7 +357,7 @@ export class Interp {
         return f;
       }
       case "comp": {
-        const sols = this.solutions(e.body, env, ctx, e.loc);
+        const sols = this.solutions(e.body, env, ctx, e.loc, true);
         return sols.map((s) => this.eval(e.head, s, ctx));
       }
       case "lookup": {
@@ -582,7 +583,7 @@ export class Interp {
    * Order a body's items so every expression's variables are bound before it runs.
    * This is what lets body order not matter, as in Datalog.
    */
-  plan(rawItems: BodyItem[], bound0: ReadonlySet<string>, forced?: number, mustBind: Expr[] = [], readLast?: ReadonlySet<string>): Plan {
+  plan(rawItems: BodyItem[], bound0: ReadonlySet<string>, forced?: number, mustBind: Expr[] = [], readLast?: ReadonlySet<string>, places?: ReadonlyMap<number, string>): Plan {
     const items = rawItems.map((it) => this.normalize(it));
     // Variables of this body: pattern variables (outside comprehensions) plus names bound on entry.
     const vars = new Set<string>(bound0);
@@ -654,7 +655,7 @@ export class Interp {
             break;
           }
           case "in":
-            if (allBound(deps(it.e))) { score = 50; s = { k: "in", pat: it.pat, e: it.e, loc: it.loc }; }
+            if (allBound(deps(it.e))) { score = 50; s = { k: "in", pat: it.pat, e: it.e, ...(places?.has(i) ? { place: places.get(i)! } : {}), loc: it.loc }; }
             break;
           case "atom": {
             const exprArgs = it.atom.args.filter((a) => !isPattern(a));
@@ -713,6 +714,7 @@ export class Interp {
       if (step.k === "atom") step.args.forEach((a) => isPattern(a) && patVars(a, bound));
       if (step.k === "bind" && step.solve) deps(step.pat).forEach((n) => bound.add(n));
       else if (step.k === "bind" || step.k === "in") patVars(step.pat, bound);
+      if (step.k === "in" && step.place) bound.add(step.place);
     }
     for (const h of mustBind) {
       for (const n of refs(h)) {
@@ -728,7 +730,10 @@ export class Interp {
       }
     }
     const order = new Set<string>();
-    for (const it of items) itemRefs(it, order, new Set());
+    items.forEach((it, i) => {
+      if (places?.has(i)) order.add(places.get(i)!);
+      itemRefs(it, order, new Set());
+    });
     return { steps, locals: [...order, ...bound].filter((n, i, a) => a.indexOf(n) === i && bound.has(n) && !bound0.has(n) && !n.startsWith("_%")) };
   }
 
@@ -739,12 +744,40 @@ export class Interp {
     throw new FloorError(this.unknown("name", n, loc, ". Variables must be bound by a relation, 'x = ...' or 'x in list'."), loc);
   }
 
-  cachedPlan(items: BodyItem[], bound0: ReadonlySet<string>): Plan {
+  private placeNames = new WeakMap<BodyItem, string>();
+  private placeCount = 0;
+  /**
+   * The items of a comprehension or `for` that go through a list, each with a hidden
+   * variable for the position. A query's solutions are told apart, and sorted, by their
+   * variables in the order they are written, so a position in front of the pattern keeps
+   * the list's order and its repeats.
+   *
+   * `x in xs` goes through the list if it is what gives x its value. If something written
+   * before it does, or the code around it (`outer`), it asks whether x is in the list.
+   */
+  places(body: BodyItem[], outer: ReadonlySet<string>): Map<number, string> {
+    const out = new Map<number, string>();
+    const known = new Set(outer);
+    body.map((it) => this.normalize(it)).forEach((it, i) => {
+      if (it.k === "in" && !it.once && (hasWild(it.pat) || [...patVars(it.pat)].some((n) => !known.has(n)))) {
+        let name = this.placeNames.get(it);
+        if (!name) { name = `%place${++this.placeCount}`; this.placeNames.set(it, name); }
+        out.set(i, name);
+      }
+      if (it.k === "atom") it.atom.args.forEach((a) => patVars(a, known));
+      else if (it.k === "in") patVars(it.pat, known);
+      else if (it.k === "bind") for (const side of [it.pat, it.e]) for (const n of isPattern(side) ? patVars(side) : refs(side)) known.add(n);
+    });
+    return out;
+  }
+
+  /** `lists`: go through lists in order, keeping repeats (see `places`). */
+  cachedPlan(items: BodyItem[], bound0: ReadonlySet<string>, lists = false): Plan {
     let m = this.planCache.get(items);
     if (!m) { m = new Map(); this.planCache.set(items, m); }
-    const k = [...bound0].sort().join(",");
+    const k = (lists ? "%" : "") + [...bound0].sort().join(",");
     let p = m.get(k);
-    if (!p) { p = this.plan(items, bound0); m.set(k, p); }
+    if (!p) { p = this.plan(items, bound0, undefined, [], undefined, lists ? this.places(items, bound0) : undefined); m.set(k, p); }
     return p;
   }
 
@@ -777,9 +810,11 @@ export class Interp {
           xs = this.eval(s.e, env, ctx);
           if (!Array.isArray(xs)) throw new FloorError(`'in' needs a list but got ${typeName(xs)} ${show(xs)}`, s.e.loc);
         } catch (err) { this.failed(err, steps, i, env, ctx); return; }
-        for (const x of xs) {
-          const env2 = this.match(s.pat, x, env);
-          if (env2) this.run(steps, i + 1, env2, ctx, emit);
+        const only = s.place === undefined ? undefined : env.get(s.place); // looking for the element at one position
+        for (let j = 0; j < xs.length; j++) {
+          if (only !== undefined && only !== j) continue;
+          const env2 = this.match(s.pat, xs[j], env);
+          if (env2) this.run(steps, i + 1, s.place === undefined || only !== undefined ? env2 : env2.with(s.place, j), ctx, emit);
         }
         return;
       }
@@ -874,16 +909,17 @@ export class Interp {
 
   /**
    * All distinct solutions of a query body, in a deterministic order. Names already
-   * bound in `env` act as inputs; every other variable is an output.
+   * bound in `env` act as inputs; every other variable is an output. With `lists`, an
+   * element of a list is a solution of its own, and they come in the list's order.
    */
-  solutions(body: BodyItem[], env: Env, ctx: Ctx, loc?: Loc): Env[] {
+  solutions(body: BodyItem[], env: Env, ctx: Ctx, loc?: Loc, lists = false): Env[] {
     const mentioned = new Set<string>();
     for (const it of body) itemRefs(it, mentioned, new Set());
     const envNames = env.names();
     const bound0 = new Set([...mentioned].filter((n) => envNames.has(n)));
     let plan: Plan;
     try {
-      plan = this.cachedPlan(body, bound0);
+      plan = this.cachedPlan(body, bound0, lists);
     } catch (err) {
       if (err instanceof FloorError && !err.loc) err.loc = loc;
       throw err;

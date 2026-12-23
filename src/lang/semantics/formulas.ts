@@ -186,7 +186,7 @@ function compiler(names: Names) {
       const to = new Map(vars.map((n) => [n, `%${++fresh}.${n}`]));
       return comp(tuple(to), rename(b, to) as BodyItem[], loc);
     }).reduce((x, y) => ({ k: "binary", op: "++", l: x, r: y, loc }));
-    return { k: "in", pat: tuple(), e: all, loc };
+    return { k: "in", pat: tuple(), e: all, once: true, loc };
   };
 
   /** A query item, compiled; formulas become one or more items. */

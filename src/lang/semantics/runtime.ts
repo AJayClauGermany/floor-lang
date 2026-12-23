@@ -766,7 +766,7 @@ export class Runtime {
           else if (s.else) this.exec(s.else, env, ctx, buf, from, actor);
           break;
         case "for":
-          for (const sol of I.solutions(s.body, env, ctx, s.loc)) this.exec(s.block, sol, ctx, buf, from, actor);
+          for (const sol of I.solutions(s.body, env, ctx, s.loc, true)) this.exec(s.block, sol, ctx, buf, from, actor);
           break;
         case "match": {
           const v = I.eval(s.e, env, ctx);

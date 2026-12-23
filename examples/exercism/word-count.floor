@@ -13,10 +13,10 @@ fn words(sentence) is
 
 fn word_count(sentence) is
   let ws is words(sentence) in
-  [[word, n] for word in ws, n = ws.count(w => w = word)]
+  [[word, n] for word in ws.unique(), n = ws.count(w => w = word)]
 
 test "word count" {
-  expect word_count("one fish two fish red fish blue fish") = [["blue", 1], ["fish", 4], ["one", 1], ["red", 1], ["two", 1]]
+  expect word_count("one fish two fish red fish blue fish") = [["one", 1], ["fish", 4], ["two", 1], ["red", 1], ["blue", 1]]
   expect word_count("go Go GO Stop stop") = [["go", 3], ["stop", 2]]
   expect word_count("Joe can't tell between 'large' and large.").contains(["large", 2])
 }
