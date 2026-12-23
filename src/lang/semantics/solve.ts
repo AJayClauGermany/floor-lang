@@ -207,7 +207,7 @@ export class Solver {
     try {
       return equals(this.interp.eval(e, env, ctx), v);
     } catch (err) {
-      if (err instanceof FloorError) return false; // this candidate doesn't give v: it fails
+      if (err instanceof FloorError && !err.fatal) return false; // this candidate doesn't give v: it fails
       throw err;
     }
   }
@@ -420,7 +420,7 @@ export class Solver {
         try {
           if (!equals(this.interp.call(f, args as Value[], e.loc, ctx), v)) continue;
         } catch (err) {
-          if (err instanceof FloorError) continue;
+          if (err instanceof FloorError && !err.fatal) continue;
           throw err;
         }
         const parts = open.flatMap((a, i) => (a ? [[a, args[i]!] as const] : []));

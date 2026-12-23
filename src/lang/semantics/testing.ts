@@ -57,6 +57,8 @@ export interface TestResult {
 export interface TestOptions {
   /** the tick limit of each run (default 200) */
   maxTicks?: number;
+  /** how many candidates each tick may try (see RuntimeOptions.searchLimit) */
+  searchLimit?: number;
 }
 
 export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestResult[] {
@@ -75,7 +77,7 @@ export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestRes
         });
         p = compileProgram({ ...prog.source, decls }, prog.frontend, { actorOnly: prog.actorOnly, library: prog.library, builtins: prog.builtins, offer: prog.interp.offer });
       }
-      rt = new Runtime(p, { maxTicks: opts.maxTicks });
+      rt = new Runtime(p, { maxTicks: opts.maxTicks, searchLimit: opts.searchLimit });
       rt.run(opts.maxTicks);
       runs.set(k, rt);
     }

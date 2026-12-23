@@ -90,6 +90,8 @@ export interface TickRecord {
   rejected: boolean;
   errors: { message: string; loc?: Loc; from: string }[];
   stats: StratumStat[];
+  /** Candidates tried to evaluate the tick, before its reactions (see `RuntimeOptions.searchLimit`). */
+  tried: number;
   changes: Map<string, Delta>; // every relation that changed this tick
   /** Who inserted or deleted each input fact that changed: relation -> tuple key -> origin. */
   origins: Map<string, Map<string, Origin>>;
@@ -110,6 +112,12 @@ export interface RuntimeOptions {
   effects?: Record<string, (args: Value[], e: Effect) => void>;
   /** Safety cap for run(). */
   maxTicks?: number;
+  /**
+   * How many candidates (rows and list elements that a query tries, one by one) a tick may
+   * try, and each query from the host: 10 million unless given, Infinity for no limit. A
+   * tick that needs more is rejected: an unfinished search is never taken for an answer.
+   */
+  searchLimit?: number;
   /**
    * For tests of the language's laws: reorder a tick's messages before they are
    * delivered. Floor delivers them in the order they were sent; messages to different
@@ -200,6 +208,7 @@ export class Runtime {
     const env0 = new Env(new Map());
 
     for (const s of p.shows) {
+      this.interp.allow(this.opts.searchLimit);
       try {
         this.shows.push({ loc: s.loc, text: show(this.interp.eval(s.e, env0, {})) });
       } catch (e) {
@@ -208,6 +217,7 @@ export class Runtime {
       }
     }
 
+    const work = this.interp.allow(this.opts.searchLimit);
     for (const r of p.rels.values()) if (r.kind !== "derived") this.base.set(r.name, new TupleSet(r.arity));
     for (const f of p.facts) this.base.get(f.rel)!.add(f.tuple);
     this.base.get("now")!.add([0]);
@@ -247,14 +257,15 @@ export class Runtime {
     this.tick = 0;
     const violations = errors.length ? [] : [...this.keyViolations(this.derived, changes), ...this.runChecks(this.view(), this.derived, this.viewErrors, errors)];
     const effects: Effect[] = [];
-    const failure = errors.find(blocks);
+    const failure = errors.find(blocks) ?? (work.spent ? errors[errors.length - 1] : undefined);
+    this.interp.allow(this.opts.searchLimit);
     if (failure) {
       this.stopped = `The program can't start: ${failure.message}`;
       this.pending = [];
     }
     const reactions = failure ? [] : this.runWhens(0, effects, errors, changes);
     const rec: TickRecord = {
-      tick: 0, labels: ["initial state"], messages: [], effects, violations, rejected: !!failure, errors, stats, changes, origins: new Map(),
+      tick: 0, labels: ["initial state"], messages: [], effects, violations, rejected: !!failure, errors, stats, tried: work.tried, changes, origins: new Map(),
       base: this.base, derived: this.derived, undef: this.undef, actors: this.actors, reactions, spawned, sent: this.pending.length,
     };
     this.finish(rec);
@@ -327,6 +338,7 @@ export class Runtime {
     const t = this.tick + 1;
     const p = this.prog;
     const snapshot = this.view();
+    const work = this.interp.allow(this.opts.searchLimit);
     let buf = newBuffer(this.spawnCount);
     const collect = (local: Buffer, by: Origin) => {
       for (const op of local.ops) op.by = by;
@@ -412,21 +424,23 @@ export class Runtime {
     // 3-5. commit, derive, check
     let rejected = false;
     let violations: Violation[] = [];
-    let attempt = this.commit(t, buf, working, errors);
+    if (work.spent) errors[errors.length - 1].message += ROLLED_BACK; // a handler's search wasn't finished
+    let attempt = work.spent ? null : this.commit(t, buf, working, errors);
     if (attempt) {
       const failed = errors.length;
       violations = [...this.keyViolations(attempt.derived, attempt.changes), ...this.runChecks(this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, errors)];
       if (violations.some((v) => v.level === "never")) rejected = true;
       // a `never` check that fails can't say that nothing is wrong
-      for (const e of errors.slice(failed)) if (blocks(e)) { rejected = true; e.message += ROLLED_BACK; }
+      for (const e of errors.slice(failed)) if (blocks(e) || work.spent) { rejected = true; e.message += ROLLED_BACK; }
     }
     if (!attempt || rejected) {
       // roll back: the tick happens, but none of its changes do
       buf = newBuffer(this.spawnCount);
+      this.interp.allow(this.opts.searchLimit);
       const failedViolations = violations;
       const again: TickRecord["errors"] = [];
       attempt = this.commit(t, buf, new Map(), again);
-      if (!attempt) return this.stop(t, labels, messages, failedViolations, errors);
+      if (!attempt) return this.stop(t, labels, messages, failedViolations, errors, work.tried);
       violations = [...failedViolations, ...this.runChecks(this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, again).filter((v) => v.level === "warn")];
       // what still fails without the tick's changes, once
       for (const e of again) if (!errors.some((x) => x.loc === e.loc && x.from === e.from)) errors.push(e);
@@ -443,11 +457,12 @@ export class Runtime {
     this.pending.push(...buf.sends);
 
     // 6. reactions
+    this.interp.allow(this.opts.searchLimit);
     const effects = [...buf.effects];
     const reactions = this.runWhens(t, effects, errors, attempt.changes, rejected);
 
     const rec: TickRecord = {
-      tick: t, labels, messages, effects, violations, rejected, errors, stats: attempt.stats, changes: attempt.changes, origins: attempt.origins,
+      tick: t, labels, messages, effects, violations, rejected, errors, stats: attempt.stats, tried: work.tried, changes: attempt.changes, origins: attempt.origins,
       base: this.base, derived: this.derived, undef: this.undef, actors: this.actors, reactions, spawned: attempt.spawned, sent: this.pending.length,
     };
     this.finish(rec);
@@ -455,12 +470,12 @@ export class Runtime {
   }
 
   /** Time passing made a rule fail, with or without this tick's changes: keep the last state, and stop. */
-  private stop(t: number, labels: string[], messages: MessageLog[], violations: Violation[], errors: TickRecord["errors"]): TickRecord {
+  private stop(t: number, labels: string[], messages: MessageLog[], violations: Violation[], errors: TickRecord["errors"], tried: number): TickRecord {
     this.stopped = `The program stopped at tick ${t}: ${errors.find(blocks)?.message.replace(ROLLED_BACK, "") ?? "a rule failed"}`;
     this.tick = t;
     this.pending = [];
     const rec: TickRecord = {
-      tick: t, labels, messages, effects: [], violations, rejected: true, errors, stats: [], changes: new Map(), origins: new Map(),
+      tick: t, labels, messages, effects: [], violations, rejected: true, errors, stats: [], tried, changes: new Map(), origins: new Map(),
       base: this.base, derived: this.derived, undef: this.undef, actors: this.actors, reactions: [], spawned: [], sent: 0,
     };
     this.finish(rec);
@@ -864,11 +879,27 @@ export class Runtime {
     const r = this.record(tick);
     const db = this.view(r.base, r.derived);
     const env = new Env(new Map(bound ?? []));
+    this.interp.allow(this.opts.searchLimit);
+    return this.asRows(body, this.interp.solutions(body, env, { db, now: r.tick }), bound);
+  }
+
+  private asRows(body: BodyItem[], sols: Env[], bound?: ReadonlyMap<string, Value>): QueryResult {
     const names = queryNames(body);
-    const sols = this.interp.solutions(body, env, { db, now: r.tick });
     const plan = this.interp.cachedPlan(body, bound ? new Set([...bound.keys()].filter((n) => names.has(n))) : new Set());
     const cols = plan.locals.filter((c) => !c.startsWith("_"));
     return { cols, rows: sols.map((s) => cols.map((c) => copyData(s.get(c)!))) };
+  }
+
+  /**
+   * Run a query, stopping after `limit` candidates with the answers found so far. Every row
+   * is an answer; if `complete` is false there may be others, and no rows then doesn't mean
+   * there are none. Rules and checks can't ask this: they would be wrong where it is unfinished.
+   */
+  search(src: string, opts: { limit: number; tick?: number }): QueryResult & { complete: boolean; tried: number } {
+    const body = this.resolve(this.fe.parseQuery(src)), r = this.record(opts.tick);
+    const work = this.interp.allow(opts.limit);
+    const { found, complete } = this.interp.search(body, new Env(new Map()), { db: this.view(r.base, r.derived), now: r.tick }, undefined, false, true);
+    return { ...this.asRows(body, found), complete, tried: work.tried };
   }
 
   /** Evaluate an expression (may read relations) against a tick. */
@@ -880,6 +911,7 @@ export class Runtime {
   evalItem(e: Expr, tick?: number): Value {
     e = this.resolve(e);
     const r = this.record(tick);
+    this.interp.allow(this.opts.searchLimit);
     return copyData(this.interp.eval(e, new Env(new Map()), { db: this.view(r.base, r.derived), now: r.tick }));
   }
 
@@ -901,6 +933,7 @@ export class Runtime {
 
   private explainerCache: Explainer | null = null;
   private get explainer(): Explainer {
+    this.interp.allow(this.opts.searchLimit);
     return (this.explainerCache ??= new Explainer(this.prog, this.history));
   }
 
@@ -1016,6 +1049,7 @@ export class Runtime {
     });
     const r = this.record(tick);
     const body: BodyItem[] = [{ k: "atom", atom: { rel: name, args, loc: NOWHERE }, loc: NOWHERE }];
+    this.interp.allow(this.opts.searchLimit);
     const answers = this.interp.solutions(body, new Env(bound), { db: this.view(r.base, r.derived), now: r.tick });
     return answers.map(env => args.map(a => copyData(env.get(a.name)!)));
   }

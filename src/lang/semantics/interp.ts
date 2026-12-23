@@ -7,11 +7,12 @@ import type { Atom, BinOp, BodyItem, Expr } from "../core/model.ts";
 import { BUILTINS } from "./builtins.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
-import type { TupleSet } from "./tuples.ts";
+import type { Tuple, TupleSet } from "./tuples.ts";
 import {
   Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type Value, ownName } from "./values.ts";
 import { Solver } from "./solve.ts";
 import { RelationCatalog } from "./relations.ts";
+import { Search, type Bounds } from "./search.ts";
 
 /** Read access to relations. Absent in pure functions. */
 export interface DbView {
@@ -45,8 +46,21 @@ export type Step =
   | { k: "in"; pat: Expr; e: Expr; place?: string; loc: Loc }
   | { k: "guard"; e: Expr; loc: Loc };
 
+/** What a query's evaluation has tried so far, and may try. */
+export interface Allowance {
+  /** Candidates: elements and rows a query's steps have looked at, one by one. */
+  tried: number;
+  limit: number;
+  /** It ran out: whatever asked for one more is unfinished. */
+  spent?: true;
+}
+
+/** How many candidates one tick, or one query from the host, may try unless the host says otherwise. */
+export const SEARCH_LIMIT = 10_000_000;
+
 export interface Plan {
-  steps: Step[];
+  /** With what can narrow the values they try, if anything can (search.ts). */
+  steps: Step[] & { search?: Search };
   /** variables the plan binds that were not bound on entry */
   locals: string[];
 }
@@ -205,6 +219,28 @@ export class Interp {
   fnReads: ReadonlyMap<string, ReadonlySet<string>> = new Map();
   private depth = 0;
   private wilds = 0;
+  /** What is being evaluated now, and how much more it may try: see `allow`. */
+  allowance: Allowance = { tried: 0, limit: SEARCH_LIMIT };
+  /** For tests: try every candidate, without narrowing (search.ts). */
+  exhaustive = false;
+
+  /** Start counting candidates again. The runtime does this for each tick and each query from the host. */
+  allow(limit = SEARCH_LIMIT): Allowance {
+    return this.allowance = { tried: 0, limit };
+  }
+
+  /** Has the current allowance run out? Whatever was being evaluated is unfinished, not false. */
+  get spent(): boolean { return this.allowance.spent === true; }
+
+  /** Count a candidate. An unfinished search has no answer, so running out stops everything (`fatal`). */
+  private count(loc: Loc) {
+    const a = this.allowance;
+    if (a.tried < a.limit) { a.tried++; return; }
+    a.spent = true;
+    const err = new FloorError(`The search stopped after trying ${a.limit.toLocaleString("en-US")} candidates, before it was finished. Give the query fewer values to try, or let the host allow more (searchLimit)`, loc);
+    err.fatal = err.named = true;
+    throw err;
+  }
   /**
    * Functions that run somewhere else, such as compiled to WebAssembly (wasm/functions.ts).
    * Each gets the caller's arguments, facts and clock, and the current depth of calls;
@@ -734,6 +770,7 @@ export class Interp {
       if (places?.has(i)) order.add(places.get(i)!);
       itemRefs(it, order, new Set());
     });
+    (steps as Plan["steps"]).search = Search.of(steps, bound0, this);
     return { steps, locals: [...order, ...bound].filter((n, i, a) => a.indexOf(n) === i && bound.has(n) && !bound0.has(n) && !n.startsWith("_%")) };
   }
 
@@ -781,41 +818,74 @@ export class Interp {
     return p;
   }
 
-  /** Run a planned body, calling `emit` for each solution (may repeat). */
-  run(steps: Step[], i: number, env: Env, ctx: Ctx, emit: (env: Env) => void): void {
+  /** The rows an atom step looks at. */
+  rows(s: Extract<Step, { k: "atom" }>, env: Env, ctx: Ctx): readonly Tuple[] {
+    const set = s.delta ? ctx.db?.delta?.(s.rel) : ctx.db?.get(s.rel);
+    const cols: number[] = [], vals: Value[] = [];
+    s.args.forEach((a, j) => {
+      if (a.k === "wild" || (isPattern(a) && (hasWild(a) || ![...patVars(a)].every((n) => env.has(n))))) return;
+      cols.push(j);
+      vals.push(this.eval(a, env, ctx));
+    });
+    return set?.lookup(cols, vals) ?? [];
+  }
+
+  /**
+   * Run a planned body, calling `emit` for each solution (may repeat). `b`: what is known
+   * about the variables still to come, once a search has started (search.ts).
+   */
+  run(steps: Plan["steps"], i: number, env: Env, ctx: Ctx, emit: (env: Env) => void, b?: Bounds): void {
     if (i === steps.length) { emit(env); return; }
-    const s = steps[i];
+    const s = steps[i], search = this.exhaustive ? undefined : steps.search;
+    if (search && !b && i === search.start) {
+      const begun = search.begin(steps, env, ctx, this);
+      if (!begun) return;
+      b = begun;
+    }
+    /** Go on with a candidate's values, unless they leave nothing for a later step. */
+    const go = (env2: Env) => {
+      const b2 = b && search!.after(b, i, env2);
+      if (b2 !== null) this.run(steps, i + 1, env2, ctx, emit, b2);
+    };
     switch (s.k) {
       case "guard": {
         let ok: boolean;
         try { ok = this.truth(this.eval(s.e, env, ctx), s.loc, "A condition"); } catch (err) { this.failed(err, steps, i, env, ctx); return; }
-        if (ok) this.run(steps, i + 1, env, ctx, emit);
+        if (ok) this.run(steps, i + 1, env, ctx, emit, b);
         return;
       }
       case "bind": {
         if (s.solve) {
           let found: Env[];
           try { found = this.solver.solve(s.pat, this.eval(s.e, env, ctx), env, ctx); } catch (err) { this.failed(err, steps, i, env, ctx); return; }
-          for (const env2 of found) this.run(steps, i + 1, env2, ctx, emit);
+          for (const env2 of found) { this.count(s.loc); go(env2); }
           return;
         }
         let env2: Env | null;
         try { env2 = this.match(s.pat, this.eval(s.e, env, ctx), env); } catch (err) { this.failed(err, steps, i, env, ctx); return; }
-        if (env2) this.run(steps, i + 1, env2, ctx, emit);
+        if (env2) go(env2);
         return;
       }
       case "in": {
-        let xs: Value;
-        try {
+        const only = s.place === undefined ? undefined : env.get(s.place); // looking for the element at one position
+        const element = (v: Value, j: number) => {
+          if (only !== undefined && only !== j) return;
+          this.count(s.loc);
+          const env2 = this.match(s.pat, v, env);
+          if (env2) go(s.place === undefined || only !== undefined ? env2 : env2.with(s.place, j));
+        };
+        const r = b && search!.range(b, i);
+        if (r) {
+          for (let v = r.from; v <= r.to; v++) element(v, v - r.first);
+          return;
+        }
+        let xs: Value | undefined = b?.lists.get(i);
+        if (!xs) try {
           xs = this.eval(s.e, env, ctx);
           if (!Array.isArray(xs)) throw new FloorError(`'in' needs a list but got ${typeName(xs)} ${show(xs)}`, s.e.loc);
         } catch (err) { this.failed(err, steps, i, env, ctx); return; }
-        const only = s.place === undefined ? undefined : env.get(s.place); // looking for the element at one position
-        for (let j = 0; j < xs.length; j++) {
-          if (only !== undefined && only !== j) continue;
-          const env2 = this.match(s.pat, xs[j], env);
-          if (env2) this.run(steps, i + 1, s.place === undefined || only !== undefined ? env2 : env2.with(s.place, j), ctx, emit);
-        }
+        const list = xs as Value[];
+        for (let j = 0; j < list.length; j++) if (!b || search!.element(b, i, list[j])) element(list[j], j);
         return;
       }
       case "atom": case "not": {
@@ -839,17 +909,19 @@ export class Interp {
               if (free.every((j) => this.match(s.args[j], t[j], env))) { found = true; break; }
             }
           }
-          if (!found) this.run(steps, i + 1, env, ctx, emit);
+          if (!found) this.run(steps, i + 1, env, ctx, emit, b);
           return;
         }
         if (!set) return;
         for (const t of [...set.lookup(cols, vals)]) {
+          if (b && !search!.row(b, i, t)) continue;
+          this.count(s.loc);
           let env2: Env | null = env;
           for (const j of free) {
             env2 = this.match(s.args[j], t[j], env2);
             if (!env2) break;
           }
-          if (env2) this.run(steps, i + 1, env2, ctx, emit);
+          if (env2) go(env2);
         }
         return;
       }
@@ -913,6 +985,14 @@ export class Interp {
    * element of a list is a solution of its own, and they come in the list's order.
    */
   solutions(body: BodyItem[], env: Env, ctx: Ctx, loc?: Loc, lists = false): Env[] {
+    return this.search(body, env, ctx, loc, lists).found;
+  }
+
+  /**
+   * The solutions; with `partial`, those found before the allowance ran out if it does.
+   * Each is an answer, checked in full, but a missing one means nothing.
+   */
+  search(body: BodyItem[], env: Env, ctx: Ctx, loc?: Loc, lists = false, partial = false): { found: Env[]; complete: boolean } {
     const mentioned = new Set<string>();
     for (const it of body) itemRefs(it, mentioned, new Set());
     const envNames = env.names();
@@ -925,13 +1005,19 @@ export class Interp {
       throw err;
     }
     const seen = new Map<string, { env: Env; vals: Value[] }>();
-    this.run(plan.steps, 0, env, ctx, (e) => {
-      const vals = plan.locals.map((n) => e.get(n)!);
-      const k = vals.map((v) => key(v)).join("\u0001");
-      if (!seen.has(k)) seen.set(k, { env: e, vals });
-      if (seen.size > 100000) throw new FloorError("Query produced more than 100000 results", loc);
-    });
-    return [...seen.values()].sort((a, b) => compareLists(a.vals, b.vals)).map((x) => x.env);
+    let complete = true;
+    try {
+      this.run(plan.steps, 0, env, ctx, (e) => {
+        const vals = plan.locals.map((n) => e.get(n)!);
+        const k = vals.map((v) => key(v)).join("\u0001");
+        if (!seen.has(k)) seen.set(k, { env: e, vals });
+        if (seen.size > 100000) throw new FloorError("Query produced more than 100000 results", loc);
+      });
+    } catch (err) {
+      if (!partial || !(err instanceof FloorError) || !err.fatal) throw err;
+      complete = false;
+    }
+    return { found: [...seen.values()].sort((a, b) => compareLists(a.vals, b.vals)).map((x) => x.env), complete };
   }
 
   /** `rel(args)` used as a true/false expression: does any matching tuple exist? */

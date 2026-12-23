@@ -126,7 +126,7 @@ export function evaluate(
         res = wellFounded(prog, s, base, derived, undef);
       } catch (e) {
         const view = s.rels.length === 1 && !!prog.rels.get(s.rels[0])!.view;
-        if (!(e instanceof FloorError) || !view) throw e;
+        if (!(e instanceof FloorError) || e.fatal || !view) throw e;
         const r = s.rels[0];
         viewErrors.set(r, e);
         derived.set(r, prev?.get(r) ?? new TupleSet(prog.rels.get(r)!.arity));
@@ -211,7 +211,7 @@ export function evaluate(
         }
       } else {
         for (const site of sites) {
-          const t = tryState(() => build(site, newDb, runner(prog), headOf(prog, site)));
+          const t = tryState(prog, () => build(site, newDb, runner(prog), headOf(prog, site)));
           if (t !== FAILED) aggs.set(site.id, t);
         }
         const seed = mode === "incremental"
@@ -220,7 +220,7 @@ export function evaluate(
         result = runStratum(prog, s, base, derived, mode === "incremental" ? prev! : null, seed, aggHook(sites, aggs));
       }
     } catch (e) {
-      if (!(e instanceof FloorError) || !view) throw e;
+      if (!(e instanceof FloorError) || e.fatal || !view) throw e;
       // a failed check, reaction or watch: keep its last answer and report it
       const r = s.rels[0];
       viewErrors.set(r, e);
@@ -331,7 +331,7 @@ function runner(prog: CompiledProgram) {
 /** Evaluate a comprehension element, or undefined if that fails (the aggregate then falls back). */
 function headOf(prog: CompiledProgram, site: AggSite) {
   return (env: Env, ctx: Ctx): Value | undefined => {
-    try { return prog.interp.eval(site.comp.head, env, ctx); } catch (e) { if (e instanceof FloorError) return undefined; throw e; }
+    try { return prog.interp.eval(site.comp.head, env, ctx); } catch (e) { if (e instanceof FloorError && !e.fatal) return undefined; throw e; }
   };
 }
 
@@ -359,8 +359,14 @@ const FAILED = Symbol("failed");
  * one group) must not fail the program: the site is left without state, and the
  * aggregate is evaluated per group, as if there were no state, where it is used.
  */
-function tryState<T>(f: () => T): T | typeof FAILED {
-  try { return f(); } catch (e) { if (e instanceof FloorError) return FAILED; throw e; }
+function tryState<T>(prog: CompiledProgram, f: () => T): T | typeof FAILED {
+  const work = prog.interp.allowance, before = work.tried;
+  try { return f(); } catch (e) {
+    if (!(e instanceof FloorError)) throw e;
+    // the same goes for a search that is too large: nothing may need its answer
+    if (e.fatal) { work.tried = before; delete work.spent; }
+    return FAILED;
+  }
 }
 
 /** The interpreter hook that reads aggregates from their state. */
@@ -426,14 +432,14 @@ function incremental(
     if (!touches && prevTable !== undefined) { aggs.set(site.id, prevTable); continue; }
     const all = new Map([["*", []]]); // unknown: treat every group as changed
     if (prevTable === undefined) {
-      const t = tryState(() => build(site, newDb, run, headOf(prog, site)));
+      const t = tryState(prog, () => build(site, newDb, run, headOf(prog, site)));
       if (t !== FAILED) aggs.set(site.id, t);
       groupsChanged.set(site, all);
       continue;
     }
     const oldDelta: DbView = { get: oldDb.get, delta: (r) => removedSets.get(r) };
     const newDelta: DbView = { get: newDb.get, delta: (r) => addedSets.get(r) };
-    const res = tryState(() => update(site, prevTable, oldDelta, newDelta, removedSets, addedSets, (plan, db, emit) => run(plan, db, emit), solutionExists(prog, site), headOf(prog, site)));
+    const res = tryState(prog, () => update(site, prevTable, oldDelta, newDelta, removedSets, addedSets, (plan, db, emit) => run(plan, db, emit), solutionExists(prog, site), headOf(prog, site)));
     if (res === FAILED) { groupsChanged.set(site, all); continue; }
     aggs.set(site.id, res.table);
     if (res.changed.size) groupsChanged.set(site, res.changed);
@@ -556,7 +562,7 @@ function rederivable(prog: CompiledProgram, s: Stratum, rel: string, t: Tuple, c
     try {
       yes = found(boundPlan(prog, rule));
     } catch (e) {
-      if (!(e instanceof FloorError)) throw e;
+      if (!(e instanceof FloorError) || e.fatal) throw e;
       yes = found(rule.plan);
     }
     if (yes) return true;

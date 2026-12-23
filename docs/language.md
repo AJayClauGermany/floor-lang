@@ -285,6 +285,20 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`,
 
 **Order doesn't matter.** Floor plans each query so every variable is bound before an item needs it, and reports a query it can't plan ("'y' is never bound").
 
+**Searching.** A query can look for whole numbers that fit its conditions. Say where each comes from, and what must hold:
+
+```floor
+test "looking for numbers" {
+  expect [[x, y] for x in range(0, 1000), y in range(0, 1000), x + y = 10, x - y = 2] = [[6, 4]]
+  expect [[a, b, c] for a in range(1, 20), b in range(a, 20), c in range(b, 20), a * a + b * b = c * c] =
+    [[3, 4, 5], [5, 12, 13], [6, 8, 10], [8, 15, 17], [9, 12, 15]]
+}
+```
+
+This doesn't try a million pairs. Each condition narrows the numbers the others have to look at (the first here says that neither can be over 10), so the first query tries ten. It works for `+ - * %`, `abs` and comparisons of whole numbers, whether they come from `range`, a list or facts. It never changes an answer, only how many candidates are tried: one that might be right is tried in full. Other conditions work too, but narrow nothing.
+
+A search can still be too large. A tick may try 10 million candidates, unless its host says otherwise. One that needs more is [rejected](#one-tick): an unfinished search has no answer, and "none found yet" must not become "there is none".
+
 **Aggregation** uses comprehensions: `n = len([c for parent(p, c)])`, `t = sum([cost for line(item, cost)])`, `oldest = min([y for born(_, y)])`. Read `[c for parent(p, c)]` as "every `c`, for each answer to `parent(p, c)`". A comprehension produces one element per distinct solution of its own variables, so name every variable that tells rows apart (`line(item, cost)`, not `line(_, cost)`, or two items with the same cost count once). Variables that also appear outside the comprehension are inputs: they group the result.
 
 **Lists and facts.** Facts have no order and no repeats, so a comprehension or `for` block over a relation goes through its rows sorted, each once. A list has both, and keeps them:
@@ -682,6 +696,8 @@ Tick 0 is the initial state: facts, top-level spawns, and their consequences. A 
 | A rule, or the query of a `never` check | The tick is rejected: nothing in it happens, and time moves on. The error names the row: `Division by zero, where x = 4`. |
 | The initial state, or time passing by itself | The program stops there, because it has no good state to go back to. |
 | The query of a `warn`, `when` or `watch` | It is reported. The tick stands. |
+
+One thing always rejects the tick, wherever it happens before the tick is accepted: running out of the candidates it [may try](#queries).
 
 A missing row would be worse than a rejected tick: `not q(x)` would become true because of an error. To leave a row out on purpose, say so in the query: `x != 4, y = 1 / (x - 4)`. A failure counts only if the query's other conditions hold, so it doesn't matter which is written first.
 

@@ -8,6 +8,7 @@
 // the libraries to have in scope instead (default: what the JavaScript runtime has).
 // --actor-only restricts mutation to actors and their own rows.
 // --why explains, at the last tick, why a fact holds or why nothing matches it.
+// --search-limit <n> is how many candidates each tick may try before it is rejected (default 10 million).
 // --convert prints the program in another notation instead of running it, starting with front
 // matter that names that notation (--pin names the default syntax by its version; --bare leaves
 // the front matter out). A file's own front matter says what it is written in, over --syntax.
@@ -22,7 +23,7 @@ import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, conver
 
 const args = process.argv.slice(2);
 const opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--sigils", "--env", "--why", "--wasm-out"].includes(args[i - 1]));
+const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--sigils", "--env", "--why", "--wasm-out", "--search-limit"].includes(args[i - 1]));
 const verbose = args.includes("--ticks");
 const presetSyntax = (id: string | undefined) => {
   if (id === undefined) return new Syntax();
@@ -34,9 +35,11 @@ const presetSyntax = (id: string | undefined) => {
   return new Syntax(p.options);
 };
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--env none|<library,...>] [--actor-only] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
+  console.error("usage: npm run floor -- <file.floor> [--env none|<library,...>] [--actor-only] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--search-limit <n>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
   process.exit(2);
 }
+const searchLimit = opt("--search-limit") === undefined ? undefined : Number(opt("--search-limit"));
+if (searchLimit !== undefined && !(searchLimit > 0)) { console.error("--search-limit needs a number of candidates"); process.exit(2); }
 const src = readFileSync(file, "utf8");
 /** An imported file, or null if there is none. */
 const read = (path: string) => { try { return readFileSync(path, "utf8"); } catch { return null; } };
@@ -76,7 +79,7 @@ try {
 for (const w of prog.warnings) console.error(`${place(w)} (warning)`);
 for (const h of prog.hints) console.error(`${place(h)} (hint)`);
 if (args.includes("--test")) {
-  const results = runTests(prog);
+  const results = runTests(prog, { searchLimit });
   console.log(formatTests(results));
   process.exit(results.every((r) => r.passed) ? 0 : 1);
 }
@@ -120,6 +123,7 @@ if (args.includes("--wasm") || opt("--wasm-out")) {
   if (out) { writeFileSync(out, b.bytes); console.log(`  wrote ${out}`); }
 }
 const rt = new Runtime(prog, {
+  searchLimit,
   onEffect: (e) => console.log(`  [t${e.tick}] ${e.name}: ${e.args.map(display).join(" ")}`),
 });
 for (const s of prog.shows) void s;
