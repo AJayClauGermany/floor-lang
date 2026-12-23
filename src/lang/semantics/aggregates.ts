@@ -21,7 +21,7 @@
 
 import type { BodyItem, Expr } from "../core/model.ts";
 import type { CompiledProgram, RuleInfo } from "./checker.ts";
-import { itemRel, exprRelations, isPattern, patVars, refs, type Ctx, type DbView, type Plan } from "./interp.ts";
+import { itemRel, exprRelations, isPattern, patVars, queryNames, refs, type Ctx, type DbView, type Plan } from "./interp.ts";
 import * as H from "./hamt.ts";
 import { compare, key, type Env, type Value } from "./values.ts";
 
@@ -138,7 +138,8 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
     };
   };
 
-  // reads inside an expression; `shadow` holds names rebound by lambdas, let and match
+  // reads inside an expression; `shadow` holds names bound around it that aren't the rule's:
+  // by lambdas, let and match, and by a comprehension's query
   const walk = (e: Expr, shadow: ReadonlySet<string>) => {
     const key = (args: Expr[], rel: string) => {
       const i = args.findIndex((a) => a.k === "var" && vars.has(a.name) && !shadow.has(a.name));
@@ -147,7 +148,8 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
     const plus = (names: Iterable<string>) => new Set([...shadow, ...names]);
     switch (e.k) {
       case "call": {
-        if (!shadow.size) {
+        // one state per group of the rule's variables: no use if the answer depends on any other
+        if (![...refs(e)].some((n) => shadow.has(n))) {
           const site = trySite(e);
           if (site) { sites.push(site); return; }
         }
@@ -173,16 +175,18 @@ function analyse(prog: CompiledProgram, rule: RuleInfo): RuleReads {
         e.keys.forEach((a) => walk(a, shadow));
         return;
       }
-      case "comp":
+      case "comp": {
+        const sh = plus([...queryNames(e.body)].filter((n) => !vars.has(n)));
         for (const it of e.body) {
           if (it.k === "atom" || it.k === "not") {
             if (isRel(itemRel(it))) key(it.atom.args, itemRel(it));
-            it.atom.args.forEach((a) => walk(a, shadow));
-          } else if (it.k === "guard") walk(it.e, shadow);
-          else if (it.k !== "forall") { walk(it.pat, shadow); walk(it.e, shadow); }
+            it.atom.args.forEach((a) => walk(a, sh));
+          } else if (it.k === "guard") walk(it.e, sh);
+          else if (it.k !== "forall") { walk(it.pat, sh); walk(it.e, sh); }
         }
-        walk(e.head, shadow);
+        walk(e.head, sh);
         return;
+      }
       case "str": e.parts.forEach((p) => typeof p !== "string" && walk(p, shadow)); return;
       case "list": e.items.forEach((a) => walk(a, shadow)); if (e.rest) walk(e.rest, shadow); return;
       case "record": if (e.spread) walk(e.spread, shadow); e.fields.forEach((f) => walk(f.value, shadow)); return;
