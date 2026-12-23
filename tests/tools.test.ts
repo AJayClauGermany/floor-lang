@@ -217,3 +217,12 @@ test "t" { expect received(@p, go(_)) at 1  expect emitted(print(1)) by 1 }`;
     expect([...symbols.keys()].filter((k) => k.startsWith("?") || k === "go" || k === "print" || k === "received")).toEqual([]);
   });
 });
+
+describe("a definition that a file passes on", () => {
+  it("is found where it was written", () => {
+    const files: Record<string, string> = { "dice.floor": "pub fn roll(n) is n\n", "games.floor": 'pub from "dice.floor" use roll\n' };
+    const src = 'from "games.floor" use roll\nshow roll(6)\n';
+    const [t] = new FloorDocument(src, "main.floor", false).definition(src.lastIndexOf("roll"), (p) => files[p] ?? null);
+    expect([t.path, t.place.loc.line, t.place.loc.col]).toEqual(["dice.floor", 1, 8]);
+  });
+});

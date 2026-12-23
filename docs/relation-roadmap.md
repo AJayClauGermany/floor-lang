@@ -238,6 +238,48 @@ Asked as open questions, and answered with the default. Each says what would reo
 - **A fact counts once.** Two ways to the same fact are one fact. So a sum over `joint` is done one variable at a time only if each hidden weight follows from the variables that are named, which is checked against the tables. A table with two weights for one assignment is added up in full, as it means something else.
 - **What can differ.** The last digits of a sum of fractions, as in decision 14; in the tick where the rule gets too large, that can show as a change. And a calculation in the rule that fails is an error only if something needs that fact. The list needed them all.
 
+### 16. Everyday programs
+
+Asked after [74 exercises](exercism.md), and all built. Each is described in the [reference](language.md).
+
+| Question | Decided |
+|---|---|
+| How is text taken apart? | By helpers with names (`chars digit replace repeat pad_left pad_right`), in the characters a reader sees. A letter with its accent is one. How a runtime does that is its own business. It follows Unicode's tables, so two hosts with different versions can disagree about a new emoji. |
+| One form for failure | `Result(T, E)`, with `Ok` and `Error`. `map` and `and_then` work for it and for `Option`. |
+| Loops | Recursion stays the only one. A tail call is free. What stops a runaway loop is a number of calls, set by the host, or by `steps:` in the front matter. |
+| Whole numbers | `div(a, b)` rounds down, and `%` goes with it: `-7 % 3` is `2`. It was `-1`. |
+| Two messages that both pass one check | A warning. A handler that looks up a row and inserts one with the same key is told to keep it in the actor's state. |
+| Small notation | `numbered` and `windows`; either patterns; constants; patterns in lambdas; `[Number, String]` for a pair; `1e3`, `\r`, `\u{…}`; `forall [i, x] in …`; constructors in declared order; `now` in rules; `pub from … use`; Floor's own `log` and `exp`. |
+| The hint about repeats | Gone, as planned in [decision 10](#10-lists-keep-their-order-and-repeats). |
+
+### 17. The runtime says which effects there are
+
+**Decided:** a program can only ask for what its runtime offers. The runtime lists its effects, so there is always a finite set, and an `emit` of anything else is an error before the program runs.
+
+- **Not declared in the program.** A declaration there would say what the program hopes for. The runtime knows what it can do, and decides how.
+- **A list, or the handlers.** `Floor.start(source, { effects: { print } })` needs nothing more. With signatures, `"heater(room: String, power)"`, the arguments are checked too.
+- **For tools**, which only show effects, the front matter names those of the real runtime. It describes, and grants nothing.
+- **Events.** `received(who, go(_))` and `emitted(print(_))` are relations that hold for one tick. A message is written as it is sent. There is no `event` mark for a program's own relations: nothing has needed one.
+- **`emitted` only from outside.** A tick's effects aren't complete until its reactions have run, so a rule that read them could change them.
+
+### 18. Left as it is
+
+Asked, and answered with "not now". Each can come back with an example that needs it.
+
+| Question | Answer |
+|---|---|
+| Should a failed calculation be undefined instead of rejecting the tick? | No ([decision 8](#8-a-calculation-that-fails)) |
+| Sets and unique lists as types | No. A relation or `unique` has been enough |
+| An inverse that the program declares | Wait for an example that can't be solved from its body |
+| Working out a relation where it is used, though it could be listed | No. It makes speed hard to predict |
+| 10 million candidates as the limit | Keep it. A host can choose another |
+| The most likely assignment, one variable at a time; variables as data | When a model is too large to go through, or probability becomes a direction |
+| `--coordination`: which parts could run apart | When distribution is a direction |
+| Relations and functions chosen by data | The [dilemma](core.md#smaller-a-strategy-in-a-fact) has since asked for functions with a name. The rest waits |
+| Passing on a file's checks; more kinds of visibility | No |
+| Packages and versions | When a second repository wants a library |
+| Rules in WebAssembly, or a second runtime | While the language is changing, neither |
+
 ## Progress
 
 `npm test` covers the implemented examples and the stage 3a prototype.
@@ -320,7 +362,7 @@ Domains are unary relations, Boolean tests or integer spans. Spawning an actor w
 
 ## Open questions
 
-The ten questions that stood here are answered: 2 in [decision 8](#8-a-calculation-that-fails), 8 in [decision 11](#11-comparable-not-total) (the other library names stay), and the rest in [decision 12](#12-defaults-that-now-stand). Narrowing across rules, raised since, is [decision 13](#13-conditions-narrow-a-search-in-another-rule), probability [decision 14](#14-joint-distributions-are-ordinary-rules), and large joint rules [decision 15](#15-a-large-joint-rule-is-worked-out-where-it-is-used). These remain. None blocks what is implemented. [Open questions](questions.md) lists them with those of the other documents, and a suggestion for each.
+The ten questions that stood here are answered: 2 in [decision 8](#8-a-calculation-that-fails), 8 in [decision 11](#11-comparable-not-total) (the other library names stay), and the rest in [decision 12](#12-defaults-that-now-stand). Narrowing across rules, raised since, is [decision 13](#13-conditions-narrow-a-search-in-another-rule), probability [decision 14](#14-joint-distributions-are-ordinary-rules), and large joint rules [decision 15](#15-a-large-joint-rule-is-worked-out-where-it-is-used). Of these, all but the second have since been answered with the default given here ([decision 18](#18-left-as-it-is)). They are kept for what was weighed. [Open questions](questions.md) lists them with those of the other documents, and a suggestion for each.
 
 1. **Should a relation that can be listed be worked out where it is used too?** Listing 40,000 pairs so that one rule can keep one of them takes about 290 ms, and working them out there 0.3 ms. But listing is done once, and shows the facts in the playground.
    - *Options:* a word on the rule that asks for it; or let the planner decide from how it is used, which makes speed harder to predict.

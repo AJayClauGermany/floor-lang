@@ -7,6 +7,7 @@ Every Floor program below is checked with the documentation, and its tests have 
 | Question | Answer |
 |---|---|
 | Can a counterexample be found and replayed with ordinary rules? | Yes, for [a repeated game](#who-defected-first), [a strategy that fails late](#a-strategy-that-fails-late) and [elections](#a-voting-rule-that-passes-over-the-favourite). |
+| How far do rules alone go? | Through [a tournament](#a-tournament), and [every election](#the-smallest-election-that-goes-wrong) of up to five ballots. |
 | Does varying one input need anything new? | [No](#varying-one-input). `runUntil` and one compiled program are enough. |
 | Does counting rows need its own notation, for speed? | [No](#counting-ballots). Rows are quick to change. Counts per kind are quick at any size. |
 | Can a scenario be a row instead of a run? | [Yes](#one-row-for-each-world), and it agrees with replaying the story, also when looking for a missing scene. It has to be written as a model of its own, though. |
@@ -95,6 +96,37 @@ test "sly defects unprovoked in round 3, and only there" {
 
 `niceness_gap("sly", ["C", "C"])` is the failing prefix: two rounds of cooperation, then a defection. That is every opponent of fewer than 6 rounds, and says nothing about round 7. The histories double with each round, so this reaches about 15 rounds (1.4 seconds). A search over lists isn't narrowed; only one over whole numbers is.
 
+### A tournament
+
+Every strategy against every other, for ten rounds. There are no actors: a row holds what both have played so far, and a rule adds a round.
+
+```floor
+fn choose("copy", _, theirs) is theirs.last().getOr("C")
+fn choose("grudge", _, theirs) is if theirs.contains("D") then "D" else "C"
+fn choose("sly", _, theirs) is if len(theirs) = 2 then "D" else theirs.last().getOr("C")
+fn choose(_, _, _) is "D"
+fact strategy("copy"), strategy("grudge"), strategy("sly"), strategy("mean")
+
+fn payoff("C", "C") is 3
+fn payoff("C", "D") is 0
+fn payoff("D", "C") is 5
+fn payoff(_, _) is 1
+
+rule game(a, b, [], []) if strategy(a), strategy(b)
+rule game(a, b, mine ++ [choose(a, mine, theirs)], theirs ++ [choose(b, theirs, mine)]) if
+  game(a, b, mine, theirs), len(mine) < 10
+rule score(a, b, sum(mine.zip(theirs).map(([x, y]) => payoff(x, y)))) if game(a, b, mine, theirs), len(mine) = 10
+rule total(a, sum([s for score(a, b, s)])) if strategy(a)
+rule winner(a) if total(a, s), s = max([t for total(_, t)])
+
+test "copying wins, though it never beats anyone" {
+  expect winner("copy"), total("copy", 95), total("grudge", 86), total("sly", 66), total("mean", 52)
+  expect [a for score("copy", a, s), score(a, "copy", t), s > t] = []
+}
+```
+
+This is the shortest form of the game, and it shares nothing with [the match between actors](../examples/12-dilemma.floor) but the payoffs. [A smaller core](core.md#what-the-examples-lack) asks how to write it once.
+
 ### A voting rule that passes over the favourite
 
 ```floor
@@ -132,6 +164,37 @@ test "plurality can pass over a candidate who beats everyone" {
 A beats nobody and wins, with three first places out of seven. `condorcet_gap` takes any relation that elects someone, so the same property tests both rules. Finding no gap in Borda here is one profile, not a proof: Borda has gaps on others.
 
 `rank(p, v, c, 0)` names the ballot `v`. With `_` in its place, equal ballots would count once.
+
+### The smallest election that goes wrong
+
+The seven ballots above were made up to fail. Listing every election of up to five ballots finds the smallest that does. A profile is a list of orders by number, sorted, so that the same ballots in another order aren't counted again.
+
+```floor
+let orders is [["A", "B", "C"], ["A", "C", "B"], ["B", "A", "C"], ["B", "C", "A"], ["C", "A", "B"], ["C", "B", "A"]]
+fn order(i) is orders.nth(i).getOr([])
+rule profile([]) if true
+rule profile([i, ...rest]) if profile(rest), len(rest) < 5, i in range(0, 6), i <= rest.first().getOr(5)
+
+fn above([x, ...rest], a, b) is if x = a then true else if x = b then false else above(rest, a, b)
+fn above([], _, _) is false
+fn firsts(p, c) is len(p.filter(i => order(i).first() = Some(c)))
+fn prefer(p, a, b) is len(p.filter(i => order(i).above(a, b)))
+
+fact candidate("A"), candidate("B"), candidate("C")
+rule plurality(p, c) if profile(p), candidate(c), forall candidate(d) { firsts(p, c) >= firsts(p, d) }
+rule beats_all(p, c) if profile(p), candidate(c), forall candidate(d), d != c { prefer(p, c, d) > prefer(p, d, c) }
+rule gap(p, c) if beats_all(p, c), not plurality(p, c)
+
+test "five ballots are enough, and four aren't" {
+  expect 462 = len([p for profile(p)])
+  expect 5 = min([len(p) for gap(p, _)])
+  expect gap([0, 0, 3, 5, 5], "B")     // first places: A 2, B 1, C 2
+}
+```
+
+This covers every election of up to five ballots over three candidates, with a tie electing everyone in it. It says nothing about six.
+
+### More support can lose
 
 A property can also compare two elections. More support should never make a winner lose, but in a runoff it can:
 
@@ -267,7 +330,7 @@ The test runs the story itself with each of these inputs taken out, and compares
 | Can touch the real world | No | No: rows have no actors, messages or effects |
 | Can be wrong about the story | No | Yes, wherever the model differs from it |
 
-So replaying is right for "was it this scene?", and worlds are for choosing among many. Having both checked against each other is the safeguard. Doing it automatically, so that a program could be read as a model of itself, is an [open question](questions.md#4-what-comes-next).
+So replaying is right for "was it this scene?", and worlds are for choosing among many. Having both checked against each other is the safeguard. Doing it automatically, so that a program could be read as a model of itself, is an [open question](questions.md#1-what-the-five-examples-need).
 
 **Finding a scene** is the same question with other worlds. Suppose the third scene isn't written: one person goes somewhere, and Dov has to learn the secret. That is twelve candidates, and the program above needs four more rules:
 

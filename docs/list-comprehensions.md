@@ -15,7 +15,7 @@ What does someone who doesn't know Floor expect this to give?
 ```floor sketch
 test "today" {
   expect [x for x in [3, 1, 3]] = [1, 3]
-  expect [c for c in "hello".split("")].join() = "ehlo"
+  expect [c for c in "hello".chars()].join() = "ehlo"
 }
 ```
 
@@ -55,9 +55,9 @@ The prototype rewrites each `x in xs` to carry the element's position, then runs
 `perfect-numbers` and `word-count` relied on repeats being dropped, and would say `unique`. Five solutions get simpler. Here is `robot-simulator`, now and then:
 
 ```floor sketch
-for [i, letter] in zip(range(0, len(instructions)), instructions.split("")) { self <- step(letter) }
+for [i, letter] in instructions.chars().numbered(0) { self <- step(letter) }
 
-for letter in instructions.split("") { self <- step(letter) }
+for letter in instructions.chars() { self <- step(letter) }
 ```
 
 The seven rewritten solutions are now the ones in [examples/exercism](../examples/exercism).
@@ -113,13 +113,13 @@ In the order I would do them. The preview shows those marked *shown*, before and
 | | Change | Why | Size |
 |---|---|---|---|
 | 1 ✓ | **Fix the false cycle error**: a rule variable is taken for a function of the same name | [A bug](exercism.md#9-smaller-things), so there is nothing to design | Small |
-| 2 | **Text and list helpers**: `chars digit replace repeat pad_left pad_right numbered windows` (*shown*) | `split("")` is in 30 of 74 solutions, and six write their own `numbered` | A library. [A draft](../experiments/library/text-and-lists.floor) works today |
-| 3 | **`and_then` and `map` for options, and a shared `Result`** (*shown*) | Seven solutions declare the same `Ok \| Error` type | `and_then` is in the draft. `map` needs the built-in one to accept options |
-| 4 | **Free tail calls**, or a higher limit. (An error that names the limit is done) | Loops stop after 850 to 900 steps, and the message blames the program | Medium, in the interpreter |
-| 5 | **Warn when a handler inserts a row that its own guard looked up** | [Two messages in one tick can both pass](exercism.md#8-two-messages-in-one-tick-can-both-pass-a-check), and nothing shows it | Small, a check |
-| 6 | **Either patterns**: `"UUU" \| "UUC"` (*shown*) | Guards with `contains` hide what is really a table | Small, notation |
-| 7 | **Constants**: `let alphabet is …` (*shown*) | 11 solutions use a function without arguments | Small, notation |
-| 8 | **Patterns in lambdas**: `([x, y]) => x != y` (*shown*) | Clauses, `match` and `for` take them already. Less needed if A is accepted | Small, notation |
+| 2 ✓ | **Text and list helpers**: `chars digit replace repeat pad_left pad_right numbered windows` (*shown*) | `split("")` is in 30 of 74 solutions, and six write their own `numbered` | Built in, from [a draft](../experiments/library/text-and-lists.floor) |
+| 3 ✓ | **`and_then` and `map` for options, and a shared `Result`** (*shown*) | Seven solutions declare the same `Ok \| Error` type | Built in |
+| 4 ✓ | **Free tail calls**, or a higher limit. (An error that names the limit is done) | Loops stop after 850 to 900 steps, and the message blames the program | Tail calls are free, and a limit on calls stops a runaway loop |
+| 5 ✓ | **Warn when a handler inserts a row that its own guard looked up** | [Two messages in one tick can both pass](exercism.md#8-two-messages-in-one-tick-can-both-pass-a-check), and nothing shows it | Small, a check |
+| 6 ✓ | **Either patterns**: `"UUU" \| "UUC"` (*shown*) | Guards with `contains` hide what is really a table | Small, notation |
+| 7 ✓ | **Constants**: `let alphabet is …` (*shown*) | 11 solutions use a function without arguments | Small, notation |
+| 8 ✓ | **Patterns in lambdas**: `([x, y]) => x != y` (*shown*) | Clauses, `match` and `for` take them already. Less needed if A is accepted | Small, notation |
 | 9 | **Rules with an input** (*shown*, as a direction only) | Ten puzzles carry a name through every row, because rules see one fixed world | Large. Needs its own design, beside [hypothetical worlds](relation-roadmap.md#4-hypothetical-worlds) |
 
-1 is done, and the rest are among the [open questions](questions.md#1-everyday-programs). 1 to 5 add no syntax. 6 to 8 each make one more form legal, so they are worth deciding together.
+1 to 8 are done ([decision 16](relation-roadmap.md#16-everyday-programs)). 9 [waits](questions.md#4-later) for tests with a setup of their own.

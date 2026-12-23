@@ -49,8 +49,8 @@ So five things cross the boundary, and each belongs to one side:
 | The host brings | The program offers |
 |---|---|
 | **Ticks**: when time moves | **Inputs**: the messages its actors understand |
-| **Effects**: a handler for each `emit` name | **Signals**: watches, whose answers change from tick to tick |
-| (optional) **Budgets**: fuel, ticks per input, history kept | **Functions**: pure ones the host may call directly |
+| **Effects**: a handler for each `emit` name. What it has a handler for is what a program [may ask for](language.md#what-a-runtime-offers) | **Signals**: watches, whose answers change from tick to tick |
+| (optional) **Budgets**: calls per evaluation (`stepLimit`), ticks per input, history kept | **Functions**: pure ones the host may call directly |
 
 And the language makes five promises to every host, whatever the program:
 
@@ -66,7 +66,7 @@ Some things are deliberately **not** in the language, because only the host know
 - **Randomness.** Same reason: a host that wants dice sends a seed, in a message or as a fact. [`unstable_random`](language.md#the-standard-library) turns seeds into rolls, picks and shuffles, and the same seed gives the same ones, so a run with a seed in it can be replayed. The host decides where the seed comes from.
 - **What is in scope.** Every program has the [prelude](language.md#the-standard-library). The host decides which libraries are there without an import: `env: []` for none, or a list such as `env: ["unstable_math"]`. The default, `JS_ENV`, is every library but `unstable_random`. Importing something the environment already has changes nothing, so a program that imports all it uses runs in any environment.
 - **Where files are.** A program can [import from other files](language.md#imports-and-libraries), but Floor reads none itself. The host passes `compile`, `start` or `run` a `read(path)` that gives a file's text or `null`, and the program's own path as `file`, which imports are relative to. Without `read`, only libraries can be imported. A program's own component (`npm run component -- main.floor`) has the files it imports inside it. The component of the whole runtime loads one text, so a program loaded into that can import only libraries.
-- **I/O of any kind.** Floor programs `emit` requests; the host decides what `print`, `heater` or `save` mean. In a test the host can simply record them.
+- **I/O of any kind.** Floor programs `emit` requests; the host decides which there are, and what `print`, `heater` or `save` mean. An `emit` of one it doesn't have is an error when the program is compiled for it. In a test the host can simply record them.
 - **How long history is kept.** The runtime keeps every tick, which the playground and `why` need. A long-running service would keep a window, or write ticks to storage (ticks are already an event log). That is a budget the host should set.
 
 `hostContract(prog)` derives the contract from a compiled program. `npm run floor -- examples/06-effects.floor --host` prints:
@@ -415,7 +415,7 @@ The Python file knows nothing about Floor, and the component nothing about Pytho
 9. **The sandbox is complete only if the build says so.** componentize-js adds WASI imports (clocks, random, stdio, HTTP for `fetch`) by default, and the first component imported `wasi:http`: a Floor program could not use it, but a host had to provide it. Disabling them all costs nothing, and makes the component's import list exactly the program's effects.
 10. **Recursive declared types didn't check (fixed).** `type Tree = Leaf | Node(l: Tree, r: Tree)` with `fn mirror(t: Tree): Tree` failed with "Argument 't' of mirror is declared Tree, but r could be Tree": declared types were expanded a fixed depth and then cut off to "anything", so a value one level down no longer fit the declaration. Now the cut keeps the declared type's name (`Ty.named`), which `within` and `meet` expand when they need to, assuming a pair they are already deciding (as is usual for recursive types); and a constructor built with a declared field holds that field's declared type, so recursive values stay finite.
 11. **History is unbounded.** A host embedding Floor in a long-running service needs to choose how many ticks to keep. `why` explanations and `prev`, `once` and `historically` need different amounts, which makes this a real design question rather than a setting.
-12. **The interpreter's depth limit isn't its only one.** It stops at 3,000 nested calls, but its JavaScript stack can run out first. Through lambdas, each call costs more stack. In a test, `down(1000)` (2,000 calls deep) ran out of stack, and so did `down(400)`, though `down(500)` didn't: it depends on what the JIT has compiled. The module counts the same 3,000 levels and reaches them, so near that depth a compiled function can answer where the interpreter reports "Recursion too deep". The interpreter is the one that isn't deterministic there. An explicit stack, or fuel for the interpreter too (next step 8), would give both one limit.
+12. **The interpreter's depth limit isn't its only one.** It stops at 3,000 nested calls, but its JavaScript stack can run out first. Through lambdas, each call costs more stack. In a test, `down(1000)` (2,000 calls deep) ran out of stack, and so did `down(400)`, though `down(500)` didn't: it depends on what the JIT has compiled. The module counts the same 3,000 levels and reaches them, so near that depth a compiled function can answer where the interpreter reports "Recursion too deep". The interpreter is the one that isn't deterministic there. **Mostly fixed:** a tail call takes the place of its caller in both, and both count calls against one budget (`stepLimit`), so a loop stops at the same call. Only calls that wait for a result are still limited by the stack. An explicit stack would settle those too.
 
 ## Ways to ship the implementation
 
@@ -447,7 +447,7 @@ The prototype stops here. This is what it leaves open, so later work can pick it
 - A JavaScript host copies strings in and out one code unit at a time (`wasm:js-string` would remove the copy), and numbers in fields and items are boxed. Typed fields, where declarations say what they hold, are an optimisation left out.
 - The interpreter's own stack can run out before its depth limit, where the module doesn't (finding 12) [8].
 
-**Not started:** rules compiled to WebAssembly [9]; declared host effects [6]; history retention as a host budget [7]; a second runtime against the laws [10].
+**Not started:** rules compiled to WebAssembly [9]; history retention as a host budget [7]; a second runtime against the laws [10].
 
 ## Next steps
 

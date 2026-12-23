@@ -65,6 +65,15 @@ show [3, 1, 2] |> sort |> first
 show fold([1, 2, 3], 0, (acc, x) => acc + x)
 show typeOf("hi")
 
+// A name for a value, worked out once.
+let vowels = "aeiou"
+show [c | c in chars("floor"), contains(vowels, c)]
+
+// Recursion is the loop. A call that comes last costs nothing, so this can
+// go round as often as it likes. div rounds down, and % is what is left.
+fn halvings(n, times) = if n <= 1 then times else n |> div(2) |> halvings(times + 1)
+show halvings(1000, 0)
+
 // ── 3. Types and pattern matching ────────────────────────────────
 // An algebraic data type: a shape is one of these.
 type Shape = Circle(r) | Rect(w, h)
@@ -94,6 +103,11 @@ fn cost(base: Number, s: Size): Number = match s {
 fn half(n: Number): Option(Number) = if n % 2 == 0 then Some(n / 2) else None
 show [cost(300, Small), cost(300, Large(50))]
 show getOr(half(7), 0)
+
+// Ok or Error, when it matters what went wrong. and_then goes on if all is well.
+fn share(n, among): Result(Number, String) = if among == 0 then Error("nobody") else Ok(n / among)
+show and_then(share(12, 3), n => share(n, 2))
+show and_then(share(12, 0), n => share(n, 2))
 
 // ── 4. Facts and rules ───────────────────────────────────────────
 // A relation is a set of rows. Facts are rows you state.
@@ -272,6 +286,8 @@ test "the bakery over time" {
   expect always not sold("pie", _, _)
   expect just_opened(b) leads to sold(_, _, _) within 1
   expect sold(_, _, _) only after opened(@bakery, _)
+  expect sold(item, _, _) only after received(@bakery, order(item, _))  // a message, as it is sent
+  expect always not emitted(print(""))  // and an effect
 }
 
 // ── 11. Imports ──────────────────────────────────────────────────

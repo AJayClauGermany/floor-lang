@@ -29,7 +29,8 @@
 //
 // Everything but a number or a boolean is a WebAssembly garbage-collected value (GC,
 // in WebAssembly 3.0). A string is an array of UTF-16 code units, as in JavaScript, so
-// `len` and `<` agree with the interpreter. An actor is a struct holding its id. A
+// `<` agrees with the interpreter. `len` counts characters as a reader sees them, which is
+// the same for text without combining marks or joined codes; any other is left to the interpreter. An actor is a struct holding its id. A
 // constructor value is a struct holding a tag and its fields. A field can hold any
 // kind of value, as in Floor (`Some(1)`, `Some("a")`, `Some(Calm)`), so each is an
 // `anyref`: a boxed number, a boolean as an `i31ref`, or a reference to any of the
@@ -54,9 +55,8 @@
 // A compiled function gives exactly the interpreter's answer. It runs only when its
 // arguments have the kinds it was compiled for, and anything that would be an error
 // (division by zero, a match with no arm, recursion too deep) traps, and the call is
-// run again in the interpreter, which reports the error in its own words. The one error
-// of its own is running out of fuel: a budget of calls the host sets, a resource limit
-// that the interpreter doesn't have.
+// run again in the interpreter, which reports the error in its own words. Calls count
+// against the interpreter's own budget (`stepLimit`), so a loop stops at the same call in both.
 
 import { powFunc, remFunc } from "./math.ts";
 import type { BodyItem, Decl, Expr, TypeExpr } from "../core/model.ts";

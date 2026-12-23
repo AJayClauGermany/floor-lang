@@ -65,6 +65,15 @@ sh [3, 1, 2].sort().first()
 sh [1, 2, 3].fold(0, |acc, x| acc + x)
 sh typeOf("hi")
 
+# A name for a value, worked out once.
+my vowels = "aeiou"
+sh [c | c in "floor".chars(), vowels.contains(c)]
+
+# Recursion is the loop. A call that comes last costs nothing, so this can
+# go round as often as it likes. div rounds down, and % is what is left.
+fn halvings(n, times) = !(n > 1) ? times : halvings(div(n, 2), times + 1)
+sh halvings(1000, 0)
+
 # ── 3. Types and pattern matching ────────────────────────────────
 # An algebraic data type: a shape is one of these.
 ty Shape = Circle(r) | Rect(w, h)
@@ -94,6 +103,11 @@ fn cost(base: Number, s: Size): Number = mt s {
 fn half(n: Number): Option(Number) = n % 2 = 0 ? Some(n / 2) : None
 sh [cost(300, Small), cost(300, Large(50))]
 sh half(7).getOr(0)
+
+# Ok or Error, when it matters what went wrong. and_then goes on if all is well.
+fn share(n, among): Result(Number, String) = among = 0 ? Error("nobody") : Ok(n / among)
+sh share(12, 3).and_then(|n| share(n, 2))
+sh share(12, 0).and_then(|n| share(n, 2))
 
 # ── 4. Facts and rules ───────────────────────────────────────────
 # A relation is a set of rows. Facts are rows you state.
@@ -272,6 +286,8 @@ ts "the bakery over time" {
   ex al !sold("pie", _, _)
   ex just_opened(b) to sold(_, _, _) wi 1
   ex sold(_, _, _) af opened(@bakery, _)
+  ex sold(item, _, _) af received(@bakery, order(item, _))  # a message, as it is sent
+  ex al !emitted(print(""))  # and an effect
 }
 
 # ── 11. Imports ──────────────────────────────────────────────────

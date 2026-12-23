@@ -65,6 +65,15 @@ syntax: lisp
 (show (fold [1 2 3] 0 (fn [acc x] (+ acc x))))
 (show (typeOf "hi"))
 
+; A name for a value, worked out once.
+(let vowels "aeiou")
+(show (comp c (in c (chars "floor")) (contains vowels c)))
+
+; Recursion is the loop. A call that comes last costs nothing, so this can
+; go round as often as it likes. div rounds down, and % is what is left.
+(fn halvings [n times] (if (<= n 1) times (halvings (div n 2) (+ times 1))))
+(show (halvings 1000 0))
+
 ; ── 3. Types and pattern matching ────────────────────────────────
 ; An algebraic data type: a shape is one of these.
 (type Shape (Circle r) (Rect w h))
@@ -90,6 +99,12 @@ syntax: lisp
 (fn half [n: Number] : (Option Number) (if (== (% n 2) 0) (Some (/ n 2)) None))
 (show [(cost 300 Small) (cost 300 (Large 50))])
 (show (getOr (half 7) 0))
+
+; Ok or Error, when it matters what went wrong. and_then goes on if all is well.
+(fn share [n among] : (Result Number String)
+  (if (== among 0) (Error "nobody") (Ok (/ n among))))
+(show (and_then (share 12 3) (fn [n] (share n 2))))
+(show (and_then (share 12 0) (fn [n] (share n 2))))
 
 ; ── 4. Facts and rules ───────────────────────────────────────────
 ; A relation is a set of rows. Facts are rows you state.
@@ -329,12 +344,16 @@ syntax: lisp
 ; (with p's variables). `q only after p`: q never holds before p has.
 ; at every tick
 ; at some tick
+; a message, as it is sent
+; and an effect
 (test "the bakery over time"
   (expect always (Bakery @bakery))
   (expect eventually (spender "Ben" _))
   (expect always not (sold "pie" _ _))
   (expect (just_opened b) leads-to (sold _ _ _) within 1)
-  (expect (sold _ _ _) only-after (opened @bakery _)))
+  (expect (sold _ _ _) only-after (opened @bakery _))
+  (expect (sold item _ _) only-after (received @bakery (order item _)))
+  (expect always not (emitted (print ""))))
 
 ; ── 11. Imports ──────────────────────────────────────────────────
 ; `from … use …` lists the names to bring in, from a library (a bare name)

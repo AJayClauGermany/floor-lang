@@ -313,6 +313,7 @@ npm test
 | [Parallel values](docs/parallel-values.md), [Relations as values](docs/first-class.md) | Research for the roadmap: three ways to carry alternatives through expressions, compared on the same behaviours, and what storing a relation, function, expression or constraint as a value would mean. Prototypes in `experiments/`, checked by `tests/alternatives.test.ts`; nothing in `src/` uses them |
 | [List comprehensions](docs/list-comprehensions.md) | A proposal, not in the language: going through a list keeps its order and repeats. What that would change, the alternatives, and what else the Exercism solutions suggest. `npx vite experiments/preview` shows it in the editor |
 | [Open questions](docs/questions.md) | Everything that waits for a decision, with a suggestion for each |
+| [A smaller core](docs/core.md) | What the motivating examples still lack, and what could be cut to make room |
 | [What the design examples showed](docs/experiments.md) | Counterexamples, varying one input, counting ballots, scenarios as rows and late news, with programs and measurements |
 | `docs/foundations.md` | The theory under each paradigm (lambda calculus, first-order and higher-order logic, synchronous languages and temporal logic, actors and Erlang), what Floor has of it, and what to bring in |
 

@@ -9,9 +9,9 @@
 
 As in design-next.md, each proposal says where the idea comes from, how it fits Floor's model (immutable facts that change between ticks), what it would cost, and what it would do for learners. Code uses Floor's default syntax; new notation would go through the syntax layer like everything else.
 
-**Progress.** Items 1–5, 9, 16 and the first half of 15 of the [suggested order](#suggested-order) are done. Items 6, 7, 8, 10 to 14 and hypothetical queries need a yes first, and are listed with the other [open questions](questions.md#4-what-comes-next). The first five:
+**Progress.** Items 1–6, 9, 16 and the first half of 15 of the [suggested order](#suggested-order) are done. Items 7, 8, 10 to 14 and hypothetical queries need a yes first, and are listed with the other [open questions](questions.md#4-later). The first five:
 
-- **Runaway recursion** (`semantics/interp.ts`). A function that recurses until the host's stack runs out now fails with "Recursion too deep in f", at the outermost call, so the rule's tick rolls back or the handler fails, and the program carries on. The depth counter, which went negative after its limit tripped, unwinds correctly. In Node the stack runs out at about 850 nested calls of a simple function, below the 3,000 limit; raising that would need an interpreter that uses less stack per call, which is not part of this step.
+- **Runaway recursion** (`semantics/interp.ts`). A function that recurses until the host's stack runs out now fails with "Recursion too deep in f", at the outermost call, so the rule's tick rolls back or the handler fails, and the program carries on. The depth counter, which went negative after its limit tripped, unwinds correctly. A call in tail position has since become free, and a budget of calls stops a loop that never ends. Other calls still nest on the host's stack, which in Node holds about 850 of a simple function, below the 3,000 limit.
 - **Laws** (`tests/laws.test.ts`). Each law in [Part 5](#part-5-laws) has its own test group. Message-order independence is checked on every example by reordering each tick's messages to different actors (a `deliveryOrder` runtime option for tests), with two tests showing the exceptions: an insert and a delete of the same fact, and two upserts of one key.
 - **Past-time operators** (`semantics/temporal.ts`, described in [language.md](language.md#queries) and [design.md](design.md#the-reactive-core)). `once rel(...)`, `historically rel(...)` and `q since r` work in every syntax preset, in rules, checks, reactions, watches, comprehensions and tests, and `once`/`historically` in the console. Each is a hidden relation computed by two rules over `prev`. 1,000 random programs that use them match evaluation from scratch at every tick, and the story example remembers a grudge with `once`. `within N` is not done: it needs a counter per row, and `once` with a tick column covers most of its uses.
 - **First-order queries** (`semantics/formulas.ts`, described in [language.md](language.md#queries)). `and`, `or` and `not` combine relations in any query, and `forall q { r }` says "every". `or` at the top of a rule body splits the rule, so recursion through it works; elsewhere, and for `forall` and `not (…)`, the formula becomes a comprehension under `empty` or `in`, which the engine already stratifies and maintains incrementally. No `exists` keyword was needed: a query's variables are already existential, and `not (a and b)` is `not exists`. Explanations print each formula as written, and "why not" names a counterexample to a `forall`.
@@ -19,7 +19,7 @@ As in design-next.md, each proposal says where the idea comes from, how it fits 
 
 **Notes for later.** Limits of items 1–5, and what they leave open:
 
-- **Recursion depth.** In Node a simple function runs out of stack at about 850 nested calls, below the interpreter's 3,000 limit. It fails cleanly, but deep recursion (a long list walked by hand) needs an interpreter that uses less stack per call, or a trampoline for tail calls.
+- **Recursion depth.** A loop written with tail calls has no limit but the budget of calls. In Node a simple function that isn't one runs out of stack at about 850 nested calls, below the interpreter's 3,000 limit. It fails cleanly, but deep recursion (a long list walked by hand) needs an interpreter that uses less stack per call, or a trampoline for tail calls.
 - **`within N`** (3.1) is not done: it needs a counter per row. `once` with a tick column covers most uses.
 - **`forall` is a query item**, not an expression: it can't follow `if` in a handler (use `for`, or a comprehension), and `not (forall …)` doesn't parse. Write the counterexample instead: `not (forall q { r })` is `q, not r` under `not (…)`.
 - **A rule split at its `or`** is two rules inside the engine. Explanations and effects show one rule, but "why not" lists each side's miss separately (deliberately).
@@ -363,6 +363,8 @@ test "Ben is told" { expect received(@ben, learn("map", _)) by 6 }
 
 This needs a value for a message: a built-in constructor per message name, or a `Msg(name, args)` value. It is also what a catch-all handler (4.1) receives and what `expect emitted print(_)` (effects.md step 4) checks, so it is one feature that three proposals need. The log stays out of tick-0 rules and is read like `prev`, so it can't create a cycle with the handlers that produced it. **Cost:** S–M.
 
+**Done** (`semantics/events.ts`), the second part: [`received` and `emitted`](language.md#events). A message is a value named after itself. A tick's messages are handled before its rules are worked out, so `received` reads this tick and makes no cycle. `emitted` is only for tests and questions, since reactions add to it. No relation has needed the `event` mark.
+
 ### 3.4 Effects and coeffects
 
 **From:** Moggi's monads (1991), algebraic effects and handlers (Plotkin and Pretnar 2009; Bauer and Pretnar 2015), and *coeffects* (Petricek, Orchard and Mycroft 2014), which track what code *requires* of its context rather than what it *does* to the world.
@@ -566,7 +568,7 @@ Stating each law in a test's title, and checking it on every example, is the mos
 | 3 ✓ | Past-time operators: `once`, `historically`, `since` (`within` not done) | 3.1 | Rules over history; most of "what did Ana know in scene 3?" | S |
 | 4 ✓ | `forall`, `or` in queries (Lloyd–Topor; `exists` not needed) | 2.1 | First-order logic as learners know it | S–M |
 | 5 ✓ | Handler clauses with patterns and guards; `sender` | 4.1, 4.3 | Erlang-style objects; simpler request–reply | S |
-| 6 | Event relations and the message log as facts | 3.3 | Logic sees events; `expect received`/`emitted` in tests | S–M |
+| 6 ✓ | The message log as facts: [`received` and `emitted`](language.md#events) (`event` as a mark for other relations: not done) | 3.3 | Logic sees events; `expect received`/`emitted` in tests | S–M |
 | 7 | Failure as facts: `failed`, `stop`, `restart` | 4.4 | Supervision written as rules | M |
 | 8 | `--coordination` report | 4.7 | CALM made visible; groundwork for distribution | S |
 | 9 ✓ | Future-time patterns in tests: `always`, `leads to … within`, `only after` | 3.2 | Specifications learners can write | S–M |

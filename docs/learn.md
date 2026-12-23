@@ -80,6 +80,15 @@ show [3, 1, 2].sort().first()
 show fold([1, 2, 3], 0, (acc, x) => acc + x)
 show typeOf("hi")
 
+// A name for a value, worked out once.
+let vowels is "aeiou"
+show [c for c in "floor".chars() if vowels.contains(c)]
+
+// Recursion is the loop. A call that comes last costs nothing, so this can
+// go round as often as it likes. div rounds down, and % is what is left.
+fn halvings(n, times) is if n <= 1 then times else halvings(div(n, 2), times + 1)
+show halvings(1000, 0)
+
 // ── 3. Types and pattern matching ────────────────────────────────
 // An algebraic data type: a shape is one of these.
 type Shape is Circle(r) | Rect(w, h)
@@ -109,6 +118,11 @@ fn cost(base: Number, s: Size): Number is match s {
 fn half(n: Number): Option(Number) is if n % 2 = 0 then Some(n / 2) else None
 show [cost(300, Small), cost(300, Large(50))]
 show half(7).getOr(0)
+
+// Ok or Error, when it matters what went wrong. and_then goes on if all is well.
+fn share(n, among): Result(Number, String) is if among = 0 then Error("nobody") else Ok(n / among)
+show share(12, 3).and_then(n => share(n, 2))
+show share(12, 0).and_then(n => share(n, 2))
 
 // ── 4. Facts and rules ───────────────────────────────────────────
 // A relation is a set of rows. Facts are rows you state.
@@ -286,6 +300,8 @@ test "the bakery over time" {
   expect always not sold("pie", _, _)
   expect just_opened(b) leads to sold(_, _, _) within 1
   expect sold(_, _, _) only after opened(@bakery, _)
+  expect sold(item, _, _) only after received(@bakery, order(item, _))   // a message, as it is sent
+  expect always not emitted(print(""))                                   // and an effect
 }
 
 // ── 11. Imports ──────────────────────────────────────────────────
@@ -358,6 +374,7 @@ fun double(x) = x * 2
 - **`syntax`** is a preset: `recommended`, `subject-first`, `classic`, `python`, `javascript`, `ruby`, `haskell` or `minimal`. Or it is a number, a *version of the default syntax*.
 - **Options**, one per line, change single features on top of it. Their names and values are the ones in the playground's Syntax tab and in `SyntaxOptions`: `blocks` (`braces`, `indent`, `end`), `comments` (`slash`, `hash`, `dash`), `interpolation`, `lambda`, `conditional`, `match`, `chains`, `logicOps`, `definition` (`is`, `equals`), `equality` (`single`, `double`), `comparisons`, `concat`, `spread`, `rules`, `subjectFirst` (`true`, `false`), `clauseKeywords` (`true`, `false`), `comprehension`, `send`, `assign`, `implements`, `spawn`, `updates`. [syntax-survey.md](syntax-survey.md) lists every choice.
 - **`words:`** respells keywords, one indented `concept: spelling` per line.
+- **`effects:`** names the [effects of the runtime](language.md#what-a-runtime-offers) the program is for, and **`steps:`** gives it [more room for loops](language.md#loops).
 - Front matter looks the same whatever syntax the file is in: `#` comments, `key: value`, values bare or quoted. It must be the very first thing in the file. Errors in it point at its own lines, and the program's line numbers are the file's.
 
 ### Versions of the default syntax
@@ -372,4 +389,4 @@ A file **without** front matter is in the latest default syntax. The default is 
 
 When the default changes again it gets the next number, and `syntax: 3` goes on reading exactly as it does today. Nobody has to name the notation they use: no front matter means "the current default", and a number means "the default as it was then". `--convert recommended --pin` writes `syntax: 3` rather than `syntax: recommended`.
 
-Front matter only chooses the notation. The same program written in two syntaxes is the same program: Floor checks this whenever it converts one.
+A syntax only chooses the notation. The same program written in two syntaxes is the same program: Floor checks this whenever it converts one.

@@ -98,7 +98,7 @@ Rows are grouped into four **tiers**, the steps from computing to changing the w
 | Tier | Effects | Where |
 |---|---|---|
 | pure | none | functions, initial values, facts, `show`, top-level `spawn` arguments |
-| reads | `reads`, `time` | rules (`reads` only), checks, watches, tests |
+| reads | `reads`, `time` | rules (`time` only in the rule itself), checks, watches, tests |
 | requests | + `sends`, `emits` | `when` reactions, input from outside (console, host) |
 | changes | + `state`, `writes`, `spawns` | handlers (all seven), `at` blocks (all but `state`) |
 
@@ -108,7 +108,6 @@ Rows are grouped into four **tiers**, the steps from computing to changing the w
 
 ```
 A 'when' reaction can't insert into 'foo': it may only read facts, read the clock, send messages and emit effects. In Floor, rules only request actions: send a message to an actor that owns this change.
-A rule can't use 'now': it may only read facts. Rules read the clock as a relation: now(t).
 Function 'bad' reads 'p', but functions are pure. Pass the data in as an argument, write a rule, or declare that it reads: fn bad(…) ! reads.
 An at block can't use 'self': it may only read facts, read the clock, insert and delete facts, create actors, send messages and emit effects. 'self' and ':=' only exist inside an actor's handlers.
 ```
@@ -196,7 +195,7 @@ The checker lost about 40 lines of special cases. `effects.ts` is about 400 line
 Writing every context's row in one place made three things visible.
 
 1. **`at` blocks and console input disagree.** Both are "input from the outside world", but an `at` block may insert, delete and spawn, while the console may only send and emit (it says "facts change through actors"). The options were to make `at` blocks match the console (so "only actors change facts" holds everywhere, but scenes set with `at N { insert … }` would have to go through an actor), to let the console insert too, or to keep both. **Decision for now: keep both, and name the difference.** An `at` block is scene setup written by the program's author, so it may change facts directly; console and host input is live input from a user, so it may only ask, like a reaction. To revisit once the effect system has been used more.
-2. **The clock has two spellings.** A rule may read the clock as the relation `now(t)` but not as the expression `now`, while checks and watches may use both. The effect is the same (`reads` of the clock), so `now` in a rule could simply mean a read of the `now` relation; the engine would then re-run such a rule each tick, as it already does for `now(t)`. That would remove a rule rather than explain it.
+2. **The clock had two spellings (fixed).** `now` in a rule now means what is proposed here. A rule could read the clock as the relation `now(t)` but not as the expression `now`, while checks and watches could use both. The effect is the same (`reads` of the clock), so `now` in a rule could simply mean a read of the `now` relation; the engine would then re-run such a rule each tick, as it already does for `now(t)`. That would remove a rule rather than explain it.
 3. **A bug (fixed): a function value stored in state read an old snapshot.** A lambda made in a handler captured that handler's context (`Closure.ctx`). Stored in a state field and called in a later tick, it still read the database of the tick it was made in:
 
    ```floor sketch
@@ -230,10 +229,10 @@ Writing every context's row in one place made three things visible.
 
 Smallest first. Each step is independent.
 
-1. **Let `now` in a rule mean `now(t)`**, removing the clock's second spelling. (Whether `at` blocks may write facts is decided for now: they may. Revisit after more use.)
+1. ~~Let `now` in a rule mean `now(t)`~~: **done**. (Whether `at` blocks may write facts is decided for now: they may. Revisit after more use.)
 2. ~~Key reads through function arguments~~: **done**, see [above](#running-reading-functions).
 3. **Effects in interfaces.** `interface Account { deposit(amount) ! state }` would let a send to *any* account be checked against what accounts may do, as handler parameter types already come from interfaces.
-4. **Declared host effects.** Today any `emit name(...)` is accepted. Declaring them (`effect print(msg: String)`, like Unison's abilities or a Roc platform) would let the checker catch typos and wrong arguments, and let tests and hosts *handle* them: `expect emitted print(_) at 5`, or a host that replaces `print` in a test. This is the first place Floor would gain real algebraic-effect *handlers*, and the most useful one.
+4. ~~Declared host effects~~: **done**, with [the runtime declaring them](language.md#what-a-runtime-offers) and not the program ([decision 17](relation-roadmap.md#17-the-runtime-says-which-effects-there-are)). What was proposed: any `emit name(...)` was accepted. Declaring them (`effect print(msg: String)`, like Unison's abilities or a Roc platform) would let the checker catch typos and wrong arguments, and let tests and hosts *handle* them: `expect emitted print(_) at 5`, or a host that replaces `print` in a test. Tests read them as [events](language.md#events). A test that *answers* an effect in place of the host is not done.
 5. **Handlers inside programs, for choice.** [design.md](design.md#open-questions-and-next-steps) lists "find *a* plan" as an open question. A `choose` effect with a handler that backtracks (or one that collects every choice) is the classic algebraic-effects answer, and would fit inside a test or a planning query without touching the tick.
 
 Full user-defined effects with handlers everywhere (Koka's model) are not recommended yet: the tick already handles everything a program does, and the gains above come from naming and checking effects, not from letting programs reinterpret them.
