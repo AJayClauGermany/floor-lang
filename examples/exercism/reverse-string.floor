@@ -6,4 +6,5 @@ test "reversed" {
   expect reversed("") = ""
   expect reversed("Ramen") = "nemaR"
   expect reversed("I'm hungry!") = "!yrgnuh m'I"
+  expect reversed("Würstchenstand") = "dnatsnehctsrüW"
 }

@@ -204,9 +204,9 @@ describe("law: rule evaluation terminates, or the tick fails", () => {
     at 3 { @a <- go(1) }
   `;
   it("a looping function in a rule rolls back its tick instead of crashing", () => {
-    const rt = Floor.run(src);
+    const rt = Floor.run(src, { stepLimit: 100_000 });
     expect(rt.history.map((r) => r.rejected)).toEqual([false, false, true, false]);
-    expect(rt.history[2].errors[0].message).toMatch(/Recursion too deep in forever/);
+    expect(rt.history[2].errors[0].message).toMatch(/forever was stopped after 100,000 calls/);
     expect(rows(rt.history[3].derived.get("ok"))).toBe("100");
   });
   it("a looping function in a handler fails that handler only", () => {
@@ -216,13 +216,13 @@ describe("law: rule evaluation terminates, or the tick fails", () => {
       spawn @a = A()
       spawn @b = A()
       at 1 { @a <- go()  @b <- inc() }
-    `);
+    `, { stepLimit: 100_000 });
     expect(rt.history[1].messages.map((m) => m.status)).toEqual(["error", "handled"]);
     expect(show(rt.history[1].actors.get("b")!.fields.get("n")!)).toBe("1");
   });
   it("the depth counter recovers after a failure", () => {
     const rt = Floor.run(`
-      fn forever(x) = forever(x + 1)
+      fn forever(x) = 1 + forever(x + 1)
       fn down(n) = if n == 0 then 0 else 1 + down(n - 1)
       show forever(0)
       show down(300)

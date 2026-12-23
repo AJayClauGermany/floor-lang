@@ -62,7 +62,7 @@ import { powFunc, remFunc } from "./math.ts";
 import type { BodyItem, Decl, Expr, TypeExpr } from "../core/model.ts";
 import { FloorError } from "../core/errors.ts";
 import type { CompiledProgram } from "../semantics/checker.ts";
-import { MAX_CALLS, refs, type Ctx, type Interp } from "../semantics/interp.ts";
+import { MAX_CALLS, STEP_LIMIT, refs, type Ctx, type Interp } from "../semantics/interp.ts";
 import type { Ty } from "../semantics/types.ts";
 import { BUILTINS } from "../semantics/builtins.ts";
 import { Builtin, Closure, Ctor, Env, Rec, Ref, compare, tupleKey, type CtorPlace, type Value } from "../semantics/values.ts";
@@ -497,7 +497,7 @@ class Inference {
 
 // ---------------------------------------------------------------- code
 
-const G_DEPTH = 0, G_FUEL = 1, G_TRAP = 2, G_FIRST_TEXT = 3;
+const G_DEPTH = 0, G_FUEL = 1, G_TRAP = 2, G_FIRST_CONSTANT = 3;
 /** Helpers only the module's own code calls; the others are for its host. */
 const INTERNAL = new Set([
   "floor:rem", "floor:pow", "floor:text-eq", "floor:text-cmp", "floor:text-cat", "floor:text-chars", "floor:join", "floor:num-text", "floor:quote", "floor:show", "floor:display", "floor:find", "floor:eq", "floor:rank", "floor:compare", "floor:concat", "floor:slice", "floor:merge", "floor:get",
@@ -528,6 +528,8 @@ class Gen {
   constructor(
     private inf: Inference,
     private order: string[],
+    /** constants whose value is kept once worked out, each in a global */
+    private kept: readonly string[],
     /** whether any compiled function uses a value other than a number or a boolean */
     readonly gc: boolean,
     /** every constructor, if `gc` */
@@ -552,9 +554,11 @@ class Gen {
   /** Push the string constant `s`. */
   private text(c: Code, s: string) {
     let g = this.texts.get(s);
-    if (g === undefined) { g = G_FIRST_TEXT + this.texts.size; this.texts.set(s, g); }
+    if (g === undefined) { g = G_FIRST_CONSTANT + this.kept.length + this.texts.size; this.texts.set(s, g); }
     return c.gget(g);
   }
+
+  constantGlobals(): Global[] { return this.kept.map(() => ({ type: "anyref", mutable: true, init: new Code().op(OP.refNull, 0x6e) })); }
 
   /** The globals holding string constants, in order: call it after every function is generated. */
   textGlobals(): Global[] {
@@ -1367,11 +1371,26 @@ class Gen {
     const params = f.params.map(kindOf);
     const local = (k: Kind) => { locals.push(VT[k]); return params.length + locals.length - 1; };
     const code = new Code();
-    this.prologue(code);
-    const scope = new Map(f.decl.params.map((p, i) => [p, i] as const));
-    this.expr(f.decl.body, scope, code, local);
-    this.epilogue(code);
-    return { type: { params: params.map((k) => VT[k]), results: [VT[kindOf(f.result)]] }, locals, code, export: f.decl.name };
+    const result = kindOf(f.result);
+    if (f.decl.constant) {
+      // a constant isn't a call: it is worked out once, and whoever needs it first isn't charged
+      const at = this.kept.indexOf(f.decl.name);
+      if (at < 0) this.expr(f.decl.body, new Map(), code, local);
+      else {
+        const fuel = (locals.push("i64"), locals.length - 1);
+        code.gget(G_FIRST_CONSTANT + at).op(OP.refIsNull).begin("if").gget(G_FUEL).set(fuel).i64(STEP_LIMIT).gset(G_FUEL);
+        this.expr(f.decl.body, new Map(), code, local);
+        this.box(code, result);
+        code.gset(G_FIRST_CONSTANT + at).get(fuel).gset(G_FUEL).op(OP.end).gget(G_FIRST_CONSTANT + at);
+        this.unbox(code, result);
+      }
+    } else {
+      this.prologue(code);
+      const scope = new Map(f.decl.params.map((p, i) => [p, i] as const));
+      this.expr(f.decl.body, scope, code, local, true);
+      this.epilogue(code);
+    }
+    return { type: { params: params.map((k) => VT[k]), results: [VT[result]] }, locals, code, export: f.decl.name };
   }
 
   /** The interpreter's depth limit, then one unit of fuel: every function a call runs, named or a lambda, starts so. */
@@ -1424,8 +1443,9 @@ class Gen {
 
   private kind(e: Expr): Kind { return kindOf(this.inf.kinds.get(e)!); }
 
-  private expr(e: Expr, scope: Map<string, number>, c: Code, local: (k: Kind) => number): void {
-    const go = (x: Expr, s = scope) => this.expr(x, s, c, local);
+  /** With `tail`, `e` is where a function ends: a call of a named function there takes its place, as in the interpreter. */
+  private expr(e: Expr, scope: Map<string, number>, c: Code, local: (k: Kind) => number, tail = false): void {
+    const go = (x: Expr, s = scope, last = false) => this.expr(x, s, c, local, last);
     switch (e.k) {
       case "num": c.f64(e.v); return;
       case "bool": c.i32(e.v ? 1 : 0); return;
@@ -1472,7 +1492,7 @@ class Gen {
         if (op === "and" || op === "or") {
           go(e.l);
           c.begin("if", "i32");
-          if (op === "and") { go(e.r); c.op(OP.else).i32(0); } else { c.i32(1).op(OP.else); go(e.r); }
+          if (op === "and") { go(e.r, scope, tail); c.op(OP.else).i32(0); } else { c.i32(1).op(OP.else); go(e.r, scope, tail); }
           c.op(OP.end);
           return;
         }
@@ -1528,17 +1548,17 @@ class Gen {
       case "if":
         go(e.cond);
         c.begin("if", VT[this.kind(e)]);
-        go(e.t);
+        go(e.t, scope, tail);
         c.op(OP.else);
-        go(e.e);
+        go(e.e, scope, tail);
         c.op(OP.end);
         return;
       case "let": {
         go(e.value);
-        if (e.pat.k !== "var") { c.op(OP.drop); go(e.body); return; }
+        if (e.pat.k !== "var") { c.op(OP.drop); go(e.body, scope, tail); return; }
         const l = local(this.kind(e.value));
         c.set(l);
-        go(e.body, new Map(scope).set(e.pat.name, l));
+        go(e.body, new Map(scope).set(e.pat.name, l), tail);
         return;
       }
       case "match": {
@@ -1558,7 +1578,7 @@ class Gen {
           }
           this.bind(p, value, false, inner, c, local);
           if (arm.guard) { go(arm.guard, inner); c.begin("if"); depth++; }
-          go(arm.body, inner);
+          go(arm.body, inner, tail);
           c.br(depth);
           for (let i = 0; i < depth; i++) c.op(OP.end);
         }
@@ -1579,7 +1599,8 @@ class Gen {
         if (name === "%noclause") { c.op(OP.unreachable); return; } // retry in the interpreter for the diagnostic
         if (this.order.includes(name)) {
           e.args.forEach((a) => go(a));
-          c.op(OP.call);
+          if (tail) this.epilogue(c);
+          c.op(tail ? OP.returnCall : OP.call);
           this.fixups.push({ code: c, at: c.bytes.length, name });
           c.op(0, 0, 0, 0, 0);
           return;
@@ -1865,11 +1886,13 @@ export function compileFunctions(prog: CompiledProgram): WasmBuild {
   const order = [...fns.keys()];
   // constructors: every one in the program gets a struct, if any compiled code uses one
   const gc = (k: K) => !PLAIN.has(kindOf(k));
-  const usesCtors = [...fns.values()].some((f) => [...f.params, f.result].some(gc)) || [...inf!.kinds.values()].some(gc);
+  const plain = (e: Expr) => e.k === "num" || e.k === "bool" || (e.k === "str" && e.parts.every((p) => typeof p === "string"));
+  const kept = [...fns.values()].filter((f) => f.decl.constant && !plain(f.decl.body)).map((f) => f.decl.name);
+  const usesCtors = kept.length > 0 || [...fns.values()].some((f) => [...f.params, f.result].some(gc)) || [...inf!.kinds.values()].some(gc);
   // in the order values.ts compare gives them, so that comparing two tags compares the constructors
   const places = prog.interp.ctorPlaces;
   const ctors = usesCtors ? [...prog.interp.ctors].sort(([a], [b]) => compare(new Ctor(a, [], places.get(a)), new Ctor(b, [], places.get(b)))).map(([name, fields]) => ({ name, arity: fields.length, fields, place: places.get(name) })) : [];
-  const gen = new Gen(inf!, order, usesCtors, ctors, (e) => prog.interp.openLambdas.has(e));
+  const gen = new Gen(inf!, order, kept, usesCtors, ctors, (e) => prog.interp.openLambdas.has(e));
   const named = order.map((n) => gen.fn(fns.get(n)!));
   const closures = gen.closureFuncs();
   order.push(...closures.map((h) => h.name));
@@ -1883,6 +1906,7 @@ export function compileFunctions(prog: CompiledProgram): WasmBuild {
     { type: "i32", mutable: true, init: 0, export: "floor:depth" },
     { type: "i64", mutable: true, init: 0, export: "floor:fuel" },
     { type: "i32", mutable: true, init: 0, export: "floor:trap" },
+    ...gen.constantGlobals(),
     ...gen.textGlobals(),
     { type: "i32", mutable: false, init: ABI_VERSION, export: "floor:abi" },
   ];
@@ -2132,17 +2156,27 @@ export class WasmFunctions {
 
   private run(name: string, raw: unknown[], result: Kind, ctx: Ctx, depth: number, label = name): Value | undefined {
     const g = this.instance.exports as Record<string, WebAssembly.Global & ((...a: unknown[]) => unknown)>;
+    // a call the interpreter makes may take what is left of its limit on calls, and is charged for what it took
+    const interp = this.interp, steps = interp?.steps ?? 0;
+    const left = BigInt(Math.max(0, Math.min((interp?.stepLimit ?? Infinity) - steps, Number.MAX_SAFE_INTEGER)));
+    const fuel = left < this.fuel ? left : this.fuel;
+    // one call can need another before it is done: a fact it reads may have to be worked out
+    const before = [g["floor:depth"].value, g["floor:fuel"].value];
     g["floor:depth"].value = depth;
-    g["floor:fuel"].value = this.fuel;
+    g["floor:fuel"].value = fuel;
     g["floor:trap"].value = 0;
     const saved = this.ctx;
     this.ctx = ctx;
     try {
       const out = g[name](...raw);
       this.stats.calls++;
+      if (interp) interp.steps = steps + Number(fuel - (g["floor:fuel"].value as bigint));
       return this.decode(out, result);
     } catch (e) {
-      if (g["floor:trap"].value === 1) throw new FloorError(`${label} ran out of fuel: it made more than ${this.fuel} calls, the limit its host set`);
+      if (g["floor:trap"].value === 1) {
+        if (interp && left <= this.fuel) throw interp.tooLong();
+        throw new FloorError(`${label} ran out of fuel: it made more than ${this.fuel} calls, the limit its host set`);
+      }
       if (e instanceof Fallback || e instanceof WebAssembly.RuntimeError || e instanceof RangeError) {
         this.stats.fallbacks++;
         return undefined;
@@ -2150,6 +2184,8 @@ export class WasmFunctions {
       throw e;
     } finally {
       this.ctx = saved;
+      [g["floor:depth"].value, g["floor:fuel"].value] = before;
+      g["floor:trap"].value = 0;
     }
   }
 

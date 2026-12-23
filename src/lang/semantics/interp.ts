@@ -228,8 +228,19 @@ export function exprRelations(
 
 // ---------- the interpreter ----------
 
-/** The most function calls that can be inside each other. The compiled module counts the same (wasm). */
+/** The most function calls that can be waiting for each other. The compiled module counts the same (wasm). */
 export const MAX_CALLS = 3000;
+
+/** How many calls one call may make in all, unless the host says otherwise. */
+export const STEP_LIMIT = 10_000_000;
+
+/** What `eval` is told, and tells, when it runs the body of a function. */
+interface Tail {
+  /** The function was tried somewhere else and gave up (`native`): what it calls stays here too. */
+  here: boolean;
+  /** The result has to be true or false: it is the right side of an `and` or `or`, here. */
+  truth?: Loc;
+}
 
 /** Two constructors without fields of one type, like Low and High: they have an order, the one of their declaration. */
 const sameChoice = (a: Value, b: Value) =>
@@ -321,7 +332,23 @@ export class Interp {
    */
   readonly native = new WeakMap<Closure, (args: Value[], ctx: Ctx, depth: number) => Value | undefined>();
   private tooDeep(name: string, loc?: Loc): FloorError {
-    return new FloorError(`Recursion too deep in ${name}: does it call itself forever, or on an argument that never gets smaller? If not, it needs more nested calls than Floor allows: at most ${MAX_CALLS}, and several hundred if each does much work.`, loc);
+    return new FloorError(`Recursion too deep in ${name}: does it call itself forever, or on an argument that never gets smaller? If not, too many calls are waiting for the one inside them. A call that is the last thing a function does waits for nothing, so pass the result so far along as an argument: total([x, ...rest], sum) is total(rest, sum + x)`, loc);
+  }
+  /** How many calls one call from outside the functions (in a rule, a handler, a query) may make. The host's to set. */
+  stepLimit = STEP_LIMIT;
+  /** How many it has made. */
+  steps = 0;
+  private outermost = "";
+  private step(loc?: Loc) {
+    if (++this.steps > this.stepLimit) throw this.tooLong(loc);
+  }
+  tooLong(loc?: Loc): FloorError {
+    return new FloorError(`${this.outermost} was stopped after ${this.stepLimit.toLocaleString("en-US")} calls: does something in it call itself forever, or on an argument that never gets smaller? If not, let the host allow more (stepLimit)`, loc);
+  }
+  private fits(f: Closure, args: Value[], loc?: Loc) {
+    if (args.length !== f.params.length) {
+      throw new FloorError(`${f.name} takes ${f.params.length} argument${f.params.length === 1 ? "" : "s"} but got ${args.length}`, loc);
+    }
   }
   /** The relations with too many facts to list, once the checker has found them (demand.ts). */
   demand?: Demand;
@@ -346,8 +373,13 @@ export class Interp {
 
   // ----- expressions -----
 
-  eval(e: Expr, env: Env, ctx: Ctx): Value {
-    switch (e.k) {
+  /**
+   * With `tail`, `e` is the body of a function: where it ends in a call of another, that
+   * one's body takes its place here. So a loop written as a function that ends by calling
+   * itself needs no more room for a million rounds than for one.
+   */
+  eval(e: Expr, env: Env, ctx: Ctx, tail?: Tail): Value {
+    for (;;) switch (e.k) {
       case "num": return e.v;
       case "bool": return e.v;
       case "str": {
@@ -434,7 +466,14 @@ export class Interp {
         // `forall` and `not (...)` compile to %empty, a negation: when facts may be
         // undefined, it is certainly empty when no answer may hold (see DbView.flipped)
         const c = isEmptyCall(e) && ctx.db?.flipped ? { ...ctx, db: ctx.db.flipped } : ctx;
-        return this.call(f, e.args.map((a) => this.eval(a, env, c)), e.loc, c);
+        const args = e.args.map((a) => this.eval(a, env, c));
+        if (!tail || !(f instanceof Closure) || f.constant || (!tail.here && this.native.has(f))) return this.call(f, args, e.loc, c);
+        this.fits(f, args, e.loc);
+        this.step(e.loc);
+        env = f.env.extend(new Map(f.params.map((p, i) => [p, args[i]])));
+        ctx = { db: c.db, now: c.now, self: (f.ctx as Ctx | undefined)?.self };
+        e = f.body;
+        break;
       }
       case "qcall":
         return this.atomTest({ rel: `${e.cls}.${e.name}`, args: e.args, loc: e.loc }, env, ctx);
@@ -447,23 +486,40 @@ export class Interp {
         }
         return !this.truth(v, e.e.loc, "not");
       }
-      case "binary": return this.binary(e.op, e.l, e.r, env, ctx, e.loc);
-      case "if": return this.truth(this.eval(e.cond, env, ctx), e.cond.loc, "if") ? this.eval(e.t, env, ctx) : this.eval(e.e, env, ctx);
+      case "binary":
+        if (tail && (e.op === "and" || e.op === "or")) {
+          const l = this.truth(this.eval(e.l, env, ctx), e.l.loc, "and");
+          if (l !== (e.op === "and")) return l;
+          tail.truth ??= e.r.loc;
+          e = e.r;
+          break;
+        }
+        return this.binary(e.op, e.l, e.r, env, ctx, e.loc);
+      case "if":
+        e = this.truth(this.eval(e.cond, env, ctx), e.cond.loc, "if") ? e.t : e.e;
+        break;
       case "let": {
         const v = this.eval(e.value, env, ctx);
         const env2 = this.match(e.pat, v, env, true);
         if (!env2) throw new FloorError(`Pattern ${this.src(e.pat)} doesn't match ${show(v)}`, e.pat.loc);
-        return this.eval(e.body, env2, ctx);
+        env = env2;
+        e = e.body;
+        break;
       }
       case "match": {
         const v = this.eval(e.e, env, ctx);
+        let next: Expr | undefined;
         for (const arm of e.arms) {
           const env2 = this.match(arm.pat, v, env, true);
           if (!env2) continue;
           if (arm.guard && !this.truth(this.eval(arm.guard, env2, ctx), arm.guard.loc, "match guard")) continue;
-          return this.eval(arm.body, env2, ctx);
+          env = env2;
+          next = arm.body;
+          break;
         }
-        throw new FloorError(`No match arm fits ${show(v)}`, e.loc);
+        if (!next) throw new FloorError(`No match arm fits ${show(v)}`, e.loc);
+        e = next;
+        break;
       }
       case "lambda": {
         // A lambda keeps the actor it was written in (self), but reads facts and the
@@ -473,9 +529,10 @@ export class Interp {
         return f;
       }
       case "comp": {
-        if (e.once) return this.holds(e.body, env, ctx) ? [this.eval(e.head, env, ctx)] : [];
+        const { head } = e, at = ctx;
+        if (e.once) return this.holds(e.body, env, ctx) ? [this.eval(head, env, ctx)] : [];
         const sols = this.solutions(e.body, env, ctx, e.loc, true);
-        return sols.map((s) => this.eval(e.head, s, ctx));
+        return sols.map((s) => this.eval(head, s, at));
       }
       case "lookup": {
         const k = this.catalog.get(e.rel);
@@ -553,12 +610,14 @@ export class Interp {
       if (c.value !== undefined) return c.value;
       if (c.busy) throw new FloorError(`'${f.name}' is defined in terms of itself`, loc);
       c.busy = true;
-      try { return c.value = this.eval(f.body, f.env, ctx); } finally { delete c.busy; }
+      // worked out once, by whichever call needs it first: that one isn't charged for it
+      const before = this.steps;
+      this.steps = 0;
+      try { return c.value = this.eval(f.body, f.env, ctx); } finally { delete c.busy; this.steps = before; }
     }
     if (f instanceof Closure) {
-      if (args.length !== f.params.length) {
-        throw new FloorError(`${f.name} takes ${f.params.length} argument${f.params.length === 1 ? "" : "s"} but got ${args.length}`, loc);
-      }
+      this.fits(f, args, loc);
+      if (this.depth === 0) { this.steps = 0; this.outermost = f.name; }
       const native = this.native.get(f);
       if (native) {
         try {
@@ -569,12 +628,15 @@ export class Interp {
           throw err;
         }
       }
+      this.step(loc);
       if (this.depth >= MAX_CALLS) throw this.tooDeep(f.name, loc);
       this.depth++;
       try {
         const env = f.env.extend(new Map(f.params.map((p, i) => [p, args[i]])));
         const own = f.ctx as Ctx | undefined;
-        return this.eval(f.body, env, { db: ctx.db, now: ctx.now, self: own?.self });
+        const tail: Tail = { here: native !== undefined };
+        const v = this.eval(f.body, env, { db: ctx.db, now: ctx.now, self: own?.self }, tail);
+        return tail.truth ? this.truth(v, tail.truth, "and") : v;
       } catch (err) {
         // The host's stack can run out before the depth limit. Report it as a Floor
         // error, so a looping function fails its rule or handler, not the whole runtime.

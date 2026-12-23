@@ -93,6 +93,7 @@ function compileAndTest(source: FloorSource, path: string | undefined, opts: Che
   let prog: CompiledProgram;
   try {
     prog = compileModel(ast, { syntax: source.syntax, file: path, read: opts.read, env: opts.env });
+    if (source.steps !== undefined) prog.steps = source.steps;
   } catch (e) {
     if (e instanceof CompileErrors) { for (const x of e.errors) add("error", x); return done(); }
     if (e instanceof FloorError) { add("error", e); return done(); }

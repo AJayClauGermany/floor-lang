@@ -1,29 +1,25 @@
 // Grade School: who is in which grade? A student can be enrolled only once.
 
-relation enrolled(school key, student key, grade)
-
 actor School() {
-  pub on add(student, grade) if enrolled[self, student] = None {
-    insert enrolled(self, student, grade)
-  }
-  pub on add(student, grade) {
+  // Each is [grade, student], so sorting them gives the roster's order. The list is the
+  // school's own state, so a second request in the same tick sees what the first one did.
+  pub state enrolled is []
+
+  pub on add(student, grade) if enrolled.any(([_, name]) => name = student) {
     emit refused(student, grade)
   }
+  pub on add(student, grade) { enrolled := [[grade, student], ...enrolled].sort() }
 }
 spawn @school is School()
 
-// By grade, and by name within a grade.
-fn roster() ! reads is
-  [[grade, student] for enrolled(@school, student, grade)].sort().map(name_of)
+rule student(name, grade) if School.enrolled(@school, all), [grade, name] in all
 
-fn name_of([_, student]) is student
+fn roster() ! reads is [name for School.enrolled(@school, all), [_, name] in all]
+fn in_grade(grade) ! reads is [name for student(name, grade)]
 
-fn in_grade(grade) ! reads is [student for enrolled(@school, student, grade)]
-
-scene "Jim" { @school <- add("Jim", 3) }
+scene "Jim, twice" { @school <- add("Jim", 3), @school <- add("Jim", 1) }
 scene "Anna" { @school <- add("Anna", 2) }
 scene "Barb" { @school <- add("Barb", 3) }
-scene "Jim again" { @school <- add("Jim", 1) }
 
 test "grade school" {
   expect roster() = ["Anna", "Barb", "Jim"]

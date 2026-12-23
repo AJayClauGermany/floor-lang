@@ -90,16 +90,19 @@ export interface CompileOptions extends Pick<CheckOptions, "actorOnly"> {
 
 /** Parse source text in its syntax, link the files it imports from, then check it. Throws CompileErrors. */
 export function compile(src: string, opts: CompileOptions = {}): CompiledProgram {
-  let ast, syntax;
+  let ast, syntax, steps;
   try {
     const read = readSource(src, opts.syntax ?? DEFAULT_SYNTAX);
     syntax = read.syntax;
+    steps = read.frontMatter?.steps;
     ast = syntax.parse(read.body);
   } catch (e) {
     if (e instanceof FloorError) throw new CompileErrors([e]);
     throw e;
   }
-  return compileModel(ast, { ...opts, syntax });
+  const prog = compileModel(ast, { ...opts, syntax });
+  if (steps !== undefined) prog.steps = steps;
+  return prog;
 }
 
 /**

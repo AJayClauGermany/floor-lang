@@ -1,6 +1,6 @@
 // Text as characters, the list helpers, Option and Result, and the order of constructors.
 import { describe, expect, it } from "vitest";
-import { CompileErrors, Ctor, Floor, show } from "../src/lang/index.ts";
+import { CompileErrors, convert, Ctor, Floor, preset, show, Syntax } from "../src/lang/index.ts";
 
 const value = (src: string, program = "") => show(Floor.run(program).evalExpr(src));
 const problems = (src: string): string => {
@@ -78,5 +78,43 @@ describe("constructors have the order of their declaration", () => {
   });
   it("by constructor first, then by what they hold", () => {
     expect(value("[Circle(2), Square(9), Dot, Circle(1)].sort()", "type Shape is Square(s) | Circle(r) | Dot")).toBe("[Square(9), Circle(1), Circle(2), Dot]");
+  });
+});
+
+describe("a function that ends by calling another", () => {
+  const LOOPS = `
+fn total([], sum) is sum
+fn total([x, ...rest], sum) if x < 0 is total(rest, sum)
+fn total([x, ...rest], sum) is let next is sum + x in total(rest, next)
+fn count(n, seen) is match n { 0 => seen, _ => count(n - 1, seen + 1) }
+fn all_small(n) is n = 0 or n < 100000 and all_small(n - 1)
+fn forever(n) is forever(n + 1)
+fn odd_end(n) is n > 0 and (if n = 1 then 5 else odd_end(n - 1))
+fn deep(n) is if n = 0 then 0 else 1 + deep(n - 1)
+`;
+  it("needs no room, whatever way it ends", () => {
+    expect(value("[count(50000, 0), all_small(50000), total(range(0, 3000), 0)]", LOOPS)).toBe("[50000, true, 4498500]");
+    expect(value("count(5000, 0) + [1, 2].map(n => count(n * 5000, 0)).sum()", LOOPS)).toBe("20000");
+  });
+  it("still says that the right side of and must be true or false", () => {
+    expect(() => Floor.run(LOOPS).evalExpr("odd_end(3)")).toThrow(/and needs true or false but got number 5/);
+  });
+  it("is stopped at the host's limit, or the file's", () => {
+    const told = (src: string, stepLimit?: number) => { try { return show(Floor.start(src, { stepLimit }).evalExpr("count(5000, 0)")); } catch (e) { return (e as Error).message; } };
+    expect(told(LOOPS)).toBe("5000");
+    expect(told(LOOPS, 5000)).toMatch(/^count was stopped after 5,000 calls: does something in it call itself forever/);
+    expect(told(`---\nsteps: 1_000\n---\n${LOOPS}`)).toMatch(/^count was stopped after 1,000 calls/);
+    expect(told(`---\nsteps: 1_000\n---\n${LOOPS}`, 1e6)).toBe("5000");
+    expect(problems("---\nsteps: many\n---\nshow 1")).toMatch(/'steps' is how many calls one call may make/);
+    expect(convert("---\nsteps: 1000\n---\nshow 1", new Syntax(), new Syntax(preset("python")))).toContain("steps: 1000\n---");
+  });
+  it("gives the next call a new allowance, so one that loops stops nothing else", () => {
+    const rt = Floor.start(`${LOOPS}relation done(x)\nactor A() { pub on a() { insert done(forever(1)) }  pub on b() { insert done(count(500, 0)) } }\nspawn @a is A()`, { stepLimit: 1000 });
+    rt.send("@a", "a"); rt.send("@a", "b");
+    expect(rt.step().errors.map((e) => e.message)).toEqual([expect.stringMatching(/^A handling a: forever was stopped/)]);
+    expect(rt.relation("done")).toEqual([[500]]);
+  });
+  it("says what to do when calls wait for each other", () => {
+    expect(() => Floor.run(LOOPS).evalExpr("deep(100000)")).toThrow(/Recursion too deep in deep: .* pass the result so far along as an argument/);
   });
 });

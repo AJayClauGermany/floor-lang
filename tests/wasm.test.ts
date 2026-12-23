@@ -772,7 +772,7 @@ describe("limits and errors", () => {
   });
 
   it("calls through lambdas count toward the depth limit, as in the interpreter", () => {
-    const src = "fn down(n) = if n == 0 then 0 else ((x) => 1 + down(x))(n - 1)\nrule d(down(100)) if now(0)\nrule e(down(1510)) if now(0)";
+    const src = "fn down(n) = if n == 0 then 0 else 0 + ((x) => 1 + down(x))(n - 1)\nrule d(down(100)) if now(0)\nrule e(down(1510)) if now(0)";
     const prog = compile(src);
     const wasm = useWasm(prog);
     const fast = new Runtime(prog);
@@ -790,6 +790,33 @@ describe("limits and errors", () => {
     const w = new WasmFunctions(compileFunctions(prog), { fuel: 1000 });
     expect(w.call("fib", [10], {})).toBe(55);
     expect(() => w.call("fib", [25], {})).toThrow(/ran out of fuel/);
+  });
+
+  it("a call at the end of a function takes its place, and calls are counted alike", () => {
+    const src = `fn loop(n, sum) = if n == 0 then sum else let m = n - 1 in loop(m, sum + n)
+fn even(n) = n == 0 or odd(n - 1)
+fn odd(n) = not (n == 0) and even(n - 1)
+fn steps(n) = match n { 1 => 0, _ => 1 + steps(if n % 2 == 0 then n / 2 else 3 * n + 1) }
+let squares = map([1, 2, 3], x => x * x)
+fn third(n) = if n == 0 then squares else third(n - 1)
+fn work(n) = loop(n, 0) + fold(map(squares, x => x + loop(n, 0)), 0, (a, b) => a + b)`;
+    const plain = compile(src), fast = compile(src), wasm = useWasm(fast);
+    expect(Object.fromEntries(wasm.build.skipped)).toEqual({});
+    const at = (p: typeof plain, limit: number, f: string, ...args: Value[]) => {
+      p.interp.stepLimit = limit;
+      try { return show(p.interp.call(p.interp.globals.get(f)!, args)); } catch (e) { return (e as Error).message; }
+    };
+    const both = (limit: number, f: string, ...args: Value[]) => { const want = at(plain, limit, f, ...args); expect(at(fast, limit, f, ...args)).toBe(want); return want; };
+    expect(both(1e7, "loop", 200_000, 0)).toBe("20000100000");
+    expect([both(1e7, "even", 50_001), both(1e7, "odd", 50_001)]).toEqual(["false", "true"]);
+    expect(wasm.stats).toEqual({ calls: 3, fallbacks: 0 });
+    // each stops at the same call: the limit is reached exactly, then passed by one
+    for (const [f, args] of [["loop", [99, 0]], ["even", [99]], ["steps", [27]], ["third", [99]], ["work", [30]]] as [string, Value[]][]) {
+      let lo = 1, hi = 10_000;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (/was stopped after/.test(at(plain, mid, f, ...args))) lo = mid + 1; else hi = mid; }
+      expect(both(lo, f, ...args)).not.toMatch(/stopped/);
+      expect(both(lo - 1, f, ...args)).toMatch(new RegExp(`${f} was stopped after ${lo - 1} calls`));
+    }
   });
 
   it("time and reads need a context that has them, as in the interpreter", () => {

@@ -5,13 +5,15 @@
 //   comments: slash       # then any single option, overriding the preset
 //   words:
 //     fn: fun             # and any keyword's spelling
+//   steps: 50000000       # how many calls one call may make, if the usual limit is too low
 //   ---
 //
 // It is the first thing in the file, between two lines of `---`, and is the same in
 // every syntax: `#` comments, one `key: value` per line, values bare or in quotes. A
 // file without it is in the latest default syntax. The default can change from one
 // version of Floor to the next; `syntax: <version>` pins one, so a file keeps reading
-// the same. Front matter only chooses the notation: the program means the same thing.
+// the same. Front matter never changes what a program means:
+// it chooses the notation, and how long the program may take before it is stopped.
 
 import { FloorError, type Loc } from "../core/errors.ts";
 import { CLASSIC, FEATURES, PRESETS, RECOMMENDED, validate, type OptionKey, type SyntaxOptions, type Word } from "./options.ts";
@@ -42,6 +44,8 @@ export interface FrontMatter {
   syntaxAt?: { line: number; col: number };
   options: Partial<Record<OptionKey, string | boolean>>;
   words: Partial<Record<Word, string>>;
+  /** How many calls one call may make (RuntimeOptions.stepLimit), unless the host says. */
+  steps?: number;
   /** The lines it takes, both `---` lines included. */
   lines: number;
 }
@@ -108,9 +112,14 @@ export function parseFrontMatter(src: string): FrontMatter | null {
       fm.syntaxAt = { line: n, col: vcol };
       continue;
     }
+    if (key === "steps") {
+      fm.steps = Number(value.replaceAll("_", ""));
+      if (!(Number.isInteger(fm.steps) && fm.steps > 0)) throw new FloorError(`'steps' is how many calls one call may make: a whole number above 0, like 50000000`, lineLoc(src, n, vcol), "syntax");
+      continue;
+    }
     const feat = FEATURES.find((f) => f.key === key);
     if (!feat) {
-      throw new FloorError(`'${key}' is not something front matter can set. It takes syntax, words, and the options ${FEATURES.map((f) => f.key).join(", ")}`, lineLoc(src, n, col), "syntax");
+      throw new FloorError(`'${key}' is not something front matter can set. It takes syntax, words, steps, and the options ${FEATURES.map((f) => f.key).join(", ")}`, lineLoc(src, n, col), "syntax");
     }
     const choice = feat.choices.find((c) => String(c.value) === value);
     if (!choice) {
@@ -168,11 +177,14 @@ function differences(base: SyntaxOptions, o: SyntaxOptions): { options: OptionKe
 export interface FrontMatterOptions {
   /** For the default syntax, name its version so the file keeps it when the default changes. */
   pin?: boolean;
+  /** The file's own limit on calls, to keep. */
+  steps?: number;
 }
 
 /** Front matter for a syntax: the nearest preset, then the options and spellings that differ from it. */
 export function printFrontMatter(o: SyntaxOptions, opts: FrontMatterOptions = {}): string {
-  if (o.lisp) return "---\nsyntax: lisp\n---\n";
+  const steps = opts.steps === undefined ? "" : `steps: ${opts.steps}\n`;
+  if (o.lisp) return `---\nsyntax: lisp\n${steps}---\n`;
   let best = PRESETS[0], diff = differences(best.options, o);
   for (const p of PRESETS.slice(1)) {
     if (p.options.lisp) continue;
@@ -187,8 +199,7 @@ export function printFrontMatter(o: SyntaxOptions, opts: FrontMatterOptions = {}
     lines.push("words:");
     for (const w of diff.words) lines.push(`  ${w}: ${word(o.words[w])}`);
   }
-  lines.push("---");
-  return lines.join("\n") + "\n";
+  return lines.join("\n") + `\n${steps}---\n`;
 }
 
 /** Whether a syntax is the current default, which a file without front matter is in. */

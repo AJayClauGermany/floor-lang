@@ -20,6 +20,7 @@ import { SENDER, mergeClauses } from "./clauses.ts";
 import { Names } from "./names.ts";
 import { expandGenerics, type Generic, type Generics, type Instance } from "./generics.ts";
 import { comprehensionHints } from "./hints.ts";
+import { raceWarnings } from "./races.ts";
 import { findDemand } from "./demand.ts";
 import { MAX_FACTS } from "./tuples.ts";
 
@@ -177,6 +178,8 @@ export interface CompiledProgram {
   shown: Map<Loc, BodyItem>;
   /** The notation the program was written in: parses console input, prints display text, spells messages. */
   frontend: Frontend | null;
+  /** How many calls one call may make, if the program's front matter says (see RuntimeOptions.stepLimit). */
+  steps?: number;
   interp: Interp;
   rels: Map<string, RelInfo>;
   strata: Stratum[];
@@ -922,7 +925,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   prog.typing = typed.info;
   const declaredColumns = relationArgTypes(prog, generic);
   if (declaredColumns.length) throw new CompileErrors(declaredColumns);
-  prog.warnings = typed.warnings;
+  prog.warnings = [...typed.warnings, ...raceWarnings(lowered.ast, rels, (w) => frontend?.word(w) ?? w)].sort((a, b) => byPlace(a.loc, b.loc));
   return prog;
 }
 

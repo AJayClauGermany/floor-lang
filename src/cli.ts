@@ -36,11 +36,13 @@ const presetSyntax = (id: string | undefined) => {
   return new Syntax(p.options);
 };
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--env none|<library,...>] [--actor-only] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--until <query>] [--search-limit <n>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
+  console.error("usage: npm run floor -- <file.floor> [--env none|<library,...>] [--actor-only] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--until <query>] [--search-limit <n>] [--step-limit <n>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
   process.exit(2);
 }
 const searchLimit = opt("--search-limit") === undefined ? undefined : Number(opt("--search-limit"));
 if (searchLimit !== undefined && !(searchLimit > 0)) { console.error("--search-limit needs a number of candidates"); process.exit(2); }
+const stepLimit = opt("--step-limit") === undefined ? undefined : Number(opt("--step-limit"));
+if (stepLimit !== undefined && !(stepLimit > 0)) { console.error("--step-limit needs a number of calls"); process.exit(2); }
 const src = readFileSync(file, "utf8");
 /** An imported file, or null if there is none. */
 const read = (path: string) => { try { return readFileSync(path, "utf8"); } catch { return null; } };
@@ -80,7 +82,7 @@ try {
 for (const w of prog.warnings) console.error(`${place(w)} (warning)`);
 for (const h of prog.hints) console.error(`${place(h)} (hint)`);
 if (args.includes("--test")) {
-  const results = runTests(prog, { searchLimit });
+  const results = runTests(prog, { searchLimit, stepLimit });
   console.log(formatTests(results));
   process.exit(results.every((r) => r.passed) ? 0 : 1);
 }
@@ -125,6 +127,7 @@ if (args.includes("--wasm") || opt("--wasm-out")) {
 }
 const rt = new Runtime(prog, {
   searchLimit,
+  stepLimit,
   onEffect: (e) => console.log(`  [t${e.tick}] ${e.name}: ${e.args.map(display).join(" ")}`),
 });
 for (const s of prog.shows) void s;

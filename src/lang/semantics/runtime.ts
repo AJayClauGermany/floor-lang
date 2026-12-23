@@ -23,7 +23,7 @@ import { resolveFormulas } from "./formulas.ts";
 import type { Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
 import { evaluate, type StratumStat } from "./engine.ts";
 import type { AggState } from "./aggregates.ts";
-import { isPattern, patVars, queryNames, type Ctx, type DbView } from "./interp.ts";
+import { STEP_LIMIT, isPattern, patVars, queryNames, type Ctx, type DbView } from "./interp.ts";
 import { Contracts, printTypeExpr, senderName } from "./contracts.ts";
 import { Explainer, type ExplainLimits, type Why, type WhyNot } from "./explain.ts";
 import { FloorError, NOWHERE, type Loc } from "../core/errors.ts";
@@ -120,6 +120,13 @@ export interface RuntimeOptions {
    */
   searchLimit?: number;
   /**
+   * How many calls one function call in a rule, a handler or a query may make before it is
+   * stopped, those it makes in turn included (default 10,000,000). It is what stops a
+   * function that never ends. The program can say how many it needs in its front matter
+   * (`steps: 50000000`); what the host says goes first.
+   */
+  stepLimit?: number;
+  /**
    * For tests of the language's laws: reorder a tick's messages before they are
    * delivered. Floor delivers them in the order they were sent; messages to different
    * actors commute, so a reordering that keeps each actor's own order gives the same tick.
@@ -189,6 +196,12 @@ export class Runtime {
 
   private readonly contracts: Contracts;
 
+  /** Start on the next thing that may take long: with a new allowance of candidates, and the host's limit on calls. */
+  private allow(candidates = this.opts.searchLimit) {
+    this.interp.stepLimit = this.opts.stepLimit ?? this.prog.steps ?? STEP_LIMIT;
+    return this.interp.allow(candidates);
+  }
+
   constructor(prog: CompiledProgram, opts: RuntimeOptions = {}) {
     this.prog = prog;
     this.opts = opts;
@@ -210,7 +223,7 @@ export class Runtime {
     const env0 = new Env(new Map());
 
     for (const s of p.shows) {
-      this.interp.allow(this.opts.searchLimit);
+      this.allow();
       try {
         this.shows.push({ loc: s.loc, text: show(this.interp.eval(s.e, env0, {})) });
       } catch (e) {
@@ -219,7 +232,7 @@ export class Runtime {
       }
     }
 
-    const work = this.interp.allow(this.opts.searchLimit);
+    const work = this.allow();
     for (const r of p.rels.values()) if (r.kind !== "derived") this.base.set(r.name, new TupleSet(r.arity));
     for (const f of p.facts) this.base.get(f.rel)!.add(f.tuple);
     this.base.get("now")!.add([0]);
@@ -261,7 +274,7 @@ export class Runtime {
     const violations = errors.length ? [] : [...this.keyViolations(this.derived, changes), ...this.runChecks(this.view(), this.derived, this.viewErrors, errors)];
     const effects: Effect[] = [];
     const failure = errors.find(blocks) ?? (work.spent ? errors[errors.length - 1] : undefined);
-    this.interp.allow(this.opts.searchLimit);
+    this.allow();
     if (failure) {
       this.stopped = `The program can't start: ${failure.message}`;
       this.pending = [];
@@ -362,7 +375,7 @@ export class Runtime {
     const t = this.tick + 1;
     const p = this.prog;
     const snapshot = this.view();
-    const work = this.interp.allow(this.opts.searchLimit);
+    const work = this.allow();
     let buf = newBuffer(this.spawnCount);
     const collect = (local: Buffer, by: Origin) => {
       for (const op of local.ops) op.by = by;
@@ -463,7 +476,7 @@ export class Runtime {
       // roll back: the tick happens, but none of its changes do
       buf = newBuffer(this.spawnCount);
       this.prog = before;
-      this.interp.allow(this.opts.searchLimit);
+      this.allow();
       const failedViolations = violations;
       const again: TickRecord["errors"] = [];
       attempt = this.commit(t, buf, new Map(), again);
@@ -485,7 +498,7 @@ export class Runtime {
     this.pending.push(...buf.sends);
 
     // 6. reactions
-    this.interp.allow(this.opts.searchLimit);
+    this.allow();
     const effects = [...buf.effects];
     const reactions = this.runWhens(t, effects, errors, attempt.changes, rejected);
 
@@ -912,7 +925,7 @@ export class Runtime {
     const r = this.record(tick);
     const db = this.view(r.base, r.derived);
     const env = new Env(new Map([...(bound ?? [])].map(([n, v]) => [n, this.interp.adopt(v)])));
-    this.interp.allow(this.opts.searchLimit);
+    this.allow();
     return this.asRows(body, this.interp.solutions(body, env, { db, now: r.tick }), bound);
   }
 
@@ -930,7 +943,7 @@ export class Runtime {
    */
   search(src: string, opts: { limit: number; tick?: number }): QueryResult & { complete: boolean; tried: number } {
     const body = this.resolve(this.fe.parseQuery(src)), r = this.record(opts.tick);
-    const work = this.interp.allow(opts.limit);
+    const work = this.allow(opts.limit);
     const { found, complete } = this.interp.search(body, new Env(new Map()), { db: this.view(r.base, r.derived), now: r.tick }, undefined, false, true);
     return { ...this.asRows(body, found), complete, tried: work.tried };
   }
@@ -944,7 +957,7 @@ export class Runtime {
   evalItem(e: Expr, tick?: number): Value {
     e = this.resolve(e);
     const r = this.record(tick);
-    this.interp.allow(this.opts.searchLimit);
+    this.allow();
     return copyData(this.interp.eval(e, new Env(new Map()), { db: this.view(r.base, r.derived), now: r.tick }));
   }
 
@@ -966,7 +979,7 @@ export class Runtime {
 
   private explainerCache: Explainer | null = null;
   private get explainer(): Explainer {
-    this.interp.allow(this.opts.searchLimit);
+    this.allow();
     if (this.explainerCache?.prog !== this.prog) this.explainerCache = new Explainer(this.prog, this.history);
     return this.explainerCache;
   }
@@ -1083,7 +1096,7 @@ export class Runtime {
     });
     const r = this.record(tick);
     const body: BodyItem[] = [{ k: "atom", atom: { rel: name, args, loc: NOWHERE }, loc: NOWHERE }];
-    this.interp.allow(this.opts.searchLimit);
+    this.allow();
     const answers = this.interp.solutions(body, new Env(bound), { db: this.view(r.base, r.derived), now: r.tick });
     return answers.map(env => args.map(a => copyData(env.get(a.name)!)));
   }
