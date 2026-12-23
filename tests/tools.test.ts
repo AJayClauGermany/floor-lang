@@ -37,7 +37,7 @@ describe("Floor in Markdown", () => {
     expect(check(page(["floor", "fact a(1)"], ["floor sketch", "a(1) …"], ["floor error", "a("], ["floor more", 'rule b(x) if a(x)\ntest "t" { expect b(2) }']))).toEqual([expect.stringMatching(/^21:12: Test failed: expect b\(2\)/)]);
   });
   it("wants an error where one is promised", () => {
-    expect(check(page(["floor", "fact a(1)"], ["floor more error", "rule b(x) if a(x, 1)"], ["floor more", "watch b(x)\nrule b(x) if a(x)"]))).toEqual([]);
+    expect(check(page(["floor", "fact a(1)"], ["floor more error", "rule b(x) if a(x, 1)"], ["floor more", "show b(x)\nrule b(x) if a(x)"]))).toEqual([]);
     expect(check(page(["floor error", "fact a(1)"]))).toEqual(["1:1: This block is marked 'error', but nothing is wrong with it"]);
     // a failed test isn't what `error` promises
     expect(check(page(["floor error", 'fact a(1)\ntest "t" { expect a(2) }']))).toHaveLength(1);
@@ -83,7 +83,7 @@ describe("checking a file", () => {
     expect(ast.decls.map((d) => d.loc.line)).toEqual([1, 3, 8]);
   });
   it("says nothing of a test about a scene that has the error", () => {
-    const { errors } = parseAll('scene "one" { @x <- }\ntest "t" { expect a(1) at "one" }\nfact a(1)\n', DEFAULT_SYNTAX);
+    const { errors } = parseAll('at "one" { @x <- }\ntest "t" { expect a(1) at "one" }\nfact a(1)\n', DEFAULT_SYNTAX);
     expect(errors.map((e) => e.loc!.line)).toEqual([1]);
   });
   it("never calls a file fine that the compiler rejects", () => {
@@ -131,7 +131,7 @@ describe("the index of names", () => {
 describe("questions about a file", () => {
   const src = `// How many there are.
 fn total(xs) is xs.fold(0, (a, x) => a + x)
-relation reach(edge, x, y) if edge(x, y)
+rule reach(edge, x, y) if edge(x, y)
 fact road("a", "b")
 rule far(x, n) if reach(road, x, _), n = total([1 for road(x, _)])
 actor P(name) {
@@ -151,7 +151,7 @@ at 1 { @p <- go(1) }
     const to = (offset: number) => doc.definition(offset, none).map((t) => `${t.place.loc.line}:${t.place.loc.col}`);
     expect(to(at(src, "total([1"))).toEqual(["2:4"]);
     expect(to(at(src, "road, x"))).toEqual(["4:6"]); // a relation passed to another
-    expect(to(at(src, "edge(x, y)"))).toEqual(["3:16"]); // one that is a parameter
+    expect(to(at(src, "edge(x, y)"))).toEqual(["3:12"]); // one that is a parameter
     expect(to(at(src, "P.n(@p, v)", 1, 2))).toEqual(["7:13"]);
     expect(to(at(src, "@p <- go", 1, 6))).toEqual(["9:10"]);
     expect(to(at(src, "@p <- go"))).toEqual(["11:7"]);
@@ -209,7 +209,7 @@ describe("what is written as a message or an effect", () => {
 spawn @p is P()
 rule went(who, x) if received(who, go(x))
 at 1 { @p <- go(1) }
-test "t" { expect received(@p, go(_)) at 1  expect emitted(print(1)) by 1 }`;
+test "t" { expect received(@p, go(_)) at 1  expect emitted(print(1)) at t, t <= 1 }`;
     const { symbols } = indexProgram(DEFAULT_SYNTAX.parse(src), src, DEFAULT_SYNTAX);
     const at = (id: string) => symbols.get(id)!.uses.map((l) => src.slice(l.offset, l.end));
     expect(at("<-go")).toEqual(["go", "go", "go", "go"]); // handled, asked about, sent, expected

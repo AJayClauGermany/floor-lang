@@ -32,4 +32,4 @@ at 1 {
   @bob <- play(@alice, rounds)
 }
 
-watch Player.score(who, points)
+show Player.score(who, points)

@@ -3,7 +3,7 @@
 
 import type { Concept, Frontend } from "../core/frontend.ts";
 import { FloorError } from "../core/errors.ts";
-import type { BodyItem, Decl, Expr, Program, Stmt, TypeExpr } from "../core/model.ts";
+import type { BodyItem, Decl, Expr, Program, Stmt, TestQuery, TypeExpr } from "../core/model.ts";
 import { CLASSIC, PRESETS, RECOMMENDED, sameOptions, validate, type SyntaxOptions } from "./options.ts";
 import { parseExpr, parseProgram, parseQuery, parseStmts, reservedWords } from "./parser.ts";
 import { Printer } from "./printer.ts";
@@ -69,7 +69,7 @@ export class Syntax implements Frontend {
   parseQuery(src: string): BodyItem[] { return this.options.lisp ? lisp.parseQuery(src) : parseQuery(src, this.options); }
   parseExpr(src: string): Expr { return this.options.lisp ? lisp.parseExpr(src) : parseExpr(src, this.options); }
   parseStmts(src: string): Stmt[] { return this.options.lisp ? lisp.parseStmts(src) : parseStmts(src, this.options); }
-  printQuery(q: BodyItem[]): string { return this.options.lisp ? lisp.printQuery(q) : this.printer.query(this.sigils()?.query(q) ?? q, 0, true); }
+  printQuery(q: TestQuery[]): string { return this.options.lisp ? lisp.printQuery(q) : this.printer.query(this.sigils()?.query(q) ?? q, 0, true); }
   printExpr(e: Expr): string { return this.options.lisp ? lisp.printExpr(e) : this.printer.ex(this.sigils()?.expr(e) ?? e, { lvl: 0, min: 0, tail: false, oneLine: true }); }
   printType(t: TypeExpr): string { return this.options.lisp ? lisp.printType(t) : this.printer.type(t); }
   printStmts(ss: Stmt[]): string { return this.options.lisp ? lisp.printStmts(ss) : this.printer.stmts(this.sigils()?.stmts(ss) ?? ss, 0).join("\n"); }
@@ -122,10 +122,11 @@ export interface ConvertOptions extends FrontMatterOptions {
 
 /**
  * Rewrite source text from one syntax into another. The program's meaning is unchanged.
- * If the source has front matter, it says what `from` is.
+ * If the source has front matter, it says what `from` is. Without any, the source may use
+ * what older versions could write (older.ts): this is how to bring it up to date.
  */
 export function convert(src: string, from: Syntax, to: Syntax, opts: ConvertOptions = {}): string {
-  const read = readSource(src, from);
+  const read = readSource(src, from.options.lisp || from.options.older ? from : new Syntax({ ...from.options, older: true }));
   const prog = read.syntax.parse(read.frontMatter ? stripFrontMatter(src, read.frontMatter) : src);
   const clash = to.clashes(prog);
   if (clash.length) {

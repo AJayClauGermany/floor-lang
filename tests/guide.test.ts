@@ -16,7 +16,7 @@ const compileError = (src: string): string => {
   try { compile(src); } catch (e) { if (e instanceof CompileErrors) return e.errors.map((x) => x.message).join("\n"); throw e; }
   return "";
 };
-const REACH = "relation reach(edge, x, y) if edge(x, y)\nrelation reach(edge, x, z) if reach(edge, x, y), edge(y, z)\n";
+const REACH = "rule reach(edge, x, y) if edge(x, y)\nrule reach(edge, x, z) if reach(edge, x, y), edge(y, z)\n";
 
 describe("the relations guide", () => {
   it("has its programs", () => expect(programs.length).toBe(7));
@@ -57,10 +57,10 @@ describe("the relations guide", () => {
     ["fact triple(1, 2, 3)\n" + REACH + "rule bad(a, b) if reach(triple, a, b)", "reach(…) uses 'edge' with 2 columns (line 2), but 'triple' has 3"],
     ['fact score("Ana", 3)\n' + REACH + "fn square(x) = x * x\nrule bad(a, b) if reach(square, a, b)", "(in reach(square), used on line 5)"],
     [REACH + "relation route = reach", "'reach' takes a relation, so an alias must give it: relation route = reach(edge)"],
-    ['relation reach(edge, x, y) if edge(x, y)\nfact reach("road", 1, 2)', "'reach' is computed by its rules for each relation it is given, so it can't have facts"],
-    ["fact triple(1, 2, 3)\nrelation hop(edge: Relation(Any, Any), x, y) if edge(x, y)\nrule t(x, y) if hop(triple, x, y)", "hop(…) declares 'edge' as a relation with 2 columns, but 'triple' has 3"],
+    ['rule reach(edge, x, y) if edge(x, y)\nfact reach("road", 1, 2)', "'reach' is computed by its rules for each relation it is given, so it can't have facts"],
+    ["fact triple(1, 2, 3)\nrule hop(edge: Relation(Any, Any), x, y) if edge(x, y)\nrule t(x, y) if hop(triple, x, y)", "hop(…) declares 'edge' as a relation with 2 columns, but 'triple' has 3"],
     ["fn f(x: Relation) = x", "Relation isn't the type of a value: it marks a relation's column that takes a relation, like relation reach(edge: Relation, x, y)"],
-    ["fact n(1)\nrelation n2(x, y) if n(x), n(y)\nrule t() if reflexive(n2, Number)", "Number is a type: it says which values are allowed, not which ones there are. Pass a relation of the values you mean, or a function that tests them."],
+    ["fact n(1)\nrule n2(x, y) if n(x), n(y)\nrule t() if reflexive(n2, Number)", "Number is a type: it says which values are allowed, not which ones there are. Pass a relation of the values you mean, or a function that tests them."],
   ])("explains a mistake: %#", (src, says) => {
     const msg = compileError(src);
     expect(msg).toContain(says);
@@ -74,7 +74,7 @@ describe("the relations guide", () => {
 
   it("quotes the hints and library explanations Floor gives", () => {
     const lib = step("3.");
-    expect(compile(lib + "relation closure(r, x, y) if r(x, y)\n").hints.map((h) => h.message)).toEqual([
+    expect(compile(lib + "rule closure(r, x, y) if r(x, y)\n").hints.map((h) => h.message)).toEqual([
       "'closure' is also the name of a library definition, closure(r, x, y). Here 'closure' means this program's own; rename it to use the library's.",
     ]);
     expect(md).toContain("`'closure' is also the name of a library definition, closure(r, x, y). Here 'closure' means this program's own; rename it to use the library's.`");

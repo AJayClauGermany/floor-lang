@@ -2,11 +2,11 @@
 // nearer hides. The parser, the printer, the linker and the checker's lowering share it,
 // so they agree on what is hidden.
 
-import type { Arm, BodyItem, Decl, Expr, Handler, Stmt, TestItem } from "./model.ts";
+import type { Arm, BodyItem, Decl, Expr, Given, Handler, Stmt, TestItem, TestQuery } from "./model.ts";
 
 export interface Rewrite {
   (e: Expr, shadowed: ReadonlySet<string>): Expr | null;
-  query?(body: BodyItem[]): Rewrite;
+  query?(body: TestQuery[]): Rewrite;
 }
 
 export function patNames(p: Expr, out: Set<string>) {
@@ -15,6 +15,17 @@ export function patNames(p: Expr, out: Set<string>) {
     case "ctor": p.args.forEach((a) => patNames(a, out)); break;
     case "list": p.items.forEach((a) => patNames(a, out)); if (p.rest) patNames(p.rest, out); break;
     case "alt": p.alts.forEach((a) => patNames(a, out)); break;
+  }
+}
+
+/** Whether an expression can be matched with a value: names, values and `_`, in lists and constructors. */
+export function isPattern(e: Expr): boolean {
+  switch (e.k) {
+    case "var": case "wild": case "num": case "bool": case "ref": return true;
+    case "str": return e.parts.every((p) => typeof p === "string");
+    case "ctor": return e.args.every(isPattern);
+    case "list": return e.items.every(isPattern) && (!e.rest || e.rest.k === "var" || e.rest.k === "wild");
+    default: return false;
   }
 }
 
@@ -71,14 +82,17 @@ export function rewriteStmts(stmts: Stmt[], shadow0: ReadonlySet<string>, f: Rew
 }
 
 /** Query variables that are already bound are compared, not rebound, so queries don't shadow. */
-export function rewriteBody(body: BodyItem[], shadow: ReadonlySet<string>, f: Rewrite): BodyItem[] {
+export function rewriteBody(body: BodyItem[], shadow: ReadonlySet<string>, f: Rewrite): BodyItem[];
+export function rewriteBody(body: TestQuery[], shadow: ReadonlySet<string>, f: Rewrite): TestQuery[];
+export function rewriteBody(body: TestQuery[], shadow: ReadonlySet<string>, f: Rewrite): TestQuery[] {
   const ex = (e: Expr) => rewriteExpr(e, shadow, f);
-  return body.map((it): BodyItem => {
+  return body.map((it): TestQuery => {
     switch (it.k) {
-      case "atom": return { ...it, atom: { ...it.atom, args: it.atom.args.map(ex) }, since: it.since && { ...it.since, args: it.since.args.map(ex) } };
+      case "atom": return { ...it, atom: { ...it.atom, args: it.atom.args.map(ex) } };
       case "not": return { ...it, atom: { ...it.atom, args: it.atom.args.map(ex) } };
       case "bind": case "in": return { ...it, pat: ex(it.pat), e: ex(it.e) };
       case "guard": return { ...it, e: ex(it.e) };
+      case "at": return { ...it, items: rewriteBody(it.items, shadow, f), tick: ex(it.tick) };
       case "forall": {
         const inner = f.query?.([...it.cond, ...it.then]) ?? f;
         return { ...it, cond: rewriteBody(it.cond, shadow, inner), then: rewriteBody(it.then, shadow, inner) };
@@ -135,21 +149,23 @@ export function rewriteExpr(e: Expr, shadow: ReadonlySet<string>, f: Rewrite): E
 export function rewriteDecl(d: Decl, f: Rewrite): Decl {
   const none: ReadonlySet<string> = new Set();
   const ex = (e: Expr) => rewriteExpr(e, none, f);
-  const query = (body: BodyItem[]) => rewriteBody(body, none, f.query?.(body) ?? f);
+  const query = <T extends TestQuery[]>(body: T) => rewriteBody(body, none, f.query?.(body) ?? f) as T;
   const clause = <C extends Pick<Handler, "params" | "pats" | "guard">>(c: C, outer: Iterable<string> = []) => {
     const locals = new Set([...outer, ...handlerNames(c)]);
     return { locals, clause: { ...c, ...(c.pats ? { pats: c.pats.map((p) => rewritePat(p, new Set(outer), f)) } : {}), ...(c.guard ? { guard: rewriteExpr(c.guard, locals, f) } : {}) } };
   };
   switch (d.k) {
     case "fn": { const c = clause(d); return { ...c.clause, body: rewriteExpr(d.body, c.locals, f) }; }
-    case "show": return { ...d, e: ex(d.e) };
-    case "watch": return { ...d, body: query(d.body) };
+    case "show": return { ...d, body: query(d.body) };
     case "at": return { ...d, block: rewriteStmts(d.block, none, f) };
     case "spawn": return { ...d, args: d.args.map(ex) };
     case "fact": return { ...d, atoms: d.atoms.map((a) => ({ ...a, args: a.args.map(ex) })) };
     case "test": {
-      const item = (it: TestItem): TestItem => (it.k === "without" ? { ...it, items: it.items.map(item) }
-        : { ...it, body: query(it.body), ...(it.after ? { after: query(it.after) } : {}), ...(it.leadsTo ? { leadsTo: { ...it.leadsTo, body: query(it.leadsTo.body) } } : {}) });
+      const item = (it: TestItem): TestItem => {
+        if (it.k === "expect") return { ...it, body: query(it.body) };
+        if (it.k === "given") return { ...it, decl: rewriteDecl(it.decl, f) as Given };
+        return { ...it, ...(it.facts ? { facts: it.facts.map((a) => ({ ...a, args: a.args.map(ex) })) } : {}), ...(it.items ? { items: it.items.map(item) } : {}) };
+      };
       return { ...d, items: d.items.map(item) };
     }
     case "rule": case "when": case "check": {

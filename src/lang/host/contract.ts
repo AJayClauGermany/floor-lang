@@ -153,7 +153,7 @@ export function formatContract(c: HostContract): string {
     for (const i of c.inputs) out.push(`    ${i.actor ? `@${i.actor}` : `any ${i.cls}`}: ${i.messages.map((m) => `${m.name}(${sig(m.params)})`).join(", ")}`);
   }
   if (c.signals.length) {
-    out.push("  signals: watches, whose answers the host can subscribe to");
+    out.push("  signals: queries that are shown, whose answers the host can subscribe to");
     for (const s of c.signals) out.push(`    ${s.query}`);
   }
   if (c.functions.length) {
@@ -449,7 +449,7 @@ export function toWit(c: HostContract, name = "program"): string {
     L.push(...use(plan.signals));
     for (const s of plan.signals) {
       const row = s.cols.length === 0 ? "bool" : printWit(s.cols.length === 1 ? s.cols[0] : { tuple: s.cols });
-      L.push(`  /// watch ${s.query}`, `  ${s.name}: func() -> list<${row}>;`);
+      L.push(`  /// show ${s.query}`, `  ${s.name}: func() -> list<${row}>;`);
     }
     L.push("}", "");
   }

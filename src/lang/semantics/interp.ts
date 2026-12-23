@@ -2,7 +2,7 @@
 // bodies (the shared logic core used by rules, comprehensions, for-loops, when-
 // reactions, checks and watches).
 
-import { isEvent } from "../core/rewrite.ts";
+import { isEvent, isPattern } from "../core/rewrite.ts";
 import type { EventNames } from "./events.ts";
 import type { Alias } from "./aliases.ts";
 import type { Atom, BinOp, BodyItem, Expr } from "../core/model.ts";
@@ -77,15 +77,7 @@ const PURE_MSG =
 
 // ---------- static helpers over expressions ----------
 
-export function isPattern(e: Expr): boolean {
-  switch (e.k) {
-    case "var": case "wild": case "num": case "bool": case "ref": return true;
-    case "str": return e.parts.every((p) => typeof p === "string");
-    case "ctor": return e.args.every(isPattern);
-    case "list": return e.items.every(isPattern) && (!e.rest || e.rest.k === "var" || e.rest.k === "wild");
-    default: return false;
-  }
-}
+export { isPattern };
 
 export function hasWild(e: Expr): boolean {
   switch (e.k) {
@@ -766,12 +758,12 @@ export class Interp {
       const pub = this.frontend?.word("pub") ?? "pub", state = this.frontend?.word("state") ?? "state";
       return `'${field}' is private to ${cls}: only the actor itself can read it. To let rules and queries read it, write ${pub} before it: ${hidden === "state" ? [pub, state, field].filter(Boolean).join(" ") : `${this.frontend?.word("actor") ?? "actor"} ${cls}(${pub} ${field})`}`;
     }
-    const near = [...this.relations.keys(), ...this.aliases.keys()]
+    const near = [...this.relations.keys(), ...this.aliases.keys(), ...this.globals.keys()]
       .filter((r) => !r.startsWith("%")) // hidden views of checks, reactions and watches
       .map((r) => [r, editDistance(r, name)] as const)
       .filter(([, d]) => d <= Math.max(1, Math.min(2, Math.floor(name.length / 3))))
       .sort((a, b) => a[1] - b[1])[0]?.[0];
-    return this.unknown("relation", name, loc, near ? `. Did you mean '${near}'?` : ". Declare it with rel, or give it a fact or a rule.");
+    return this.unknown("relation", name, loc, near ? `. Did you mean '${near}'?` : `. Declare it with ${quoteWord(this.frontend, "rel")}, or give it a fact or a rule.`);
   }
 
   /**

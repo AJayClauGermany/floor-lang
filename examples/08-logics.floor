@@ -12,8 +12,8 @@ fact true_in("w2", "rain"), true_in("w3", "rain"), true_in("w3", "wind")
 fact prop("rain"), prop("wind")
 rule necessarily(w, p) if world(w), prop(p), forall sees(w, v) { true_in(v, p) }
 rule possibly(w, p) if sees(w, v), true_in(v, p)
-watch necessarily("w1", p)
-watch possibly("w1", p)
+show necessarily("w1", p)
+show possibly("w1", p)
 
 // Deontic logic: what is forbidden, permitted and obliged. Breaking a rule
 // brings a new duty (a contrary-to-duty obligation).
@@ -22,7 +22,7 @@ rule forbidden(x, "drive") if drunk(x)
 rule permitted(x, act) if person(x), act = "drive", not forbidden(x, act)
 rule obliged(x, "pay a fine") if drove(x), forbidden(x, "drive")
 warn "{x} drove while forbidden to" if drove(x), forbidden(x, "drive")
-watch obliged(x, duty)
+show obliged(x, duty)
 
 // Fuzzy logic: truth comes in degrees. "And" is the smaller degree; the
 // best chain of trust is the largest of them (a max column).
@@ -30,14 +30,14 @@ fact trusts("ana", "ben", 0.9), trusts("ben", "cy", 0.5), trusts("ana", "cy", 0.
 relation trust(a, b, degree: max)
 rule trust(a, b, d) if trusts(a, b, d)
 rule trust(a, c, min(d, e)) if trust(a, b, d), trusts(b, c, e)
-watch trust("ana", who, degree)
+show trust("ana", who, degree)
 
 // Probability: an alarm rings if any cause sets it off (noisy-or).
 fact cause("burglary", "alarm", 0.9), cause("quake", "alarm", 0.3)
 fact chance_of("burglary", 0.1), chance_of("quake", 0.2)
 fn noisy_or(ps) is 1 - ps.fold(1, (left, p) => left * (1 - p))
 rule chance(e, noisy_or([pc * pe for chance_of(c, pc), cause(c, e, pe)])) if cause(_, e, _)
-watch chance(event, p)
+show chance(event, p)
 
 // Three-valued logic. A position is won if some move leads to a position
 // that isn't. This uses `win` under `not` in its own rule, so it has no
@@ -45,7 +45,7 @@ watch chance(event, p)
 // false, or undefined (a draw: d and e move only to each other).
 fact move("a", "b"), move("b", "a"), move("b", "c"), move("d", "e"), move("e", "d")
 rule win(x) if move(x, y), not win(y)
-watch win(x)
+show win(x)
 
 // The same logic settles arguments: an argument stands if every attacker
 // falls, and falls if a standing argument attacks it. Arguments that attack
@@ -55,7 +55,7 @@ fact attacks("a", "b"), attacks("b", "c"), attacks("e", "f"), attacks("f", "e")
 rule falls(x) if attacks(y, x), stands(y)
 rule contested(x) if attacks(y, x), not falls(y)
 rule stands(x) if argument(x), not contested(x)
-watch stands(x)
+show stands(x)
 
 test "a draw is neither won nor lost" {
   expect win("b")

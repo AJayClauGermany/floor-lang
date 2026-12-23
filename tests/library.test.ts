@@ -56,25 +56,25 @@ relation r(x, y)
 relation s(x, y)
 relation d(x)
 ${facts.length ? `fact ${facts.join(", ")}` : ""}
-watch inverse(r, x, y)
-watch compose(r, s, x, y)
-watch union(r, s, x, y)
-watch intersection(r, s, x, y)
-watch difference(r, s, x, y)
-watch symmetric_closure(r, x, y)
-watch closure(r, x, y)
-watch transitivity_gap(r, x, y, z)
-watch symmetry_gap(r, x, y)
-watch antisymmetry_gap(r, x, y)
-watch functional_gap(r, x, y, z)
-watch identity(d, x, y)
-watch restrict(r, d, x, y)
-watch domain_gap(r, d, x, y)
-watch reflexivity_gap(r, d, x)
-watch irreflexivity_gap(r, d, x)
-watch comparable_gap(r, d, x, y)
-watch complement(r, d, x, y)
-watch reflexive_closure(r, d, x, y)
+show inverse(r, x, y)
+show compose(r, s, x, y)
+show union(r, s, x, y)
+show intersection(r, s, x, y)
+show difference(r, s, x, y)
+show symmetric_closure(r, x, y)
+show closure(r, x, y)
+show transitivity_gap(r, x, y, z)
+show symmetry_gap(r, x, y)
+show antisymmetry_gap(r, x, y)
+show functional_gap(r, x, y, z)
+show identity(d, x, y)
+show restrict(r, d, x, y)
+show domain_gap(r, d, x, y)
+show reflexivity_gap(r, d, x)
+show irreflexivity_gap(r, d, x)
+show comparable_gap(r, d, x, y)
+show complement(r, d, x, y)
+show reflexive_closure(r, d, x, y)
 rule properties(t, sy, an, fu, sub, eq) if
   t = transitive(r), sy = symmetric(r), an = antisymmetric(r), fu = functional(r), sub = subset(r, s), eq = equal(r, s)
 rule orders(re, ir, to, pre, po, ev) if
@@ -171,7 +171,7 @@ describe("the library of relations", () => {
       at 1 { delete e(2, 4) }
       at 2 { delete e(3, 4) }
       at 3 { insert e(2, 4) }
-    `.replace("fact", "watch closure(e, 1, x)\nfact"));
+    `.replace("fact", "show closure(e, 1, x)\nfact"));
     const deltas: string[] = [];
     rt.watch("closure(e, 1, x)", (_, tick, { added, removed }) => deltas.push(`${tick}: +${added.map((t) => show(t[0]))} -${removed.map((t) => show(t[0]))}`));
     rt.run();
@@ -195,7 +195,7 @@ describe("the library of relations", () => {
       rule e(2, 3) if not e(1, 2)
       rule e(x, y) if f(x, y)
       fact f(3, 4)
-      watch closure(e, x, y)
+      show closure(e, x, y)
     `);
     expect(rt2.undefinedFacts("closure[e]").map((t) => t.join(",")).sort()).toEqual(undef("mine"));
     expect(rt2.relation("closure[e]").map((t) => t.join(","))).toEqual(rt.relation("mine").map((t) => t.join(",")));
@@ -209,7 +209,7 @@ describe("the library of relations", () => {
       spawn @ben = Person("Ben")
       spawn @cara = Person("Cara")
       at 1 { @ana <- trust(@ben)  @ben <- trust(@cara) }
-      watch transitivity_gap(Person.trusts, x, y, z)
+      show transitivity_gap(Person.trusts, x, y, z)
     `);
     expect(rt.query("transitivity_gap(Person.trusts, x, y, z)").rows.map((t) => t.map(show).join(" "))).toEqual(["@ana @ben @cara", '@ben @cara "Cara"']);
     expect(rt.select("Person.trusts", [null, null]).map((t) => t.map(show).join(" "))).toEqual(["@ana @ben", "@ben @cara", '@cara "Cara"']);
@@ -218,7 +218,7 @@ describe("the library of relations", () => {
   it("gives way to a program's own definitions", () => {
     const own = Floor.run(`fact e(1, 2), e(2, 3)\nrule closure(x, y) if e(x, y)\nrule q(y) if closure(1, y)`);
     expect(own.relation("q")).toEqual([[2]]);
-    const mine = Floor.run(`fact e(1, 2), e(2, 3)\nrelation closure(r, x, y) if r(x, y), x > 1\nrule q(x, y) if closure(e, x, y)`);
+    const mine = Floor.run(`fact e(1, 2), e(2, 3)\nrule closure(r, x, y) if r(x, y), x > 1\nrule q(x, y) if closure(e, x, y)`);
     expect(mine.relation("q")).toEqual([[2, 3]]);
     // only what a program uses is expanded
     expect([...Floor.compile(`fact e(1, 2)\nrule q() if transitive(e)`).generics.instances.keys()]).toEqual(["transitive[e]", "transitivity_gap[e]"]);
@@ -249,7 +249,7 @@ describe("the library of relations", () => {
     const not = formatWhyNot(rt.whyNot('closure(trusts, "Cara", x)'));
     expect(not).toContain("the library's rule `closure(r, x, y) if r(x, y)`, used at line 2: trusts(x, y)");
     // an error inside a library definition says so, and where it was used
-    try { compile(`relation sq(n) => n * n\nrule q(y) if closure(sq, 2, y)`); throw new Error("expected an error"); } catch (e) {
+    try { compile(`fn sq(n) is n * n\nrule q(y) if closure(sq, 2, y)`); throw new Error("expected an error"); } catch (e) {
       expect((e as CompileErrors).errors.map((x) => [x.loc?.line, x.message.replace(/.*\(in /, "(in ")])).toEqual([[2, "(in the library's closure(sq), used on line 2)"]]);
     }
   });
@@ -261,11 +261,11 @@ describe("the library of relations", () => {
       "span_union(r, s, lo, hi)", "span_intersection(r, s, lo, hi)", "span_difference(r, s, lo, hi)", "span_normal(r, lo, hi)", "span_size(r, n)",
       "possibly(d, r, a)", "necessarily(d, r, a)", "satisfiable(d)", "noisy_or(r, p)", "weight_gap(r, h, w)", "normalize(r, h, p)", "no_support(r)",
       "normalize_by(t, g, h, p)", "no_support_by(t, g)"];
-    const prog = compile(program(new Set([pair(1, 2)]), new Set(), [1]) + "relation t(g, h, w)\n" + sets.map((q) => `watch ${q}`).join("\n"));
+    const prog = compile(program(new Set([pair(1, 2)]), new Set(), [1]) + "relation t(g, h, w)\n" + sets.map((q) => `show ${q}`).join("\n"));
     const names = new Set(lib.decls.flatMap((d) => (d.k === "rule" ? [d.head.rel] : [])));
     for (const n of names) expect(prog.generics.generics.has(n), n).toBe(true);
     expect(lib.decls.every((d) => d.k === "rule")).toBe(true);
-    expect(readSource(RELATIONS_LIBRARY).frontMatter?.syntax).toBe("2");
+    expect(readSource(RELATIONS_LIBRARY).frontMatter?.syntax).toBe("4");
     for (const p of PRESETS) {
       const syntax = new Syntax(p.options);
       expect(samePrograms(lib, syntax.parse(syntax.print(lib))), p.id).toBe(true);
@@ -280,8 +280,8 @@ describe("domains", () => {
     spawn @ben = Person("Ben")
     fact knows(@ana, @ana), knows(@ben, @ben), knows(@ana, @ben)
     never "at most three people" if n = len([p for Person(p)]), n > 3
-    watch reflexivity_gap(knows, Person, x)
-    watch identity(Person, x, y)
+    show reflexivity_gap(knows, Person, x)
+    show identity(Person, x, y)
     rule refl() if reflexive(knows, Person)
     at 1 { @ana <- invite("Cara") }
     at 3 { @ben <- invite("Dov") }
@@ -308,14 +308,14 @@ describe("domains", () => {
   it("can test values they can't list", () => {
     const big = Floor.run(`
       fact r(2, 4), r(3, 3), r(7, 7), r(2000000, 1), r(-1, 0)
-      relation allowed(x: Number): Bool => x >= 0 and x <= 1000000 and x != 3 and x != 5
-      watch restrict(r, allowed, x, y)
-      watch domain_gap(r, allowed, x, y)
+      fn allowed(x: Number): Bool is x >= 0 and x <= 1000000 and x != 3 and x != 5
+      show restrict(r, allowed, x, y)
+      show domain_gap(r, allowed, x, y)
     `);
     const q = (s: string) => big.query(s).rows.map((r) => r.map(show).join(" "));
     expect(q("restrict(r, allowed, x, y)")).toEqual(["2 4", "7 7"]);
     expect(q("domain_gap(r, allowed, x, y)")).toEqual(["-1 0", "3 3", "2000000 1"]);
-    expect(() => compile(`fact r(2, 2)\nrelation allowed(x: Number): Bool => x >= 0\nrule q() if reflexive(r, allowed)`))
+    expect(() => compile(`fact r(2, 2)\nfn allowed(x: Number): Bool is x >= 0\nrule q() if reflexive(r, allowed)`))
       .toThrow(/'allowed' is a function: it can test a value it is given, but not list the values it holds/);
     expect(() => compile(`fact r(2, 2)\nrule q() if reflexive(r, Number)`)).toThrow(/Number is a type/);
   });
@@ -325,7 +325,7 @@ describe("domains", () => {
       fact r(1, 1), base(1), base(2)
       rule d(x) if base(x), not out(x)
       rule out(x) if base(x), not d(x)
-      watch complement(r, d, x, y)
+      show complement(r, d, x, y)
       rule refl() if reflexive(r, d)
     `);
     expect(u.relation("complement[r, d]")).toEqual([]);
@@ -348,13 +348,13 @@ describe("sets", () => {
       const r = randRel(pick, 6, pick(6));
       const facts = [...[...a].map((x) => `a(${x})`), ...[...b].map((x) => `b(${x})`), ...[...d].map((x) => `d(${x})`), ...pairs(r).map(([x, y]) => `r(${x}, ${y})`)];
       const rt = Floor.run(`relation a(x)\nrelation b(x)\nrelation d(x)\nrelation r(x, y)\n${facts.length ? `fact ${facts.join(", ")}` : ""}
-        watch set_union(a, b, x)
-        watch set_intersection(a, b, x)
-        watch set_difference(a, b, x)
-        watch set_complement(a, d, x)
-        watch set_product(a, b, x, y)
-        watch set_image(r, a, y)
-        watch set_subset_gap(a, b, x)
+        show set_union(a, b, x)
+        show set_intersection(a, b, x)
+        show set_difference(a, b, x)
+        show set_complement(a, d, x)
+        show set_product(a, b, x, y)
+        show set_image(r, a, y)
+        show set_subset_gap(a, b, x)
         rule props(s, e, j) if s = set_subset(a, b), e = set_equal(a, b), j = set_disjoint(a, b)`);
       const at = `seed ${seed}`;
       expect(rt.history[0].errors, at).toEqual([]);
@@ -374,13 +374,13 @@ describe("sets", () => {
   it("can take a test where a member is given, and refuse to list one", () => {
     const rt = Floor.run(`
       fact seen(1), seen(2), seen(3), seen(4)
-      relation even(x) => x % 2 == 0
-      watch set_intersection(seen, even, x)
-      watch set_difference(seen, even, x)
+      fn even(x) is x % 2 == 0
+      show set_intersection(seen, even, x)
+      show set_difference(seen, even, x)
     `);
     expect(col(rt, "set_intersection(seen, even, x)")).toBe("2 4");
     expect(col(rt, "set_difference(seen, even, x)")).toBe("1 3");
-    expect(() => compile(`relation even(x) => x % 2 == 0\nrelation small(x) => x < 3\nrule q(x) if set_union(even, small, x)`)).toThrow(/'even' is a function: it can test a value it is given, but not list the values it holds/);
+    expect(() => compile(`fn even(x) is x % 2 == 0\nfn small(x) is x < 3\nrule q(x) if set_union(even, small, x)`)).toThrow(/'even' is a function: it can test a value it is given, but not list the values it holds/);
   });
 });
 
@@ -409,13 +409,13 @@ describe("integer spans", () => {
       const a = spans(), b = spans();
       const facts = [...a.map(([l, h]) => `a(${l}, ${h})`), ...b.map(([l, h]) => `b(${l}, ${h})`)];
       const rt = Floor.run(`relation a(lo, hi)\nrelation b(lo, hi)\n${facts.length ? `fact ${facts.join(", ")}` : ""}
-        watch span_union(a, b, lo, hi)
-        watch span_intersection(a, b, lo, hi)
-        watch span_difference(a, b, lo, hi)
-        watch span_normal(a, lo, hi)
-        watch span_values(a, x)
+        show span_union(a, b, lo, hi)
+        show span_intersection(a, b, lo, hi)
+        show span_difference(a, b, lo, hi)
+        show span_normal(a, lo, hi)
+        show span_values(a, x)
         rule size(n) if span_size(a, n)
-        relation listed(x) if set_union(span_values(a), span_values(b), x)`);
+        rule listed(x) if set_union(span_values(a), span_values(b), x)`);
       const at = `seed ${seed}: a ${JSON.stringify(a)} b ${JSON.stringify(b)}`;
       expect(rt.history[0].errors, at).toEqual([]);
       const A = members(a), B = members(b);
@@ -433,10 +433,10 @@ describe("integer spans", () => {
   it("test and take away from a large span without listing it", () => {
     const rt = Floor.run(`
       fact allowed(0, 1000000), hole(3, 3), hole(5, 5), seen(-1), seen(2), seen(3), seen(500000), seen(2000000)
-      relation kept(lo, hi) if span_difference(allowed, hole, lo, hi)
-      watch kept(lo, hi)
-      watch span_restrict(kept, seen, x)
-      watch span_gap(kept, seen, x)
+      rule kept(lo, hi) if span_difference(allowed, hole, lo, hi)
+      show kept(lo, hi)
+      show span_restrict(kept, seen, x)
+      show span_gap(kept, seen, x)
       rule size(n) if span_size(kept, n)
       at 1 { delete hole(3, 3) }
     `);

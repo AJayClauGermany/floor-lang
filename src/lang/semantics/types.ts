@@ -705,6 +705,7 @@ class Typer {
       if (d.k === "fact") for (const a of d.atoms) this.produce(a.rel, a.args.map((x) => this.expr(x, top)), a.args, top);
     }
     for (const s of p.spawns) this.spawnArgs(s.cls, s.args, top);
+    for (const s of p.shows) this.expr(s.e, top);
     for (const d of p.ast.decls) {
       if (d.k === "fn") {
         const decl = this.declFnParams.get(d.name);
@@ -715,7 +716,6 @@ class Typer {
         if (ret) this.fit(r, ret, `The result of ${d.name}`, d.body.k === "var" ? d.body : undefined, c, d.body.loc);
         this.growFn(d.name, r);
       }
-      if (d.k === "show") this.expr(d.e, top);
       if (d.k === "at") this.stmts(d.block, { env: new Map(), now: true });
     }
     for (const cls of p.actors.values()) {

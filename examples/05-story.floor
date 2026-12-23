@@ -13,7 +13,7 @@ type Event is Storm | Threat(by: Character) | Kindness(by: Character) | Loss(of:
 
 // A report is a value, not an actor. Its original weight never changes.
 record Report(weight: Number, heard: Number)
-relation fade(p: Number, age: Number): Number => p / (1 + age / 64)
+fn fade(p: Number, age: Number): Number is p / (1 + age / 64)
 
 // A plot event is a pure function from one mood to the next.
 fn feel(mood: Mood, event: Event): Mood is match event {
@@ -41,7 +41,7 @@ actor Character(pub name) {
     insert went(self, to, now)
     emit print("{name} goes to the {to}.")
   }
-  pub on experience(event: Event) => { mood: feel(mood, event) }
+  pub on experience(event: Event) { mood := feel(mood, event) }
   pub on witness(secret: String) {
     insert evidence(self, secret, Report(1, now))
     emit print("{name} sees that {secret}.")
@@ -76,10 +76,10 @@ fact friends(@ana, @cara), friends(@ben, @ana), friends(@ben, @cara)
 
 // A report is a fact; belief is a conclusion. Keep the strongest account,
 // not a sum: Ana and Cara's accounts of the lamp have the same source.
-relation report(c, s, p) if evidence(c, s, Report(p, _))
+rule report(c, s, p) if evidence(c, s, Report(p, _))
 relation confidence(who, secret, p: max)
-relation confidence(c, s, p) if evidence(c, s, Report(initial, heard)), now(t), fade(initial, t - heard, p)
-relation knows(c, s) if confidence(c, s, p), p >= 0.5
+rule confidence(c, s, p) if evidence(c, s, Report(initial, heard)), now(t), fade(initial, t - heard, p)
+rule knows(c, s) if confidence(c, s, p), p >= 0.5
 
 rule friend(a, b) if friends(a, b) or friends(b, a)
 rule alive(c) if Character.alive(c, true)
@@ -97,7 +97,7 @@ rule status(name, place, feeling) if
 
 // ── Consistency: the story must not contradict itself ────────────
 // `never` rejects the whole scene; `warn` only flags it.
-relation invalid_report(c, s, p) if report(c, s, p), (p < 0 or p > 1)
+rule invalid_report(c, s, p) if report(c, s, p), (p < 0 or p > 1)
 never "Confidence {p} must be between zero and one" if invalid_report(_, _, p)
 never "{who} walks to the {p} after dying" if
   died(c, t1), went(c, p, t2), t2 > t1, Character.name(c, who)
@@ -122,47 +122,47 @@ when Character.mood(c, m), prev Character.mood(c, old), m != old, Character.name
 }
 
 // ── The plot: one scene per tick ─────────────────────────────────
-scene "Arrival" {
+at "Arrival" {
   @dov <- go("harbour")
   @ana <- go("lighthouse")
   @cara <- go("lighthouse")
 }
-scene "The storm" {
+at "The storm" {
   for Character(c) { c <- experience(Storm) }
   @cara <- witness("the lamp was put out on purpose")
 }
-scene "Ben comes to help" {
+at "Ben comes to help" {
   @ben <- go("lighthouse")
 }
-scene "Morning at the harbour" {
+at "Morning at the harbour" {
   @ben <- go("harbour")
 }
-scene "The old keeper's heart gives out" {
+at "The old keeper's heart gives out" {
   @cara <- die()
 }
 // No new input: let the reactions to Cara's death arrive.
-scene "Grief" {}
-scene "Ana keeps the light" {
+at "Grief" {}
+at "Ana keeps the light" {
   @ana <- take_over("keeper")
   @ana <- experience(Kindness(@ben))
 }
-scene "A continuity error, on purpose" {
+at "A continuity error, on purpose" {
   @cara <- go("harbour")
 }
 
-watch status(name, place, feeling)
-watch knows(who, secret)
-watch confidence(who, secret, p)
-watch together(a, b)
+show status(name, place, feeling)
+show knows(who, secret)
+show confidence(who, secret, p)
+show together(a, b)
 
 // `prev` reads a relation as it was at the end of the last tick: who moved?
 rule moved(name, from, to) if Character.place(c, to), prev Character.place(c, from), from != to, Character.name(c, name)
-watch moved(name, from, to)
+show moved(name, from, to)
 
 // `once` asks whether something held at any tick so far, this one included.
 // A mood passes; a grudge, once held, is remembered.
 rule grudge(name, against) if once Character.mood(c, Angry(a)), Character.name(c, name), Character.name(a, against)
-watch grudge(name, against)
+show grudge(name, against)
 
 // Leave one scene's input out without moving the other scenes.
 test "Dov learns the secret only because Ben came to help" {
@@ -178,4 +178,16 @@ test "Dov learns the secret only because Ben came to help" {
     expect not knows(@dov, _)
     expect not grudge("Ben", "Dov")
   }
+}
+
+// What if a scene went another way? A block with the name of a scene stands in
+// for it, in this test only.
+test "Dov learns nothing if Ben stays at the harbour" {
+  at "Ben comes to help" { @ben <- go("harbour") }
+  expect not knows(@ben, _)
+  expect not knows(@dov, _)
+}
+test "Dov learns it all the sooner if Ana goes herself" {
+  at "Ben comes to help" { @ana <- go("harbour") }
+  expect knows(@dov, _) at "Morning at the harbour"
 }

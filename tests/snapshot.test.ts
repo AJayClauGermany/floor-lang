@@ -86,7 +86,7 @@ describe("actor-only transitions", () => {
 
   it("propagates only credible reports and rejects invalid evidence in The Lighthouse", () => {
     const src = readFileSync(new URL("../examples/05-story.floor", import.meta.url), "utf8");
-    expect(Floor.test(src, actorOnly).map(t => t.passed)).toEqual([true]);
+    expect(Floor.test(src, actorOnly).map(t => t.passed)).toEqual([true, true, true]);
     const rt = Floor.run(src, actorOnly);
     const strongest = 0.75 / (1 + 1 / 64);
     expect(rt.query("report(@ben, _, p)", 4).rows).toEqual([[0.5625], [strongest]]);

@@ -204,7 +204,7 @@ pub fn biggest(xs: [Number]) = if len(xs) == 0 then None else Some(max(xs))`;
   });
 
   it("actors cross as their id", () => {
-    const prog = compile("actor Cat(name: String) { pub on chase(who: Cat) { insert chased(self, who) } }\nrelation chased(a: Cat, b: Cat)\nspawn @tom = Cat(\"Tom\")\nspawn @kit = Cat(\"Kit\")\nwatch chased(a, b)");
+    const prog = compile("actor Cat(name: String) { pub on chase(who: Cat) { insert chased(self, who) } }\nrelation chased(a: Cat, b: Cat)\nspawn @tom = Cat(\"Tom\")\nspawn @kit = Cat(\"Kit\")\nshow chased(a, b)");
     expect(toWit(hostContract(prog))).toContain("cat-chase: func(actor: actor, who: actor) -> result<_, string>;");
     const c = typedExports(prog, {});
     c.clock.step();

@@ -51,7 +51,7 @@ fact route(1, 2)
 fn use(from) is from + 1
 rule back(from, use) if route(use, from)
 show use(1)
-watch back(from, use)`)).toEqual(["2"]);
+show back(from, use)`)).toEqual(["2"]);
     expect(rows(`relation use(x)\nrelation from(x)\nfact use(1)\nrule from(use) if use(use)`, "from(x)")).toEqual(["1"]);
   });
 
@@ -70,7 +70,7 @@ actor A(from) { state use is from\n pub on from(use) { self <- use(from), let fr
 when use(from) { @a <- from(from) }
 spawn @a is A(1)
 never "{from}" if use(from), from(from)
-watch use(from)`);
+show use(from)`);
     for (const sigils of p.options.lisp ? ["current"] as const : ["current", "explicit"] as const) {
       const s = new Syntax({ ...p.options, sigils });
       if (s.clashes(ast).length) { expect(s.clashes(ast)).toEqual(["import"]); continue; }
@@ -102,8 +102,7 @@ describe("importing from files", () => {
   });
 
   it("brings nothing else into the program's names, and says where it is", () => {
-    const [r] = shows(`from "dice.floor" use roll\nshow side(1)`, { "dice.floor": DICE });
-    expect(r).toContain(`'side' is private to dice.floor. To let other files import it, write 'pub' before its definition there`);
+    expect(problems(`from "dice.floor" use roll\nshow side(1)`, { "dice.floor": DICE })).toContain(`'side' is private to dice.floor. To let other files import it, write 'pub' before its definition there`);
     const prog = compile(`from "dice.floor" use roll`, from({ "dice.floor": DICE }));
     expect(prog.fns.sort()).toEqual(["dice/side", "roll"]);
   });
@@ -194,12 +193,12 @@ pub relation edge(a, b)
 pub fact edge(1, 2), edge(2, 3)
 pub relation link = edge
 pub relation back(b, a) = edge(a, b)
-pub relation reach(r: Relation, x, y) if r(x, y)
-pub relation reach(r, x, z) if reach(r, x, y), r(y, z)
+pub rule reach(r: Relation, x, y) if r(x, y)
+pub rule reach(r, x, z) if reach(r, x, y), r(y, z)
 pub rule far(edge, y) if reach(link, edge, y)
 pub rule closed(a, b) if closure(edge, a, b)`;
     const main = `from "g.floor" use price, reach, back, far, closed
-relation closure(x) if own(x)
+rule closure(x) if own(x)
 fact own(1), own(2)
 relation next(a, b)
 fact next(7, 8), next(8, 9)
@@ -238,7 +237,7 @@ rule chain(a, b) if reach(next, a, b)`;
   });
 
   it("runs only the program: an import never brings actors, ticks, reactions, checks or tests", () => {
-    const file = `pub fn f(x) is x\npub actor A() { pub on go() { emit print("no") } }\nspawn @a is A()\nat 1 { @a <- go() }\nshow 1\npub relation p(x)\npub fact p(1)\nnever "no" if p(1)\nwhen p(x) { emit print("no") }\nwatch p(x)\ntest "t" { expect p(2) }`;
+    const file = `pub fn f(x) is x\npub actor A() { pub on go() { emit print("no") } }\nspawn @a is A()\nat 1 { @a <- go() }\nshow 1\npub relation p(x)\npub fact p(1)\nnever "no" if p(1)\nwhen p(x) { emit print("no") }\nshow p(x)\ntest "t" { expect p(2) }`;
     const rt = run(`from "a.floor" use f, A, p`, { "a.floor": file });
     expect(rt.shows).toEqual([]);
     expect(rt.history.flatMap((r) => [...r.effects, ...r.violations])).toEqual([]);
@@ -294,7 +293,7 @@ describe("problems with imports", () => {
   });
 
   it("says where a library's name is when a program uses it without importing it", () => {
-    expect(shows("show roll(6, 1)")[0]).toContain("It is in unstable_random. To import it: from unstable_random use roll");
+    expect(problems("show roll(6, 1)")).toContain("It is in unstable_random. To import it: from unstable_random use roll");
     expect(problems("rule r(x) if x = roll(6, 1), chance(1, y)")).toContain("To import it: from unstable_random use");
   });
 });
@@ -379,7 +378,7 @@ describe("the examples and tools", () => {
   it.each([
     [["examples/14-imports/main.floor", "--env", "none"], 'name="Cy" n=31'],
     [["examples/11-relations.floor", "--env", "none"], "To import it: from unstable_relations use"],
-    [["--env", "unstable_relations,unstable_lists,unstable_math", "examples/11-relations.floor"], "watch "],
+    [["--env", "unstable_relations,unstable_lists,unstable_math", "examples/11-relations.floor"], "show "],
     [["examples/14-imports/main.floor", "--env", "nope"], "which is not a library"],
   ])("runs with the libraries --env names in scope: %j", (args, out) => {
     expect(cli(...args)).toContain(out);

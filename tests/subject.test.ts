@@ -22,7 +22,7 @@ spawn @dov = Person("Dov")
 when a.friend(b), not prev a.friend(b), Person.name(a, n) { emit met(n) }
 at 1 { @dov <- befriend(@ben) }
 at 2 { @ana <- unfriend(@cara) }
-watch x.friend(y)
+show x.friend(y)
 `;
 
 const prefix = `
@@ -43,7 +43,7 @@ spawn @dov = Person("Dov")
 when friend(a, b), not prev friend(a, b), Person.name(a, n) { emit met(n) }
 at 1 { @dov <- befriend(@ben) }
 at 2 { @ana <- unfriend(@cara) }
-watch friend(x, y)
+show friend(x, y)
 `;
 
 describe("subject-first atoms", () => {
@@ -63,7 +63,7 @@ describe("subject-first atoms", () => {
   it("still call functions, so method chains in queries work as before", () => {
     const rt = Floor.run(`
       fact n([1, 2, 3])
-      watch n(xs), xs.contains(2), not xs.contains(5), xs.map(x => x * 2).sum() > 10
+      show n(xs), xs.contains(2), not xs.contains(5), xs.map(x => x * 2).sum() > 10
     `);
     expect(rows(rt, "n(xs), xs.contains(2), not xs.contains(5), xs.map(x => x * 2).sum() > 10")).toEqual(["[1, 2, 3]"]);
   });

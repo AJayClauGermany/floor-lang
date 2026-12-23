@@ -8,7 +8,7 @@
 //
 // It needs only a parsed program, not one that passes the checker, and never runs any of it.
 
-import { BUILTIN_NAMES, stdNames, STD, type Atom, type BodyItem, type Decl, type Expr, type Handler, type Loc, type Program, type SourceToken, type Stmt, type Syntax, type TestItem, type Trivia, type TypeExpr } from "../lang/index.ts";
+import { BUILTIN_NAMES, stdNames, STD, type Atom, type BodyItem, type Decl, type Expr, type Given, type Handler, type Loc, type Program, type SourceToken, type Stmt, type Syntax, type TestItem, type TestQuery, type Trivia, type TypeExpr } from "../lang/index.ts";
 import { declaredParams, relationParams, relationRefs } from "../lang/semantics/generics.ts";
 import { EVENT_NAMES } from "../lang/semantics/events.ts";
 import { isPattern, patVars } from "../lang/semantics/interp.ts";
@@ -96,7 +96,8 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
   };
   const use = (id: string, name: string, kind: SymbolKind, loc: Loc | undefined) => {
     const s = symbol(id, name, kind);
-    if (loc) s.uses.push(loc);
+    // `{ n }` is a field and a variable in one word: once is enough
+    if (loc && s.uses.at(-1)?.offset !== loc.offset) s.uses.push(loc);
     return s;
   };
   const define = (id: string, name: string, kind: SymbolKind, loc: Loc | undefined, whole: Loc, c?: Trivia) => {
@@ -270,23 +271,26 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
 
   // ---- queries ----
   /** Names a query binds. They are its own even if a function has the same one. */
-  const bound = (body: readonly BodyItem[], out = new Set<string>()): Set<string> => {
+  const bound = (body: readonly TestQuery[], out = new Set<string>()): Set<string> => {
     const pats = (args: Expr[]) => args.forEach((a) => { if (isPattern(a) && !relNames.has(a)) patVars(a, out); });
     for (const it of body) {
       if (it.k === "atom") {
         if (!isFn(it.atom.rel)) pats(it.atom.args);
-        if (it.since) pats(it.since.args);
       } else if (it.k === "bind" || it.k === "in") {
         if (isPattern(it.pat)) patVars(it.pat, out);
         else if (it.k === "bind" && isPattern(it.e)) patVars(it.e, out);
+      } else if (it.k === "at") {
+        bound(it.items, out);
+        if (it.tick.k === "var" && !relNames.has(it.tick)) out.add(it.tick.name);
       }
     }
     return out;
   };
-  const items = (body: readonly BodyItem[], scope: Scope) => {
+  const items = (body: readonly TestQuery[], scope: Scope) => {
     for (const it of body) {
       switch (it.k) {
-        case "atom": atom(it.atom, scope); if (it.since) atom(it.since, scope); break;
+        case "atom": atom(it.atom, scope); break;
+        case "at": items(it.items, scope); expr(it.tick, scope); break;
         case "not": atom(it.atom, scope); break;
         case "bind": case "in": expr(it.pat, scope); expr(it.e, scope); break;
         case "guard": expr(it.e, scope); break;
@@ -294,12 +298,12 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
       }
     }
   };
-  const open = (body: readonly BodyItem[], parent: Scope | undefined, more: Iterable<string> = []): Scope => {
+  const open = (body: readonly TestQuery[], parent: Scope | undefined, more: Iterable<string> = []): Scope => {
     const scope = new Scope(parent, true);
     for (const n of [...bound(body), ...more]) if (!parent?.find(n) && n !== "_") scope.names.set(n, `${n}#${++locals}`);
     return scope;
   };
-  function query(body: readonly BodyItem[], parent?: Scope): Scope {
+  function query(body: readonly TestQuery[], parent?: Scope): Scope {
     const scope = open(body, parent);
     items(body, scope);
     return scope;
@@ -375,13 +379,28 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
 
   // ---- declarations ----
   const sceneUse = (name: string, within: Loc) => use(`scene ${name}`, name, "scene", find(JSON.stringify(name), within));
+  /** What a test adds. It is found where it is used, and isn't part of the outline. */
+  const given = (d: Given) => {
+    const top = new Scope();
+    if (d.k === "fact") for (const a of d.atoms) atom(a, top);
+    else if (d.k === "at") block(d.block, top);
+    else {
+      define(`@${d.name}`, d.name, "actor", find(`@${d.name}`, d.loc), d.loc, d.c);
+      upper(d.cls, find(d.cls, d.loc), "class");
+      d.args.forEach((a) => expr(a, top));
+    }
+  };
   const testItems = (list: readonly TestItem[]) => {
     for (const it of list) {
+      if (it.k === "given") {
+        // a test's own block with a name of the program's stands in for it
+        if (it.decl.k === "at" && it.decl.scene) sceneUse(it.decl.label!, it.loc);
+        given(it.decl);
+        continue;
+      }
       if (it.sceneName !== undefined) sceneUse(it.sceneName, it.loc);
-      if (it.k === "without") { testItems(it.items); continue; }
-      const scope = query(it.body);
-      if (it.leadsTo) query(it.leadsTo.body, scope);
-      if (it.after) query(it.after, scope);
+      if (it.k === "expect") query(it.body);
+      else { it.facts?.forEach((a) => query([{ k: "atom", atom: a, loc: a.loc }])); testItems(it.items ?? []); }
     }
   };
   const entry = (name: string, kind: SymbolKind, loc: Loc | undefined, whole: Loc, into = outline): OutlineItem => {
@@ -499,17 +518,7 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
           const scope = new Scope(fields);
           scope.names.set("sender", "sender");
           clause(h, h.loc, at?.end ?? h.loc.offset, scope);
-          const next = h.patch && h.body[0]?.k === "let" ? h.body[0].e : null;
-          if (next?.k === "record") {
-            // the fields of a next-state record, before each value
-            let from = next.loc.offset;
-            for (const f of next.fields) {
-              use(`${d.name}.${f.name}`, f.name, "field", find(f.name, next.loc, from));
-              // `{ n }` is a field and a variable in one word: once is enough
-              if (find(f.name, f.value.loc)?.offset !== find(f.name, next.loc, from)?.offset) expr(f.value, scope);
-              from = f.value.loc.end;
-            }
-          } else block(h.body, scope);
+          block(h.body, scope);
         }
         break;
       }
@@ -530,8 +539,7 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
       }
       case "when": block(d.block, query(d.body)); break;
       case "check": { const scope = query(d.body); expr(d.message, scope); break; }
-      case "watch": query(d.body); break;
-      case "show": expr(d.e, top); break;
+      case "show": query(d.body); break;
       case "test": entry(d.name, "test", find(JSON.stringify(d.name), d.loc), d.loc); testItems(d.items); break;
       case "import": {
         const id = `from ${d.from}`;

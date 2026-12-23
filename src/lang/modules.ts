@@ -20,7 +20,7 @@
 //   - A relation is one relation wherever it is imported: a fact or rule for it in any of
 //     the program's files adds to it.
 
-import type { Atom, BodyItem, Decl, Expr, ImportItem, Program, Stmt, TypeExpr } from "./core/model.ts";
+import type { Atom, Decl, Expr, ImportItem, Program, Stmt, TestQuery, TypeExpr } from "./core/model.ts";
 import { FloorError, lineOf, type Loc } from "./core/errors.ts";
 import type { SyntaxOptions } from "./syntax/options.ts";
 import { BUILTINS, BUILTIN_CTORS } from "./semantics/builtins.ts";
@@ -477,7 +477,7 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
     if (d.k === "rule") for (const i of scope.params.get(d.head.rel) ?? []) { const a = d.head.args[i]; if (a?.k === "var") own.add(a.name); }
 
     /** Variables a query binds, which are its own names even if a function has the same one. */
-    const bindings = (body: BodyItem[], around: ReadonlySet<string>) => {
+    const bindings = (body: TestQuery[], around: ReadonlySet<string>) => {
       const out = new Set(around);
       const pats = (args: Expr[]) => args.forEach((a) => { if (isPattern(a) && !relNames.has(a)) patVars(a, out); });
       const condition = (e: Expr) => {
@@ -495,13 +495,15 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
             const arity = r.def?.arity ?? (typeof b === "number" ? b : -1);
             if (it.atom.args.length === arity + 1) pats(it.atom.args.slice(-1));
           }
-          if (it.since) pats(it.since.args);
         } else if (it.k === "bind" || it.k === "in") {
           if (isPattern(it.pat)) patVars(it.pat, out);
           else if (it.k === "bind" && isPattern(it.e)) patVars(it.e, out);
         } else if (it.k === "guard") {
           if (it.e.k === "binary" && it.e.op === "==") pats(isPattern(it.e.l) ? [it.e.l] : [it.e.r]);
           else condition(it.e);
+        } else if (it.k === "at") {
+          if (it.tick.k === "var") out.add(it.tick.name);
+          for (const n of bindings(it.items, out)) out.add(n);
         }
       }
       for (const n of [...out]) if (!around.has(n) && lower(mod, n).def?.constant) out.delete(n);

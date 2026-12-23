@@ -52,9 +52,11 @@ rule nearby(a) if near(a, d), d < 3
 rule tagged(a) if node(a), len([t for tag(a, t)]) > 1
 rule anytag(a) if node(a), tag(a, _), not w(a, _)
 rule seen(a, b) if once e(a, b)
-rule steady(a) if node(a), historically tag(a, 0)
+rule steady(a) if node(a), tag(a, 0), now(0)
+rule steady(a) if prev steady(a), tag(a, 0)
 rule untouched(a) if node(a), not once w(a, _)
-rule held(a) if tag(a, 0) since tag(a, 1)
+rule held(a) if tag(a, 1)
+rule held(a) if prev held(a), tag(a, 0)
 rule linked(a, b) if e(a, b) or e(b, a)
 rule linked(a, c) if linked(a, b), (e(b, c) or w(c, _)), a != c
 rule allout(a) if node(a), forall e(a, b) { tag(b, _) }
@@ -68,9 +70,9 @@ rule wins(n) if n = len([a for win(a)])
 warn "{a} has {n} edges" if deg(a, n), n > 2
 never "never fires {a}" if node(a), a > 100
 when sink(a), not tag(a, _) { emit quiet(a) }
-watch top(x), not tag(x, _)
-watch node(a), (tag(a, 1) or w(a, 1))
-watch win(a), not tag(a, _)
+show top(x), not tag(x, _)
+show node(a), (tag(a, 1) or w(a, 1))
+show win(a), not tag(a, _)
 when node(a), forall tag(a, t) { t > 0 } { emit allpos(a) }
 `;
 
@@ -228,7 +230,7 @@ describe("checks, reactions and watches as views", () => {
     rule lit(r) if light(r, true)
     warn "{r} is lit" if lit(r)
     when lit(r) { emit turned_on(r) }
-    watch lit(r)
+    show lit(r)
     actor Switch() { pub on set(r, v) { delete light(r, _)  insert light(r, v) } }
     spawn @s = Switch()
   `;
@@ -236,7 +238,7 @@ describe("checks, reactions and watches as views", () => {
   it("are hidden relations the engine maintains", () => {
     const rt = Floor.start(src);
     const views = [...rt.prog.rels.values()].filter((r) => r.view).map((r) => r.view!.of);
-    expect(views).toEqual(["check", "when", "watch"]);
+    expect(views).toEqual(["check", "when", "show"]);
   });
 
   it("fire a reaction once for each answer that becomes true, again if it comes back", () => {

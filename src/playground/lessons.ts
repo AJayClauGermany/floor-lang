@@ -352,14 +352,14 @@ ${f.code(`rule ancestor(a, d) if parent(a, d)
 rule ancestor(a, d) if parent(a, m), ancestor(m, d)`)}
 <p>Floor keeps applying them until nothing new appears, and this always finishes.</p>
 <p>A rule's body is a <em>query</em>, like ${f.q("parent(a, m), ancestor(m, d)")}. It asks for every combination of values that makes it true. Put a constant in any position, and a variable in the others, so one relation answers questions in every direction: ${f.q(`ancestor("Ada", d)`)} or ${f.q(`ancestor(a, "Eve")`)}.</p>
-<p>${f.kw("watch")} keeps a query's answer in the ${f.tab("watches", "Watches")} tab. The <strong>console</strong> under the Output runs a query once.</p>`,
+<p>${f.kw("show")} keeps a query's answer in the ${f.tab("watches", "Shown")} tab. The <strong>console</strong> under the Output runs a query once.</p>`,
     code: `fact parent("Ada", "Ben"), parent("Ada", "Cleo")
 fact parent("Ben", "Dan"), parent("Cleo", "Eve"), parent("Eve", "Finn")
 
 rule ancestor(a, d) if parent(a, d)
 rule ancestor(a, d) if parent(a, m), ancestor(m, d)
 
-watch ancestor("Ada", descendant)
+show ancestor("Ada", descendant)
 `,
     tasks: [
       {
@@ -368,12 +368,12 @@ watch ancestor("Ada", descendant)
         answer: [{ console: `ancestor(who, "Finn")` }],
       },
       {
-        text: (f) => `Add a second ${f.kw("watch")}, for every pair of ancestor and descendant.`,
+        text: (f) => `Add a second ${f.kw("show")}, for every pair of ancestor and descendant.`,
         check: (c) => c.watches >= 2,
-        answer: [{ add: `watch ancestor(a, d)` }],
+        answer: [{ add: `show ancestor(a, d)` }],
       },
       {
-        text: (f) => `Ask <em>why</em> Ada is Finn's ancestor: type ${f.console(`why ancestor("Ada", "Finn")`, "why")}, or click a row in the Watches tab. The ${f.tab("why", "Why")} tab shows the rule, the values of its variables, and the facts it used, all the way down.`,
+        text: (f) => `Ask <em>why</em> Ada is Finn's ancestor: type ${f.console(`why ancestor("Ada", "Finn")`, "why")}, or click a row in the Shown tab. The ${f.tab("why", "Why")} tab shows the rule, the values of its variables, and the facts it used, all the way down.`,
         check: (c) => typedQuery(c, "ancestor", true),
         answer: [{ console: `why ancestor("Ada", "Finn")`, kind: "why" }],
       },
@@ -629,7 +629,7 @@ at 2 { @shop <- sell("pear") }
 <table class="effects">
   <tr><th>Place</th><th>May</th></tr>
   <tr><td>${f.kw("fn")}</td><td>compute a value, nothing else</td></tr>
-  <tr><td>${f.kw("rule")}, ${f.kw("never")}, ${f.kw("watch")}</td><td>+ read facts</td></tr>
+  <tr><td>${f.kw("rule")}, ${f.kw("never")}, ${f.kw("show")}</td><td>+ read facts</td></tr>
   <tr><td>${f.kw("when")}, the console</td><td>+ send messages and emit</td></tr>
   <tr><td>${f.kw("on")} (handlers), <code>at</code></td><td>+ change facts and state</td></tr>
 </table>
@@ -659,8 +659,9 @@ rule busy(who) if loan(_, who), loans_of(who) >= 2
 <p>A ${f.kw("test")} block makes claims about the program's timeline, and the ${f.tab("tests", "Tests")} tab checks them as you type.</p>
 <ul>
   <li>${f.kw("expect")} checks that a query holds at the last tick. Add ${f.kw("not")} to check that it has no answer there.</li>
-  <li>Add <code>at N</code> to check tick N, or <code>by N</code> for any tick up to N.</li>
-  <li>${f.kw("without")} checks a run of the program <em>without</em> the inputs at a given tick: "what if this never happened?"</li>
+  <li>Add <code>at 3</code> to check tick 3, or <code>at t</code> to ask <em>when</em>: <code>t</code> is a name like any other.</li>
+  <li>${f.kw("without")} runs the program without the input at a given tick: "what if this never happened?"</li>
+  <li>A test can also have a setup of its own: facts, actors and <code>at</code> blocks inside it are there for that test only.</li>
 </ul>`,
     code: `actor Counter(name) {
   pub state count is 0
@@ -696,6 +697,15 @@ test "the clicks add up" {
   without at 2 {
     expect Counter.count(@clicks, 1)
   }
+}` }],
+      },
+      {
+        text: (f) => `Now one with its own setup: inside a test, ${f.kw("spawn")} a counter called <code>@taps</code>, send it <code>add(3)</code> at tick 1, and expect <code>3</code>. The program itself stays as it was.`,
+        check: (c) => !!c.tests()?.every((t) => t.passed) && (c.tests() ?? []).some((t) => t.expects.some((e) => e.src.includes("@taps"))) && !c.has(`Counter.count(@taps, n)`),
+        answer: [{ add: `test "a counter of its own" {
+  spawn @taps is Counter("taps")
+  at 1 { @taps <- add(3) }
+  expect Counter.count(@taps, 3)
 }` }],
       },
     ],
@@ -763,11 +773,11 @@ at 1 "Ana hears the forecast" { @ana <- learn("storm") }
 at 2 "Market day" { @ana <- go("market")  @ben <- go("market") }
 at 4 "Ben visits Cy" { @ben <- go("Cy's house") }
 
-watch Villager.mood(who, Worried)
+show Villager.mood(who, Worried)
 `,
     tasks: [
       {
-        text: () => `Watch the rumour spread in the Watches tab: Ana at tick 1, Ben at tick 3, Cy at tick 5.`,
+        text: () => `Watch the rumour spread in the Shown tab: Ana at tick 1, Ben at tick 3, Cy at tick 5.`,
       },
       {
         text: () => `Delete the market scene (tick 2). Neither Ben nor Cy ever hears, and the timeline shows which ticks your edit changed.`,

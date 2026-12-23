@@ -150,7 +150,7 @@ export function typedExports(prog: CompiledProgram, effects: Record<string, Fn>,
       if (rt.tick < 0) return [];
       const r = rt.watchRows(prog.watches[s.watch]);
       return r.rows.map((row) => {
-        const vals = row.map((v, k) => out(v, s.cols[k], `watch ${s.query}, column ${r.cols[k]}`));
+        const vals = row.map((v, k) => out(v, s.cols[k], `show ${s.query}, column ${r.cols[k]}`));
         return s.cols.length === 0 ? true : s.cols.length === 1 ? vals[0] : vals;
       });
     };

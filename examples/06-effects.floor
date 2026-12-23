@@ -57,8 +57,8 @@ when overdue(who, title, 1) {
   emit print("Reminder for {who}: {title} is overdue")
 }
 
-watch loan(title, who, due)
-watch busy_reader(who)
+show loan(title, who, due)
+show busy_reader(who)
 
 at 1 { @desk <- lend("Dune", "Ana") }
 at 2 {

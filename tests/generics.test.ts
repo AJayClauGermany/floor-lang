@@ -15,16 +15,16 @@ function rng(seed: number) {
 
 /** Definitions, with `R` standing for the relation and `$` for the definition's name suffix. */
 const DEFS = `
-relation reach$(R x, y) if R(x, y)
-relation reach$(R x, z) if reach$(R x, y), R(y, z)
-relation odd$(R x, y) if R(x, y)
-relation odd$(R x, z) if even$(R x, y), R(y, z)
-relation even$(R x, z) if odd$(R x, y), R(y, z)
-relation win$(R x) if R(x, y), not win$(R y)
-relation gap$(R x, y, z) if R(x, y), R(y, z), not R(x, z)
-relation deg$(R x, n) if node(x), n = len([y for R(x, y)])
-relation sink$(R x) if node(x), forall R(x, y) { R(y, x) }
-relation fresh$(R x, y) if R(x, y), not prev R(x, y)
+rule reach$(R x, y) if R(x, y)
+rule reach$(R x, z) if reach$(R x, y), R(y, z)
+rule odd$(R x, y) if R(x, y)
+rule odd$(R x, z) if even$(R x, y), R(y, z)
+rule even$(R x, z) if odd$(R x, y), R(y, z)
+rule win$(R x) if R(x, y), not win$(R y)
+rule gap$(R x, y, z) if R(x, y), R(y, z), not R(x, z)
+rule deg$(R x, n) if node(x), n = len([y for R(x, y)])
+rule sink$(R x) if node(x), forall R(x, y) { R(y, x) }
+rule fresh$(R x, y) if R(x, y), not prev R(x, y)
 `;
 const NAMES = ["reach", "odd", "even", "win", "gap", "deg", "sink", "fresh"];
 
@@ -43,7 +43,7 @@ const USES = (call: (def: string, r: string, cols: string) => string) => `
 ${SHARED}
 rule h(x, y) if ${call("reach", "h", "x, y")}, e(y, x)
 ${["e", "g", "h"].flatMap((r) => NAMES.map((n, i) => `rule use_${n}_${r}(${["x, y", "x, z", "x, z", "x", "x, y, z", "x, n", "x", "x, y"][i]}) if ${call(n, r, ["x, y", "x, z", "x, z", "x", "x, y, z", "x, n", "x", "x, y"][i])}`)).join("\n")}
-watch ${call("reach", "g", "0, x")}
+show ${call("reach", "g", "0, x")}
 `;
 
 function program(seed: number, ticks: number, form: "generic" | "hand"): string {
@@ -119,8 +119,8 @@ describe("a definition given a relation", () => {
     expect(rt.prog.generics.generics.get("reach")!.params).toEqual([0]);
     const src = `
       fact a(1, 2), b(2, 3)
-      relation reach(r, x, y) if r(x, y)
-      relation reach(r, x, z) if reach(r, x, y), r(y, z)
+      rule reach(r, x, y) if r(x, y)
+      rule reach(r, x, z) if reach(r, x, y), r(y, z)
       rule ra(x, y) if reach(a, x, y)
       rule rb(x, y) if reach(b, x, y)
       rule again(x, y) if reach(a, x, y), reach(b, y, _)
@@ -135,8 +135,8 @@ describe("a definition given a relation", () => {
   it("explains an instance's facts by the relation it was given", () => {
     const rt = Floor.run(`
       fact trusts("Ana", "Ben"), trusts("Ben", "Cara")
-      relation reach(edge, x, y) if edge(x, y)
-      relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
+      rule reach(edge, x, y) if edge(x, y)
+      rule reach(edge, x, z) if reach(edge, x, y), edge(y, z)
       rule trusted(a, b) if reach(trusts, a, b)
     `);
     const text = formatWhy(rt.why('trusted("Ana", "Cara")')[0]);
@@ -154,9 +154,9 @@ describe("what a relation argument can be", () => {
       actor Person() { pub state likes = 0  pub on like(x) { likes := x } }
       spawn @a = Person()
       spawn @b = Person()
-      relation linked(r, x, y) if r(x, y)
+      rule linked(r, x, y) if r(x, y)
       rule fond(x, y) if linked(Person.likes, x, y)
-      relation count_of(k, n) if n = len([a for k(a)])
+      rule count_of(k, n) if n = len([a for k(a)])
       rule people(n) if count_of(Person, n)
       at 1 { @a <- like(@b) }
       at 2 { @b <- like(@a)  let c = spawn Person() }
@@ -170,10 +170,10 @@ describe("what a relation argument can be", () => {
 
   it("takes a computed relation when it is given its inputs", () => {
     const rt = Floor.run(`
-      relation sq(n) => n * n
+      fn sq(n) is n * n
       fact dom(1), dom(2), dom(3)
-      relation image(f, x, y) if dom(x), f(x, y)
-      relation preimage(f, y, x) if dom(y), f(x, y)
+      rule image(f, x, y) if dom(x), f(x, y)
+      rule preimage(f, y, x) if dom(y), f(x, y)
       rule squares(x, y) if image(sq, x, y)
       rule roots(y, x) if preimage(sq, y, x)
     `);
@@ -186,11 +186,11 @@ describe("what a relation argument can be", () => {
       fact parent("Ann", "Bob"), parent("Bob", "Cy")
       relation mother = parent
       relation child_of(c, p) = parent(p, c)
-      relation reach(r, x, y) if r(x, y)
-      relation reach(r, x, z) if reach(r, x, y), r(y, z)
-      relation inverse(r, x, y) if r(y, x)
-      relation sym(r, x, y) if r(x, y) or inverse(r, x, y)
-      relation linked(r, x, y) if reach(sym(r), x, y), x != y
+      rule reach(r, x, y) if r(x, y)
+      rule reach(r, x, z) if reach(r, x, y), r(y, z)
+      rule inverse(r, x, y) if r(y, x)
+      rule sym(r, x, y) if r(x, y) or inverse(r, x, y)
+      rule linked(r, x, y) if reach(sym(r), x, y), x != y
       rule up(x, y) if reach(child_of, x, y)
       rule down(x, y) if reach(mother, x, y)
       rule kin(x, y) if linked(parent, x, y)
@@ -209,8 +209,8 @@ describe("what a relation argument can be", () => {
   it("is named by an alias, with or without its columns", () => {
     const rt = Floor.run(`
       fact road(1, 2), road(2, 3)
-      relation reach(r, x, y) if r(x, y)
-      relation reach(r, x, z) if reach(r, x, y), r(y, z)
+      rule reach(r, x, y) if r(x, y)
+      rule reach(r, x, z) if reach(r, x, y), r(y, z)
       relation trip = reach(road)
       relation back(to, from) = reach(road, from, to)
       rule from1(y) if trip(1, y)
@@ -226,9 +226,9 @@ describe("what a relation argument can be", () => {
 describe("relation arguments from a host", () => {
   const rt = Floor.run(`
     fact road(1, 2), road(2, 3)
-    relation reach(r, x, y) if r(x, y)
-    relation reach(r, x, z) if reach(r, x, y), r(y, z)
-    relation inverse(r, x, y) if r(y, x)
+    rule reach(r, x, y) if r(x, y)
+    rule reach(r, x, z) if reach(r, x, y), r(y, z)
+    rule inverse(r, x, y) if r(y, x)
     relation trip = reach(road)
     rule back(x, y) if reach(inverse(road), x, y)
     at 1 { insert road(3, 4) }
@@ -273,22 +273,22 @@ describe("what a relation parameter can't be", () => {
     try { compile(src); } catch (e) { if (e instanceof CompileErrors) return e.errors.map((x) => x.message).join("\n"); throw e; }
     throw new Error("expected an error");
   };
-  const P = "relation p(r, x) if r(x)\nfact s(1)\n";
+  const P = "rule p(r, x) if r(x)\nfact s(1)\n";
   it.each([
     ["an unknown relation", `${P}rule q(x) if p(nothing, x)`, /there is no relation 'nothing'/],
     ["a value chosen by a query", `${P}fact pick(1)\nrule q(x) if pick(r), p(r, x)`, /chosen when the program is written, not by a query/],
     ["a relation of another arity", `${P}fact t(1, 2)\nrule q(x) if p(t, x)`, /uses 'r' with 1 column \(line 1\), but 't' has 2/],
-    ["a function that can't be listed", `relation sq(n) => n * n\nrelation reach(r, x, y) if r(x, y)\nrule q(y) if reach(sq, 2, y)`, /can't be listed.*\(in reach\(sq\), used on line 3\)/s],
+    ["a function that can't be listed", `fn sq(n) is n * n\nrule reach(r, x, y) if r(x, y)\nrule q(y) if reach(sq, 2, y)`, /can't be listed.*\(in reach\(sq\), used on line 3\)/s],
     ["a fact", `${P}fact p(s, 3)`, /can't have facts/],
     ["written to", `${P}actor A() { pub on go() { insert p(s, 1) } }`, /can't be changed with an insert/],
     ["used with the wrong number of columns", `${P}rule q(x) if p(s, x, 1)`, /has 2 columns \(r: a relation, …\), but here it has 3/],
-    ["a value in another rule", `${P}relation p(r, x) if r(x), r == 3\nrule q(x) if p(s, x)`, /'r' is used as a relation here, so p's first column would take relations, but the rule on line 3 uses that column as a value/],
+    ["a value in another rule", `${P}rule p(r, x) if r(x), r == 3\nrule q(x) if p(s, x)`, /'r' is used as a relation here, so p's first column would take relations, but the rule on line 3 uses that column as a value/],
     ["a constant in another rule", `${P}rule p("s", x) if s(x)\nrule q(x) if p(s, x)`, /must name it there/],
-    ["a private field", `actor A() { state secret = 1 }\nrelation p(r, a, v) if r(a, v)\nrule q(v) if p(A.secret, a, v)`, /private to/],
+    ["a private field", `actor A() { state secret = 1 }\nrule p(r, a, v) if r(a, v)\nrule q(v) if p(A.secret, a, v)`, /private to/],
     ["an alias without its relations", `${P}relation named = p`, /an alias must give it: relation named = p\(r\)/],
     ["looked up by key", `${P}rule q(v) if v = p[1]`, /no key columns/],
-    ["an expansion that never ends", `relation grow(r, x) if r(x)\nrelation grow(r, x) if grow(wrap(r), x)\nrelation wrap(r, x) if r(x)\nfact s(1)\nrule q(x) if grow(s, x)`, /never ends/],
-    ["incompatible columns", `relation both(r, s, x) if r(x), s(x)\nfact names("a"), nums(1)\nrule q(x) if both(names, nums, x)`, /never match.*\(in both\(names, nums\), used on line 3\)/s],
+    ["an expansion that never ends", `rule grow(r, x) if r(x)\nrule grow(r, x) if grow(wrap(r), x)\nrule wrap(r, x) if r(x)\nfact s(1)\nrule q(x) if grow(s, x)`, /never ends/],
+    ["incompatible columns", `rule both(r, s, x) if r(x), s(x)\nfact names("a"), nums(1)\nrule q(x) if both(names, nums, x)`, /never match.*\(in both\(names, nums\), used on line 3\)/s],
   ])("is not %s", (_, src, msg) => {
     expect(error(src)).toMatch(msg);
   });
@@ -305,20 +305,20 @@ describe("what a relation parameter can't be", () => {
 describe("notation", () => {
   const src = `
 fact road(1, 2), road(2, 3)
-relation reach(r, x, y) if r(x, y)
-relation reach(r, x, z) if reach(r, x, y), r(y, z)
-relation inverse(r, x, y) if r(y, x)
+rule reach(r, x, y) if r(x, y)
+rule reach(r, x, z) if reach(r, x, y), r(y, z)
+rule inverse(r, x, y) if r(y, x)
 relation trip = reach(road)
 relation back(to, from) = reach(road, from, to)
 rule up(x, y) if reach(inverse(road), x, y)
-watch trip(1, y)
+show trip(1, y)
 `;
   it("leaves relations unmarked in the sigil profiles", () => {
     const model = compile(src).source;
     for (const sigils of ["minimal", "explicit"] as const) {
       const syntax = new Syntax({ ...PRESETS.find((p) => p.id === "recommended")!.options, sigils });
       const text = syntax.print(model);
-      expect(text).toContain("relation reach(r, ?x, ?z) if reach(r, ?x, ?y), r(?y, ?z)");
+      expect(text).toContain("rule reach(r, ?x, ?z) if reach(r, ?x, ?y), r(?y, ?z)");
       expect(text).toContain("rule up(?x, ?y) if reach(inverse(road), ?x, ?y)");
       expect(samePrograms(model, syntax.parse(text)), sigils).toBe(true);
       expect(() => syntax.parse(text.replace("reach(inverse(road)", "reach(inverse(?road)"))).toThrow(/only for a query variable/);
@@ -344,8 +344,8 @@ describe("declared relation parameters", () => {
   };
   const REACH = `
 fact trusts("Ana", "Ben"), trusts("Ben", "Cara")
-relation reach(edge: Relation, x, y) if edge(x, y)
-relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
+rule reach(edge: Relation, x, y) if edge(x, y)
+rule reach(edge, x, z) if reach(edge, x, y), edge(y, z)
 rule trusted(a, b) if reach(trusts, a, b)
 `;
 
@@ -361,21 +361,21 @@ rule trusted(a, b) if reach(trusts, a, b)
 
   it("make a column take relations even when no rule uses it as one", () => {
     // without the mark, `tag` would have a value column and no instances
-    const rt = Floor.run(`fact node(1), node(2), a(9)\nrelation tag(r: Relation, x) if node(x)\nrule q(x) if tag(a, x)`);
+    const rt = Floor.run(`fact node(1), node(2), a(9)\nrule tag(r: Relation, x) if node(x)\nrule q(x) if tag(a, x)`);
     expect(rt.prog.generics.instances.has("tag[a]")).toBe(true);
     expect(sorted(rt.relation("q"))).toBe("1 2");
   });
 
   it.each([
-    ["used as a value", `fact s(1)\nrelation p(r: Relation, x) if r(x), r == 3\nrule q(x) if p(s, x)`, /'r' is used here as a value, but p's first column is a relation/],
-    ["given a relation of another arity", `${REACH}fact triple(1, 2, 3)\nrelation hop(edge: Relation(Any, Any), x, y) if edge(x, y)\nrule t(x, y) if hop(triple, x, y)`, /hop\(…\) declares 'edge' as a relation with 2 columns, but 'triple' has 3/],
-    ["given columns of other types", `${REACH}relation hop(edge: Relation(Number, Number), x, y) if edge(x, y)\nrule t(x, y) if hop(trusts, x, y)`, /declares 'edge' as Relation\(Number, Number\), but the first column of 'trusts' is String/],
+    ["used as a value", `fact s(1)\nrule p(r: Relation, x) if r(x), r == 3\nrule q(x) if p(s, x)`, /'r' is used here as a value, but p's first column is a relation/],
+    ["given a relation of another arity", `${REACH}fact triple(1, 2, 3)\nrule hop(edge: Relation(Any, Any), x, y) if edge(x, y)\nrule t(x, y) if hop(triple, x, y)`, /hop\(…\) declares 'edge' as a relation with 2 columns, but 'triple' has 3/],
+    ["given columns of other types", `${REACH}rule hop(edge: Relation(Number, Number), x, y) if edge(x, y)\nrule t(x, y) if hop(trusts, x, y)`, /declares 'edge' as Relation\(Number, Number\), but the first column of 'trusts' is String/],
     ["a value's type", `fn f(x: Relation) = x`, /Relation isn't the type of a value/],
-    ["a column's type", `relation hop(edge: Relation(Relation), x) if edge(x)`, /Relation isn't the type of a value/],
-    ["a value type in a rule", `relation p(r: Relation, x: Number) if r(x)`, /Declare column types, keys and min\/max on a separate relation signature/],
-    ["unmarked in a signature", `relation p(r, x: Number)\nrelation p(r, x) if r(x)\nfact s(1)\nrule q(x) if p(s, x)`, /mark the relations: relation p\(r: Relation, x\)/],
+    ["a column's type", `rule hop(edge: Relation(Relation), x) if edge(x)`, /Relation isn't the type of a value/],
+    ["a value type in a rule", `rule p(r: Relation, x: Number) if r(x)`, /Only a relation that a rule is given can be marked here, like edge: Relation. The types of its columns belong in 'relation p\(…\)'/],
+    ["unmarked in a signature", `relation p(r, x: Number)\nrule p(r, x) if r(x)\nfact s(1)\nrule q(x) if p(s, x)`, /mark the relations: relation p\(r: Relation, x\)/],
     ["a signature with no rules", `relation p(r: Relation, x: Number)`, /needs rules that say what it holds/],
-    ["a key", `relation p(r: Relation key, x)\nrelation p(r, x) if r(x)\nfact s(1)\nrule q(x) if p(s, x)`, /can't be a key or a min or max column/],
+    ["a key", `relation p(r: Relation key, x)\nrule p(r, x) if r(x)\nfact s(1)\nrule q(x) if p(s, x)`, /can't be a key or a min or max column/],
   ])("are refused when %s", (_, src, msg) => {
     expect(error(src)).toMatch(msg);
   });
@@ -385,8 +385,8 @@ rule trusted(a, b) if reach(trusts, a, b)
       fact road("village", "harbour", 4), road("harbour", "lighthouse", 3), road("village", "lighthouse", 9)
       fact ferry(1, 2, 1), ferry(2, 3, 1), ferry(1, 3, 5)
       relation shortest(edge: Relation(Any, Any, Number), x, y, d: min)
-      relation shortest(edge, x, y, d) if edge(x, y, d)
-      relation shortest(edge, x, z, n) if shortest(edge, x, y, d), edge(y, z, e), n = d + e
+      rule shortest(edge, x, y, d) if edge(x, y, d)
+      rule shortest(edge, x, z, n) if shortest(edge, x, y, d), edge(y, z, e), n = d + e
       rule by_road(x, y, d) if shortest(road, x, y, d)
       rule by_ferry(x, y, d) if shortest(ferry, x, y, d)
       at 1 { delete road("harbour", "lighthouse", 3) }
@@ -396,11 +396,11 @@ rule trusted(a, b) if reach(trusts, a, b)
     expect(sorted(rt.relation("by_ferry"))).toBe("1,2,1 1,3,2 2,3,1");
     expect(rt.prog.rels.get("shortest[road]")!.lattice).toEqual({ col: 2, fn: "min" });
     // a declared column type is checked in each use, as in a relation written by hand
-    expect(error(`relation tagged(r: Relation, x: String)\nrelation tagged(r, x) if r(x)\nfact n(1)\nrule q(x) if tagged(n, x)`)).toMatch(/String/);
+    expect(error(`relation tagged(r: Relation, x: String)\nrule tagged(r, x) if r(x)\nfact n(1)\nrule q(x) if tagged(n, x)`)).toMatch(/String/);
   });
 
   it("round trip in every preset and sigil profile", () => {
-    const src = `${REACH}relation shortest(edge: Relation(Any, Any, Number), x, y, d: min)\nrelation shortest(edge, x, y, d) if edge(x, y, d)\n`;
+    const src = `${REACH}relation shortest(edge: Relation(Any, Any, Number), x, y, d: min)\nrule shortest(edge, x, y, d) if edge(x, y, d)\n`;
     const model = compile(src).source;
     for (const p of PRESETS) {
       for (const sigils of ["current", "minimal", "explicit"] as const) {
@@ -409,6 +409,6 @@ rule trusted(a, b) if reach(trusts, a, b)
         expect(samePrograms(model, syntax.parse(text)), `${p.id} ${sigils}`).toBe(true);
       }
     }
-    expect(new Syntax(PRESETS.find((p) => p.id === "recommended")!.options).print(model)).toContain("relation reach(edge: Relation, x, y) if edge(x, y)");
+    expect(new Syntax(PRESETS.find((p) => p.id === "recommended")!.options).print(model)).toContain("rule reach(edge: Relation, x, y) if edge(x, y)");
   });
 });

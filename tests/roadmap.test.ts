@@ -160,8 +160,8 @@ describe("stage 2: projection keeps support", () => {
     const rt = Floor.run(`
       relation root(x)
       fact root(-4), root(4)
-      relation paired(x, y) if root(x), y = abs(x)
-      relation magnitude(y) if paired(_, y)
+      rule paired(x, y) if root(x), y = abs(x)
+      rule magnitude(y) if paired(_, y)
       at 1 { delete root(-4) }
       at 2 { delete root(4) }
     `);
@@ -172,9 +172,9 @@ describe("stage 2: projection keeps support", () => {
 
 /** Possible and necessary over any set of worlds: one definition, given the worlds and what holds in each. */
 const MODAL = `
-relation possibly(valid, holds, a) if valid(w), holds(w, a)
-relation necessarily(valid, holds, a) if possibly(valid, holds, a), forall valid(v) { holds(v, a) }
-relation satisfiable(valid) if valid(_)
+rule possibly(valid, holds, a) if valid(w), holds(w, a)
+rule necessarily(valid, holds, a) if possibly(valid, holds, a), forall valid(v) { holds(v, a) }
+rule satisfiable(valid) if valid(_)
 `;
 
 describe("stage 4: several answers in one snapshot", () => {
@@ -188,9 +188,9 @@ describe("stage 4: several answers in one snapshot", () => {
     ${fixed}
     rule valid(w) if world(w), not clash(w)
     rule color(w, [i, c]) if valid(w), node(i), Some(c) = nth(w, i)
-    watch possibly(valid, color, a)
-    watch necessarily(valid, color, a)
-    watch satisfiable(valid)
+    show possibly(valid, color, a)
+    show necessarily(valid, color, a)
+    show satisfiable(valid)
   `);
   it("keeps each node's colors joined to its world", () => {
     const path = coloring([[0, 1], [1, 2]], 3);
@@ -216,16 +216,16 @@ describe("stage 4: several answers in one snapshot", () => {
       rule assumed([p, 1], "q") if candidate([p, 1])
       rule proven(w, "p") if proven(w, "q")
       rule proven(w, "q") if proven(w, "p")
-      relation mismatch(w) if assumed(w, a), not proven(w, a)
-      relation stable(w) if candidate(w), not mismatch(w)
+      rule mismatch(w) if assumed(w, a), not proven(w, a)
+      rule stable(w) if candidate(w), not mismatch(w)
       rule nothing(w, "") if candidate(w)
-      watch possibly(stable, proven, a)
+      show possibly(stable, proven, a)
     `);
     expect(rows(rt, "stable(w)")).toEqual(["[0, 0]"]);
     expect(rows(rt, "possibly(stable, proven, a)")).toEqual([]);
   });
   it("is the same definition as for experiment C's stable models", () => {
-    const rt = Floor.run(experiment("C")[1] + MODAL + "watch necessarily(stable, proven, a)\n");
+    const rt = Floor.run(experiment("C")[1] + MODAL + "show necessarily(stable, proven, a)\n");
     expect(rows(rt, "necessarily(stable, proven, a)")).toEqual(rows(rt, "certain(a)"));
   });
 });
@@ -238,17 +238,17 @@ describe("stage 4: several answers in one snapshot", () => {
  * lists the hypotheses that break this, with the library's functional_gap.
  */
 const BAYES = `
-relation total(weight, z) if z = sum([w for weight(h, w)])
-relation posterior(weight, h, p) if weight(h, w), total(weight, z), z > 0, w > 0, p = w / z
-relation unsupported(weight) if total(weight, 0)
-relation ungrouped(weight, h) if functional_gap(weight, h, _, _)
+rule total(weight, z) if z = sum([w for weight(h, w)])
+rule posterior(weight, h, p) if weight(h, w), total(weight, z), z > 0, w > 0, p = w / z
+rule unsupported(weight) if total(weight, 0)
+rule ungrouped(weight, h) if functional_gap(weight, h, _, _)
 `;
 
 describe("stage 5: evidence and aggregation", () => {
   it("combines independent causes by their sources, not by who retold them", () => {
     const rt = Floor.run(`
       fact told("ana", "storm", 0.5), told("ben", "storm", 0.5), told("cara", "fire", 0.5)
-      relation cause(source, p) if told(_, source, p)
+      rule cause(source, p) if told(_, source, p)
       rule chance(p) if p = 1 - product([1 - q for cause(s, q)])
       rule best(p) if p = max([q for cause(s, q)])
       rule merged(p) if p = 1 - product([1 - q for cause(_, q)])
@@ -267,7 +267,7 @@ describe("stage 5: evidence and aggregation", () => {
     const rt = Floor.run(`${BAYES}
       fact root(-4, 1), root(4, 1)
       rule kept(y, sum([w for root(x, w), abs(x) == y])) if root(r, _), y = abs(r)
-      relation early(y, w) if root(x, w), y = abs(x)
+      rule early(y, w) if root(x, w), y = abs(x)
       rule collapsed(y, sum([w for early(y, w)])) if early(y, _)
     `);
     expect(rows(rt, "kept(y, w)")).toEqual(["4 2"]);
@@ -278,17 +278,17 @@ describe("stage 5: evidence and aggregation", () => {
     const rt = Floor.run(`${BAYES}
       fact root(-4, ${a}), root(4, ${b})
       rule same(d, sum([w for root(x, w), x - x == d])) if root(r, _), d = r - r
-      relation split(d, w) if root(x, w), d = x - x
-      watch ungrouped(split, d)
+      rule split(d, w) if root(x, w), d = x - x
+      show ungrouped(split, d)
       rule pair([x, y], w) if root(x, wx), root(y, wy), w = wx * wy
       rule diff(d, sum([w for pair([x, y], w), x - y == d])) if pair([a, b], _), d = a - b
-      relation positive(b, w) if root(x, w), b = (x > 0)
-      relation given_positive(x, w) if root(x, w), x > 0
-      relation by_diff(d, w) if diff(d, w)
-      watch posterior(same, d, p)
-      watch posterior(by_diff, d, p)
-      watch posterior(positive, b, p)
-      watch posterior(given_positive, x, p)
+      rule positive(b, w) if root(x, w), b = (x > 0)
+      rule given_positive(x, w) if root(x, w), x > 0
+      rule by_diff(d, w) if diff(d, w)
+      show posterior(same, d, p)
+      show posterior(by_diff, d, p)
+      show posterior(positive, b, p)
+      show posterior(given_positive, x, p)
     `);
     const z = a + b, close = (q: string) => new Map(rt.query(q).rows.map((r) => [show(r[0]), r[1] as number]));
     const diffs = close("posterior(by_diff, d, p)");
@@ -306,11 +306,11 @@ describe("stage 5a: Bayesian refinement per observer", () => {
   const story = (extra: string) => Floor.run(`${BAYES}
     fact prior("lighthouse", 0.5), prior("harbour", 0.3), prior("village", 0.2)
     fact rates("report", 0.8, 0.2), rates("second report", 0.8, 0.2)
-    relation likelihood(e, h, p) if rates(e, hit, miss), prior(h, _), p = if h == "lighthouse" then hit else miss
+    rule likelihood(e, h, p) if rates(e, hit, miss), prior(h, _), p = if h == "lighthouse" then hit else miss
     fn product(xs) = xs.fold(1, (acc, v) => acc * v)
     rule weight(h, p * product([q for seen(e), likelihood(e, h, q)])) if prior(h, p)
     warn "no likelihood for {e} under {h}" if seen(e), prior(h, _), not likelihood(e, h, _)
-    watch posterior(weight, h, p)
+    show posterior(weight, h, p)
     ${extra}
   `);
   const lighthouse = (rt: Runtime, t?: number) => rt.query('posterior(weight, "lighthouse", p)', t).rows[0]?.[0] as number;
@@ -350,9 +350,9 @@ describe("the library's worlds and evidence agree with the baselines", () => {
       ${fixed}
       rule valid(w) if world(w), not clash(w)
       rule color(w, [i, c]) if valid(w), node(i), Some(c) = nth(w, i)
-      watch possibly(valid, color, a)
-      watch necessarily(valid, color, a)
-      watch satisfiable(valid)
+      show possibly(valid, color, a)
+      show necessarily(valid, color, a)
+      show satisfiable(valid)
     `;
     for (const [edges, fixed] of [[[[0, 1], [1, 2]], ""], [[[0, 1], [1, 2]], "rule clash(w) if world(w), nth(w, 0) = Some(1)"], [[[0, 1], [1, 2], [0, 2]], ""]] as const) {
       const lib = Floor.run(world(edges, fixed));
@@ -361,15 +361,15 @@ describe("the library's worlds and evidence agree with the baselines", () => {
       expect(lib.prog.hints).toEqual([]);
       expect(hand.prog.hints.map((h) => h.message.split(" ")[0])).toEqual(["'possibly'", "'necessarily'", "'satisfiable'"]);
     }
-    const c = Floor.run(experiment("C")[1] + "watch necessarily(stable, proven, a)\n");
+    const c = Floor.run(experiment("C")[1] + "show necessarily(stable, proven, a)\n");
     expect(rows(c, "necessarily(stable, proven, a)")).toEqual(rows(c, "certain(a)"));
   });
 
   it("noisy_or combines causes by source", () => {
     const rt = Floor.run(`
       fact told("ana", "storm", 0.5), told("ben", "storm", 0.5), told("cara", "fire", 0.5)
-      relation cause(source, p) if told(_, source, p)
-      watch noisy_or(cause, p)
+      rule cause(source, p) if told(_, source, p)
+      show noisy_or(cause, p)
       at 1 { delete told("cara", "fire", 0.5) }
       at 2 { delete told("ana", "storm", 0.5)  delete told("ben", "storm", 0.5) }
     `);
@@ -380,8 +380,8 @@ describe("the library's worlds and evidence agree with the baselines", () => {
     for (const [a, b] of [[1, 1], [1, 9], [0, 3]]) {
       const rt = Floor.run(`
         fact root(-4, ${a}), root(4, ${b})
-        watch normalize(root, x, p)
-        watch weight_gap(root, x, w)
+        show normalize(root, x, p)
+        show weight_gap(root, x, w)
         rule none() if no_support(root)
       `);
       const p = new Map(rt.query("normalize(root, x, p)").rows.map((r) => [r[0] as number, r[1] as number]));
@@ -390,7 +390,7 @@ describe("the library's worlds and evidence agree with the baselines", () => {
       expect(rows(rt, "weight_gap(root, x, w)")).toEqual([]);
       expect(rows(rt, "none()")).toEqual([]);
     }
-    const bad = Floor.run(`fact w("a", 1), w("a", 2), w("b", -1), w("c", 0)\nwatch weight_gap(w, h, x)\nrule none() if no_support(z)\nfact z("a", 0)`);
+    const bad = Floor.run(`fact w("a", 1), w("a", 2), w("b", -1), w("c", 0)\nshow weight_gap(w, h, x)\nrule none() if no_support(z)\nfact z("a", 0)`);
     expect(rows(bad, "weight_gap(w, h, x)")).toEqual(['"a" 1', '"a" 2', '"b" -1']);
     expect(rows(bad, "none()")).toEqual([""]);
   });
@@ -398,17 +398,17 @@ describe("the library's worlds and evidence agree with the baselines", () => {
   it("normalize counts an assignment derived twice once, and keeps equal weights apart", () => {
     const rt = Floor.run(`
       fact root(-4, 1), root(4, 3), even(-2, 1), even(2, 1)
-      relation w(x, v) if root(x, v)
-      relation w(x, v) if root(x, v), x > 0
-      watch normalize(w, x, p)
-      watch normalize(even, x, p)
+      rule w(x, v) if root(x, v)
+      rule w(x, v) if root(x, v), x > 0
+      show normalize(w, x, p)
+      show normalize(even, x, p)
     `);
     expect(rows(rt, "normalize(w, x, p)")).toEqual(["-4 0.25", "4 0.75"]);
     expect(rows(rt, "normalize(even, x, p)")).toEqual(["-2 0.5", "2 0.5"]);
   });
 
   it("normalize_by gives experiment E's beliefs per observer, and its conflicts", () => {
-    const rt = Floor.run(experiment("E")[0] + "\nwatch normalize_by(weight, a, place, p)\nwatch no_support_by(weight, a)\n");
+    const rt = Floor.run(experiment("E")[0] + "\nshow normalize_by(weight, a, place, p)\nshow no_support_by(weight, a)\n");
     for (let t = 0; t < rt.history.length; t++) {
       for (const who of ["@ana", "@ben"]) {
         const lib = new Map(rt.query(`normalize_by(weight, ${who}, place, p)`, t).rows.filter((r) => (r[1] as number) > 0).map((r) => [r[0] as string, r[1] as number]));

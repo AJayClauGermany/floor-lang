@@ -2,14 +2,13 @@ import { commentsOf } from "../core/compare.ts";
 import { FloorError } from "../core/errors.ts";
 import { REFERENCE_WORDS, type Concept, type Frontend } from "../core/frontend.ts";
 import type { Program, Stmt } from "../core/model.ts";
-import { body, goals, statement, stmt } from "./lisp-body.ts";
-import { declaration, declarations, header } from "./lisp-decl.ts";
+import { body, statement, stmt } from "./lisp-body.ts";
+import { declaration, declarations, header, testGoal } from "./lisp-decl.ts";
 import { ex, expr, typeText } from "./lisp-expr.ts";
 import { head, readForms } from "./lisp-reader.ts";
 
 const words: Partial<Record<Concept, string>> = {
   assign: "set!", send: "send", eq: "=", implements: "implements", neck: "",
-  leads_to: "leads-to", only_after: "only-after",
 };
 
 function parse(src: string): Program {
@@ -85,7 +84,7 @@ export const lisp: Frontend & {
     return body(items);
   },
   parseStmts: src => readForms(src).map(stmt),
-  printQuery: q => goals(q).join(" "),
+  printQuery: q => q.map(testGoal).join(" "),
   printExpr: ex,
   printType: typeText,
   printHeader: header,

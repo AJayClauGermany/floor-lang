@@ -35,7 +35,7 @@ describe("certain errors", () => {
     expect(errors(story + `rule told(n, s) if Character.name(c, n), knows(n, s)`)).toEqual([
       "This query can never match: 'n' holds strings (from column 'name' of Character.name), but column 'who' of knows holds Character actors",
     ]);
-    expect(errors(story + `watch born(p, "1950")`)).toEqual([
+    expect(errors(story + `show born(p, "1950")`)).toEqual([
       `This query can never match: column 'year' of born holds numbers, never "1950"`,
     ]);
     // the same join on the right column is fine

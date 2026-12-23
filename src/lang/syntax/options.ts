@@ -10,21 +10,31 @@ import type { Concept } from "../core/frontend.ts";
 /** Keyword concepts whose spelling can change. */
 export type Word =
   | "type" | "fn" | "let" | "then" | "else" | "match" | "case" | "true" | "false" | "show"
-  | "rel" | "fact" | "rule" | "never" | "warn" | "watch" | "for"
+  | "rel" | "fact" | "rule" | "never" | "warn" | "for"
   | "actor" | "interface" | "implements" | "state" | "on" | "spawn" | "self"
   | "insert" | "retract" | "emit" | "when" | "now" | "key"
   // contextual: only keywords where nothing else could go, so they can still be names
-  | "prev" | "test" | "expect" | "without" | "once" | "historically" | "since" | "forall"
-  // contextual, inside an expectation; leads_to and only_after may be phrases of up to three words
-  | "always" | "eventually" | "leads_to" | "within" | "only_after"
+  | "prev" | "test" | "expect" | "without" | "once" | "forall"
+  // contextual, inside an expectation
+  | "always" | "eventually"
   // contextual, at the start of an import
   | "from" | "use"
   // contextual, before a declaration, a member of an actor or one of its parameters
-  | "pub";
+  | "pub"
+  | OlderWord;
+
+/** Words only older versions have (older.ts). `leads_to` and `only_after` may be phrases of up to three words. */
+export type OlderWord = "watch" | "historically" | "since" | "leads_to" | "within" | "only_after";
+export const OLDER_WORDS: readonly OlderWord[] = ["watch", "historically", "since", "leads_to", "within", "only_after"];
+
+/** The last version of the default syntax that reads the forms in older.ts. */
+export const LAST_OLDER = 3;
 
 export interface SyntaxOptions {
   /** Alternative grammar, not a spelling override. */
   lisp?: boolean;
+  /** Also read what versions up to LAST_OLDER could write besides (older.ts). Printing never writes it. */
+  older?: true;
   // general
   blocks: "braces" | "indent" | "end";
   comments: "slash" | "hash" | "dash";
@@ -57,11 +67,12 @@ export interface SyntaxOptions {
   words: Record<Word, string>;
 }
 
-export type OptionKey = Exclude<keyof SyntaxOptions, "words" | "lisp">;
+export type OptionKey = Exclude<keyof SyntaxOptions, "words" | "lisp" | "older">;
 
 export const recordWord = (o: SyntaxOptions) => o.comparisons === "minimal" || o.words.actor === "record" ? "rc" : "record";
 
 // Minimal's `>` after `if` would be a rule comparison. Use its match-arm separator instead.
+/** The arrow of `relation area(s) => …`, which only older versions have. */
 export const computedArrow = (o: SyntaxOptions, guarded: boolean) => o.comparisons === "minimal" ? (guarded ? ":" : ">") : "=>";
 
 export const CLASSIC_WORDS: Record<Word, string> = {
@@ -110,7 +121,7 @@ export const PRESETS: Preset[] = [
   {
     id: "subject-first",
     label: "Subject-first",
-    blurb: "Start with the name: square(x) is x * x, point(3), result(y) if point(y). Keep relation for schemas and reordered aliases.",
+    blurb: "Start with the name: square(x) is x * x, point(3), result(y) if point(y). Relation is for columns and reordered aliases.",
     options: {
       ...RECOMMENDED, clauseKeywords: false, subjectFirst: true,
       words: { ...RECOMMENDED.words, fn: "" },
@@ -339,7 +350,7 @@ export const FEATURES: Feature[] = [
     ],
   },
   {
-    key: "subjectFirst", group: "logic", title: "Subject-first definitions", help: "Omit prefixes on types, simple relation aliases, computed relations and named actor instances.",
+    key: "subjectFirst", group: "logic", title: "Subject-first definitions", help: "Omit prefixes on types, simple relation aliases and named actor instances.",
     choices: [
       { value: false, label: "relation friends is knows", like: "Recommended" },
       { value: true, label: "friends is knows", like: "Subject-first" },
@@ -418,8 +429,8 @@ export const VOCABULARY: { word: Word; group: Group; choices: Choice<string>[] }
   { word: "never", group: "logic", choices: [
     { value: "never", label: "never", like: "Floor" }, { value: "invariant", label: "invariant", like: "Eiffel" },
     { value: "constraint", label: "constraint", like: "SQL, MiniZinc" }] },
-  { word: "watch", group: "reactive", choices: [
-    { value: "watch", label: "watch", like: "Vue, debuggers" }, { value: "signal", label: "signal", like: "Solid, Angular, Esterel" },
+  { word: "show", group: "reactive", choices: [
+    { value: "show", label: "show", like: "Haskell, Floor" }, { value: "watch", label: "watch", like: "Vue, debuggers" },
     { value: "observe", label: "observe", like: "Swift, MobX" }] },
   { word: "when", group: "reactive", choices: [
     { value: "when", label: "when", like: "Drools, Kotlin" }, { value: "whenever", label: "whenever", like: "Lucid, Raku" },
@@ -451,9 +462,6 @@ export const VOCABULARY: { word: Word; group: Group; choices: Choice<string>[] }
   { word: "eventually", group: "reactive", choices: [
     { value: "eventually", label: "eventually", like: "LTL (F), TLA+ (<>), Floor" }, { value: "finally", label: "finally", like: "LTL (F)" },
     { value: "sometime", label: "sometime", like: "Temporal logic texts" }] },
-  { word: "leads_to", group: "reactive", choices: [
-    { value: "leads to", label: "leads to", like: "TLA+ (~>), UNITY, Floor" }, { value: "followed by", label: "followed by", like: "Specification patterns (response)" },
-    { value: "triggers", label: "triggers", like: "Runtime verification" }] },
   { word: "emit", group: "reactive", choices: [
     { value: "emit", label: "emit", like: "Esterel, Node events" }, { value: "effect", label: "effect", like: "Svelte, React" },
     { value: "output", label: "output", like: "Lingua Franca" }] },
@@ -468,16 +476,17 @@ const SHARED_OK: [Word, Word][] = [["when", "on"], ["fn", "on"], ["fn", "state"]
 export const FIXED_WORDS = ["in", "if", "at", "of", "do", "end", "pass", "lambda"];
 
 /** The keywords a set of options actually uses, mapped to their concepts. */
-export function activeWords(o: SyntaxOptions): Map<string, Concept[]> {
-  const out = new Map<string, Concept[]>();
-  const add = (word: string, c: Concept) => {
+export function activeWords(o: SyntaxOptions): Map<string, (Concept | OlderWord)[]> {
+  const out = new Map<string, (Concept | OlderWord)[]>();
+  const add = (word: string, c: Concept | OlderWord) => {
     if (!word) return;
     out.set(word, [...(out.get(word) ?? []), c]);
   };
   const used: Word[] = [
-    "type", "fn", "let", "else", "match", "true", "false", "show", "rel", "never", "warn", "watch", "for",
+    "type", "fn", "let", "else", "match", "true", "false", "show", "rel", "never", "warn", "for",
     "actor", "interface", "state", "on", "spawn", "self", "emit", "when", "now",
   ];
+  if (o.older) used.push("watch");
   if (o.conditional === "then") used.push("then");
   if (o.match === "python" || o.match === "haskell") used.push("case");
   if (o.clauseKeywords) used.push("fact", "rule");
@@ -504,33 +513,37 @@ export function validate(o: SyntaxOptions): string[] {
       errs.push(`'${word}' is already a keyword`);
     }
   }
-  const mustHave: Word[] = ["type", "let", "else", "match", "true", "false", "show", "rel", "never", "warn", "watch", "for",
+  const mustHave: Word[] = ["type", "let", "else", "match", "true", "false", "show", "rel", "never", "warn", "for",
     "actor", "interface", "spawn", "self", "emit", "when", "now"];
+  if (o.older) mustHave.push("watch");
   for (const k of mustHave) if (!o.words[k]) errs.push(`${k} needs a keyword`);
   if (o.conditional === "then" && !o.words.then) errs.push("then needs a keyword");
   if (o.match === "haskell" && !o.words.case) errs.push("case needs a keyword in case ... of matches");
   if (o.clauseKeywords && (!o.words.fact || !o.words.rule)) errs.push("fact and rule need keywords");
   if (o.updates === "words" && (!o.words.insert || !o.words.retract)) errs.push("insert and retract need keywords");
   if (o.implements === "keyword" && !o.words.implements) errs.push("implements needs a keyword");
-  // contextual words (key after a column, prev, once and historically before an atom,
-  // since between two, forall at the start of a query item, test at the start of a
-  // declaration, expect and without inside a test) may share a spelling with names
-  for (const k of ["key", "prev", "test", "expect", "without", "once", "historically", "since", "forall", "always", "eventually", "within", "from", "use", "pub"] as const) {
+  // contextual words (key after a column, prev and once before an atom, forall at the start
+  // of a query item, test at the start of a declaration, expect and without inside a test)
+  // may share a spelling with names
+  const contextual: Word[] = ["key", "prev", "test", "expect", "without", "once", "forall", "always", "eventually", "from", "use", "pub"];
+  if (o.older) contextual.push("historically", "since", "within");
+  for (const k of contextual) {
     if (!o.words[k]) errs.push(`${k} needs a keyword`);
     else if (!/^[a-z_][A-Za-z0-9_]*$/.test(o.words[k])) errs.push(`'${o.words[k]}' is not a lowercase word`);
   }
   // in an expectation: `expect always q`, `expect p leads to q within 2`, `expect q only after p`.
   // The two phrases come after a query, so they can't start with a word that continues one.
-  for (const k of ["leads_to", "only_after"] as const) {
+  const phrases = o.older ? ["leads_to", "only_after"] as const : [];
+  for (const k of phrases) {
     if (!o.words[k]) errs.push(`${k} needs a keyword`);
     else if (!/^[a-z_][A-Za-z0-9_]*( [a-z_][A-Za-z0-9_]*){0,2}$/.test(o.words[k])) errs.push(`'${o.words[k]}' is not one to three lowercase words`);
   }
   const after = ["and", "or", "not", "by", ...FIXED_WORDS];
-  for (const k of ["leads_to", "only_after", "within"] as const) {
+  for (const k of o.older ? [...phrases, "within"] as const : []) {
     const first = o.words[k]?.split(" ")[0];
     if (first && after.includes(first)) errs.push(`'${o.words[k]}' can't spell ${k}: '${first}' could continue the query before it`);
   }
-  const ltl = (["always", "eventually", "leads_to", "within", "only_after"] as const).map((k) => [k, o.words[k]?.split(" ")[0]] as const);
+  const ltl = (["always", "eventually", ...(o.older ? [...phrases, "within"] as const : [])] as const).map((k) => [k, o.words[k]?.split(" ")[0]] as const);
   for (let i = 0; i < ltl.length; i++) {
     for (let j = i + 1; j < ltl.length; j++) {
       if (ltl[i][1] && ltl[i][1] === ltl[j][1]) errs.push(`'${ltl[i][1]}' starts both ${ltl[i][0]} and ${ltl[j][0]}`);

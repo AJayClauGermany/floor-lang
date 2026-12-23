@@ -13,20 +13,20 @@ fn feel(mood, e) = match e {           // pure: same input, same output
 show [1, 2, 3].map(x => x * 2).sum()
 show [x * x for x in range(1, 5) if x > 2]  // comprehension
 show {...person, age: person.age + 1}  // records are immutable`,
-  logic: `relation fade(p, age) => p / (1 + age / 64) // computed on demand
-relation current(c, p) if report(c, initial, heard), now(t), fade(initial, t - heard, p)
+  logic: `fn fade(p, age) is p / (1 + age / 64) // computed on demand
+rule current(c, p) if report(c, initial, heard), now(t), fade(initial, t - heard, p)
 fact parent("Ada", "Ben"), parent("Ben", "Cy")
 rule ancestor(a, d) if parent(a, d)
 rule ancestor(a, d) if parent(a, m), ancestor(m, d)
 rule leaf(p) if parent(_, p), not parent(p, _)     // negation
 rule kids(p, n) if parent(p, _), n = len([c for parent(p, c)])  // aggregate
-watch ancestor(who, "Cy")                           // a live query`,
+show ancestor(who, "Cy")                           // a live query`,
   objects: `record Receipt(amount, tick)        // immutable value
 interface Account { deposit(amount) }
 actor Savings(owner) : Account {
   pub state balance = 0             // pub: rules can read it
   state notes = []                  // private: only this actor can
-  pub on clear() => { balance: 0 }      // next fields, computed together
+  pub on clear() { balance := 0 }      // next fields, computed together
   pub on deposit(amount) {
     balance := balance + amount     // the actor's own state
     insert ledger(self, amount, now) // a fact, applied at the end of the tick
@@ -40,7 +40,7 @@ spawn @alice = Savings("Alice")`,
 }
 never "{who} is overdrawn" if balance(who, b), b < 0  // rolls the tick back
 warn "No keeper" if now(_), not keeper(_)            // only flags it
-scene "The storm" { @ana <- go("lighthouse") }      // ordered input`,
+at "The storm" { @ana <- go("lighthouse") }      // ordered input`,
   imports: `from unstable_random use roll, shuffle   // a library, by name
 from "dice.floor" use Throw, points as worth   // another file, in quotes
 show roll(6, "first")                 // the same seed, the same roll
@@ -58,7 +58,7 @@ export function guideHtml(syntax: Syntax): string {
 <p>Floor gives each paradigm the one job it does best, and they all share one model of state: <strong>immutable facts that change only between ticks</strong>.</p>
 
 <div class="diagram" aria-label="How the parts fit together">
-  <div class="box world">Outside world: scenes, the console, a host program</div>
+  <div class="box world">Outside world: at blocks, the console, a host program</div>
   <div class="box objs">Actors receive messages, change their own state and facts, emit effects</div>
   <div class="core">
     <div class="box pure">Facts<br><small>immutable relations</small></div>
@@ -83,11 +83,11 @@ ${code("objects")}
 
 <h3 class="p-react">Reactive: ticks and reactions</h3>
 ${code("reactive")}
-<p>Named scenes run in source order, one per tick. In a scene program, only actors change their fields and rows beginning with their own identity. Use numbered <code>at</code> blocks instead for sparse schedules.</p>
+<p>Named <code>at</code> blocks run in source order, one per tick. In a program that has them, only actors change their fields and rows beginning with their own identity. Use numbered <code>at</code> blocks instead for sparse schedules.</p>
 
 <h3>Imports: libraries and other files</h3>
 ${code("imports")}
-<p>A definition is private to its file until ${f.kw("pub")} makes it public. Only the names in the list come in, and each brings what it needs. You can import functions, relations, types, interfaces and actor classes. Particular actors, scenes, reactions, checks and watches stay with the file that runs. Both orders work: ${f.kw("from")} … ${f.kw("use")} … or ${f.kw("use")} … ${f.kw("from")} …. Add a file with <strong>+ File</strong> above the editor, or open the <a href="#imports" data-example="imports">Imports example</a>.</p>
+<p>A definition is private to its file until ${f.kw("pub")} makes it public. Only the names in the list come in, and each brings what it needs. You can import functions, relations, types, interfaces and actor classes. Particular actors, <code>at</code> blocks, reactions, checks and what a file shows stay with the file that runs. Both orders work: ${f.kw("from")} … ${f.kw("use")} … or ${f.kw("use")} … ${f.kw("from")} …. Add a file with <strong>+ File</strong> above the editor, or open the <a href="#imports" data-example="imports">Imports example</a>.</p>
 <p>Every program has the <em>prelude</em>: ${PRELUDE.map((n) => `<code>${n}</code>`).join(" ")}. The rest is in libraries: ${Object.keys(STD).map((n) => `<code>${n}</code>`).join(", ")}. This playground also brings all of them but <code>unstable_random</code> into scope, so importing from those is optional and changes nothing. Tick <strong>Prelude only</strong> above the editor to run without that.</p>
 <p>Names starting with <code>unstable_</code> are libraries that may change in any version. A random draw is a function of its last argument, the seed, so a run can be replayed. Make draws differ by what you put in the seed, such as ${f.e(`[now, self, "attack"]`)}. For a different run each time, send the program a seed. See the <a href="#random" data-example="random">Random example</a>.</p>
 
@@ -96,7 +96,7 @@ ${code("imports")}
 <table class="effects">
   <tr><th>Tier</th><th>Where</th><th>May</th></tr>
   <tr><td>pure</td><td>functions, initial values</td><td>compute a value</td></tr>
-  <tr><td>reads</td><td>rules, checks, watches</td><td>+ read this tick's facts (<code>reads</code>) and, except rules, the clock (<code>time</code>)</td></tr>
+  <tr><td>reads</td><td>rules, checks, <code>show</code></td><td>+ read this tick's facts (<code>reads</code>) and, except rules, the clock (<code>time</code>)</td></tr>
   <tr><td>requests</td><td><code>when</code> reactions, the console</td><td>+ send messages (<code>sends</code>), emit effects (<code>emits</code>)</td></tr>
   <tr><td>changes</td><td>handlers (and <code>at</code> blocks)</td><td>+ insert and delete facts (<code>writes</code>), create actors (<code>spawns</code>), change their own state (<code>state</code>)</td></tr>
 </table>
@@ -104,7 +104,7 @@ ${code("imports")}
 
 <h3>What happens in one tick</h3>
 <ol>
-  <li>The scene or numbered input for this tick runs.</li>
+  <li>The <code>at</code> block for this tick runs.</li>
   <li>Queued messages are delivered, one at a time. Handlers read the state as it was at the start of the tick; an actor sees its own updates.</li>
   <li>All buffered changes are applied together.</li>
   <li>Rules are re-derived, skipping rule groups whose inputs didn't change.</li>
@@ -118,13 +118,13 @@ ${code("imports")}
 <pre>---
 syntax: ${lisp ? "lisp" : "python"}
 ---</pre>
-<p>Without front matter a file is in the latest default syntax. <code>syntax: 3</code> pins this version. Use <code>syntax: 2</code> for the previous default or <code>syntax: 1</code> for classic Floor. ${lisp ? "Lisp has fixed notation and uses <code>;</code> for line comments." : "Single options and keyword spellings can follow the preset."}</p>
+<p>Without front matter a file is in the latest default syntax. <code>syntax: 4</code> pins this version. Use <code>syntax: 3</code> for the previous default, which has more ways to write the same, or <code>syntax: 1</code> for classic Floor. ${lisp ? "Lisp has fixed notation and uses <code>;</code> for line comments." : "Single options and keyword spellings can follow the preset."}</p>
 
 <h3>Console</h3>
 <p>Type a query (${f.q("knows(who, s)")}), an expression (${f.e("len([c for Character(c)])")}) or a message (${f.s(`@ana <- go("cave")`)}). Queries and expressions run against the selected tick; a message runs one more tick, and is replayed whenever you edit the code.</p>
 
 <h3>Why and why not</h3>
-<p>Click any row in the State, Watches or Tick tab, or type <code>why</code> followed by a query like ${f.q("knows(@ana, s)")} in the console, to see why it holds at the selected tick: the rule, its bindings and the facts it used, down to the facts the program started with and the messages that changed them. If nothing matches, the Why tab shows, for each rule, the first part of its body that ruled it out.</p>
+<p>Click any row in the State, Shown or Tick tab, or type <code>why</code> followed by a query like ${f.q("knows(@ana, s)")} in the console, to see why it holds at the selected tick: the rule, its bindings and the facts it used, down to the facts the program started with and the messages that changed them. If nothing matches, the Why tab shows, for each rule, the first part of its body that ruled it out.</p>
 
 <h3>Examples</h3>
 <p><a href="#learn" data-example="learn">The whole language</a> · <a href="#functions" data-example="functions">Functional</a> · <a href="#logic" data-example="logic">Logic</a> · <a href="#reactive" data-example="reactive">Reactive</a> · <a href="#objects" data-example="objects">Objects</a> · <a href="#story" data-example="story">Story: all four together</a> · <a href="#effects" data-example="effects">Effects</a> · <a href="#random" data-example="random">Random</a> · <a href="#imports" data-example="imports">Imports</a></p>

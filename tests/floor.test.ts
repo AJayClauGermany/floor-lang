@@ -259,8 +259,12 @@ describe("examples", () => {
     const rt = Floor.run(src);
     expect(rows(rt, `knows(@dov, s)`)).toHaveLength(1);
     expect(rt.history[8].rejected).toBe(true);
-    // the story's own test says so too
-    expect(Floor.test(src).map((r) => [r.name, r.passed])).toEqual([["Dov learns the secret only because Ben came to help", true]]);
+    // the story's own tests say so too, and what would happen in its place
+    expect(Floor.test(src).map((r) => [r.name, r.passed])).toEqual([
+      ["Dov learns the secret only because Ben came to help", true],
+      ["Dov learns nothing if Ben stays at the harbour", true],
+      ["Dov learns it all the sooner if Ana goes herself", true],
+    ]);
     const edited = Floor.run(src.replace('@ben <- go("lighthouse")', ""));
     expect(rows(edited, `knows(@dov, s)`)).toHaveLength(0);
     expect(rows(edited, `knows(@ben, s)`)).toHaveLength(0);

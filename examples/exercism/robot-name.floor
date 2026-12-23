@@ -10,7 +10,7 @@ fn random_name(seed) is
 actor Robot(serial) {
   state resets is 0
   pub state name is random_name([serial, 0])
-  pub on reset() => {resets: resets + 1, name: random_name([serial, resets + 1])}
+  pub on reset() { resets := resets + 1, name := random_name([serial, resets]) }
 }
 
 // Two robots that end up with one name both get another.
@@ -18,7 +18,7 @@ when Robot.name(a, name), Robot.name(b, name), a != b { a <- reset() }
 
 spawn @r1 is Robot(1)
 spawn @r2 is Robot(2)
-scene "Factory settings" { @r1 <- reset() }
+at "Factory settings" { @r1 <- reset() }
 
 rule renamed(r) if Robot.name(r, name), prev Robot.name(r, old), name != old
 test "names" {

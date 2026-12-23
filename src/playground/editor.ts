@@ -20,7 +20,7 @@ type Group = "funTag" | "logicTag" | "objTag" | "reactTag";
 // Which paradigm each concept belongs to, for colouring keywords in any syntax.
 const GROUPS: Record<Group, Concept[]> = {
   funTag: ["type", "fn", "let", "then", "else", "match", "case", "show", "true", "false"],
-  logicTag: ["rel", "fact", "rule", "never", "warn", "watch", "not", "and", "or", "for"],
+  logicTag: ["rel", "fact", "rule", "never", "warn", "not", "and", "or", "for"],
   objTag: ["actor", "interface", "implements", "spawn", "state", "on", "pub", "self", "insert", "retract", "emit"],
   reactTag: ["when", "now"],
 };
@@ -46,7 +46,10 @@ function floorLang(syntax: Syntax) {
   const o = syntax.options;
   // Words every syntax reserves, plus the ones this syntax's choices add.
   const words = new Map<string, Group>([["in", "funTag"], ["if", "funTag"], ["at", "reactTag"]]);
-  words.set("scene", "reactTag");
+  if (o.older) {
+    words.set("scene", "reactTag");
+    words.set(o.words.watch, "logicTag");
+  }
   if (o.definition === "is") words.set("is", "funTag");
   words.set(recordWord(o), "objTag");
   if (o.match === "haskell") words.set("of", "funTag");
@@ -61,10 +64,10 @@ function floorLang(syntax: Syntax) {
   }
   if (o.lisp) {
     for (const w of ["interpolate", "var", "call", "+", "-", "*", "/", "%", "=", "==", "!=", "<", "<=", ">", ">=", "++", "|>"]) words.set(w, "funTag");
-    for (const w of ["send", "set!", "patch"]) words.set(w, "objTag");
+    for (const w of ["send", "set!"]) words.set(w, "objTag");
     for (const w of ["use", "as"]) words.set(w, "funTag");
-    for (const w of ["alias", "atom", "query", "guard", "key", "lookup", "comp", "prev", "once", "historically", "since", "forall", "rel-fn", "rel-rule"]) words.set(w, "logicTag");
-    for (const w of ["test", "expect", "without", "always", "eventually", "leads-to", "within", "only-after"]) words.set(w, "reactTag");
+    for (const w of ["alias", "atom", "query", "guard", "key", "lookup", "comp", "prev", "once", "forall"]) words.set(w, "logicTag");
+    for (const w of ["test", "expect", "without", "always", "eventually"]) words.set(w, "reactTag");
   }
   const ops: [string, Group][] = [];
   const op = (c: Concept, g: Group) => { const w = syntax.word(c); if (w && !/^[a-z]/.test(w)) ops.push([w, g]); };
@@ -109,16 +112,16 @@ function floorLang(syntax: Syntax) {
         const g = words.get(m[0]);
         if (g) return g;
         const before = stream.string.slice(0, stream.start), after = stream.string.slice(stream.pos);
-        // contextual words: prev, once, historically and forall before a relation, since between two; test, expect and without starting a line
+        // contextual words: prev, once and forall before a relation (and those of older versions); test, expect and without starting a line
         const beforeRel = /^\s+[A-Za-z_@]/.test(after) && !/^\s+(in|if|and|or)\b/.test(after);
-        if ((m[0] === o.words.prev || m[0] === o.words.once || m[0] === o.words.historically || m[0] === o.words.forall) && beforeRel) return "logicTag";
-        if (m[0] === o.words.since && beforeRel && /[)]\s*$/.test(before)) return "logicTag";
+        if ((m[0] === o.words.prev || m[0] === o.words.once || (o.older && m[0] === o.words.historically) || m[0] === o.words.forall) && beforeRel) return "logicTag";
+        if (o.older && m[0] === o.words.since && beforeRel && /[)]\s*$/.test(before)) return "logicTag";
         if (m[0] === o.words.test && /^\s*$/.test(before) && /^\s*"/.test(after)) return "reactTag";
         if ((m[0] === o.words.expect || m[0] === o.words.without) && /^\s*$/.test(before) && /^\s+\S/.test(after)) return "reactTag";
-        // inside an expectation: always and eventually after the expect word; leads to, within and only after after a query
+        // inside an expectation: always and eventually after the expect word
         const inExpect = new RegExp(`^\\s*${o.words.expect}\\s`).test(before + " ");
         if (inExpect && (m[0] === o.words.always || m[0] === o.words.eventually) && new RegExp(`^\\s*${o.words.expect}\\s+$`).test(before)) return "reactTag";
-        if (inExpect && /[)\w]\s+$/.test(before) && [o.words.leads_to, o.words.only_after, o.words.within].some((p) => p.split(" ").includes(m[0]))) return "reactTag";
+        if (o.older && inExpect && /[)\w]\s+$/.test(before) && [o.words.leads_to, o.words.only_after, o.words.within].some((p) => p.split(" ").includes(m[0]))) return "reactTag";
         // the contextual key word: after a column (name or type), before ',' or ')'
         if (m[0] === o.words.key && /[A-Za-z0-9_\])]\s*$/.test(stream.string.slice(0, stream.start)) && /^\s*[,)]/.test(stream.string.slice(stream.pos))) return "logicTag";
         // an import: from and the use word starting a line, and each after the other's part

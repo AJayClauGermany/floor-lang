@@ -26,7 +26,7 @@ export function parseAll(text: string, syntax: Syntax): Parsed {
     const e: FloorError = got;
     const found = errors.length < MAX_ERRORS ? culprit(src, e, attempt) : null;
     // a test that names a scene set aside is fine. Scenes are the one thing the parser itself looks up.
-    const repeats = [...e.message.matchAll(/'([^']+)'/g)].some(([, name]) => removed.some((r) => r.includes(JSON.stringify(name))));
+    const repeats = [...e.message.matchAll(/called ("[^"]*")/g)].some(([, name]) => removed.some((r) => r.includes(name)));
     if (!errors.length || !repeats) errors.push(found?.error ?? e);
     if (!found) return { ast: { decls: [] }, errors };
     removed.push(src.slice(found.start, found.end));

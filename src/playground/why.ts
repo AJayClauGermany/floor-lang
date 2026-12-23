@@ -23,7 +23,7 @@ export function renderWhy(rt: Runtime, prog: CompiledProgram, tick: number, targ
     `<input id="whyq" spellcheck="false" placeholder="${examples}   ·   any query" value="${target && "src" in target ? esc(target.src) : ""}">` +
     `<button type="submit">Why?</button></form>`;
   if (!target) {
-    return out + `<p class="muted">Click a row in the State, Watches or Tick tab, or type a fact above, to see why it holds at tick ${tick}: ` +
+    return out + `<p class="muted">Click a row in the State, Shown or Tick tab, or type a fact above, to see why it holds at tick ${tick}: ` +
       `the rule and facts that give it, down to the facts the program started with and the messages that changed them. ` +
       `If it doesn't hold, you see the first part of each rule that ruled it out.</p>`;
   }
@@ -142,7 +142,7 @@ function renderWhyNot(rt: Runtime, w: WhyNot, tick: number, h: WhyHelpers): stri
   }
   if (w.undef?.length) {
     out += `<p><strong>Undefined</strong>: neither true nor false. ${w.undef.slice(0, 3).map((t) => `<span class="mono">${factHtml(w.rel, t, h)}</span>`).join(", ")} depends on itself through <code>not</code>, and nothing founds an answer either way (the well-founded semantics). ` +
-      `Checks, reactions and watches don't count it as holding; a rule that reads it is undefined too.</p>`;
+      `Checks, reactions and <code>show</code> don't count it as holding; a rule that reads it is undefined too.</p>`;
     if (!w.rules.length) return out + `</div>`;
     out += `<p class="muted">What each rule needs that is not certain:</p>`;
   }

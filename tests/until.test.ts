@@ -83,7 +83,7 @@ describe("the iterated dilemma", () => {
     expect(() => Floor.start(src).runUntil("prev Player.move(p, m)")).toThrow("Nothing in the program reads prev Player.move(...), so it isn't kept. Read it in a rule, and query that");
   });
   it("a shared deadline includes what every player did in that tick, whenever it started", () => {
-    const late = src.replace("  @bob <- play(@alice, rounds)\n", "").replace("watch ", "at 4 { @bob <- play(@alice, 6) }\nwatch ");
+    const late = src.replace("  @bob <- play(@alice, rounds)\n", "").replace("show ", "at 4 { @bob <- play(@alice, 6) }\nshow ");
     const rt = Floor.start(late);
     expect(rt.runUntil("now(7)")).toMatchObject({ ended: "match", tick: 7 });
     expect(rt.pending.length).toBeGreaterThan(0);

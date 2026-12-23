@@ -108,7 +108,7 @@ export const isRelationType = (t: TypeExpr | null | undefined): t is Extract<Typ
 export type EffectKind = "reads" | "time" | "state" | "writes" | "spawns" | "sends" | "emits";
 export const EFFECTS: readonly EffectKind[] = ["reads", "time", "state", "writes", "spawns", "sends", "emits"];
 
-// ---------- queries (rule bodies, comprehensions, for, when, checks, watch) ----------
+// ---------- queries (rule bodies, comprehensions, for, when, checks, show) ----------
 
 export interface Atom {
   rel: string; // relation name, e.g. "knows" or "Character.mood"
@@ -126,26 +126,28 @@ export interface Atom {
  * call if `name` is a function (name resolution is semantic, not syntactic).
  */
 /**
- * Past-time temporal operators over one relation: `once q` (at some tick so far, this
- * one included) and `historically q` (at every tick so far). See semantics/temporal.ts.
- */
-export type Past = "once" | "historically";
-
-/**
  * `prev`: the atom reads the relation as it was at the end of the previous tick.
- * `past`: a past-time operator applies to the atom.
- * `since`: `atom since other`: `other` held at some tick so far, and `atom` has held at
- * every tick after that one. Only positive atoms take it, and only one of the three.
+ * `once`: at some tick so far, this one included (see semantics/temporal.ts). One or the other.
  */
 export type BodyItem =
-  | { k: "atom"; atom: Atom; prev?: true; past?: Past; since?: Atom; loc: Loc }
-  | { k: "not"; atom: Atom; prev?: true; past?: Past; loc: Loc }
+  | { k: "atom"; atom: Atom; prev?: true; once?: true; loc: Loc }
+  | { k: "not"; atom: Atom; prev?: true; once?: true; loc: Loc }
   /** `forall cond { then }`: every solution of `cond` is also a solution of `then` (see semantics/formulas.ts). */
   | { k: "forall"; cond: BodyItem[]; then: BodyItem[]; loc: Loc }
   | { k: "bind"; pat: Expr; e: Expr; loc: Loc } // unify a pattern with a value
   /** One solution per list element. `once`: written by the compiler for an `or`, so equal elements are one solution everywhere. */
   | { k: "in"; pat: Expr; e: Expr; once?: true; loc: Loc }
   | { k: "guard"; e: Expr; loc: Loc }; // a condition
+
+/**
+ * An item of a test's query, which can also say when: `items at t` held at a tick of the
+ * run. `t` is a tick, or a name that stands for any of them. `sceneName`: the tick was
+ * written as the name of an `at` block.
+ */
+export type TestQuery =
+  | BodyItem
+  | { k: "forall"; cond: TestQuery[]; then: TestQuery[]; loc: Loc }
+  | { k: "at"; items: TestQuery[]; tick: Expr; sceneName?: string; loc: Loc };
 
 // ---------- statements (actor handlers, `at` blocks, `when` blocks) ----------
 
@@ -172,8 +174,6 @@ export type Stmt = (
 export interface Handler {
   /** Anyone can send it. Without it, only the actor itself can, unless an interface it implements lists it. */
   pub?: true;
-  /** Print hint: a simultaneous next-state record, lowered to let and assign. */
-  patch?: true;
   name: string;
   /** Parameter names; with `pats`, the names of the plain-name parameters and `_` for the others. */
   params: string[];
@@ -215,7 +215,7 @@ export type Decl = (
    * `effects`: declared with `!`; a function without them is pure. `constant`: `let limit is 5`,
    * a function without parameters that is called by naming it (semantics/lower.ts).
    */
-  | { k: "fn"; name: string; params: string[]; pats?: Expr[]; guard?: Expr; types?: Annotations; ret?: TypeExpr; effects?: EffectKind[]; body: Expr; loc: Loc; asRelation?: true; constant?: true }
+  | { k: "fn"; name: string; params: string[]; pats?: Expr[]; guard?: Expr; types?: Annotations; ret?: TypeExpr; effects?: EffectKind[]; body: Expr; loc: Loc; constant?: true }
   /** `keys`: the indexes of the key columns: at most one row per key, and inserting replaces. */
   /** `lattice`: a `min`/`max` column: one row per value of the other columns, keeping the best. */
   | { k: "rel"; name: string; cols: string[]; types?: Annotations; keys?: number[]; lattice?: Lattice; loc: Loc }
@@ -227,11 +227,11 @@ export type Decl = (
   | { k: "alias"; name: string; of: string; cols?: string[]; args?: string[]; loc: Loc }
   | { k: "fact"; atoms: Atom[]; loc: Loc }
   /**
-   * `types`: only in the `relation` form, and only `Relation` (or `Relation(T, …)`):
-   * `relation reach(edge: Relation, x, y) if edge(x, y)` declares a relation parameter
+   * `types`: only `Relation` (or `Relation(T, …)`):
+   * `rule reach(edge: Relation, x, y) if edge(x, y)` declares a relation parameter
    * that would otherwise be inferred from the body (semantics/generics.ts).
    */
-  | { k: "rule"; head: Atom; body: BodyItem[]; loc: Loc; asRelation?: true; types?: Annotations }
+  | { k: "rule"; head: Atom; body: BodyItem[]; loc: Loc; types?: Annotations }
   /** A check. `message` is a string expression evaluated in each solution. */
   | { k: "check"; level: "never" | "warn"; message: Expr; body: BodyItem[]; loc: Loc }
   | { k: "when"; body: BodyItem[]; block: Stmt[]; loc: Loc }
@@ -251,9 +251,10 @@ export type Decl = (
       loc: Loc;
     }
   | { k: "spawn"; name: string; cls: string; args: Expr[]; loc: Loc }
+  /** `scene`: written with a name in place of a tick, `at "The storm" { … }`. Those run in the order they are written, one a tick (core/scenes.ts). */
   | { k: "at"; tick: number; label?: string; scene?: true; block: Stmt[]; loc: Loc }
-  | { k: "show"; e: Expr; loc: Loc }
-  | { k: "watch"; body: BodyItem[]; loc: Loc }
+  /** A query's answer at every tick, or a value: which of the two, the checker finds out (`area(3)` may be either). */
+  | { k: "show"; body: BodyItem[]; loc: Loc }
   /**
    * `from unstable_random use roll`: definitions from the standard library (`lib`), or from
    * another file, whose path is written in quotes. Linking (lang/modules.ts) replaces it
@@ -269,28 +270,25 @@ export type Decl = (
 export interface ImportItem { name: string; as?: string; loc: Loc }
 
 /**
- * `expect q` holds at the last tick; `expect q at 3` at tick 3; `expect q by 6` at some
- * tick up to 6. `neg`: q has no answers. `without at 3 { ... }` runs the program again
- * without its `at 3` blocks and checks the items inside against that run.
+ * `expect q` holds at the last tick; `expect q at 3` at tick 3. `neg`: q has no answers.
+ * `over`: `expect always q` at every tick, `expect eventually q` at some tick (LTL on a
+ * finite trace). Parts of a query may hold at ticks of their own (TestQuery's `at`):
+ *   `expect knows(@dov, _) at t, t <= 6`                    by tick 6
+ *   `expect forall asked(c) at t { told(c) at u, u >= t }`  who asks is told, then or later
  *
- * Future-time temporal logic over the run (LTL on a finite trace):
- *   `expect always q`        `over: "always"`: at every tick
- *   `expect eventually q`    `over: "eventually"`: at some tick
- *   `expect p leads to q`    `leadsTo`: whenever p has an answer, q (with p's bindings)
- *                            has one then or later; `within N`: at most N ticks later
- *   `expect q only after p`  `after`: q has no answer before p (with q's bindings) has had one
- * In the last two, `body` is the first query written.
+ * `given` and `without` are the test's own setup: the program is run again from the start,
+ * with more facts, actors and input, or without some. They count for everything in the same
+ * block, wherever they stand in it. `without` with `items` has a block of its own.
  */
 export type TestItem = (
-  | {
-    k: "expect"; neg: boolean; body: BodyItem[]; at?: number; by?: number; sceneName?: string;
-    over?: "always" | "eventually";
-    leadsTo?: { body: BodyItem[]; within?: number };
-    after?: BodyItem[];
-    loc: Loc;
-  }
-  | { k: "without"; tick: number; sceneName?: string; items: TestItem[]; loc: Loc }
+  | { k: "expect"; neg: boolean; body: TestQuery[]; at?: number; sceneName?: string; over?: "always" | "eventually"; loc: Loc }
+  | { k: "given"; decl: Given; loc: Loc }
+  /** What is left out: the `at` blocks of a tick, or the facts that match one of the patterns. */
+  | { k: "without"; tick?: number; sceneName?: string; facts?: Atom[]; items?: TestItem[]; loc: Loc }
 ) & { c?: Trivia };
+
+/** What a test can add to the program. */
+export type Given = Extract<Decl, { k: "fact" | "spawn" | "at" }>;
 
 export interface Program {
   decls: Decl[];

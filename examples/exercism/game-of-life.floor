@@ -12,8 +12,8 @@ rule alive(x, y) if neighbours(x, y, 3)
 rule alive(x, y) if neighbours(x, y, 2), prev alive(x, y)
 
 fact seed(1, 0), seed(1, 1), seed(1, 2)
-scene "one generation" {}
-scene "two generations" {}
+at "one generation" {}
+at "two generations" {}
 
 test "a blinker turns" {
   expect alive(0, 1) at "one generation"

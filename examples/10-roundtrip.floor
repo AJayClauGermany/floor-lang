@@ -6,8 +6,8 @@ actor Person() {
   pub state visiting is None
 
   pub on witness(secret) { insert heard(self, secret, self, self, 1) }
-  pub on visit(other) => { visiting: Some(other) }
-  pub on leave() => { visiting: None }
+  pub on visit(other) { visiting := Some(other) }
+  pub on leave() { visiting := None }
 
   pub on share(other) {
     for strongest(self, secret, origin, p) {
@@ -44,7 +44,7 @@ spawn @dov is Person()
 relation heard(listener key, secret key, origin key, teller key, weight)
 relation confirmed(teller, listener, secret, origin)
 relation strongest(listener, secret, origin, weight: max)
-relation strongest(b, s, source, p) if heard(b, s, source, _, p)
+rule strongest(b, s, source, p) if heard(b, s, source, _, p)
 
 // This example assumes distinct eyewitnesses are independent.
 fn combine(weights) is 1 - weights.fold(1, (remaining, p) => remaining * (1 - p))
@@ -52,27 +52,27 @@ rule confidence(b, s, combine([p for strongest(b, s, source, p)])) if strongest(
 
 when Person.visiting(a, Some(b)) { a <- share(b) }
 
-scene "Ana visits Ben" {
+at "Ana visits Ben" {
   @ana <- witness("the lamp was sabotaged")
   @ana <- visit(@ben)
 }
-scene "Ana moves on to Dov" { @ana <- visit(@dov) }
-scene "Ben hears Ana" { @ana <- leave() }
-scene "Ana gets a reply and revisits Ben" { @ana <- visit(@ben) }
-scene "Dov visits Ben" { @dov <- visit(@ben) }
-scene "Ben hears Ana again" { @ana <- leave() }
-scene "Dov repeats Ana's story" { @dov <- leave() }
-scene "An independent witness" {
+at "Ana moves on to Dov" { @ana <- visit(@dov) }
+at "Ben hears Ana" { @ana <- leave() }
+at "Ana gets a reply and revisits Ben" { @ana <- visit(@ben) }
+at "Dov visits Ben" { @dov <- visit(@ben) }
+at "Ben hears Ana again" { @ana <- leave() }
+at "Dov repeats Ana's story" { @dov <- leave() }
+at "An independent witness" {
   @cara <- witness("the lamp was sabotaged")
   @cara <- visit(@ben)
 }
-scene "Cara speaks" { @cara <- leave() }
-scene "Ben hears Cara" {}
-scene "Cara gets a reply" {}
+at "Cara speaks" { @cara <- leave() }
+at "Ben hears Cara" {}
+at "Cara gets a reply" {}
 
-watch heard(@ben, secret, origin, teller, weight)
-watch confirmed(teller, listener, secret, origin)
-watch confidence(@ben, secret, p)
+show heard(@ben, secret, origin, teller, weight)
+show confirmed(teller, listener, secret, origin)
+show confidence(@ben, secret, p)
 
 test "The reply reaches the teller, not necessarily the eyewitness" {
   expect not confirmed(@ana, @ben, _, _) at "Ben hears Ana"

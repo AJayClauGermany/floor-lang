@@ -1,6 +1,6 @@
 // Notation only. Classify names once per scope, independently of premise order.
 // The parser checks written markers; the printer decorates a throwaway copy.
-import type { BodyItem, Decl, Expr, Stmt, TestItem } from "../core/model.ts";
+import type { BodyItem, Decl, Expr, Given, Stmt, TestItem, TestQuery } from "../core/model.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { BUILTINS } from "../semantics/builtins.ts";
 import { declaredParams, definedNames, relationParams, relationRefs } from "../semantics/generics.ts";
@@ -52,7 +52,9 @@ export class Sigils {
     visit.query = body => {
       // A query pattern may bind a name also used by a global function.
       const bindings = new Set(logical);
-      for (const it of body) {
+      const flat = (items: TestQuery[]): TestQuery[] => items.flatMap(it => it.k === "at" ? [it, ...flat(it.items)] : [it]);
+      for (const it of flat(body)) {
+        if (it.k === "at") { if (it.tick.k === "var") bindings.add(it.tick.name); continue; }
         if (it.k === "atom" && !this.functions.has(it.atom.rel)) {
           it.atom.args.forEach(a => { if (!this.relNames.has(a)) patNames(a, bindings); });
         } else if (it.k === "bind" || it.k === "in") patNames(it.pat, bindings);
@@ -67,13 +69,13 @@ export class Sigils {
 
   expr(e: Expr) { return rewriteExpr(e, this.empty, this.scope()); }
   stmts(ss: Stmt[]) { return rewriteStmts(ss, this.empty, this.scope()); }
-  query(body: BodyItem[]) { return rewriteBody(body, this.empty, this.scope().query!(body)); }
+  query<T extends TestQuery[]>(body: T) { return rewriteBody(body, this.empty, this.scope().query!(body)) as T; }
 
   private test(it: TestItem): TestItem {
-    if (it.k === "without") return { ...it, items: it.items.map(t => this.test(t)) };
-    return { ...it, body: this.query(it.body),
-      after: it.after && this.query(it.after),
-      leadsTo: it.leadsTo && { ...it.leadsTo, body: this.query(it.leadsTo.body) } };
+    if (it.k === "expect") return { ...it, body: this.query(it.body) };
+    if (it.k === "given") return { ...it, decl: this.decl(it.decl) as Given };
+    const facts = it.facts && this.query(it.facts.map((atom) => ({ k: "atom" as const, atom, loc: atom.loc })));
+    return { ...it, ...(facts ? { facts: facts.map((x) => (x as Extract<BodyItem, { k: "atom" }>).atom) } : {}), ...(it.items ? { items: it.items.map(t => this.test(t)) } : {}) };
   }
 
   decl(d: Decl): Decl {
@@ -84,8 +86,7 @@ export class Sigils {
         const guard = d.guard && rewriteExpr(d.guard, locals, visit);
         return { ...d, guard, body: rewriteExpr(d.body, locals, visit) };
       }
-      case "show": return { ...d, e: this.expr(d.e) };
-      case "watch": return { ...d, body: this.query(d.body) };
+      case "show": return { ...d, body: this.query(d.body) };
       case "at": return { ...d, block: this.stmts(d.block) };
       case "spawn": return { ...d, args: d.args.map(a => this.expr(a)) };
       case "fact": return { ...d, atoms: d.atoms.map(a => ({ ...a, args: a.args.map(x => this.expr(x)) })) };

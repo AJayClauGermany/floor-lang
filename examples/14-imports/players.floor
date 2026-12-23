@@ -19,4 +19,4 @@ pub rule leader(name) if standing(name, n), n = max([m for standing(_, m)])
 // This runs only when this file is the program. Importing from it doesn't bring it along.
 spawn @tester is Player("Tester")
 at 1 { @tester <- turn() }
-watch standing(name, n)
+show standing(name, n)

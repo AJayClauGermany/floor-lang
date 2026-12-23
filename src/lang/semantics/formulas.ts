@@ -26,7 +26,8 @@
 // `%empty` is the builtin `empty`, under a name no program can redefine.
 
 import { givenRelations } from "./events.ts";
-import type { Atom, BodyItem, Decl, Expr, Program } from "../core/model.ts";
+import type { Atom, BodyItem, Decl, Expr, Program, TestQuery } from "../core/model.ts";
+import { timed } from "./moments.ts";
 import type { Loc } from "../core/errors.ts";
 import { isPattern, patVars, refs } from "./interp.ts";
 
@@ -202,7 +203,7 @@ function compiler(names: Names) {
 
   /** `not x`: an absence for one atom, else no solution of x. */
   const negation = (x: BodyItem[], loc: Loc): BodyItem => {
-    if (x.length === 1 && x[0].k === "atom" && !x[0].since && !x[0].past) return { k: "not", atom: x[0].atom, ...(x[0].prev ? { prev: true as const } : {}), loc };
+    if (x.length === 1 && x[0].k === "atom" && !x[0].once) return { k: "not", atom: x[0].atom, ...(x[0].prev ? { prev: true as const } : {}), loc };
     return { k: "guard", e: empty(x, loc), loc };
   };
 
@@ -245,6 +246,8 @@ function compiler(names: Names) {
 
   /** A query item, compiled; formulas become one or more items. */
   const item = (it: BodyItem, among: BodyItem[]): BodyItem[] => {
+    // in a test, one that says when stays: moments.ts answers it
+    if (it.k === "forall" && timed([it as TestQuery])) return [{ ...it, cond: go(it.cond) as BodyItem[], then: within(namesIn(it.cond), () => go(it.then)) as BodyItem[] }];
     if (it.k === "forall") {
       const cond = body(it.cond), then = within(namesIn(it.cond), () => body(it.then));
       const out: BodyItem = { k: "guard", e: empty([...cond, negation(then, it.loc)], it.loc), loc: it.loc };
@@ -261,7 +264,7 @@ function compiler(names: Names) {
   const body = (b: BodyItem[]): BodyItem[] => b.flatMap((it) => item(it, b));
   /** Every variable a query may bind, for the queries inside it. */
   const namesIn = (b: BodyItem[]) => [...boundBy(b), ...b.flatMap((it) => (it.k === "guard" && it.e.k === "binary" ? variables(it.e) : (sides(it) ?? []).flatMap(variables)))];
-  const isQuery = (o: Record<string, unknown>) => o.k === "comp" || o.k === "for" || o.k === "when" || o.k === "check" || o.k === "watch" || o.k === "rule";
+  const isQuery = (o: Record<string, unknown>) => o.k === "comp" || o.k === "for" || o.k === "when" || o.k === "check" || o.k === "show" || o.k === "rule";
   /** The variables that a part of the program binds for what is inside it. */
   const binds = (o: Record<string, unknown>): Iterable<string> => {
     const pats = (xs: unknown) => (Array.isArray(xs) ? xs : xs ? [xs] : []).flatMap((p) => [...patVars(p as Expr)]);

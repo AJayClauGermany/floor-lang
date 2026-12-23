@@ -36,12 +36,12 @@ rule backwards(xs) if reversed(xs) = ["c", "b", "a"]
 // In a query, equality can bind a variable: here `x` must be 7.
 rule seven(x) if x = 7
 
-watch squared(n, s)
-watch side(a, s)
-watch fahrenheit(c, f)
-watch user_of(a, u)
-watch halves(xs, ys)
-watch backwards(xs)
+show squared(n, s)
+show side(a, s)
+show fahrenheit(c, f)
+show user_of(a, u)
+show halves(xs, ys)
+show backwards(xs)
 
 // Every answer is checked by running the function forwards, so the forward
 // definition stays the truth: 2 has no square root that squares back to

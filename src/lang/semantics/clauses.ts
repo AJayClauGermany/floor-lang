@@ -63,7 +63,7 @@ export function mergeClauses(ast: Program, report: (e: FloorError) => void): { a
         ret ??= c.ret;
       }
       arms.push({ pat: { k: "wild", loc: d.loc }, body: fail });
-      const out: Fn = { k: "fn", ...signature, ret, asRelation: d.asRelation, body: { k: "match", e: subject, arms, loc: d.loc } };
+      const out: Fn = { k: "fn", ...signature, ret, body: { k: "match", e: subject, arms, loc: d.loc } };
       written.set(out, d);
       return out;
     }

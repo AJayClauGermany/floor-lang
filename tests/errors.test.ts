@@ -21,9 +21,9 @@ rule copy(x) if r(_, x)
 describe("an error in a rule", () => {
   it("rejects the whole tick, says which row failed, and lets the next tick go on", () => {
     const rt = Floor.run(`${world}
-      scene "good" { @a <- add(1) }
-      scene "bad" { @a <- add(4), @b <- add(5) }
-      scene "good again" { @a <- add(2) }`);
+      at "good" { @a <- add(1) }
+      at "bad" { @a <- add(4), @b <- add(5) }
+      at "good again" { @a <- add(2) }`);
     expect(rt.history.map((r) => r.rejected)).toEqual([false, false, true, false]);
     expect(messages(rt)[2]).toEqual(["Division by zero, where x = 4 (tick rolled back)"]);
     expect(rows(rt, "copy")).toEqual(["1", "2"]);
@@ -35,7 +35,7 @@ describe("an error in a rule", () => {
       fact r(@a, 4)
       rule safe() if not q(_, _)
       when safe() { emit print("safe") }
-      scene "later" { @a <- add(2) }`);
+      at "later" { @a <- add(2) }`);
     expect(rt.history).toHaveLength(1);
     expect(rt.history[0]).toMatchObject({ rejected: true, effects: [], reactions: [] });
     expect(rt.stopped).toBe("The program can't start: Division by zero, where x = 4");
@@ -79,8 +79,8 @@ describe("an error in a check, reaction or watch", () => {
     actor A() { pub on add(x) { insert r(self, x) } }
     spawn @a is A()
     ${level} "too negative" if r(_, x), 1 / (x - 4) < -0.9
-    scene "both" { @a <- add(3), @a <- add(4) }
-    scene "fine" { @a <- add(9) }`;
+    at "both" { @a <- add(3), @a <- add(4) }
+    at "fine" { @a <- add(9) }`;
   it("rejects the tick if the check is `never`: it can't say that nothing is wrong", () => {
     const rt = Floor.run(src("never"));
     expect(rt.history.map((r) => r.rejected)).toEqual([false, true, false]);
@@ -145,8 +145,8 @@ it("incremental evaluation fails on exactly the ticks where evaluation from scra
 });
 
 it("a watch that fails says so, and keeps its last answer", () => {
-  const rt = Floor.run(`fact n(2), n(4)\nwatch n(x), 8 / x > 1\nat 1 { insert n(0) }\nat 2 { delete n(0) insert n(1) }`);
-  expect(rt.history.map((r) => r.errors.map((e) => `${e.from}: ${e.message}`))).toEqual([[], ["watch #1: Division by zero, where x = 0"], []]);
+  const rt = Floor.run(`fact n(2), n(4)\nshow n(x), 8 / x > 1\nat 1 { insert n(0) }\nat 2 { delete n(0) insert n(1) }`);
+  expect(rt.history.map((r) => r.errors.map((e) => `${e.from}: ${e.message}`))).toEqual([[], ["show #1: Division by zero, where x = 0"], []]);
   expect(rt.history.map((r) => r.rejected)).toEqual([false, false, false]);
   expect([0, 1, 2].map((t) => rt.watchRows(rt.prog.watches[0], t).rows.flat())).toEqual([[2, 4], [2, 4], [1, 2, 4]]);
 });

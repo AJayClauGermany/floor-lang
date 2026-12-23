@@ -26,7 +26,7 @@
 // needed: `xs.map(x => len([c for parent(x, c)]))` reads where the lambda is written.
 
 import { SENDER } from "./clauses.ts";
-import type { BodyItem, Decl, EffectKind, Expr, Stmt } from "../core/model.ts";
+import type { BodyItem, Decl, EffectKind, Expr, Stmt, TestQuery } from "../core/model.ts";
 import { EFFECTS } from "../core/model.ts";
 import { FloorError, NOWHERE, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
@@ -37,7 +37,7 @@ export type { EffectKind };
 
 /** Where code can be written. Each handles a fixed set of effects (CONTEXTS). */
 export type Context =
-  | "fn" | "value" | "init" | "rule" | "check" | "watch" | "test" | "when" | "at" | "handler" | "console";
+  | "fn" | "value" | "init" | "rule" | "check" | "show" | "test" | "when" | "at" | "handler" | "console";
 
 interface ContextInfo {
   /** The effects this context handles. A function's row is its declared effects instead. */
@@ -52,7 +52,7 @@ export const CONTEXTS: Record<Context, ContextInfo> = {
   init: { allows: [], name: "a state field's initial value" },
   rule: { allows: ["reads"], name: "a rule" },
   check: { allows: ["reads", "time"], name: "a check" },
-  watch: { allows: ["reads", "time"], name: "a {q:watch}" },
+  show: { allows: ["reads", "time"], name: "a {q:show}" },
   test: { allows: ["reads", "time"], name: "a test" },
   when: { allows: ["reads", "time", "sends", "emits"], name: "a {q:when} reaction" },
   at: { allows: ["reads", "time", "writes", "spawns", "sends", "emits"], name: "an at block" },
@@ -179,7 +179,7 @@ export function checkEffects(decls: Decl[], interp: Interp, frontend: Frontend |
         break;
       }
       case "fact": row(d, "fact", "value", d.loc, d.atoms.flatMap((a) => a.args.flatMap((x) => ctx.expr(x, new Set())))); break;
-      case "show": row(d, "show", "value", d.loc, ctx.expr(d.e, new Set())); break;
+      case "show": row(d, "show", "show", d.loc, ctx.body(d.body, new Set())); break;
       case "spawn": row(d, `spawn @${d.name}`, "value", d.loc, d.args.flatMap((x) => ctx.expr(x, new Set()))); break;
       case "rule": {
         const uses = [...ctx.body(d.body, new Set()), ...d.head.args.flatMap((x) => ctx.expr(x, new Set()))];
@@ -187,11 +187,12 @@ export function checkEffects(decls: Decl[], interp: Interp, frontend: Frontend |
         break;
       }
       case "check": row(d, d.level, "check", d.loc, [...ctx.body(d.body, new Set()), ...ctx.expr(d.message, new Set())]); break;
-      case "watch": row(d, "watch", "watch", d.loc, ctx.body(d.body, new Set())); break;
       case "when": row(d, "when", "when", d.loc, [...ctx.body(d.body, new Set()), ...ctx.stmts(d.block, new Set())]); break;
       case "at": row(d, `at ${d.tick}`, "at", d.loc, ctx.stmts(d.block, new Set())); break;
       case "test": {
-        const items = (its: typeof d.items): Use[] => its.flatMap((it) => (it.k === "expect" ? [...ctx.body(it.body, new Set()), ...ctx.body(it.leadsTo?.body ?? it.after ?? [], new Set())] : items(it.items)));
+        const query = (its: TestQuery[]): Use[] => its.flatMap((it) => it.k === "at" ? [...query(it.items), ...ctx.expr(it.tick, new Set())]
+          : it.k === "forall" ? [...query(it.cond), ...query(it.then)] : ctx.body([it], new Set()));
+        const items = (its: typeof d.items): Use[] => its.flatMap((it) => (it.k === "expect" ? query(it.body) : it.k === "without" ? items(it.items ?? []) : []));
         row(d, `test "${d.name}"`, "test", d.loc, items(d.items));
         break;
       }

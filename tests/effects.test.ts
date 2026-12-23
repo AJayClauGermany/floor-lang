@@ -43,7 +43,7 @@ describe("one rule for every context", () => {
   it("reads the clock in a rule as now, or as the relation now(t)", () => {
     expect(rows(Floor.run(`fact p(1)\nrule q(t) if p(x), t = now`), "q(t)")).toEqual(["0"]);
     expect(() => compile(`fact p(1)\nrule q(t) if p(x), now(t)`)).not.toThrow();
-    expect(() => compile(`fact p(1)\nwatch p(x), x < now`)).not.toThrow();
+    expect(() => compile(`fact p(1)\nshow p(x), x < now`)).not.toThrow();
   });
 
   it("allows list comprehensions in initial values, but not reads", () => {
@@ -53,7 +53,6 @@ describe("one rule for every context", () => {
   });
 
   it("keeps values computed at load pure", () => {
-    expect(compileError(`fact p(1)\nshow len([x for p(x)])`)).toMatch(/reads 'p', but it must be pure/);
     expect(compileError(`fact p(1)\nfact q(len([x for p(x)]))`)).toMatch(/reads 'p', but it must be pure/);
   });
 
@@ -103,7 +102,7 @@ rule counts(xs) if xs = ["Ada", "Ben"].map(kids)
     expect(compileError(base + `fn bad() = [1].map(n)`)).toMatch(/Function 'bad' calls 'n'/);
     expect(compileError(base + `rule r(x) if x = t()`)).toMatch(/A rule can't call 't', which uses 'now'/);
     expect(compileError(base + `actor A() { state s = n() }`)).toMatch(/initial value calls 'n'/);
-    expect(() => compile(base + `fn ok() ! reads = n() * 2\nrule r(x) if x = ok()\nwatch r(x), t() > 0`)).not.toThrow();
+    expect(() => compile(base + `fn ok() ! reads = n() * 2\nrule r(x) if x = ok()\nshow r(x), t() > 0`)).not.toThrow();
   });
 
   it("puts a reading function's relations in the rule's dependencies", () => {

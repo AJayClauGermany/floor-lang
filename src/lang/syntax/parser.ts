@@ -5,15 +5,24 @@
 // `<=`, `!=`, `self.field`) becomes plain model nodes.
 
 import { EFFECTS, isRelationType } from "../core/model.ts";
-import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, EffectKind, Expr, Handler, ImportItem, Lattice, MessageSig, Past, Program, StateField, Stmt, TestItem, Trivia, TypeExpr } from "../core/model.ts";
+import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, EffectKind, Expr, Handler, Given, ImportItem, Lattice, MessageSig, Program, StateField, Stmt, TestItem, TestQuery, Trivia, TypeExpr } from "../core/model.ts";
 import { lex, FloorError, type Lexed, type Loc, type Token } from "./lexer.ts";
-import { activeWords, computedArrow, recordWord, type SyntaxOptions, type Word } from "./options.ts";
-import { handlerNames } from "../core/rewrite.ts";
+import { activeWords, computedArrow, LAST_OLDER, recordWord, type SyntaxOptions, type Word } from "./options.ts";
+import { handlerNames, patNames } from "../core/rewrite.ts";
+import { numberScenes } from "../core/scenes.ts";
+import { by, leadsTo, nextState, onlyAfter, PastRules, type Fresh } from "./older.ts";
 import { desugarSelf, desugarSelfExpr } from "./sugar.ts";
 import { Sigils, type Marks } from "./sigils.ts";
 
 /** Words that are keywords only in certain places, so they stay usable as names elsewhere. */
 const CONTEXTUAL: Word[] = ["show", "watch", "state", "on", "implements"];
+
+/** What a test can add to the program, besides `at` blocks. */
+const GIVEN: Word[] = ["fact", "spawn"];
+const NOT_GIVEN = "A test can add facts, actors and 'at' blocks, for itself. Everything else belongs to the program";
+
+/** `rule` and the rest, or only the rest where the notation has no such word. */
+const example = (word: string, rest: string) => `'${word ? `${word} ` : ""}${rest}'`;
 
 /** Declarations another file can import, and an import that passes on what it brings. */
 const PUBLIC: Decl["k"][] = ["fn", "rel", "alias", "fact", "rule", "type", "interface", "actor", "import"];
@@ -456,18 +465,59 @@ class Parser {
   }
 
   // ----- program -----
-  private scenes = new Map<string, number>();
-
   private sceneName(): string {
     const token = this.next();
     const parts = token.parts!;
     if (!parts.length || parts.some(p => typeof p !== "string") || !parts.join("").trim()) {
-      this.err("A scene needs a non-empty name without interpolation", token);
+      this.err("An 'at' block needs a name that isn't empty, without interpolation", token);
     }
     return parts.join("");
   }
 
+  // ----- what older versions could also write (older.ts) -----
+  private inProgram = false;
+  /** Every name in the file, once something needs one that isn't there. */
+  private names?: Set<string>;
+  private fresh: Fresh = (name) => {
+    if (!this.names) {
+      const names = this.names = new Set<string>();
+      for (const t of this.toks) {
+        if (t.kind === "string") for (const p of t.parts!) { if (typeof p !== "string") for (const w of p.src.match(/\w+/g) ?? []) names.add(w); }
+        else names.add(t.value);
+      }
+    }
+    let out = name;
+    for (let i = 2; this.names.has(out); i++) out = `${name}${i}`;
+    this.names.add(out);
+    return out;
+  };
+  /** A name for a tick, which only its own query and the file's constants can have taken. */
+  private freshIn(...queries: TestQuery[][]): Fresh {
+    const taken = new Set<string>();
+    const visit = (x: unknown) => {
+      if (!x || typeof x !== "object") return;
+      if (Array.isArray(x)) { x.forEach(visit); return; }
+      for (const [k, y] of Object.entries(x)) if (k === "name") taken.add(y as string); else if (k !== "loc") visit(y);
+    };
+    visit(queries);
+    this.toks.forEach((t, i) => { if (this.isWord("let", t) && this.toks[i + 1]) taken.add(this.toks[i + 1].value); });
+    return (name) => {
+      let out = name;
+      for (let i = 2; taken.has(out) || this.c.reserved.has(out); i++) out = `${name}${i}`;
+      taken.add(out);
+      return out;
+    };
+  }
+  private pastRules = new PastRules((name) => this.fresh(name));
+  /** The names in the head of the rule being read: some may stand for relations. */
+  private head: ReadonlySet<string> = new Set();
+  /** Something only older versions read: this one says what to write instead. */
+  private older(what: string, instead: string, tok = this.t) {
+    if (!this.o.older) this.err(`${what} is written another way now: ${instead}. (A file that starts with 'syntax: ${LAST_OLDER}' in its front matter can still use it.)`, tok);
+  }
+
   program(): Program {
+    this.inProgram = true;
     const decls: Decl[] = [];
     while (true) {
       this.skipSeps();
@@ -475,24 +525,10 @@ class Parser {
       if (this.atEof()) break;
       const lead = this.leading();
       const d = this.decl();
-      decls.push(this.trivia(d, lead));
+      decls.push(this.trivia(d, lead), ...this.pastRules.take());
     }
     const rest = this.rest();
-    const resolve = (items: TestItem[]) => {
-      for (const it of items) {
-        if (it.sceneName !== undefined) {
-          const tick = this.scenes.get(it.sceneName);
-          if (tick === undefined) throw new FloorError(`Unknown scene '${it.sceneName}'`, it.loc, "syntax");
-          if (it.k === "without") it.tick = tick;
-          else it.at = tick;
-        }
-        if (it.k === "without") resolve(it.items);
-      }
-    };
-    for (const d of decls) {
-      if (d.k === "at" && !d.scene && this.scenes.size) throw new FloorError("Use either ordered scenes or numbered ticks, not both", d.loc, "syntax");
-      if (d.k === "test") resolve(d.items);
-    }
+    numberScenes(decls);
     const prog: Program = { decls };
     if (rest.length) prog.c = { trailing: rest };
     return prog;
@@ -604,6 +640,7 @@ class Parser {
         const i = this.afterParens(), after = this.toks[i];
         if (this.isP(computedArrow(o, false), after) || this.isP("!", after) || this.isP(":", after) ||
             (this.isFixed("if", after) && this.isP(computedArrow(o, true), this.afterGuard(i)))) {
+          this.older(`'${o.words.rel} ${this.t.value}(…) ${computedArrow(o, false)} …'`, `a relation that is computed is a function, ${example(o.words.fn, `${this.t.value}(…) ${o.definition === "is" ? "is" : "="} …`)}`, t);
           return this.fnRest(start, "relation");
         }
       }
@@ -620,6 +657,7 @@ class Parser {
       const cols = this.typedParams("a column name", true);
       if (cols.marked && !this.isNeck()) this.err("Use '?' in a rule, not in a column or parameter declaration", cols.marked);
       if (this.isNeck()) {
+        this.older(`'${o.words.rel} ${name}(…) ${this.t.value} …'`, `'${o.words.rel}' only says which columns there are, and a rule is ${example(o.clauseKeywords ? o.words.rule : "", `${name}(…) ${this.t.value} …`)}`, t);
         // a rule may mark which columns take relations; value types belong on a signature
         if (cols.keys || cols.lattice || cols.types?.some((t) => t && !isRelationType(t))) {
           this.err("Declare column types, keys and min/max on a separate relation signature (a rule can only mark a column that takes relations, like edge: Relation)");
@@ -627,7 +665,8 @@ class Parser {
         const args = cols.names.map(name => ({ k: "var" as const, name, loc: start }));
         const head = { rel: name, args, loc: this.span(start) };
         this.next();
-        return { k: "rule", head, body: this.body(), asRelation: true, ...(cols.types ? { types: cols.types } : {}), loc: this.span(start) };
+        this.head = new Set(cols.names);
+        return { k: "rule", head, body: this.body(), ...(cols.types ? { types: cols.types } : {}), loc: this.span(start) };
       }
       if (this.isDefinition()) {
         // relation child_of(c, p) = parent(p, c)
@@ -680,12 +719,10 @@ class Parser {
       return { k: "spawn", ...this.spawnRest(), name, loc: this.span(start) };
     }
     if ((this.isFixed("scene") || this.isFixed("at")) && this.peek().kind === "string") {
+      if (this.isFixed("scene")) this.older(`'scene "…"'`, `'at "…"'`);
       this.next();
       const label = this.sceneName();
-      if (this.scenes.has(label)) this.err(`Duplicate scene '${label}'`, t);
-      const tick = this.scenes.size + 1;
-      this.scenes.set(label, tick);
-      return { k: "at", scene: true, tick, label, block: this.stmtBlock(), loc: this.span(start) };
+      return { k: "at", scene: true, tick: 0, label, block: this.stmtBlock(), loc: this.span(start) };
     }
     if (this.isFixed("at") && this.peek().kind === "number") {
       this.next();
@@ -696,8 +733,11 @@ class Parser {
       if (this.t.kind === "string") label = this.next().parts!.filter((p) => typeof p === "string").join("");
       return { k: "at", tick, label, block: this.stmtBlock(), loc: this.span(start) };
     }
-    if (ctxWord("show")) { this.next(); return { k: "show", e: this.expr(), loc: this.span(start) }; }
-    if (ctxWord("watch")) { this.next(); return { k: "watch", body: this.body(), loc: this.span(start) }; }
+    if (ctxWord("show") || ctxWord("watch")) {
+      if (!this.isWord("show")) this.older(`'${o.words.watch}'`, `'${o.words.show}' takes a query too`);
+      this.next();
+      return { k: "show", body: this.body(), loc: this.span(start) };
+    }
     if (t.kind === "ident" && t.value === o.words.test && this.peek().kind === "string") {
       this.next();
       const name = this.next().parts!.filter((p) => typeof p === "string").join("");
@@ -713,7 +753,7 @@ class Parser {
       if (!o.clauseKeywords) return this.isNeck(after) ? this.ruleRest(start) : this.factRest(start);
     }
     const kinds = [o.words.fn, o.words.let, o.words.type, o.words.rel, o.clauseKeywords ? o.words.fact : "", o.clauseKeywords ? o.words.rule : "",
-      o.words.never, o.words.warn, o.words.when, o.words.actor, o.words.interface, o.words.spawn, "at", o.words.show, o.words.watch, o.words.from].filter(Boolean);
+      o.words.never, o.words.warn, o.words.when, o.words.actor, o.words.interface, o.words.spawn, "at", o.words.show, o.words.from].filter(Boolean);
     this.err(`Expected a declaration (${kinds.join(", ")}) but found ${this.describe(t)}`);
   }
 
@@ -785,12 +825,48 @@ class Parser {
     }
   }
 
-  /** A whole tick number of 1 or more, after `at` or `by`. */
+  /** A whole tick number, after `at`, `by` or `within`. */
   private tickNumber(what: string): number {
     const tok = this.t;
     if (tok.kind !== "number" || !Number.isInteger(tok.num!) || tok.num! < 0) this.err(`'${what}' needs a whole tick number`, tok);
     this.next();
     return tok.num!;
+  }
+
+  /** Whether `at` starts a block of the test's own setup, on the next line: `at 3 {`, `at "The storm" {`. */
+  private atSetup(): boolean {
+    const block = (n: number) => {
+      const i = this.i;
+      this.i += n;
+      const is = this.atBlock();
+      this.i = i;
+      return is;
+    };
+    const literal = this.peek().kind === "string" || this.peek().kind === "number";
+    return this.isFixed("at") && literal && (block(2) || (this.peek(2).kind === "string" && block(3)));
+  }
+
+  /** A test's query: `at t` says when everything before it held, back to the `at` before it. */
+  private testQuery(inForall = false): TestQuery[] {
+    const out: TestQuery[] = [];
+    let items: TestQuery[] = [];
+    while (true) {
+      items.push(this.bodyItem(true));
+      if (this.isFixed("at") && (inForall || !this.atSetup())) {
+        const start = this.next().loc;
+        const loc = () => ({ ...items[0].loc, end: this.span(start).end });
+        if (this.t.kind === "string") {
+          const tick: Expr = { k: "num", v: 0, loc: this.t.loc };
+          out.push({ k: "at", items, sceneName: this.sceneName(), tick, loc: loc() });
+        } else {
+          if (this.t.kind === "number" && !Number.isInteger(this.t.num!)) this.tickNumber("at");
+          out.push({ k: "at", items, tick: this.binary(CMP), loc: loc() });
+        }
+        items = [];
+      }
+      if (!this.isP(",")) return [...out, ...items];
+      this.next();
+    }
   }
 
   testItem(): TestItem {
@@ -804,42 +880,68 @@ class Parser {
       if (over) this.next();
       const neg = this.isNot();
       if (neg) this.next();
-      const body = this.body();
-      if (this.isPhrase("leads_to")) {
-        if (over || neg) this.err(`'${w.leads_to}' compares two queries: write '${w.expect} p ${w.leads_to} q', without '${over ? w[over] : "not"}'`);
-        this.skipPhrase("leads_to");
-        const then = this.body();
-        if (this.isWord("within") && this.peek().kind === "number") {
-          this.next();
-          return { k: "expect", neg, body, leadsTo: { body: then, within: this.tickNumber(w.within) }, loc: this.span(start) };
-        }
-        return { k: "expect", neg, body, leadsTo: { body: then }, loc: this.span(start) };
+      const body = this.testQuery();
+      const older = this.olderExpectation(body, neg, over, start);
+      if (older) return older;
+      const when = body.find((it) => it.k === "at");
+      if (over && when) throw new FloorError(`'${w[over]}' looks at every tick, so its query can't say when`, when.loc, "syntax");
+      const only = body.length === 1 && body[0].k === "at" && body[0].tick.k === "num" ? body[0] : null;
+      if (only) {
+        const { items, sceneName, tick } = only;
+        return { k: "expect", neg, body: items, at: (tick as Extract<Expr, { k: "num" }>).v, ...(sceneName !== undefined ? { sceneName } : {}), loc: this.span(start) };
       }
-      if (this.isPhrase("only_after")) {
-        if (over || neg) this.err(`'${w.only_after}' compares two queries: write '${w.expect} q ${w.only_after} p', without '${over ? w[over] : "not"}'`);
-        this.skipPhrase("only_after");
-        return { k: "expect", neg, body, after: this.body(), loc: this.span(start) };
-      }
-      if (over) return { k: "expect", neg, body, over, loc: this.span(start) };
-      if (this.isFixed("at")) {
-        this.next();
-        if (this.peek(0).kind === "string") return { k: "expect", neg, body, sceneName: this.sceneName(), loc: this.span(start) };
-        return { k: "expect", neg, body, at: this.tickNumber("at"), loc: this.span(start) };
-      }
-      if (this.t.kind === "ident" && this.t.value === "by" && this.peek().kind === "number") {
-        this.next();
-        return { k: "expect", neg, body, by: this.tickNumber("by"), loc: this.span(start) };
-      }
-      return { k: "expect", neg, body, loc: this.span(start) };
+      return { k: "expect", neg, body, ...(over ? { over } : {}), loc: this.span(start) };
     }
     if (this.t.kind === "ident" && this.t.value === w.without) {
       this.next();
-      if (this.peek(0).kind === "string") return { k: "without", tick: 0, sceneName: this.sceneName(), items: this.block(() => this.testItem()), loc: this.span(start) };
-      this.expectFixed("at");
-      const tick = this.tickNumber("at");
-      return { k: "without", tick, items: this.block(() => this.testItem()), loc: this.span(start) };
+      let what: { tick: number; sceneName?: string } | { facts: Atom[] };
+      if (this.tk() === "string") what = { tick: 0, sceneName: this.sceneName() };
+      else if (this.isFixed("at")) { this.next(); what = { tick: this.tickNumber("at") }; }
+      else {
+        const facts = [this.atom()];
+        while (this.isP(",")) { this.next(); facts.push(this.atom()); }
+        what = { facts };
+      }
+      return { k: "without", ...what, ...(this.atBlock() ? { items: this.block(() => this.testItem()) } : {}), loc: this.span(start) };
     }
-    this.err(`Expected '${w.expect}' or '${w.without}' in a test, but found ${this.describe(this.t)}`);
+    if (GIVEN.some((c) => this.isWord(c)) || this.isFixed("at") || this.t.kind === "ref" || (!this.o.clauseKeywords && this.t.kind === "ident" && this.isP("(", this.peek()))) {
+      const decl = this.decl();
+      if (decl.k !== "fact" && decl.k !== "spawn" && decl.k !== "at") throw new FloorError(NOT_GIVEN, decl.loc, "syntax");
+      return { k: "given", decl: decl satisfies Given, loc: decl.loc };
+    }
+    if ((["fn", "let", "type", "rel", "rule", "never", "warn", "when", "actor", "interface", "show"] as const).some((c) => this.isWord(c))) this.err(NOT_GIVEN);
+    this.err(`Expected '${w.expect}', '${w.without}', a fact, an actor or an 'at' block in a test, but found ${this.describe(this.t)}`);
+  }
+
+  /** `by 6`, `leads to … within 2` or `only after …`, if one follows. */
+  private olderExpectation(body: TestQuery[], neg: boolean, over: "always" | "eventually" | undefined, start: Loc): TestItem | null {
+    const w = this.o.words;
+    const two = (word: string, how: string) => {
+      this.older(`'${word}'`, `say when with 'at', like '${w.expect} ${w.forall} ${how}'`);
+      if (over || neg) this.err(`'${word}' compares two queries: write '${w.expect} p ${word} q', without '${over ? w[over] : "not"}'`);
+    };
+    const done = (body: TestQuery[]): TestItem => ({ k: "expect", neg: false, body, loc: this.span(start) });
+    if (this.isPhrase("leads_to")) {
+      two(w.leads_to, "asked(c) at t { answered(c) at u, u >= t }");
+      this.skipPhrase("leads_to");
+      const then = this.body();
+      let within: number | undefined;
+      if (this.isWord("within") && this.peek().kind === "number") { this.next(); within = this.tickNumber(w.within); }
+      return done(leadsTo(body, then, within, this.span(start), this.freshIn(body, then)));
+    }
+    if (this.isPhrase("only_after")) {
+      two(w.only_after, "answered(c) at t { asked(c) at u, u <= t }");
+      this.skipPhrase("only_after");
+      const first = this.body();
+      return done(onlyAfter(body, first, this.span(start), this.freshIn(body, first)));
+    }
+    if (this.isFixed("by") && this.peek().kind === "number") {
+      this.older("'by'", `give the tick a name, '${w.expect} … at t, t <= ${this.peek().value}'`);
+      if (over) this.err(`'${w[over]}' looks at every tick, so leave out 'by'`);
+      this.next();
+      return done(by(body, neg, this.tickNumber("by"), this.span(start), this.freshIn(body)));
+    }
+    return null;
   }
 
   fnRest(start: Loc, kind: "fn" | "relation" | "bare" = "fn"): Decl {
@@ -859,12 +961,12 @@ class Parser {
       this.definitionAt = -1;
     }
     const arrow = computedArrow(this.o, !!guard);
-    const asRelation = kind === "relation" || (kind === "bare" && this.isP(arrow));
-    if (asRelation) this.expectP(arrow);
+    if (kind === "bare" && this.isP(arrow)) this.older(`'${name}(…) ${arrow} …'`, `a relation that is computed is a function, '${name}(…) ${this.o.definition === "is" ? "is" : "="} …'`);
+    if (kind === "relation" || (kind === "bare" && this.isP(arrow))) this.expectP(arrow);
     else this.expectDefinition("before the function body");
     return { k: "fn", name, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(ps.pats ? { pats: ps.pats } : {}),
       ...(ret ? { ret } : {}), ...(effects ? { effects } : {}), ...(guard ? { guard } : {}),
-      ...(asRelation ? { asRelation: true } : {}), body: this.expr(), loc: this.span(start) };
+      body: this.expr(), loc: this.span(start) };
   }
   /** `! reads, time`: the effects a function or handler declares (checked in semantics/effects.ts). */
   effects(): EffectKind[] | undefined {
@@ -885,9 +987,31 @@ class Parser {
     return { k: "fact", atoms, loc: this.span(start) };
   }
   ruleRest(start: Loc): Decl {
-    const head = this.atom();
+    const { types, ...head } = this.ruleHead();
     this.neck("between the rule head and its body");
-    return { k: "rule", head, body: this.body(), loc: this.span(start) };
+    const names = new Set<string>();
+    head.args.forEach((a) => patNames(a, names));
+    this.head = names;
+    return { k: "rule", head, body: this.body(), ...(types ? { types } : {}), loc: this.span(start) };
+  }
+  /** A rule's head: a relation it is given can say so, `reach(edge: Relation, x, y)`. */
+  private ruleHead(): Atom & { types?: Annotations } {
+    if (!(this.t.kind === "ident" && this.isP("(", this.peek()))) return this.atom();
+    const start = this.t.loc, name = this.next().value;
+    this.next();
+    const types: Annotations = [];
+    const args = this.commaList(")", () => {
+      const e = this.expr();
+      let ty: TypeExpr | null = null;
+      if (this.isP(":")) {
+        const colon = this.next();
+        ty = this.typeExpr();
+        if (e.k !== "var" || !isRelationType(ty)) this.err(`Only a relation that a rule is given can be marked here, like edge: Relation. The types of its columns belong in '${this.o.words.rel} ${name}(…)'`, colon);
+      }
+      types.push(ty);
+      return e;
+    });
+    return { rel: name, args, ...(types.some((t) => t) ? { types } : {}), loc: this.span(start) };
   }
   spawnRest(): { cls: string; args: Expr[] } {
     const cls = this.expectUpper("an actor class").value;
@@ -938,9 +1062,8 @@ class Parser {
         const effects = this.effects();
         let guard: Expr | undefined;
         if (this.isFixed("if")) { this.next(); guard = this.binary(0); }
-        const patch = this.isP("=>") || this.isP("=");
-        const body = patch ? this.transition() : this.stmtBlock();
-        return { kind: "h", m: { ...pub, name: m, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(effects ? { effects } : {}), ...(ps.pats ? { pats: ps.pats } : {}), ...(guard ? { guard } : {}), ...(patch ? { patch: true } : {}), body, loc: this.span(mstart) } };
+        const body = this.isP("=>") || this.isP("=") ? this.transition() : this.stmtBlock();
+        return { kind: "h", m: { ...pub, name: m, params: ps.names, ...(ps.types ? { types: ps.types } : {}), ...(effects ? { effects } : {}), ...(ps.pats ? { pats: ps.pats } : {}), ...(guard ? { guard } : {}), body, loc: this.span(mstart) } };
       }
       const st = o.words.state ? `'${o.words.state}'` : "a field";
       const on = o.words.on ? `'${o.words.on}'` : "a handler";
@@ -963,21 +1086,16 @@ class Parser {
     return { k: "actor", name, params, ...(ps.pubs ? { pubs: ps.pubs } : {}), ...(ps.types ? { types: ps.types } : {}), implements: impls, state, handlers, order, loc: this.span(start) };
   }
 
-  /** Evaluate the entire record before any assignment. '%' cannot occur in a source name. */
+  /** `=> { n: n + 1 }`: the fields of the next state. */
   private transition(): Stmt[] {
+    const assign = this.o.assign === "walrus" ? ":=" : "=";
+    this.older("A handler that gives the next state as a record", `assign each field, '{ n ${assign} n + 1 }'`);
     this.next();
     if (!this.isP("{")) this.err("A transition needs a next-state record, like { n: n + 1 }");
-    const e = this.record(true);
+    const names: Loc[] = [];
+    const e = this.record(names);
     if (e.k !== "record" || e.spread) this.err("List the fields to change explicitly in a transition");
-    const pat: Expr = { k: "var", name: "%next", loc: e.loc };
-    const out: Stmt[] = [{ k: "let", pat, e, loc: e.loc }];
-    const seen = new Set<string>();
-    for (const { name, value } of e.fields) {
-      if (seen.has(name)) throw new FloorError(`Transition sets '${name}' twice`, value.loc, "syntax");
-      seen.add(name);
-      out.push({ k: "assign", name, e: { k: "field", obj: pat, name, loc: value.loc }, loc: value.loc });
-    }
-    return out;
+    return nextState(e.fields.map((f, i) => ({ ...f, loc: { ...names[i], end: f.value.loc.end } })), (name) => this.fresh(name));
   }
 
   // ----- atoms & queries -----
@@ -1030,16 +1148,16 @@ class Parser {
    * A contextual word before an atom (`prev`, `once`, `historically`) or between two
    * (`since`): followed by the name of a relation, not by `(`, `,` or an operator.
    */
-  private ctxBefore(words: readonly ("prev" | Past | "since")[], at = 0): "prev" | Past | "since" | null {
+  private ctxBefore(words: readonly Word[], at = 0): Word | null {
     const t = this.peek(at), n = this.peek(at + 1);
     if (t.kind !== "ident" || !(n.kind === "ident" || n.kind === "upper" || n.kind === "ref" || this.isWord("self", n) || this.marked("?", at + 1) || this.marked("$", at + 1))) return null;
     return words.find((w) => t.value === this.o.words[w]) ?? null;
   }
-  private temporal(at = 0) { return this.ctxBefore(["prev", "once", "historically"], at) as "prev" | Past | null; }
+  private temporal(at = 0) { return this.ctxBefore(["prev", "once", "historically"], at) as "prev" | "once" | "historically" | null; }
 
   /** The atom of a body item, if it is a plain one: a kind (Character(c)) parses as a constructor. */
   private plainAtom(it: BodyItem): Atom | null {
-    if (it.k === "atom") return it.prev || it.past || it.since ? null : it.atom;
+    if (it.k === "atom") return it.prev || it.once ? null : it.atom;
     return it.k === "guard" && it.e.k === "ctor" ? { rel: it.e.name, args: it.e.args, loc: it.e.loc } : null;
   }
 
@@ -1047,22 +1165,34 @@ class Parser {
   private since(atom: Atom, start: Loc): BodyItem {
     if (!this.ctxBefore(["since"])) return { k: "atom", atom, loc: this.span(start) };
     const word = this.o.words.since;
+    this.past(word);
     this.next();
     const from = this.plainAtom(this.bodyItem());
     if (!from) throw new FloorError(`'${word}' must be followed by a relation, like ${word} went(c, "cave", t)`, this.t.loc);
-    return { k: "atom", atom, since: from, loc: this.span(start) };
+    return { k: "atom", atom: this.pastRules.since(atom, from, word, this.head), loc: this.span(start) };
   }
 
-  bodyItem(): BodyItem {
+  /** `historically` or `since`: two rules, so only a program can have it. */
+  private past(word: string) {
+    const { prev, rule } = this.o.words;
+    this.older(`'${word}'`, `two rules, one for how it starts and one that reads '${prev}'${rule && this.o.clauseKeywords ? `, like '${rule} kept(x) ${this.o.rules === "if" ? "if" : ":-"} started(x)' and '${rule} kept(x) ${this.o.rules === "if" ? "if" : ":-"} holds(x), ${prev} kept(x)'` : ""}`);
+    if (!this.inProgram) this.err(`'${word}' can only be used in the program, where it is kept from the first tick: add a rule that uses it`);
+  }
+
+  /** `test`: an item of a test's query, so one with a query inside can say when (testQuery). */
+  bodyItem(): BodyItem;
+  bodyItem(test: boolean): TestQuery;
+  bodyItem(test = false): TestQuery {
     const start = this.t.loc;
     // `forall cond { then }`: contextual, so `forall` followed by `(` or an operator is a name
     const n = this.peek();
-    if (this.t.kind === "ident" && this.t.value === this.o.words.forall && (n.kind === "ident" || n.kind === "upper" || n.kind === "ref" || this.isWord("self", n) || this.isNot(n) || (this.isP("[", n) && n.loc.offset > this.t.loc.end) || this.marked("?", 1) || this.marked("$", 1))) {
+    if (this.t.kind === "ident" && this.t.value === this.o.words.forall && (n.kind === "ident" || n.kind === "upper" || n.kind === "ref" || this.isWord("self", n) || this.isWord("now", n) || this.isNot(n) || (this.isP("[", n) && n.loc.offset > this.t.loc.end) || this.marked("?", 1) || this.marked("$", 1))) {
       this.next();
-      const cond = this.body();
+      const query = () => (test ? this.testQuery(true) : this.body());
+      const cond = query();
       if (!this.isP("{")) this.err(`Expected '{' after the query of '${this.o.words.forall}', like ${this.o.words.forall} friend(a, f) { knows(f, s) }`);
       this.next();
-      const then = this.body();
+      const then = query();
       if (!this.isP("}")) this.err(`Expected '}' to end '${this.o.words.forall}', but found ${this.describe(this.t)}`);
       this.next();
       return { k: "forall", cond, then, loc: this.span(start) };
@@ -1072,11 +1202,13 @@ class Parser {
       const neg = !this.temporal();
       if (neg) this.next();
       const word = this.o.words[pre];
+      if (pre === "historically") this.past(word);
       this.next();
       const it = this.bodyItem();
       const atom = this.plainAtom(it);
       if (!atom) throw new FloorError(`'${word}' must be followed by a relation, like ${word} place(c, p)`, it.loc);
-      return { k: neg ? "not" : "atom", atom, ...(pre === "prev" ? { prev: true as const } : { past: pre }), loc: this.span(start) };
+      if (pre === "historically") return { k: neg ? "not" : "atom", atom: this.pastRules.always(atom, this.head), loc: this.span(start) };
+      return { k: neg ? "not" : "atom", atom, ...(pre === "prev" ? { prev: true as const } : { once: true as const }), loc: this.span(start) };
     }
     if (this.isNot() && (["ident", "upper", "ref"].includes(this.peek().kind) || this.isWord("now", this.peek()) || this.isWord("self", this.peek()) || this.marked("?", 1) || this.marked("$", 1))) {
       // `not rel(...)` is negation; `not expr` (e.g. not (a > b)) is a condition.
@@ -1655,7 +1787,8 @@ class Parser {
     }
   }
 
-  record(transition = false): Expr {
+  /** `names`: for the next state of an actor, which is given the places of the fields' names. */
+  record(names?: Loc[]): Expr {
     const start = this.next().loc; // {
     this.nest++;
     let spread: Expr | undefined;
@@ -1666,8 +1799,9 @@ class Parser {
       if (this.isP(",")) this.next();
     }
     while (!this.isP("}")) {
-      if (transition && this.marked("$")) this.next();
+      if (names && this.marked("$")) this.next();
       const name = this.expectIdent("a field name").value;
+      names?.push(this.prevReal()!.loc);
       if (this.isP(":")) {
         this.next();
         fields.push({ name, value: this.expr() });

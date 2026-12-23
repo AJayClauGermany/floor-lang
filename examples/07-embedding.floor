@@ -65,8 +65,8 @@ actor Room(name) {
 spawn @hall is Room("hall")
 spawn @study is Room("study")
 
-watch heat(room, pct)
-watch feels(room, how)
+show heat(room, pct)
+show feels(room, how)
 
 test "the hall heats from the start" {
   expect heat("hall", 50) at 0

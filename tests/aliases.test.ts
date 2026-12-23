@@ -32,7 +32,7 @@ spawn @cara = P()
 at 1 { @cara <- befriend(@dov)  @cara <- add("pear") }
 at 2 { @cara <- befriend(@dov)  @cara <- add("pear") }
 at 3 { @cara <- unfriend(@dov) }
-watch a.friends_with(b)
+show a.friends_with(b)
 test "aliases" {
   expect @cara.pals(@dov) at 2
   expect not friends(@cara, _)
@@ -75,7 +75,7 @@ describe("relation aliases", () => {
     expect(errors("fn f(x) = x\nrelation g = f")).toEqual(["'f' is a function; only a relation can have an alias"]);
     expect(errors("relation g = f\nrelation g = h\nfact f(1)")).toEqual(["'g' is made an alias twice"]);
     expect(errors("relation a = b\nrelation b = a\nfact a(1)")[0]).toMatch(/^Aliases go round in a circle: a = b = a/);
-    expect(errors("relation f(a, b)\nrelation friends_with = f\nwatch frends_with(x, y)")).toEqual(["Unknown relation 'frends_with'. Did you mean 'friends_with'?"]);
+    expect(errors("relation f(a, b)\nrelation friends_with = f\nshow frends_with(x, y)")).toEqual(["Unknown relation 'frends_with'. Did you mean 'friends_with'?"]);
   });
 
   describe("with columns in another order", () => {
@@ -93,7 +93,7 @@ actor Registry() {
 spawn @reg = Registry()
 at 1 { @reg <- adopt("Dee", "Cy") }
 at 2 { @reg <- disown("Ben") }
-watch c.child_of(p)
+show c.child_of(p)
 `;
     const rt = Floor.run(family);
 
@@ -133,8 +133,8 @@ watch c.child_of(p)
       expect(errors(base + "relation child_of(c, p) = parent(c, c)")[0]).toMatch(/'p' is left out$/);
       expect(errors(base + "relation child_of(c, c) = parent(c, c)")).toEqual(["'child_of' has two columns called 'c'"]);
       expect(errors(base + "relation one(a) = parent(a)")).toEqual(["'parent' has 2 columns, but here it has 1"]);
-      expect(errors(base + "relation child_of(c, p) = parent(p, c)\nwatch child_of(x)")).toEqual(["'child_of' has 2 columns, but here it has 1"]);
-      expect(errors("relation r(k key, v)\nrelation s(v, k) = r(k, v)\nwatch x = s[1]")[0]).toMatch(/look rows up with r\[…\]/);
+      expect(errors(base + "relation child_of(c, p) = parent(p, c)\nshow child_of(x)")).toEqual(["'child_of' has 2 columns, but here it has 1"]);
+      expect(errors("relation r(k key, v)\nrelation s(v, k) = r(k, v)\nshow x = s[1]")[0]).toMatch(/look rows up with r\[…\]/);
       expect(() => DEFAULT_SYNTAX.parse("relation child_of(c: Number, p) = parent(p, c)")).toThrow(/can't declare types or keys/);
     });
   });

@@ -21,8 +21,8 @@ spawn @ann is Character("Ann")
 spawn @ben is Character("Ben")
 `;
 const TOLD = `${STORY}
-scene "Ann tells" { @ben <- learn("map", @ann), @ben <- wait(), @ben <- wait() }
-scene "Ben dies" { @ben <- die() }
+at "Ann tells" { @ben <- learn("map", @ann), @ben <- wait(), @ben <- wait() }
+at "Ben dies" { @ben <- die() }
 `;
 
 describe("the effects a runtime offers", () => {
@@ -74,15 +74,15 @@ describe("received and emitted", () => {
   it("hold for one tick, for tests", () => {
     const tests = `test "told" {
   expect received(@ben, learn("map", _)) at "Ann tells"
-  expect received(@ben, learn("map", @ann)) by 2
+  expect received(@ben, learn("map", @ann)) at t, t <= 2
   expect received(@ben, wait()) at "Ann tells"
   expect not received(@ben, learn(_, _))
   expect not received(@ann, _) at "Ann tells"
   expect eventually emitted(print(_))
   expect emitted(print("Ben learns map")) at "Ann tells"
   expect always not emitted(print("Ann learns map"))
-  expect received(who, learn(s, _)) leads to knows(who, s)
-  expect dead(who) only after received(who, die())
+  expect forall received(who, learn(s, _)) at t { knows(who, s) at u, u >= t }
+  expect forall dead(who) at t { received(who, die()) at u, u <= t }
 }`;
     const [r] = Floor.test(TOLD + tests);
     expect(r.expects.filter((e) => !e.passed)).toEqual([]);
@@ -96,7 +96,7 @@ rule heard(who, secret) if received(who, learn(secret, _))
 relation log(who, what)
 never "{a} acted while dead" if received(a, m), prev dead(a)
 when received(a, learn(s, teller)) { emit print("{teller} told {a} of {s}") }
-scene "Too late" { @ben <- learn("key", @ann), @ann <- learn("key", @ben) }`);
+at "Too late" { @ben <- learn("key", @ann), @ann <- learn("key", @ben) }`);
     expect(rt.history.map((h) => [...(h.derived.get("heard")?.rows.values() ?? [])].map((r) => r.map(show).join()))).toEqual([[], ['@ben,"map"'], [], [], [], [], []].slice(0, rt.history.length));
     const told = rt.history.findIndex((h) => h.effects.some((e) => e.args[0] === "@ann told @ben of map"));
     expect(told).toBeGreaterThan(0);

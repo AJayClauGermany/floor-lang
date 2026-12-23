@@ -105,7 +105,7 @@ function compileAndTest(source: FloorSource, path: string | undefined, opts: Che
   const tests = runTests(prog, { maxTicks: opts.maxTicks }).map((t): TestReport => {
     for (const x of t.expects) {
       if (x.passed) continue;
-      const without = x.without.length ? ` (without at ${x.without.join(", at ")})` : "";
+      const without = x.without.length ? ` (without ${x.without.join(", ")})` : "";
       problems.push({ severity: "error", message: `${TEST}${x.src}${without}: ${x.detail}`, loc: x.loc });
     }
     return { name: t.name, passed: t.passed, expects: t.expects.length, failed: t.expects.filter((x) => !x.passed).length, loc: t.loc };

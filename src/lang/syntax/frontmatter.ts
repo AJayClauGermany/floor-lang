@@ -17,21 +17,23 @@
 // it chooses the notation, and says what the program needs of the runtime.
 
 import { FloorError, type Loc } from "../core/errors.ts";
-import { CLASSIC, FEATURES, PRESETS, RECOMMENDED, validate, type OptionKey, type SyntaxOptions, type Word } from "./options.ts";
+import { CLASSIC, FEATURES, LAST_OLDER, OLDER_WORDS, PRESETS, RECOMMENDED, validate, type OptionKey, type SyntaxOptions, type Word } from "./options.ts";
 
 /**
  * Every version of the default syntax, oldest first. The last is the current default.
  * When the default changes, freeze the old options here as a literal, add the new
  * ones, and existing files that say `syntax: <old version>` read as they always did.
- * (A language feature added later gets a spelling in every version, as in every preset.)
+ * (A language feature added later gets a spelling in every version, as in every preset.
+ * A form that is dropped goes to older.ts, where the versions that had it still read it.)
  */
 export const SYNTAX_VERSIONS: { version: number; options: SyntaxOptions; note: string }[] = [
-  { version: 1, options: CLASSIC, note: "Floor's first default: Prolog-style ':-' rules, '[x | query]' comprehensions, '|>' pipes, 'rel' and 'retract' (the Classic preset)." },
+  { version: 1, options: { ...CLASSIC, older: true }, note: "Floor's first default: Prolog-style ':-' rules, '[x | query]' comprehensions, '|>' pipes, 'rel' and 'retract' (the Classic preset)." },
   { version: 2, options: {
-    ...CLASSIC, chains: "method", rules: "if", comprehension: "for",
+    ...CLASSIC, older: true, chains: "method", rules: "if", comprehension: "for",
     words: { ...CLASSIC.words, rel: "relation", retract: "delete" },
   }, note: "Rules read 'if', comprehensions read 'for', method-style calls, 'relation' and 'delete'." },
-  { version: 3, options: RECOMMENDED, note: "Define with 'is', compare with '=' or '==', update state with ':=' (Recommended)." },
+  { version: 3, options: { ...RECOMMENDED, older: true }, note: "Define with 'is', compare with '=' or '==', update state with ':='." },
+  { version: 4, options: RECOMMENDED, note: "The same notation with fewer forms: 'show' for 'watch', 'at \"name\"' for 'scene', 'rule' and 'fn' for 'relation' with a body, and 'at t' in tests (Recommended)." },
 ];
 
 /** The version of the current default syntax. */
@@ -79,7 +81,7 @@ export function parseFrontMatter(src: string): FrontMatter | null {
   const close = lines.findIndex((l, i) => i > 0 && FENCE.test(l));
   if (close < 0) throw new FloorError("The front matter starting here has no closing '---' line", lineLoc(src, 1), "syntax");
   const fm: FrontMatter = { options: {}, words: {}, lines: close + 1 };
-  const seen = new Set<string>();
+  const seen = new Set<string>(), older: (() => FloorError)[] = [];
   let inWords = false;
   for (let i = 1; i < close; i++) {
     const n = i + 1;
@@ -96,6 +98,7 @@ export function parseFrontMatter(src: string): FrontMatter | null {
       if (!(key in CLASSIC.words)) {
         throw new FloorError(`'${key}' is not a keyword Floor lets you respell. Those are: ${Object.keys(CLASSIC.words).join(", ")}`, lineLoc(src, n, col), "syntax");
       }
+      if ((OLDER_WORDS as readonly string[]).includes(key)) older.push(() => new FloorError(`'${key}' is a keyword only up to 'syntax: ${LAST_OLDER}'`, lineLoc(src, n, col), "syntax"));
       if (fm.words[key as Word] !== undefined) throw new FloorError(`'${key}' is spelled twice`, lineLoc(src, n, col), "syntax");
       fm.words[key as Word] = value;
       continue;
@@ -135,23 +138,24 @@ export function parseFrontMatter(src: string): FrontMatter | null {
     }
     fm.options[key as OptionKey] = choice.value;
   }
+  if (older.length && !baseOf(fm)?.older) throw older[0]();
   return fm;
 }
 
 const syntaxNames = () => `a preset (${PRESETS.map((p) => p.id).join(", ")}) or a version of the default syntax (${SYNTAX_VERSIONS.map((v) => v.version).join(", ")})`;
 
+/** What `syntax` names, if it is something. */
+function baseOf(fm: FrontMatter): SyntaxOptions | undefined {
+  if (fm.syntax === undefined) return RECOMMENDED;
+  return (/^\d+$/.test(fm.syntax) ? SYNTAX_VERSIONS.find((x) => x.version === Number(fm.syntax)) : undefined)?.options ?? PRESETS.find((x) => x.id === fm.syntax)?.options;
+}
+
 /** The options a front matter stands for. Throws FloorError (at its first line) if they can't be used. */
 export function frontMatterOptions(fm: FrontMatter, src = ""): SyntaxOptions {
-  let base = RECOMMENDED;
-  if (fm.syntax !== undefined) {
-    const v = /^\d+$/.test(fm.syntax) ? SYNTAX_VERSIONS.find((x) => x.version === Number(fm.syntax)) : undefined;
-    const p = PRESETS.find((x) => x.id === fm.syntax);
-    if (v) base = v.options;
-    else if (p) base = p.options;
-    else {
-      const at = fm.syntaxAt ?? { line: 1, col: 1 };
-      throw new FloorError(`'${fm.syntax}' is not a syntax Floor knows. Use ${syntaxNames()}`, lineLoc(src, at.line, at.col), "syntax");
-    }
+  const base = baseOf(fm);
+  if (!base) {
+    const at = fm.syntaxAt ?? { line: 1, col: 1 };
+    throw new FloorError(`'${fm.syntax}' is not a syntax Floor knows. Use ${syntaxNames()}`, lineLoc(src, at.line, at.col), "syntax");
   }
   const o: SyntaxOptions = { ...base, ...fm.options, words: { ...base.words, ...fm.words } } as SyntaxOptions;
   if (base.lisp && !same(base, o)) throw new FloorError("Lisp uses fixed notation; remove syntax overrides", lineLoc(src, 1), "syntax");
@@ -178,7 +182,8 @@ const same = (a: SyntaxOptions, b: SyntaxOptions) => JSON.stringify(a) === JSON.
 function differences(base: SyntaxOptions, o: SyntaxOptions): { options: OptionKey[]; words: Word[] } {
   return {
     options: FEATURES.map((f) => f.key).filter((k) => base[k] !== o[k]),
-    words: (Object.keys(CLASSIC.words) as Word[]).filter((w) => base.words[w] !== o.words[w]),
+    // what is printed never uses the older words
+    words: (Object.keys(CLASSIC.words) as Word[]).filter((w) => base.words[w] !== o.words[w] && !(OLDER_WORDS as readonly Word[]).includes(w)),
   };
 }
 

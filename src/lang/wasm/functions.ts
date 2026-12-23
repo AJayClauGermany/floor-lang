@@ -477,7 +477,7 @@ class Inference {
   /** `len([x for p(...)])`: how many distinct values the named variables take. */
   private count(c: Extract<Expr, { k: "comp" }>, scope: Map<string, K>, f: FnInfo) {
     const item: BodyItem | undefined = c.body.length === 1 ? this.interp.normalize(c.body[0]) : undefined;
-    if (!item || item.k !== "atom" || item.prev || item.past || item.since) throw new Skip("counts something other than one relation");
+    if (!item || item.k !== "atom" || item.prev || item.once) throw new Skip("counts something other than one relation");
     const names = new Set<string>();
     const isFresh = (a: Expr) => {
       if (a.k !== "var" || scope.has(a.name) || this.interp.globals.has(a.name)) return false;

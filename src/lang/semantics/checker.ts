@@ -5,7 +5,7 @@
 // aggregation are only applied to relations that are already complete.
 
 import { collectAliases, resolveAliases } from "./aliases.ts";
-import { lower } from "./lower.ts";
+import { lower, lowerInput } from "./lower.ts";
 import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, Stmt, TestItem, TypeExpr } from "../core/model.ts";
 import { Interp, boundBy, exprRelations, isEmptyCall, isPattern, patVars, prevRel, refs, type Plan } from "./interp.ts";
 import { byPlace, FloorError, lineOf, type Loc } from "../core/errors.ts";
@@ -24,7 +24,9 @@ import { comprehensionHints } from "./hints.ts";
 import { checkOffers, type Offer } from "./offers.ts";
 import { raceWarnings } from "./races.ts";
 import { findDemand } from "./demand.ts";
-import { MAX_FACTS } from "./tuples.ts";
+import { MAX_FACTS, TupleSet } from "./tuples.ts";
+import { plan as planMoments, timed } from "./moments.ts";
+import { inWorld, plain, worldKey, worldsOf, type World } from "./worlds.ts";
 
 /** prev: a hidden input holding another relation as it was at the end of the previous tick */
 export type RelKind = "base" | "derived" | "state" | "kind" | "clock" | "event" | "prev";
@@ -38,7 +40,7 @@ export interface RelInfo {
   /** for state relations: owning class and field */
   owner?: string;
   /** a hidden relation the engine maintains for a check, reaction or watch (its answers) */
-  view?: { of: "check" | "when" | "watch"; id: number };
+  view?: { of: "check" | "when" | "show"; id: number };
   /** declared column types */
   types?: Annotations;
   /** for kind prev: the relation it holds the previous tick of */
@@ -170,6 +172,8 @@ export interface CheckOptions {
   offers?: ReadonlyMap<string, Offer>;
   /** They are only a tool's, which shows any effect: a program can name more in its front matter. */
   listed?: boolean;
+  /** This is a program as one of its tests sees it (worlds.ts): `without` leaves out some of its facts. */
+  inTest?: { without(rel: string, row: Value[], loc: Loc): boolean };
 }
 
 export interface CompiledProgram {
@@ -202,7 +206,8 @@ export interface CompiledProgram {
   whens: WhenInfo[];
   checks: CheckInfo[];
   watches: WatchInfo[];
-  shows: Extract<Decl, { k: "show" }>[];
+  /** Values to show once, before tick 0. */
+  shows: { e: Expr; loc: Loc }[];
   /** run by the test runner (testing.ts), not by the program */
   tests: Extract<Decl, { k: "test" }>[];
   fns: string[];
@@ -222,6 +227,8 @@ export interface CompiledProgram {
   /** The library and built-in functions it was compiled with, to compile it again the same way. */
   library?: Program;
   builtins?: ReadonlyMap<string, string>;
+  /** The program as some of a test's expectations see it: compiled again, with the test's setup (worlds.ts). */
+  world(w: World): CompiledProgram;
   /** The same program with one more relation worked out where it is used: one of `interp.demand.candidates` (demand.ts). */
   unlist(rel: string): CompiledProgram;
 }
@@ -238,17 +245,11 @@ export function relLabel(prog: CompiledProgram, name: string): string {
   if (v.of === "check") { const c = prog.checks[v.id]; return `${word(c.level)} ${c.text || `#${v.id + 1}`}`; }
   if (v.of === "when") return `${word("when")} #${v.id + 1}`;
   const w = prog.watches[v.id];
-  return `${word("watch")} ${w.src || `#${v.id + 1}`}`;
+  return `${word("show")} ${w.src || `#${v.id + 1}`}`;
 }
 
-/** A past-time operator as written: `once knows`, or a whole `q since r`. */
-function pastLabel(prog: CompiledProgram, h: Hidden): string {
-  const fe = prog.frontend;
-  if (h.op !== "since") return `${fe?.word(h.op) ?? h.op} ${h.of}`;
-  const item: BodyItem = { k: "atom", atom: h.hold, since: h.from, loc: h.hold.loc };
-  try { if (fe) return fe.printQuery([item]); } catch { /* fall through */ }
-  return `${h.hold.rel}(…) since ${h.from.rel}(…)`;
-}
+/** A past-time operator as written: `once knows`. */
+const pastLabel = (prog: Pick<CompiledProgram, "frontend">, h: Hidden) => `${prog.frontend?.word("once") ?? "once"} ${h.once}`;
 
 /** The inferred type of each column of a relation, printed, e.g. ["string", "number"]. */
 export function columnTypes(prog: CompiledProgram, rel: string): string[] {
@@ -282,7 +283,8 @@ export class CompileErrors extends Error {
  * used to spell keywords in messages and to print display text.
  */
 export function compileProgram(ast: Program, frontend: Frontend | null = null, opts: CheckOptions = {}): CompiledProgram {
-  const actorOnly = !!opts.actorOnly || ast.decls.some(d => d.k === "at" && d.scene);
+  // a test's own `at "name"` doesn't change who may change what in the program it is about
+  const actorOnly = !!opts.actorOnly || (!opts.inTest && ast.decls.some(d => d.k === "at" && d.scene));
   const q = (c: Concept, fallback?: string) => quoteWord(frontend, c, fallback);
   const written = new Map<Decl, Decl>(); // a declaration as written, before its aliases were resolved
   const header = (d: Decl) => (frontend ? frontend.printHeader(written.get(d) ?? d) : d.k);
@@ -302,6 +304,13 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   // aliases are only other names: rewrite them away before anything reads the program
   const aliasError = (e: FloorError) => { e.phase = "check"; errors.push(e); };
   const source = ast;
+  // An expectation that a test adds something for is checked in a world of its own (worlds.ts), at the end.
+  const worlds = opts.inTest ? [] : ast.decls.flatMap((d) => (d.k === "test" ? worldsOf(d) : []));
+  if (worlds.some((w) => !plain(w))) {
+    const here = new Set(worlds.filter((w) => !w.given.length).flatMap((w) => w.expects));
+    const expects = (items: TestItem[]): TestItem[] => items.flatMap((it) => (it.k === "without" ? expects(it.items ?? []) : it.k === "expect" && here.has(it) ? [it] : []));
+    ast = { ...ast, decls: ast.decls.map((d) => (d.k === "test" ? { ...d, items: expects(d.items) } : d)) };
+  }
   // shorter ways to write something else, written out
   const lowered = lower(ast, aliasError);
   ast = lowered.ast;
@@ -314,8 +323,8 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   interp.aliases = collectAliases(ast, aliasError);
   ast = resolveAliases(ast, interp.aliases, aliasError);
   const resolved = ast;
-  // past-time operators (once, historically, since) become hidden relations computed by rules
-  const temporal = desugarPast(ast, new Set(ast.decls.flatMap((d) => (d.k === "fn" ? [d.name] : []))), aliasError, (w) => frontend?.word(w) ?? w);
+  // the past-time operator `once` becomes a hidden relation computed by rules
+  const temporal = desugarPast(ast, new Set(ast.decls.flatMap((d) => (d.k === "fn" ? [d.name] : []))), aliasError, frontend?.word("once"));
   ast = temporal.ast;
   // forall, and or / not over relations, become queries the engine already runs (Lloyd–Topor)
   const formulas = desugarFormulas(ast, new Set(interp.globals.keys()));
@@ -629,12 +638,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   // what a rule made for a past-time operator says, in explanations
   const generatedSrc = (g: { rel: string; step: "start" | "carry" }) => {
     const h = temporal.hidden.get(g.rel)!;
-    const label = pastLabel({ frontend } as CompiledProgram, h);
-    const words = (c: Concept) => frontend?.word(c) ?? c;
-    if (h.op === "once") return g.step === "start" ? `${label}: it holds now` : `${label}: it held at an earlier tick`;
-    if (h.op === "historically") return g.step === "start" ? `${label}: it holds at tick 0` : `${label}: it holds now, and has held at every tick before`;
-    if (h.op !== "since") return label;
-    return g.step === "start" ? `${label}: ${h.from.rel} holds now` : `${label}: ${h.hold.rel} holds now, and the answer held at the last tick (${words("prev")})`;
+    return `${pastLabel({ frontend }, h)}: ${g.step === "start" ? "it holds now" : "it held at an earlier tick"}`;
   };
 
   // names that nothing defines, in what isn't a rule's own query (semantics/names.ts)
@@ -643,7 +647,21 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   // ---- pass 4: rules ----
   const rules: RuleInfo[] = [];
   const ruleDecls = ast.decls.filter((d): d is Extract<Decl, { k: "rule" }> => d.k === "rule" && !effectBad.has(d) && rels.get(d.head.rel)?.kind === "derived");
-  interp.demand = findDemand(interp, ruleDecls, ast.decls.flatMap((d) => (d.k === "check" || d.k === "when" || d.k === "watch" ? [d.body] : [])), rels, opts.most);
+  // `show` takes a query, or a value. A value that reads facts or the clock is shown as a query is: `value = total()`.
+  const values = new Map<Decl, Expr>();
+  if (ast.decls.some((d) => d.k === "show")) ast = { ...ast, decls: ast.decls.map((d) => {
+    if (d.k !== "show" || effectBad.has(d) || d.body.length !== 1) return d;
+    let it: BodyItem;
+    try { it = interp.normalize(d.body[0]); } catch { return d; /* reported with the query */ }
+    // `1 + 1 = 2` binds nothing, so it is true or false
+    if (it.k === "bind" && ![it.pat, it.e].some((e) => [...refs(e)].some((n) => !interp.globals.has(n)))) it = { k: "guard", e: { k: "binary", op: "==", l: it.pat, r: it.e, loc: it.loc }, loc: it.loc };
+    if (it.k !== "guard") return d;
+    if (!effects.rows.some((r) => r.context === "show" && r.loc === d.loc && r.effects.length)) { values.set(d, it.e); return d; }
+    const out: Decl = { ...d, body: [{ k: "bind", pat: { k: "var", name: "value", loc: d.loc }, e: it.e, loc: d.loc }] };
+    written.set(out, written.get(d) ?? d);
+    return out;
+  }) };
+  interp.demand = findDemand(interp, ruleDecls, ast.decls.flatMap((d) => (d.k === "check" || d.k === "when" || (d.k === "show" && !values.has(d)) ? [d.body] : [])), rels, opts.most);
   const analyse = (d: Extract<Decl, { k: "rule" }>) => {
       const norm = d.body.map((it) => interp.normalize(it));
       const posAtoms: { index: number; rel: string }[] = [];
@@ -726,6 +744,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
           if (isFn(v)) throw new FloorError("Facts can't store functions", x.loc);
           return v;
         });
+        if (opts.inTest?.without(a.rel, tuple, a.loc)) return;
         const keys = rels.get(a.rel)!.keys;
         if (keys) {
           const k = a.rel + "\u0001" + keys.map((i) => key(tuple[i])).join("\u0001");
@@ -741,25 +760,39 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     }
   }
 
-  // ---- tests: their queries must make sense, and `without at N` must name an at block ----
-  const atTicks = new Set(ast.decls.flatMap((d) => (d.k === "at" ? [d.tick] : [])));
-  const checkTest = (items: TestItem[]) => {
-    for (const it of items) {
-      attempt(() => {
-        if (it.k === "without") {
-          if (!atTicks.has(it.tick)) throw new FloorError(`There is no 'at ${it.tick}' block to leave out`, it.loc);
-          checkTest(it.items);
-        } else {
-          const first = interp.plan(it.body, new Set());
-          // the second query of `leads to` and `only after` sees the first one's variables
-          const second = it.leadsTo?.body ?? it.after;
-          if (second) interp.plan(second, new Set(first.locals));
-        }
-      });
+  // ---- tests: their queries must make sense ----
+  for (const d of ast.decls) {
+    if (d.k !== "test") continue;
+    for (const it of d.items) {
+      if (it.k === "expect") attempt(() => { if (timed(it.body)) planMoments(it.body, new Set(), interp); else interp.plan(it.body as BodyItem[], new Set()); });
     }
+  }
+  // `without` must leave something out
+  const atTicks = new Set(ast.decls.flatMap((d) => (d.k === "at" ? [d.tick] : [])));
+  /** The program's facts that match a pattern. */
+  const matching = (a: Atom): string[] => {
+    const { atom } = resolveAliases(lowerInput([{ k: "atom" as const, atom: a, loc: a.loc }], interp.constants, interp.events), interp.aliases)[0];
+    const info = rels.get(atom.rel);
+    if (!info) throw new FloorError(interp.unknownRel(atom.rel), a.loc);
+    if (info.arity !== atom.args.length) throw new FloorError(`Relation '${atom.rel}' has ${info.arity} column${info.arity === 1 ? "" : "s"} but here it has ${atom.args.length}`, a.loc);
+    return facts.filter((f) => {
+      if (f.rel !== atom.rel) return false;
+      const row = new TupleSet(info.arity);
+      row.add(f.tuple);
+      return interp.solutions([{ k: "atom", atom, loc: a.loc }], globalEnv, { db: { get: () => row } }).length > 0;
+    }).map((f) => rowKey(f.rel, f.tuple));
   };
-  for (const d of ast.decls) if (d.k === "test") checkTest(d.items);
-  {
+  const rowKey = (rel: string, row: Value[]) => `${rel}\u0001${tupleKey(row)}`;
+  const dropped = new Map<Atom, string[]>();
+  for (const it of new Set(worlds.flatMap((w) => w.without))) {
+    if (!it.facts) attempt(() => { if (!atTicks.has(it.tick!)) throw new FloorError(it.sceneName !== undefined ? `The program has no 'at' block called "${it.sceneName}" to leave out` : `There is no 'at ${it.tick}' block to leave out`, it.loc); });
+    for (const a of it.facts ?? []) attempt(() => {
+      const found = matching(a);
+      if (!found.length) throw new FloorError(`The program has no fact like this one to leave out${rels.get(a.rel)?.kind === "derived" ? `: '${a.rel}' comes from rules` : ""}`, a.loc);
+      dropped.set(a, found);
+    });
+  }
+  if (!opts.inTest) {
     const names = new Map<string, Loc>();
     for (const d of ast.decls) {
       if (d.k !== "test") continue;
@@ -774,7 +807,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   // to date like any rule: a check's violations, a reaction's or a watch's answers. A
   // `when` then fires on the rows its view gained. Queries that use the clock as an
   // expression (`now`) can't be rules, so they are evaluated each tick instead.
-  const makeView = (of: "check" | "when" | "watch", id: number, body: BodyItem[], plan: Plan, loc: Loc): string | undefined => {
+  const makeView = (of: "check" | "when" | "show", id: number, body: BodyItem[], plan: Plan, loc: Loc): string | undefined => {
     if (bodyHas(body, (e) => e.k === "now")) return undefined;
     const name = `%${of}${id + 1}`;
     addRel({ name, arity: plan.locals.length, cols: [...plan.locals], kind: "derived", loc, view: { of, id } });
@@ -804,10 +837,10 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
         const id = whens.length;
         whens.push({ id, body: d.body, plan, block: d.block, loc: d.loc, src: header(d), view: makeView("when", id, d.body, plan, d.loc) });
       }
-      if (d.k === "watch") {
+      if (d.k === "show" && !values.has(d)) {
         const id = watches.length;
         const plan = interp.plan(d.body, new Set());
-        watches.push({ id, body: d.body, plan, src: frontend ? frontend.printQuery((written.get(d) as typeof d | undefined ?? d).body) : "", loc: d.loc, view: makeView("watch", id, d.body, plan, d.loc) });
+        watches.push({ id, body: d.body, plan, src: frontend ? frontend.printQuery((written.get(d) as typeof d | undefined ?? d).body) : "", loc: d.loc, view: makeView("show", id, d.body, plan, d.loc) });
       }
     });
   }
@@ -915,18 +948,37 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     const next: CompiledProgram = { ...prog, interp, rules, strata: strataOf(rules, interp), hints: allHints(interp), unlist: (rel) => unlist(next, rel) };
     return next;
   };
+  const compiledWorlds = new Map<string, CompiledProgram>();
+  const world = (w: World): CompiledProgram => {
+    if (plain(w)) return prog;
+    const id = worldKey(w);
+    let p = compiledWorlds.get(id);
+    if (!p) {
+      // tests that leave out the same see the same world
+      const same = worlds.filter((x) => worldKey(x) === id);
+      const left = new Set(same[0].without.flatMap((x) => (x.facts ?? []).flatMap((a) => dropped.get(a) ?? [])));
+      // a fact the test adds stays, also if the program has the same one
+      const ownFact = (at: number) => same[0].given.some((d) => at >= d.loc.offset && at < d.loc.end);
+      const without = (rel: string, row: Value[], loc: Loc) => left.has(rowKey(rel, row)) && !(loc.file === same[0].test.loc.file && ownFact(loc.offset));
+      p = compileProgram(inWorld(source, same), frontend, { ...opts, actorOnly, inTest: { without } });
+      if (prog.steps !== undefined) p.steps = prog.steps;
+      compiledWorlds.set(id, p);
+    }
+    return p;
+  };
   const prog: CompiledProgram = {
     ast, source, actorOnly, shown: formulas.shown, frontend, interp, catalog: interp.catalog, logs: events.received, ...(opts.offers ? { offers: opts.offers } : {}), rels, strata, rules, facts, actors, interfaces,
     spawns: ast.decls.filter((d): d is Extract<Decl, { k: "spawn" }> => d.k === "spawn"),
     ats: ast.decls.filter((d): d is Extract<Decl, { k: "at" }> => d.k === "at").sort((a, b) => a.tick - b.tick),
     whens, checks, watches,
-    shows: ast.decls.filter((d): d is Extract<Decl, { k: "show" }> => d.k === "show"),
+    shows: [...values].map(([d, e]) => ({ e, loc: d.loc })),
     tests: ast.decls.filter((d): d is Extract<Decl, { k: "test" }> => d.k === "test"),
     fns, types,
     pubs: new Set(source.decls.flatMap((d) => (d.pub && "name" in d ? [d.name] : []))),
     typing: { rels: new Map(), fields: new Map(), fns: new Map(), ctorOwner: new Map(), emits: new Map(), ctors: new Map() },
     warnings: [],
     hints: allHints(interp),
+    world,
     unlist: (rel) => unlist(prog, rel),
     effects,
     generics: { generics: generic.generics, instances: generic.instances },
@@ -944,14 +996,26 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     const wrong = checkOffers(source.decls, opts.offers, !!opts.listed);
     if (wrong.length) throw new CompileErrors(wrong);
   }
-  prog.warnings = [...typed.warnings, ...raceWarnings(lowered.ast, rels, (w) => frontend?.word(w) ?? w)].sort((a, b) => byPlace(a.loc, b.loc));
+  // what tests add has to make sense too, each in its own world
+  const seen = new Set<string>(), inTests: FloorError[] = [], problems: FloorError[] = [];
+  for (const w of worlds) {
+    if (!w.given.length || seen.has(worldKey(w))) continue;
+    seen.add(worldKey(w));
+    const inside = (e: FloorError) => !!e.loc && e.loc.file === w.test.loc.file && e.loc.offset >= w.test.loc.offset && e.loc.offset < w.test.loc.end;
+    try { inTests.push(...world(w).warnings.filter(inside)); } catch (e) {
+      if (!(e instanceof CompileErrors)) throw e;
+      problems.push(...e.errors.map((x) => (inside(x) ? x : new FloorError(`With what this test adds, the program doesn't compile: ${x.message}${x.loc ? ` (on ${lineOf(x.loc)})` : ""}`, w.test.loc, x.phase))));
+    }
+  }
+  if (problems.length) throw new CompileErrors(dedupe(problems));
+  prog.warnings = [...typed.warnings, ...inTests, ...raceWarnings(lowered.ast, rels, (w) => frontend?.word(w) ?? w)].sort((a, b) => byPlace(a.loc, b.loc));
   return prog;
 }
 
 /** A library rule as people read it, without a keyword: `closure(r, x, z) if closure(r, x, y), r(y, z)`. */
 function libraryRule(lib: Extract<Decl, { k: "rule" }>, fe: Frontend | null): string {
   if (!fe) return lib.head.rel;
-  const text = fe.printHeader({ ...lib, asRelation: undefined, types: undefined } as Decl);
+  const text = fe.printHeader({ ...lib, types: undefined } as Decl);
   const kw = `${fe.word("rule")} `;
   return text.startsWith(kw) ? text.slice(kw.length) : text;
 }

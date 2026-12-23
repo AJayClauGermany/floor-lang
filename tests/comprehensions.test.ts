@@ -51,7 +51,7 @@ describe("a comprehension", () => {
 });
 
 it("a for block runs once for each element, in order", () => {
-  const rt = Floor.run('actor Robot() { pub on go(moves) { for m in moves { emit step(m) } } }\nspawn @r is Robot()\nscene "go" { @r <- go(["R", "A", "A", "L"]) }');
+  const rt = Floor.run('actor Robot() { pub on go(moves) { for m in moves { emit step(m) } } }\nspawn @r is Robot()\nat "go" { @r <- go(["R", "A", "A", "L"]) }');
   expect(rt.history.flatMap((t) => t.effects.map((e) => e.args[0]))).toEqual(["R", "A", "A", "L"]);
 });
 
@@ -65,9 +65,9 @@ it("aggregates over facts and a list stay right as the facts change", () => {
     rule size(n, len([1 for x in xs])) if box(_, n, xs)
     rule each(n, k) if box(_, n, _), k = len([1 for box(_, n, xs), _ in xs])
     rule biggest(max([x for box(_, n, xs), x in xs])) if S(_)
-    scene "more" { @s <- put("b", [2, 2]) }
-    scene "less" { @s <- drop("a") }
-    scene "three" { @s <- put("c", [5, 5, 5]) }`);
+    at "more" { @s <- put("b", [2, 2]) }
+    at "less" { @s <- drop("a") }
+    at "three" { @s <- put("c", [5, 5, 5]) }`);
   expect([0, 1, 2, 3].map((t) => ["total", "each", "biggest"].map((r) => rt.relation(r, t).map((x) => x.map(show).join(" ")).join(", ")))).toEqual([
     ["5", '"a" 3', "2"], ["9", '"a" 3, "b" 2', "2"], ["4", '"b" 2', "2"], ["19", '"b" 2, "c" 3', "5"]]);
   for (const rec of rt.history) {

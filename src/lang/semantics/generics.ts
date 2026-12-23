@@ -599,10 +599,9 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
         const body = subst(r.body, env, false);
         const head = { ...r.head, rel: inst.name, args: r.head.args.filter((_, k) => !g.params.includes(k)) };
         delete (head as { dot?: true }).dot;
-        return { ...r, head, body, asRelation: undefined, types: undefined };
+        return { ...r, head, body, types: undefined };
       }, null);
       if (!rule) continue;
-      if (!rule.asRelation) delete rule.asRelation;
       delete rule.types;
       const shownHead = { ...r.head, args: withParams(g, inst.shown.map((t) => ({ k: "var", name: t, loc: r.loc }) as Expr), r.head.args.filter((_, k) => !g.params.includes(k))) };
       written.set(rule, { ...r, head: shownHead, body: attempt(() => subst(r.body, env, true), r.body) });

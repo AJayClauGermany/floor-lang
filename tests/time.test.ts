@@ -71,7 +71,7 @@ at 3 { insert seen("bob") }
 test "both are seen" {
   expect seen("ann") at 1
   expect not seen("bob") at 2
-  expect seen("bob") by 5
+  expect seen("bob") at t, t <= 5
   expect seen(who)
 }
 test "without ann" {
@@ -84,7 +84,7 @@ test "wrong" {
   expect seen("cid")
   expect not seen(who) at 3
   expect seen("ann") at 50
-  expect seen("bob") by 2
+  expect seen("bob") at t, t <= 2
 }
 `;
 
@@ -92,12 +92,12 @@ describe("test blocks", () => {
   it("checks a timeline, with and without at blocks", () => {
     const res = Floor.test(STORY);
     expect(res.map((r) => [r.name, r.passed])).toEqual([["both are seen", true], ["without ann", true], ["wrong", false]]);
-    expect(res[1].expects.every((e) => e.without.join() === "1")).toBe(true);
+    expect(res[1].expects.every((e) => e.without.join() === "at 1")).toBe(true);
     const wrong = res[2].expects.map((e) => e.detail);
     expect(wrong[0]).toMatch(/doesn't hold at tick 3/);
     expect(wrong[1]).toMatch(/holds at tick 3 \(who = "ann", and 1 more\)/);
     expect(wrong[2]).toBe("the program stopped at tick 3");
-    expect(wrong[3]).toMatch(/doesn't hold at any tick up to 2/);
+    expect(wrong[3]).toBe("no tick from 0 to 3 fits");
   });
 
   it("formats results for the command line", () => {
@@ -157,19 +157,6 @@ at 1 { insert asked("ana", "hours")  @clerk <- ask("ana", "hours") }
 at 2 { insert asked("ben", "price")  insert asked("cy", "parking")  @clerk <- ask("ben", "price")  @clerk <- ask("cy", "parking") }
 at 3 { insert asked("dee", "lost") }
 
-test "response" {
-  expect asked(c, q) leads to answered(c, q)
-  expect asked(c, q) leads to answered(c, q) within 1
-  without at 3 {
-    expect asked(c, q) leads to answered(c, q)
-    expect asked(c, q) leads to answered(c, q) within 1
-    expect asked(c, q) leads to answered(c, q) within 2
-  }
-}
-test "precedence" {
-  expect answered(c, q) only after asked(c, q)
-  expect answered(c, _) only after asked("dee", _)
-}
 test "always and eventually" {
   expect always Clerk(@clerk)
   expect always not answered(_, "lost")
@@ -177,31 +164,10 @@ test "always and eventually" {
   expect always answered(_, _)
   expect eventually not Clerk(@clerk)
 }
-test "vacuous" {
-  expect answered(c, "refund") leads to asked(c, "refund") within 0
-  expect asked(c, "refund") only after answered(c, "refund")
-}
 `;
 
 describe("future-time temporal logic in tests", () => {
   const results = () => Object.fromEntries(Floor.test(DESK).map((r) => [r.name, r.expects.map((e) => [e.passed, e.detail])]));
-
-  it("checks the response pattern: leads to, within N ticks", () => {
-    const r = results().response;
-    expect(r[0][0]).toBe(false);
-    expect(r[0][1]).toMatch(/asked\(c, q\) became true at tick 3 \(c = "dee", q = "lost"\), and answered\(c, q\) never held after it/);
-    expect(r[1][0]).toBe(false);
-    expect(r[1][1]).toMatch(/became true at tick 2 \(c = "(ben|cy)".*didn't hold by tick 3/);
-    expect(r[2]).toEqual([true, "3 answers of asked(c, q), each followed; the longest wait was 2 ticks"]);
-    expect(r[3][0]).toBe(false);
-    expect(r[4][0]).toBe(true);
-  });
-
-  it("checks the precedence pattern: only after", () => {
-    const r = results().precedence;
-    expect(r[0]).toEqual([true, "answered(c, q) first held at tick 2"]);
-    expect(r[1]).toEqual([false, `answered(c, _) held at tick 2 (c = "ana"), but asked("dee", _) hadn't held yet`]);
-  });
 
   it("checks always and eventually over the whole run", () => {
     const r = results()["always and eventually"];
@@ -212,38 +178,14 @@ describe("future-time temporal logic in tests", () => {
     expect(r[4][1]).toBe("it holds at every tick, 0 to 4");
   });
 
-  it("passes when the first query never holds, and says so", () => {
-    expect(results().vacuous).toEqual([[true, `answered(c, "refund") never held, so nothing was owed`], [true, `asked(c, "refund") never held`]]);
-  });
-
-  it("are checked, and the second query sees the first one's variables", () => {
-    expect(errorsOf(`relation r(x)\ntest "a" { expect r(x) leads to s(x) }`).join()).toMatch(/s/);
-    expect(errorsOf(`relation r(x)\nrelation s(x)\ntest "a" { expect r(x) leads to s(y), y > x }`)).toEqual([]);
-    expect(() => DEFAULT_SYNTAX.parse(`test "a" { expect always r(1) leads to r(2) }`)).toThrow(/'leads to' compares two queries/);
-    expect(() => DEFAULT_SYNTAX.parse(`test "a" { expect not r(1) only after r(2) }`)).toThrow(/'only after' compares two queries/);
-  });
-
   it("are respelled like any other keyword", () => {
-    const fm = `---\nwords:\n  always: globally\n  eventually: finally\n  leads_to: followed by\n  within: in_at_most\n  only_after: "only once"\n---\n`;
-    const src = fm + DESK.replace(/leads to/g, "followed by").replace(/ within /g, " in_at_most ").replace(/only after/g, "only once")
-      .replace(/expect always/g, "expect globally").replace(/expect eventually/g, "expect finally");
+    const fm = `---\nwords:\n  always: globally\n  eventually: finally\n---\n`;
+    const src = fm + DESK.replace(/expect always/g, "expect globally").replace(/expect eventually/g, "expect finally");
     const same = (r: ReturnType<typeof Floor.test>) => r.map((t) => [t.name, t.expects.map((e) => e.passed)]);
     const res = Floor.test(src);
     expect(same(res)).toEqual(same(Floor.test(DESK)));
-    expect(res[0].expects[1].src).toBe("expect asked(c, q) followed by answered(c, q) in_at_most 1");
-    expect(res[2].expects[0].src).toBe("expect globally Clerk(@clerk)");
-    // the old spellings are now just names
-    expect(() => Floor.test(fm + `test "a" { expect r(1) leads to r(2) }`)).toThrow();
-    expect(() => Floor.test(fm + `test "a" { expect globally r(1) followed by r(2) }`)).toThrow(/'followed by' compares two queries: write 'expect p followed by q', without 'globally'/);
-  });
-
-  it("can't be respelled to a word that would continue the query", () => {
-    const bad = (words: string) => validate({ ...RECOMMENDED, words: { ...RECOMMENDED.words, ...JSON.parse(words) } });
-    expect(bad(`{"leads_to": "and then"}`)).toEqual([`'and then' can't spell leads_to: 'and' could continue the query before it`]);
-    expect(bad(`{"within": "by"}`)).toEqual([`'by' can't spell within: 'by' could continue the query before it`]);
-    expect(bad(`{"only_after": "after", "leads_to": "after all"}`)).toEqual([`'after' starts both leads_to and only_after`]);
-    expect(bad(`{"leads_to": "Leads To"}`)).toEqual([`'Leads To' is not one to three lowercase words`]);
-    expect(bad(`{"always": "for all time"}`)).toEqual([`'for all time' is not a lowercase word`]);
+    expect(res[0].expects[0].src).toBe("expect globally Clerk(@clerk)");
+    expect(validate({ ...RECOMMENDED, words: { ...RECOMMENDED.words, always: "for all time" } })).toEqual([`'for all time' is not a lowercase word`]);
   });
 
   it("leaves always and eventually free as relation names", () => {
@@ -257,7 +199,6 @@ describe("future-time temporal logic in tests", () => {
       const syn = new Syntax(p.options);
       const text = syn.print(core);
       const w = p.options.words;
-      expect(text, p.id).toContain(p.options.lisp ? "leads-to (answered c q) within 2" : `${w.leads_to} answered(c, q) ${w.within} 2`);
       expect(text, p.id).toContain(p.options.lisp ? '(expect always not (answered _ "lost"))' : `${w.expect} ${w.always} ${p.options.logicOps === "words" ? "not " : "!"}answered(_, "lost")`);
       expect(samePrograms(core, syn.parse(text)), p.id).toBe(true);
     }

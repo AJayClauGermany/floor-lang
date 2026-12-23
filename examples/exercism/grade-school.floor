@@ -17,12 +17,13 @@ rule student(name, grade) if School.enrolled(@school, all), [grade, name] in all
 fn roster() ! reads is [name for School.enrolled(@school, all), [_, name] in all]
 fn in_grade(grade) ! reads is [name for student(name, grade)]
 
-scene "Jim, twice" { @school <- add("Jim", 3), @school <- add("Jim", 1) }
-scene "Anna" { @school <- add("Anna", 2) }
-scene "Barb" { @school <- add("Barb", 3) }
-
-test "grade school" {
+test "sorts by grade, and then by name" {
+  at 1 { @school <- add("Jim", 3), @school <- add("Anna", 2), @school <- add("Barb", 3) }
   expect roster() = ["Anna", "Barb", "Jim"]
   expect in_grade(3) = ["Barb", "Jim"]
+}
+test "enrolls a student only once" {
+  at 1 { @school <- add("Jim", 3), @school <- add("Jim", 1) }
+  expect in_grade(3) = ["Jim"]
   expect in_grade(1) = []
 }

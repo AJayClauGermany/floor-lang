@@ -130,7 +130,6 @@ const rt = new Runtime(prog, {
   stepLimit,
   onEffect: (e) => console.log(`  [t${e.tick}] ${e.name}: ${e.args.map(display).join(" ")}`),
 });
-for (const s of prog.shows) void s;
 rt.init();
 for (const s of rt.shows) console.log(`show ${s.loc.line}: ${s.text}`);
 const until = opt("--until");
@@ -161,7 +160,7 @@ if (ended) {
 if (wasm) console.log(`WebAssembly ran ${wasm.stats.calls} call${wasm.stats.calls === 1 ? "" : "s"}; ${wasm.stats.fallbacks} went back to the interpreter`);
 for (const w of prog.watches) {
   const r = rt.watchRows(w);
-  console.log(`${prog.frontend?.word("watch") ?? syntax.word("watch")} ${w.src}`);
+  console.log(`${prog.frontend?.word("show") ?? syntax.word("show")} ${w.src}`);
   for (const row of r.rows) console.log("  " + r.cols.map((c, i) => `${c}=${show(row[i])}`).join(" "));
   for (const row of r.undef ?? []) console.log("  " + r.cols.map((c, i) => `${c}=${show(row[i])}`).join(" ") + "  (undefined)");
   if (!r.rows.length && !r.undef?.length) console.log("  (no results)");

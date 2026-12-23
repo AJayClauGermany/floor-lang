@@ -720,7 +720,7 @@ export class Runtime {
     // a watch that failed keeps its last answer: say so
     for (const w of this.prog.watches) {
       const err = w.view && this.viewErrors.get(w.view);
-      if (err) errors.push({ message: err.message, loc: err.loc ?? w.loc, from: `watch #${w.id + 1}` });
+      if (err) errors.push({ message: err.message, loc: err.loc ?? w.loc, from: `show #${w.id + 1}` });
     }
     const reactions: Reaction[] = [];
     const fire = (w: (typeof this.prog.whens)[number], s: Env, bindings: [string, Value][]) => {
@@ -918,7 +918,7 @@ export class Runtime {
       const aliases = this.prog.interp.aliases;
       const interp = this.prog.interp;
       r = resolveInstances(lowerInput(x, interp.constants, interp.events), this.prog.generics, this.alias);
-      r = resolvePast(aliases.size ? resolveAliases(r, aliases) : r, this.hidden, (w) => this.prog.frontend?.word(w) ?? w) as T;
+      r = resolvePast(aliases.size ? resolveAliases(r, aliases) : r, this.hidden, this.prog.frontend?.word("once")) as T;
       r = resolveFormulas(r, { isRel: (n) => interp.relations.has(n), isFn: (n) => interp.globals.has(n), isKind: (n) => interp.kinds.has(n) });
       this.resolved.set(x, r);
     }
@@ -948,6 +948,21 @@ export class Runtime {
     const env = new Env(new Map([...(bound ?? [])].map(([n, v]) => [n, this.interp.adopt(v)])));
     this.allow();
     return this.asRows(body, this.interp.solutions(body, env, { db, now: r.tick }), bound);
+  }
+
+  /**
+   * For a test's query that says when (moments.ts): what its variables stand for in each answer
+   * at a tick, `known` ones included. At a tick that the run doesn't have, nothing holds.
+   */
+  solutionsAt(body: BodyItem[], tick: number, known: ReadonlyMap<string, Value>): Map<string, Value>[] {
+    body = this.resolve(body);
+    const r = this.history[tick];
+    const db: DbView = r ? this.viewOf(r) : { get: (rel) => { const info = this.prog.rels.get(rel); return info && new TupleSet(info.arity); } };
+    this.allow();
+    const env = new Env(new Map([...known].map(([n, v]) => [n, this.interp.adopt(v)])));
+    const names = queryNames(body);
+    const { locals } = this.interp.cachedPlan(body, new Set([...known.keys()].filter((n) => names.has(n))));
+    return this.interp.solutions(body, env, { db, now: tick }).map((s) => new Map([...known, ...locals.map((n) => [n, copyData(s.get(n)!)] as [string, Value])]));
   }
 
   private asRows(body: BodyItem[], sols: Env[], bound?: ReadonlyMap<string, Value>): QueryResult {

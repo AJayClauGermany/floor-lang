@@ -8,7 +8,7 @@
 //   let x where square(x, 16)     a choice: the query must bind x
 //   let y = abs(x)                a value per choice: y = abs(x)
 //   where x > 0                   a constraint on the choices
-//   observe y                     relation observe_1(y) if scope(_, y, _)
+//   observe y                     rule observe_1(y) if scope(_, y, _)
 //
 // Each `let` names a binding once, so every use of `x` is the same choice and a second
 // `let … where` is a second choice. Nothing here can leave the scope except through
@@ -45,8 +45,8 @@ export function lowerScope(notation: string, name = "scope"): Lowered {
   if (!bindings.length) throw new Error("A scope needs at least one binding");
   const head = `${name}(${bindings.join(", ")})`;
   const observations = observed.map((_, i) => `${name}_observe_${i + 1}`);
-  const rules = observed.map((names, i) => `relation ${observations[i]}(${names.join(", ")}) if ${name}(${bindings.map((b) => (names.includes(b) ? b : "_")).join(", ")})`);
-  return { source: [`relation ${head} if ${items.join(", ")}`, ...rules].join("\n"), bindings, observations, observed };
+  const rules = observed.map((names, i) => `rule ${observations[i]}(${names.join(", ")}) if ${name}(${bindings.map((b) => (names.includes(b) ? b : "_")).join(", ")})`);
+  return { source: [`rule ${head} if ${items.join(", ")}`, ...rules].join("\n"), bindings, observations, observed };
 
   function fresh(n: string) {
     // a second `let x` would make the same name two choices: refuse it rather than guess

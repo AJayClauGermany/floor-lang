@@ -100,6 +100,6 @@ test "1,668 heads in 3,000 tosses" {
   expect [which for coin(which, p), p > 0.5] = ["bent"]
 }
 
-watch cara_is(place, p)
-watch boat(x, p), p > 0.3
-watch coin(which, p)
+show cara_is(place, p)
+show boat(x, p), p > 0.3
+show coin(which, p)

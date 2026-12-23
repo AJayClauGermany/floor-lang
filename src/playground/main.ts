@@ -564,12 +564,12 @@ function testsView(): string {
   const p = prog!;
   if (!p.tests.length) {
     const example = inSyntax(syntax, `test "the alarm goes off" {
-  expect alarm() by 5
+  expect alarm() at t, t <= 5
   without at 2 { expect not alarm() }
 }`, "program");
     return `<p class="muted">No tests. A test runs the program and checks its timeline, e.g.</p>` +
       `<pre class="mono">${esc(example)}</pre>` +
-      `<p class="muted"><code>${esc(syntax.word("expect"))}</code> checks the last tick, <code>at N</code> tick N, <code>by N</code> any tick up to N. <code>${esc(syntax.word("without"))}</code> runs the program again without the specified inputs.</p>`;
+      `<p class="muted"><code>${esc(syntax.word("expect"))}</code> checks the last tick, <code>at 3</code> tick 3, and <code>at t</code> any tick that fits. <code>${esc(syntax.word("without"))}</code> runs the program again without some of its input or facts, and what a test adds is there for that test only.</p>`;
   }
   if (testCache?.prog !== p) {
     try { testCache = { prog: p, results: runTests(p) }; } catch (e) { return `<div class="errbox">${esc((e as Error).message)}</div>`; }
@@ -580,7 +580,7 @@ function testsView(): string {
   for (const r of rs) {
     h += `<div class="test ${r.passed ? "ok" : "bad"}"><div><span class="mark">${r.passed ? "✓" : "✗"}</span> <button class="linkish" data-page="0" data-line="${r.loc.line}" data-col="${r.loc.col}">${esc(r.name)}</button></div><ul>`;
     for (const e of r.expects) {
-      const where = e.without.length ? ` <span class="muted">without at ${e.without.join(", at ")}</span>` : "";
+      const where = e.without.length ? ` <span class="muted">without ${esc(e.without.join(", "))}</span>` : "";
       h += `<li class="${e.passed ? "ok" : "bad"}"><span class="mark">${e.passed ? "✓" : "✗"}</span> <button class="linkish mono" data-page="0" data-line="${e.loc.line}" data-col="${e.loc.col}">${esc(e.src)}</button>${where}` +
         `<div class="${e.passed ? "muted small" : "o-err"}">${esc(e.detail)}</div></li>`;
     }
@@ -591,8 +591,8 @@ function testsView(): string {
 
 function watchView(rec: TickRecord, prev: TickRecord | null): string {
   const p = prog!;
-  if (!p.watches.length) return `<p class="muted">No watches. Add one to your program, e.g. <code>${esc(inSyntax(syntax, "watch together(a, b)", "program"))}</code>: it's a query whose answer you follow over time, a signal.</p>`;
-  let h = `<p class="muted">A watch is a query you keep looking at: a signal. Green rows became true at this tick; struck rows stopped being true.</p>`;
+  if (!p.watches.length) return `<p class="muted">Nothing yet. Add to your program, e.g. <code>${esc(inSyntax(syntax, "show together(a, b)", "program"))}</code>: a query whose answer you follow over time, a signal.</p>`;
+  let h = `<p class="muted">What <code>show</code> follows: each query is a signal. Green rows became true at this tick; struck rows stopped being true.</p>`;
   for (const w of p.watches) {
     let cols: string[] = [], rows: Value[][] = [], before: Value[][] = [], undef: Value[][] = [], err = "";
     try {
@@ -617,7 +617,7 @@ function watchView(rec: TickRecord, prev: TickRecord | null): string {
 }
 
 function flowView(rec: TickRecord): string {
-  let h = `<p class="muted">Facts flow left to right through rules into checks, reactions and watches. At each tick only the rule groups whose inputs changed are evaluated again.</p>`;
+  let h = `<p class="muted">Facts flow left to right through rules into checks, reactions and shown queries. At each tick only the rule groups whose inputs changed are evaluated again.</p>`;
   h += `<div class="flow-legend"><span><span class="sw" style="background:var(--obj-bg)"></span>actor state</span><span><span class="sw" style="background:var(--panel2)"></span>facts</span>` +
     `<span><span class="sw" style="background:var(--pure-bg)"></span>derived</span><span><span class="sw" style="border:2px solid var(--fun)"></span>incremental</span>` +
     `<span><span class="sw" style="border:2px solid var(--react)"></span>recomputed</span><span>dashed edge: read under not or in an aggregate</span></div>`;
@@ -760,7 +760,7 @@ function syntaxView(): string {
   if (o.lisp) {
     const preview = inSyntax(syntax, `fn square(x) is x * x
 fact goal(square(5))
-watch goal(a)`, "program");
+show goal(a)`, "program");
     h += `<h3>Lisp preview</h3><pre class="mono">${esc(preview)}</pre>
       <p>Lisp uses fixed notation. Put the operation first, enclose parameters in <code>[]</code> and start comments with <code>;</code>. Choose another preset to customize individual features and keywords.</p>`;
   }
@@ -826,7 +826,7 @@ function runConsole(input: string) {
       const items = syntax.parseQuery(line);
       // A call like (square 3) is an expression, but (square 3 y) asks for a binding.
       const first = items[0];
-      const kind = first?.k === "atom" && prog.interp.globals.has(first.atom.rel) && !first.past && !first.since && !first.prev
+      const kind = first?.k === "atom" && prog.interp.globals.has(first.atom.rel) && !first.once && !first.prev
         ? prog.interp.normalize(first).k : first?.k;
       const isQuery = items.length > 1 || kind !== "guard" ||
         (first?.k === "guard" && first.e.k === "ctor" && prog.interp.kinds.has(first.e.name));

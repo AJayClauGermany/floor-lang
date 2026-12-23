@@ -138,7 +138,7 @@ it("history is the same where the search is under a negation, a sum, a check, a 
     rule pair(x, y) if top(n), x in range(0, 40), y in range(0, 40), x + y = n, x - y = 2
     rule alone(n) if top(n), not pair(_, _)
     rule ways(n, k) if top(n), k = len([1 for x in range(0, 40), y in range(x, 40), x + y = n])
-    watch top(n), x in range(0, 40), y in range(0, 40), x * y = n
+    show top(n), x in range(0, 40), y in range(0, 40), x * y = n
     warn "both small" if pair(x, y), x < 5, y < 5
     never "too many" if ways(_, k), k > 6
     when pair(x, y) { emit found(x, y) }\nwhen alone(n) { emit none(n) }
@@ -152,7 +152,7 @@ describe("a search that is too large", () => {
     const uses: [string, string][] = [
       ["a rule", `rule out(x, y) if on(_), ${big}`],
       ["a check", `warn "found" if on(_), ${big}`],
-      ["a watch", `watch on(_), ${big}`],
+      ["a watch", `show on(_), ${big}`],
       ["an inner query that others hide", `rule out(1) if on(k), len([x for ${big}, y >= k]) > 0`],
     ];
     for (const [what, rule] of uses) {
