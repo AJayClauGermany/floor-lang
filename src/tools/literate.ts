@@ -14,6 +14,10 @@
 // A program's text is the whole file with everything else blanked out. So every line,
 // column and offset in it is the file's own, and nothing after this needs to know whether
 // a program came from a page.
+//
+// A block in a list is indented, and a declaration starts at the margin. So the spaces in
+// front of each line are put at the end of the line above instead: every word keeps its
+// offset and its line, and only columns have to be put right (`columnIn`).
 
 import { DEFAULT_SYNTAX, FloorError, readSource, type Loc, type Syntax } from "../lang/index.ts";
 
@@ -69,10 +73,29 @@ export function sourcesIn(text: string, markdown: boolean, syntax: Syntax = DEFA
   return { sources, problems };
 }
 
-function open(text: string, kind: FloorSource["kind"], parts: FloorSource["parts"], fallback: Syntax): FloorSource {
-  const start = parts[0].start;
+/** How far a block is indented: as much as the line that opens it. */
+const indentOf = (part: FloorSource["parts"][number]) => part.opens.col - 1;
+
+/** The column of a place in the file, from its column in the program. */
+export function columnIn(source: FloorSource, loc: Loc): Loc {
+  const part = source.parts.find((p) => loc.offset >= p.start && loc.offset <= p.end);
+  return part && indentOf(part) ? { ...loc, col: loc.col + indentOf(part) } : loc;
+}
+
+/** A file with the lines of an indented block moved to the margin, each word where it was. */
+function toMargin(text: string, part: FloorSource["parts"][number]): string {
+  const indent = indentOf(part);
+  if (!indent) return text;
+  const from = part.start - (text[part.start - 2] === "\r" ? 2 : 1); // the end of the line that opens it
+  const lines = text.slice(from, part.end).replace(new RegExp(`(\\r?\\n)([ \\t]{1,${indent}})`, "g"), "$2$1");
+  return text.slice(0, from) + lines + text.slice(part.end);
+}
+
+function open(file: string, kind: FloorSource["kind"], parts: FloorSource["parts"], fallback: Syntax): FloorSource {
+  const text = parts.reduce(toMargin, file);
+  const start = parts[0].start + (/^[ \t]*/.exec(file.slice(parts[0].start, Math.min(parts[0].start + indentOf(parts[0]), parts[0].end)))![0].length);
   let body = "", at = start;
-  for (const p of parts) { body += blank(text.slice(at, p.start)) + text.slice(p.start, p.end); at = p.end; }
+  for (const p of parts) { const s = Math.max(p.start, start); body += blank(text.slice(at, s)) + text.slice(s, p.end); at = p.end; }
   const above = blank(text.slice(0, start));
   try {
     const read = readSource(body, fallback);

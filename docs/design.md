@@ -176,6 +176,8 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 
 ## Open questions and next steps
 
+What waits for a decision is listed, with a suggestion for each, in [open questions](questions.md).
+
 [foundations.md](foundations.md) looks at the theory under each paradigm and proposes what to bring in next, in order: laws with tests, past-time temporal operators, first-order queries, Erlang-style handlers, failure as facts, and more. [design-next.md](design-next.md) works through the first and third of these (types and incremental maintenance) in detail, with measurements and a suggested order of work. All nine of its steps are done.
 
 - **Static types**: inference that reports certain errors, optional annotations checked strictly, and messages from outside checked against them with blame, are done.

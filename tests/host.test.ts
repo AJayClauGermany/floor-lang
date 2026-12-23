@@ -262,3 +262,35 @@ pub fn either(x: Number) = if x > 0 then "yes" else 0`;
     expect(() => witCodec().out("x", "f64", "it")).toThrow("it should be a number");
   });
 });
+
+describe("real time and chance are input", () => {
+  // the program in docs/embedding.md
+  const doc = readFileSync(new URL("../docs/embedding.md", import.meta.url), "utf8");
+  const src = /```floor\n(from unstable_random use pick[^]*?)```/.exec(doc)![1];
+  const minute = 60_000, start = 1_734_300_000_000;
+  const run = (seed: number) => {
+    const rt = Floor.start(src);
+    const d = onInput(rt, { schedule: () => {} });
+    const ask = (q: string) => rt.query(q).rows.map((r) => r.map(show).join(" "));
+    d.send("@door", "arrive", ["ana", start, seed]);
+    d.flush();
+    const greeting = ask("greeting(_, text)");
+    d.send("@door", "clock", [start + 29 * minute]);
+    d.flush();
+    const during = ask("session(u, _)");
+    d.send("@door", "clock", [start + 31 * minute]);
+    d.flush();
+    return { greeting, during, after: ask("session(u, _)"), history: JSON.stringify(rt.history.map((h) => [h.tick, h.messages, h.errors])) };
+  };
+
+  it("a session ends half an hour after it began, by the host's clock", () => {
+    const { during, after } = run(1);
+    expect(during).toEqual(['"ana"']);
+    expect(after).toEqual([]);
+  });
+
+  it("the same messages give the same history; another seed can greet differently", () => {
+    expect(run(1)).toEqual(run(1));
+    expect(new Set(Array.from({ length: 12 }, (_, i) => run(i).greeting[0])).size).toBe(3);
+  });
+});

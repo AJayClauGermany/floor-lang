@@ -62,7 +62,7 @@ rule linked(a, b) if edge(b, a)
 
 Prefer `more` or a hidden block to `sketch`. A sketch can go wrong without anyone noticing.
 
-A program in a page can start with [front matter](learn.md#front-matter) to choose its syntax. A page can't be imported, and a block can import only from files.
+A program in a page can start with [front matter](learn.md#front-matter) to choose its syntax. A page can't be imported, and a block can import only from files. A block in a list can be indented with it.
 
 ## In an editor
 
@@ -71,7 +71,8 @@ The language server gives an editor:
 - errors, warnings, hints and failed tests as you type, and how each test went above it
 - on hover, the definition, its comment, and the types and effects the checker worked out
 - go to definition, also into imported files
-- the other places in the file that use a name
+- everywhere a name is used, in this file and the project's others, pages included
+- rename, which changes a name in every file, and says why if it can't: the new name already means something there, say
 - an outline, completion, and colours by what a name means
 
 All of this works in `.floor` files and in the Floor blocks of Markdown pages.
@@ -110,15 +111,14 @@ node --experimental-transform-types --no-warnings /path/to/floor-lang/src/lsp/se
 | `src/tools/symbols.ts` | Lists what a program defines and where each name is used, from the model |
 | `src/tools/check.ts` | Compiles a program, runs its tests, and reports the problems with their places |
 | `src/check.ts` | The command line |
-| `src/lsp/document.ts`, `server.ts` | An editor's questions, answered from the parts above, and the protocol for them |
+| `src/lsp/document.ts`, `project.ts`, `server.ts` | An editor's questions about one file, those about all of them, and the protocol for both |
 | `editors/vscodium/` | Starts the server. Nothing in it is about the language |
 
 A new check belongs in the compiler (`src/lang/semantics/`), and every tool then reports it. A new syntax option needs nothing here unless it changes what counts as a word, which is in `src/lang/syntax/tokens.ts`.
 
 ## Not there yet
 
-- Finding references looks at one file, not at those that import from it. Renaming waits for that.
+- A field read with a dot, `c.mood`, isn't counted as a use of the field, because which one it is depends on what `c` is. So a field that is read like that can't be renamed. Neither can a field of a record type.
 - There is no formatter in the editor. `npm run floor -- file.floor --convert <syntax>` prints a program afresh.
 - Every change checks the whole file again. That is fine at the size of the examples.
-- In a Markdown list, where a block is indented, declarations don't start at the margin. A syntax error there hides the ones after it, and syntaxes that go by indentation may not read the block. Put such a block outside the list.
 - The playground doesn't use any of this yet.

@@ -17,6 +17,7 @@ import { FloorError, lineOf, type Loc } from "../core/errors.ts";
 import type { BodyItem, Expr } from "../core/model.ts";
 import { withParams } from "./generics.ts";
 import { columnTypes, relLabel, type CompiledProgram, type RuleInfo, type Stratum } from "./checker.ts";
+import { EMPTY } from "./formulas.ts";
 import { derivationOrder, polarView, possibleOf } from "./engine.ts";
 import { hasWild, isPattern, patVars, refs, type Ctx, type DbView, type Step } from "./interp.ts";
 import type { Tuple, TupleSet } from "./tuples.ts";
@@ -438,7 +439,7 @@ export class Explainer {
       const tried = frontier.slice(0, 3).map((e) => this.bindings(e));
       const at = { ...base, item: this.itemText(s), itemLoc: s.loc, tried };
       if (error) return { ...at, reason: `It fails with an error: ${error.message}` };
-      return { ...at, ...this.blocked(s, frontier, db) };
+      return { ...at, ...this.blocked(s, frontier, db, now) };
     }
     // every step had solutions: the head gives other facts
     const produced = new Map<string, Tuple>();
@@ -457,7 +458,7 @@ export class Explainer {
   }
 
   /** Why a step left no candidates. */
-  private blocked(s: Step, frontier: Env[], db: DbView): Pick<Miss, "reason" | "next"> {
+  private blocked(s: Step, frontier: Env[], db: DbView, now?: number): Pick<Miss, "reason" | "next"> {
     const interp = this.prog.interp;
     const e = frontier[0];
     const many = frontier.length > 1 ? ` (for any of the ${frontier.length} candidates; the first is shown)` : "";
@@ -482,7 +483,10 @@ export class Explainer {
     const names = new Set<string>();
     refs(s.e, names);
     const vals = [...names].filter((n) => e.has(n) && !n.startsWith("_")).map((n) => `${n} = ${show(e.get(n)!)}`).join(", ");
-    if (s.k === "guard") return { reason: `It is false${vals ? ` for ${vals}` : ""}${many}` };
+    if (s.k === "guard") {
+      const { found, next } = this.counterexample(s.e, e, db, now);
+      return { reason: `It is false${vals ? ` for ${vals}` : ""}${many}${found}`, ...(next ? { next } : {}) };
+    }
     let v: Value | undefined;
     try { v = interp.eval(s.e, e, { db }); } catch { /* reported as an error above */ }
     if (s.k === "in") return { reason: Array.isArray(v) && !v.length ? `The list is empty${many}` : `No element matches${many}` };
@@ -495,6 +499,28 @@ export class Explainer {
       return { reason: `No value of ${unknown.join(", ")} makes ${text} equal ${show(v)}${many}` };
     }
     return { reason: `It gives ${show(v)}${held ? `, but ${held}` : ", which doesn't match"}${many}` };
+  }
+
+  /** For a `forall` or `not (…)` that is false (see formulas.ts): a solution of the query that should have none. */
+  private counterexample(e: Expr, env: Env, db: DbView, now?: number): { found: string; next?: Miss["next"] } {
+    const none = { found: "" };
+    if (e.k !== "call" || e.fn.k !== "var" || e.fn.name !== EMPTY || e.args[0]?.k !== "comp") return none;
+    const interp = this.prog.interp, { body } = e.args[0], had = env.names();
+    const bound = new Set([...refs(e.args[0])].filter((n) => had.has(n)));
+    let first: Env | undefined;
+    try {
+      interp.run(interp.cachedPlan(body, bound).steps, 0, env, { db, now }, (e2) => { first = e2; throw STOP; });
+    } catch (err) { if (err !== STOP && !(err instanceof FloorError)) throw err; }
+    if (!first) return none;
+    const at = first;
+    const vals = [...at.names()].filter((n) => !had.has(n) && !/^[_%]/.test(n)).sort().map((n) => `${n} = ${show(at.get(n)!)}`);
+    // forall q { r }: what is missing is r
+    const last = body[body.length - 1];
+    const pattern = last?.k === "not" && !last.prev && this.prog.rels.get(last.atom.rel)?.kind === "derived" ? this.pattern(last.atom.args, at, db) : undefined;
+    return {
+      found: vals.length ? `. A counterexample: ${vals.join(", ")}` : "",
+      ...(pattern && last.k === "not" ? { next: { k: "whyNot" as const, rel: last.atom.rel, pattern, text: this.factText(last.atom.rel, pattern) } } : {}),
+    };
   }
 
   /** For columns a row would need: is the value anywhere in that column at all? */

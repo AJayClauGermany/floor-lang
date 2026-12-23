@@ -12,6 +12,9 @@
 //   q or r (anywhere else)       v̄ in [v̄ for q] ++ [v̄ for r]
 //                                (v̄: the variables both sides name; none: a condition)
 //
+//   x = 1 or x = 2               the same, if nothing else says what x is. If something
+//                                does, it is an ordinary condition, as `x > 1 or y` is.
+//
 //   not (q and r)                %empty([0 for q, r])
 //
 //   forall q { r }               %empty([0 for q, not r])
@@ -149,6 +152,53 @@ function compiler(names: Names) {
     return out;
   };
 
+  /** The variables of the query whose items are being compiled, for the queries inside them. */
+  let around: string[] = [];
+  /** The variables that what is around a query may bind, while `go` is inside it. */
+  let scope: ReadonlySet<string> = new Set();
+  const within = <T>(more: Iterable<string>, f: () => T): T => {
+    const outer = scope;
+    scope = new Set([...outer, ...more]);
+    try { return f(); } finally { scope = outer; }
+  };
+
+  /** The variables of an expression: not the functions and relations it names. */
+  const variables = (e: Expr) => [...refs(e)].filter((n) => !names.isFn(n) && !names.isRel(n));
+  /** The two sides of an equation. */
+  const sides = (it: BodyItem): [Expr, Expr] | null =>
+    it.k === "bind" ? [it.pat, it.e] : it.k === "guard" && it.e.k === "binary" && it.e.op === "==" ? [it.e.l, it.e.r] : null;
+  /** The variables that some items say the values of, if `known` ones have theirs: an equation does for one side, from the other. */
+  const determined = (body: BodyItem[], known: (n: string) => boolean): Set<string> => {
+    const out = new Set<string>();
+    for (const it of body) {
+      if (it.k === "atom") it.atom.args.forEach((a) => isPattern(a) && patVars(a, out));
+      else if (it.k === "in" && isPattern(it.pat)) patVars(it.pat, out);
+    }
+    const equations = body.map(sides).filter((x) => x !== null);
+    for (let before = -1; before !== out.size;) {
+      before = out.size;
+      for (const [l, r] of equations) {
+        const open = [l, r].map((e) => variables(e).filter((n) => !known(n) && !out.has(n)));
+        if (!open[0].length || !open[1].length) open.flat().forEach((n) => out.add(n));
+      }
+    }
+    return out;
+  };
+  /** The variables that every way through an `or` gives a value, and nothing else does. */
+  const opens = (ways: BodyItem[][], others: BodyItem[]): string[] => {
+    if (!ways.some((w) => w.some(sides))) return [];
+    const already = determined(others, (n) => scope.has(n));
+    const named = ways.map((w) => new Set([...boundBy(w), ...w.flatMap((it) => (sides(it) ?? []).flatMap(variables))]));
+    const open = new Set([...named[0]].filter((n) => !scope.has(n) && !already.has(n) && named.every((s) => s.has(n))));
+    return ways.every((w) => { const d = determined(w, (n) => !open.has(n)); return [...open].every((n) => d.has(n)); }) ? [...open] : [];
+  };
+  /** Is there an `or` of equations in it that says what some variable is, where nothing else does? */
+  const choice = (e: Expr, others: BodyItem[]): boolean =>
+    e.k === "binary" && !logical(e) && (e.op === "or" ? opens(disjuncts(e).map(conjuncts), others).length > 0
+      : e.op === "and" && (choice(e.l, [...others, ...conjuncts(e.r)]) || choice(e.r, [...others, ...conjuncts(e.l)])));
+  const conjuncts = (e: Expr): BodyItem[] => (e.k === "binary" && e.op === "and" ? [...conjuncts(e.l), ...conjuncts(e.r)] : [asItem(e)]);
+  const asItem = (e: Expr): BodyItem => { const atom = leaf(e); return atom ? { k: "atom", atom, loc: e.loc } : { k: "guard", e, loc: e.loc }; };
+
   /** `not x`: an absence for one atom, else no solution of x. */
   const negation = (x: BodyItem[], loc: Loc): BodyItem => {
     if (x.length === 1 && x[0].k === "atom" && !x[0].since && !x[0].past) return { k: "not", atom: x[0].atom, ...(x[0].prev ? { prev: true as const } : {}), loc };
@@ -156,21 +206,24 @@ function compiler(names: Names) {
   };
 
   /** The items a boolean expression stands for, when it is used as a query item. */
-  const items = (e: Expr): BodyItem[] => {
+  const items = (e: Expr, others: BodyItem[] = []): BodyItem[] => {
     const a = leaf(e);
     if (a) return [{ k: "atom", atom: a, loc: e.loc }];
-    if (!logical(e)) return [{ k: "guard", e: expr(e), loc: e.loc }];
-    if (e.k === "binary" && e.op === "and") return [...items(e.l), ...items(e.r)];
-    const out = e.k === "unary" ? negation(items(e.e), e.loc) : disjunction(e as Extract<Expr, { k: "binary" }>);
+    if (!logical(e) && !choice(e, others)) {
+      const x = within(around, () => expr(e)), parts = conjuncts(x);
+      return parts.some(sides) ? parts : [{ k: "guard", e: x, loc: e.loc }];
+    }
+    if (e.k === "binary" && e.op === "and") return [...items(e.l, [...others, ...conjuncts(e.r)]), ...items(e.r, [...others, ...conjuncts(e.l)])];
+    const out = e.k === "unary" ? negation(items(e.e), e.loc) : disjunction(e as Extract<Expr, { k: "binary" }>, others);
     shown.set(out.loc, { k: "guard", e, loc: e.loc }); // explanations show the formula as written
     return [out];
   };
   const disjuncts = (e: Expr): Expr[] => (e.k === "binary" && e.op === "or" ? [...disjuncts(e.l), ...disjuncts(e.r)] : [e]);
-  const disjunction = (e: Extract<Expr, { k: "binary" }>): BodyItem => {
-    const bodies = disjuncts(e).map(items);
+  const disjunction = (e: Extract<Expr, { k: "binary" }>, others: BodyItem[]): BodyItem => {
+    const bodies = disjuncts(e).map((x) => items(x));
     // the variables every way through binds come out of the formula; the others must be bound before it
     const sets = bodies.map(boundBy);
-    const vars = [...sets[0]].filter((n) => sets.every((s) => s.has(n))).sort();
+    const vars = [...new Set([...[...sets[0]].filter((n) => sets.every((s) => s.has(n))), ...opens(bodies, others)])].sort();
     const loc = e.loc;
     if (!vars.length) {
       const all = bodies.map((b) => comp(zero(loc), b, loc)).reduce((x, y) => ({ k: "binary", op: "++", l: x, r: y, loc }));
@@ -190,19 +243,33 @@ function compiler(names: Names) {
   };
 
   /** A query item, compiled; formulas become one or more items. */
-  const item = (it: BodyItem): BodyItem[] => {
+  const item = (it: BodyItem, among: BodyItem[]): BodyItem[] => {
     if (it.k === "forall") {
-      const cond = body(it.cond), then = body(it.then);
+      const cond = body(it.cond), then = within(namesIn(it.cond), () => body(it.then));
       const out: BodyItem = { k: "guard", e: empty([...cond, negation(then, it.loc)], it.loc), loc: it.loc };
       shown.set(it.loc, it);
       return [out];
     }
-    if (it.k === "guard" && compound(it.e)) {
-      return items(it.e);
-    }
-    return [go(it) as BodyItem];
+    const others = among.filter((x) => x !== it), outer = around;
+    around = namesIn(among);
+    try {
+      if (it.k === "guard" && (compound(it.e) || choice(it.e, others))) return items(it.e, others);
+      return [within(around, () => go(it)) as BodyItem];
+    } finally { around = outer; }
   };
-  const body = (b: BodyItem[]): BodyItem[] => b.flatMap(item);
+  const body = (b: BodyItem[]): BodyItem[] => b.flatMap((it) => item(it, b));
+  /** Every variable a query may bind, for the queries inside it. */
+  const namesIn = (b: BodyItem[]) => [...boundBy(b), ...b.flatMap((it) => (it.k === "guard" && it.e.k === "binary" ? variables(it.e) : (sides(it) ?? []).flatMap(variables)))];
+  const isQuery = (o: Record<string, unknown>) => o.k === "comp" || o.k === "for" || o.k === "when" || o.k === "check" || o.k === "watch" || o.k === "rule";
+  /** The variables that a part of the program binds for what is inside it. */
+  const binds = (o: Record<string, unknown>): Iterable<string> => {
+    const pats = (xs: unknown) => (Array.isArray(xs) ? xs : xs ? [xs] : []).flatMap((p) => [...patVars(p as Expr)]);
+    const params = Array.isArray(o.params) ? o.params as string[] : [];
+    if (o.k === "actor") return ["sender", ...params, ...(o.state as { name: string }[]).map((s) => s.name)];
+    if (isQuery(o)) return namesIn(o.body as BodyItem[]);
+    if ("pat" in o && ("body" in o || o.k === "let")) return pats(o.pat); // an arm of a match, or let
+    return [...params, ...pats(o.pats)];
+  };
   /** An expression with the queries inside it compiled. */
   const expr = (e: Expr): Expr => go(e) as Expr;
 
@@ -212,10 +279,12 @@ function compiler(names: Names) {
     if (Array.isArray(x)) {
       let changed = false;
       const out: unknown[] = [];
+      const lets = x.flatMap((s) => (s?.k === "let" && "e" in s ? [...patVars(s.pat)] : s?.k === "spawn" ? [s.name as string] : []));
+      if (lets.some((n) => !scope.has(n))) return within(lets, () => go(x));
       for (const v of x) {
         const o = v as Record<string, unknown>;
         if (v && typeof v === "object" && !Array.isArray(v) && isItem(o)) {
-          const n = item(v as BodyItem);
+          const n = item(v as BodyItem, x as BodyItem[]);
           if (n.length !== 1 || n[0] !== v) changed = true;
           out.push(...n);
         } else {
@@ -228,9 +297,11 @@ function compiler(names: Names) {
     }
     const o = x as Record<string, unknown>;
     let out: Record<string, unknown> | null = null;
+    const inner = binds(o);
     for (const [k, val] of Object.entries(o)) {
       if (k === "loc" || k === "c") continue;
-      const n = go(val);
+      // a query's own variables are bound for the rest, but its own `or`s may be what binds them
+      const n = k === "body" && isQuery(o) ? go(val) : within(inner, () => go(val));
       if (n !== val) (out ??= { ...o })[k] = n;
     }
     return out ?? o;
@@ -239,18 +310,18 @@ function compiler(names: Names) {
   /** A rule whose body has `or` at the top becomes one rule per way through it. */
   const expand = (d: Extract<Decl, { k: "rule" }>): Extract<Decl, { k: "rule" }>[] => {
     let ways: BodyItem[][] = [[]];
-    for (const it of d.body) {
-      const parts = it.k === "guard" && compound(it.e) ? splitAnd(it.e) : [it];
-      for (const p of parts) {
-        const alts = p.k === "guard" && p.e.k === "binary" && p.e.op === "or" && compound(p.e) ? disjuncts(p.e).map(items) : [[p]];
-        ways = ways.flatMap((w) => alts.map((a) => [...w, ...a]));
-      }
+    around = namesIn(d.body);
+    const parts = d.body.flatMap((it) => (it.k === "guard" && (compound(it.e) || choice(it.e, d.body.filter((x) => x !== it))) ? splitAnd(it.e) : [it]));
+    for (const p of parts) {
+      const e = p.k === "guard" && p.e.k === "binary" && p.e.op === "or" ? p.e : null;
+      const alts = e && (compound(e) || choice(e, parts.flatMap((x) => (x === p ? [] : x.k === "guard" ? conjuncts(x.e) : [x])))) ? disjuncts(e).map((x) => items(x)) : [[p]];
+      ways = ways.flatMap((w) => alts.map((a) => [...w, ...a]));
     }
     if (ways.length === 1) return [d];
     return ways.map((b) => ({ ...d, body: b }));
   };
   const splitAnd = (e: Expr): BodyItem[] =>
-    e.k === "binary" && e.op === "and" && logical(e) ? [...splitAnd(e.l), ...splitAnd(e.r)] : [{ k: "guard", e, loc: e.loc }];
+    e.k === "binary" && e.op === "and" ? [...splitAnd(e.l), ...splitAnd(e.r)] : [{ k: "guard", e, loc: e.loc }];
 
   return { go, expand, shown };
 }

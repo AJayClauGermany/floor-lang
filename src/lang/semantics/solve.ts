@@ -26,8 +26,12 @@
 
 import type { Expr } from "../core/model.ts";
 import { FloorError } from "../core/errors.ts";
+import { BUILTINS } from "./builtins.ts";
 import { Closure, Ctor, Env, Rec, equals, show, type Value } from "./values.ts";
 import { patVars, refs, type Ctx, type Interp } from "./interp.ts";
+
+/** The one builtin that runs backwards: `reverse(xs) = ys` is `xs = reverse(ys)`. */
+const REVERSE = BUILTINS.get("reverse");
 
 /** How deep inverted calls may nest before solving gives up. */
 const MAX_DEPTH = 200;
@@ -155,6 +159,7 @@ export class Solver {
       }
       case "call": {
         const f = e.fn.k === "var" && !unknown.has(e.fn.name) ? this.interp.globals.get(e.fn.name) : undefined;
+        if (f === REVERSE && e.args.length === 1) return this.whyNot(e.args[0], unknown, st);
         if (!(f instanceof Closure)) {
           return f ? `${p(e.fn)} is built in, and built-ins only run forwards` : `${p(e)} calls a function that isn't known yet, so it can't be run backwards`;
         }
@@ -404,6 +409,7 @@ export class Solver {
 
   private call(e: Extract<Expr, { k: "call" }>, v: Value, env: Env, ctx: Ctx): Env[] {
     const f = e.fn.k === "var" ? this.interp.globals.get(e.fn.name) : undefined;
+    if (f === REVERSE && e.args.length === 1) return Array.isArray(v) ? this.go(e.args[0], [...v].reverse(), env, ctx) : [];
     if (!(f instanceof Closure)) throw this.stuck(e, "only functions written in Floor run backwards");
     if (f.params.length !== e.args.length) {
       throw new FloorError(`${f.name} takes ${f.params.length} argument${f.params.length === 1 ? "" : "s"} but got ${e.args.length}`, e.loc);

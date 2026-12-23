@@ -11,8 +11,8 @@
 //
 // So the import section of a module *is* the effect row of the functions in it, and
 // the sandbox enforces it: a pure function has no way to read facts or the clock,
-// because nothing was handed to it. (`floor:math` holds deterministic helpers with no
-// WebAssembly instruction, such as `%` and `pow`; they are pure, but come from the host.)
+// because nothing was handed to it. What has no WebAssembly instruction, `%` and `pow`,
+// is compiled into the module (math.ts), so every host gets the same bits.
 //
 // What compiles: functions over numbers (f64), booleans (i32), strings, actors,
 // constructors, lists and records: arithmetic, comparisons, if, let, match on
@@ -58,10 +58,11 @@
 // of its own is running out of fuel: a budget of calls the host sets, a resource limit
 // that the interpreter doesn't have.
 
+import { powFunc, remFunc } from "./math.ts";
 import type { BodyItem, Decl, Expr, TypeExpr } from "../core/model.ts";
 import { FloorError } from "../core/errors.ts";
 import type { CompiledProgram } from "../semantics/checker.ts";
-import { refs, type Ctx, type Interp } from "../semantics/interp.ts";
+import { MAX_CALLS, refs, type Ctx, type Interp } from "../semantics/interp.ts";
 import type { Ty } from "../semantics/types.ts";
 import { BUILTINS } from "../semantics/builtins.ts";
 import { Builtin, Closure, Ctor, Env, Rec, Ref, tupleKey, type Value } from "../semantics/values.ts";
@@ -498,13 +499,11 @@ class Inference {
 const G_DEPTH = 0, G_FUEL = 1, G_TRAP = 2, G_FIRST_TEXT = 3;
 /** Helpers only the module's own code calls; the others are for its host. */
 const INTERNAL = new Set([
-  "floor:text-eq", "floor:text-cmp", "floor:text-cat", "floor:join", "floor:num-text", "floor:quote", "floor:show", "floor:display", "floor:find", "floor:eq", "floor:rank", "floor:compare", "floor:concat", "floor:slice", "floor:merge", "floor:get",
+  "floor:rem", "floor:pow", "floor:text-eq", "floor:text-cmp", "floor:text-cat", "floor:join", "floor:num-text", "floor:quote", "floor:show", "floor:display", "floor:find", "floor:eq", "floor:rank", "floor:compare", "floor:concat", "floor:slice", "floor:merge", "floor:get",
   ...Object.keys(HOF).map((n) => `floor:call-${n}`),
 ]);
 /** The struct or array type of a kind's references. */
 const HEAP: Record<Exclude<Kind, "num" | "bool" | "fn" | "any">, number> = { str: T_STR, actor: T_ACTOR, ctor: T_CTOR, list: T_LIST, rec: T_REC };
-/** The interpreter's limit on nested calls (interp.ts). */
-const MAX_DEPTH = 3000;
 
 class Gen {
   readonly imports: Import[] = [];
@@ -768,8 +767,8 @@ class Gen {
    * each kind of value.
    */
   helpers(): { name: string; func: Func }[] {
-    if (!this.gc) return [];
-    const out: { name: string; func: Func }[] = [];
+    const out: { name: string; func: Func }[] = [{ name: "floor:rem", func: remFunc() }, { name: "floor:pow", func: powFunc() }];
+    if (!this.gc) return out;
     const add = (name: string, params: ValType[], result: ValType, code: Code, locals: ValType[] = []) =>
       out.push({ name, func: { type: { params, results: [result] }, locals, code, export: name } });
     const S = VT.str, L = VT.list, R = VT.rec, A = VT.actor, N = `ref ${T_NAMES}` as const;
@@ -1365,7 +1364,7 @@ class Gen {
 
   /** The interpreter's depth limit, then one unit of fuel: every function a call runs, named or a lambda, starts so. */
   private prologue(code: Code) {
-    code.gget(G_DEPTH).i32(MAX_DEPTH).op(OP.i32GeS).begin("if").op(OP.unreachable, OP.end);
+    code.gget(G_DEPTH).i32(MAX_CALLS).op(OP.i32GeS).begin("if").op(OP.unreachable, OP.end);
     code.gget(G_DEPTH).i32(1).op(OP.i32Add).gset(G_DEPTH);
     code.gget(G_FUEL).i64(1).op(OP.i64Sub).gset(G_FUEL);
     code.gget(G_FUEL).i64(0).op(OP.i64LtS).begin("if").i32(1).gset(G_TRAP).op(OP.unreachable, OP.end);
@@ -1508,7 +1507,7 @@ class Gen {
           const b = local("num");
           c.tee(b).f64(0).op(OP.f64Eq).begin("if").op(OP.unreachable, OP.end).get(b);
           if (op === "/") c.op(OP.f64Div);
-          else c.call(this.imp("floor:math", "rem", { params: ["f64", "f64"], results: ["f64"] }));
+          else this.callFixup(c, "floor:rem");
           return;
         }
         c.op(op === "+" ? OP.f64Add : op === "-" ? OP.f64Sub : OP.f64Mul);
@@ -1716,7 +1715,7 @@ class Gen {
       }
       case "pow":
         go(args[0]); go(args[1]);
-        c.call(this.imp("floor:math", "pow", { params: ["f64", "f64"], results: ["f64"] }));
+        this.callFixup(c, "floor:pow");
         return;
       case "clamp": {
         // Math.min(hi, Math.max(lo, x)), as builtins.ts
@@ -1858,6 +1857,7 @@ export function compileFunctions(prog: CompiledProgram): WasmBuild {
     { type: "i64", mutable: true, init: 0, export: "floor:fuel" },
     { type: "i32", mutable: true, init: 0, export: "floor:trap" },
     ...gen.textGlobals(),
+    { type: "i32", mutable: false, init: ABI_VERSION, export: "floor:abi" },
   ];
   const bytes = assemble(gen.imports, globals, funcs, gen.structs());
   return {
@@ -1882,6 +1882,13 @@ export function compileFunctions(prog: CompiledProgram): WasmBuild {
 }
 
 // ---------------------------------------------------------------- run
+
+/**
+ * What a module expects of its host, exported as the global `floor:abi`: its imports, how
+ * values are passed in and read back, and the globals to set before a call. It goes up
+ * when a host written for the last one would no longer work.
+ */
+export const ABI_VERSION = 1;
 
 /** Thrown by an import that can't answer (no facts or clock in this context): the interpreter takes over. */
 class Fallback extends Error {}
@@ -1920,7 +1927,6 @@ export class WasmFunctions {
     const reads: Record<string, (bound: number, counted: number, ...args: unknown[]) => number> = {};
     for (const r of build.reads) reads[r.field] = (bound, counted, ...args) => this.count(r.rel, r.kinds, bound, counted, args);
     this.instance = new WebAssembly.Instance(new WebAssembly.Module(build.bytes as BufferSource), {
-      "floor:math": { rem: (a: number, b: number) => a % b, pow: Math.pow },
       "floor:time": { now: () => { if (this.ctx.now === undefined) throw new Fallback(); return this.ctx.now; } },
       "floor:reads": reads,
     });

@@ -9,11 +9,11 @@
 // facts and runs its tests, which can take long or never end, so a worker does that: if it
 // takes too long it is stopped, and the editor is told instead of left waiting.
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMainThread, parentPort, Worker } from "node:worker_threads";
 import {
-  CodeLensRefreshRequest, CompletionItemKind, createConnection, DiagnosticSeverity, DocumentSymbol, ProposedFeatures, SemanticTokensBuilder,
+  CodeLensRefreshRequest, CompletionItemKind, createConnection, DiagnosticSeverity, DocumentSymbol, LSPErrorCodes, ProposedFeatures, ResponseError, SemanticTokensBuilder,
   SymbolKind as Lsp, TextDocuments, TextDocumentSyncKind, type Diagnostic, type Range,
 } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
@@ -22,11 +22,32 @@ import { checkFile, type FileReport } from "../tools/check.ts";
 import { isMarkdown } from "../tools/literate.ts";
 import type { OutlineItem, SymbolKind } from "../tools/symbols.ts";
 import { FloorDocument, type Coloured, type Suggestion } from "./document.ts";
+import { CannotRename, Project } from "./project.ts";
 
 interface Job { id: number; text: string; path: string | undefined; markdown: boolean; /** Open files as they are in the editor, by path. */ open: Record<string, string> }
 type Answer = { id: number; report: FileReport } | { id: number; crash: string };
 
 const onDisk = (path: string): string | null => { try { return readFileSync(path, "utf8"); } catch { return null; } };
+
+/** Enough for any project; a folder with more is probably not one. */
+const MAX_FILES = 5000;
+
+/** The Floor files and Markdown pages in some folders, leaving out what tools put there. */
+function filesIn(folders: string[]): string[] {
+  const out: string[] = [], left = [...folders];
+  while (left.length && out.length < MAX_FILES) {
+    const dir = left.pop()!;
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      if (e.name.startsWith(".") || e.name === "node_modules") continue;
+      const path = `${dir.replace(/\/$/, "")}/${e.name}`;
+      if (e.isDirectory()) left.push(path);
+      else if (e.isFile() && (e.name.endsWith(".floor") || isMarkdown(e.name))) out.push(path);
+    }
+  }
+  return out;
+}
 
 /** Checks one file at a time, and only the latest text of each. */
 class Checker {
@@ -88,11 +109,16 @@ function serve() {
   const reports = new Map<string, { version: number; report: FileReport }>();
   const pending = new Map<string, NodeJS.Timeout>();
   let limit = 5000, lensRefresh = false;
+  let folders: string[] = [];
 
   const pathOf = (uri: string) => (uri.startsWith("file:") ? fileURLToPath(uri).replaceAll("\\", "/") : undefined);
   const markdown = (d: TextDocument) => d.languageId === "markdown" || isMarkdown(d.uri);
   const openTexts = () => Object.fromEntries(documents.all().flatMap((d) => { const p = pathOf(d.uri); return p === undefined ? [] : [[p, d.getText()]]; }));
   const read = (path: string) => { const open = openTexts(); return Object.hasOwn(open, path) ? open[path] : onDisk(path); };
+
+  // The list of files is read again for each question, their texts from the editor or the disk.
+  const project = new Project(() => new Set([...Object.keys(openTexts()), ...filesIn(folders)]), read);
+  const uriOf = (path: string) => documents.all().find((d) => pathOf(d.uri) === path)?.uri ?? pathToFileURL(path).href;
 
   const documentOf = (uri: string): { text: TextDocument; doc: FloorDocument } | null => {
     const text = documents.get(uri);
@@ -158,7 +184,8 @@ function serve() {
   });
 
   // ---- the protocol ----
-  connection.onInitialize(({ capabilities, initializationOptions }) => {
+  connection.onInitialize(({ capabilities, initializationOptions, workspaceFolders, rootUri }) => {
+    folders = (workspaceFolders?.map((f) => f.uri) ?? (rootUri ? [rootUri] : [])).flatMap((u) => pathOf(u) ?? []);
     const seconds = (initializationOptions as { checkSeconds?: unknown } | undefined)?.checkSeconds;
     if (typeof seconds === "number" && seconds > 0) limit = seconds * 1000;
     lensRefresh = !!capabilities.workspace?.codeLens?.refreshSupport;
@@ -169,6 +196,7 @@ function serve() {
         hoverProvider: true,
         definitionProvider: true,
         referencesProvider: true,
+        renameProvider: { prepareProvider: true },
         documentHighlightProvider: true,
         documentSymbolProvider: true,
         completionProvider: { triggerCharacters: ["@", "."] },
@@ -193,7 +221,28 @@ function serve() {
 
   connection.onReferences(({ textDocument: { uri }, position, context }) => {
     const d = documentOf(uri);
-    return d?.doc.references(d.text.offsetAt(position), context.includeDeclaration).map((l) => ({ uri, range: range(d.text, l) })) ?? null;
+    return d && project.references(d.doc, d.text.offsetAt(position), context.includeDeclaration)
+      .map(({ path, loc }) => (path === undefined ? { uri, range: range(d.text, loc) } : { uri: uriOf(path), range: rangeIn(path, loc) }));
+  });
+
+  /** The reason a name can't be renamed goes to the reader, as the answer. */
+  const renaming = <T>(f: () => T): T | ResponseError => {
+    try { return f(); } catch (e) { if (e instanceof CannotRename) return new ResponseError(LSPErrorCodes.RequestFailed, e.message); throw e; }
+  };
+  connection.onPrepareRename(({ textDocument: { uri }, position }) => {
+    const d = documentOf(uri);
+    return d && renaming(() => range(d.text, project.renames(d.doc, d.text.offsetAt(position))));
+  });
+  connection.onRenameRequest(({ textDocument: { uri }, position, newName }) => {
+    const d = documentOf(uri);
+    return d && renaming(() => {
+      const edits = project.rename(d.doc, d.text.offsetAt(position), newName);
+      const word = newName.replace(/^@/, "");
+      return { changes: Object.fromEntries(edits.map(({ path, places }) => {
+        const text = path === undefined ? d.text : TextDocument.create("", "floor", 0, read(path) ?? "");
+        return [path === undefined ? uri : uriOf(path), places.map((l) => ({ range: range(text, l), newText: word }))];
+      })) };
+    });
   });
 
   connection.onDocumentHighlight(({ textDocument: { uri }, position }) => {

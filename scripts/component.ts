@@ -20,7 +20,7 @@
 
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { build } from "rolldown";
 import { Floor, compile, camel, hostContract, toJS, toWit, typedExports, witPlan } from "../src/lang/index.ts";
 
@@ -72,7 +72,10 @@ if (!file) {
   const path = resolve(file);
   const src = readFileSync(path, "utf8");
   const name = basename(path).replace(/\.floor$/, "").replace(/^[0-9]+-/, "");
-  const prog = compile(src);
+  // the files it imports from, by their paths from its folder, go into the component with it
+  const files: Record<string, string> = {};
+  const from = { file: basename(path), read: (p: string) => { try { return (files[p] = readFileSync(join(dirname(path), p), "utf8")); } catch { return null; } } };
+  const prog = compile(src, from);
   const contract = hostContract(prog);
   const plan = witPlan(contract, name);
   const out = join(root, "dist-component", name);
@@ -86,7 +89,8 @@ if (!file) {
     `import { compile } from ${JSON.stringify(join(root, "src/lang/index.ts"))};`,
     `import { typedExports } from ${JSON.stringify(join(root, "src/lang/host/typed.ts"))};`,
     "// compiled while the component is made, so a host never waits for it",
-    `const c = typedExports(compile(${JSON.stringify(src)}), effects);`,
+    `const files: Record<string, string> = ${JSON.stringify(files)};`,
+    `const c = typedExports(compile(${JSON.stringify(src)}, { file: ${JSON.stringify(from.file)}, read: (p) => files[p] ?? null }), effects);`,
     ...exported.map((e) => `export const ${e} = c.${e};`),
     "",
   ].join("\n"));
@@ -98,7 +102,7 @@ if (!file) {
     const record = plan.effects.map((e) => `export function ${camel(e.name)}(...args) { seen.push(${JSON.stringify(e.effect)} + " " + JSON.stringify(args)); }`);
     const { host, component } = await load(out, name, iface, ["export const seen = [];", ...record, ""].join("\n"));
     const direct: string[] = [];
-    const here = typedExports(compile(src), Object.fromEntries(plan.effects.map((e) => [camel(e.name), (...args: unknown[]) => direct.push(`${e.effect} ${JSON.stringify(args)}`)])));
+    const here = typedExports(compile(src, from), Object.fromEntries(plan.effects.map((e) => [camel(e.name), (...args: unknown[]) => direct.push(`${e.effect} ${JSON.stringify(args)}`)])));
     const run = (c: { clock: { step(): unknown; idle(): boolean } }) => { c.clock.step(); for (let n = 0; !c.clock.idle() && n < 200; n++) c.clock.step(); };
     run(component);
     run(here);

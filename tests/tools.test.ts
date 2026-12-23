@@ -51,6 +51,21 @@ describe("Floor in Markdown", () => {
     expect(check("````md\n```floor\nnot floor at all (\n```\n````\n")).toEqual([]);
     expect(check("# T\r\n\r\n```floor\r\nfact a(1)\r\nrule b(x) if c(x)\r\n```\r\n")).toEqual([expect.stringMatching(/^5:14: /)]);
   });
+  it("reads a block that is indented, in a list, as if it weren't", () => {
+    const indented = (md: string, by: string) => md.split("\n").map((l) => l && by + l).join("\n");
+    const src = "```floor\n---\nsyntax: python\n---\nfn f(x):\n  let y = x + 1\n  y * 2\nfact a(\nrule b(x) if c(x)\nfact d(f(1))\n```\n\n```floor more\nrule e(x) if g(x)\n```\n";
+    for (const eol of ["\n", "\r\n"]) for (const by of ["  ", "    ", "\t"]) {
+      const plain = `# T\n\n1. One\n\n${src}`.replaceAll("\n", eol), md = `# T\n\n1. One\n\n${indented(src, by)}`.replaceAll("\n", eol);
+      const [want, got] = [plain, md].map((t) => checkFile(t, "page.md").problems.map((p) => ({ line: p.loc.line, col: p.loc.col, at: t.slice(p.loc.offset, p.loc.end), message: p.message })));
+      expect(want.length).toBeGreaterThan(0);
+      expect(got).toEqual(want.map((p) => ({ ...p, col: p.col + by.length })));
+    }
+    // the parser goes on past a syntax error, names keep their places, and blocks may be indented differently
+    const md = "- a\n\n  ```floor\n  fact a(\n  rule b(x) if\n  fact c(1)\n  ```\n\n```floor more\nrule d(x) if c(x)\n```\n";
+    expect(check(md).map((e) => e.slice(0, 4))).toEqual(["4:9:", "5:3:"]);
+    const doc = new FloorDocument(md, undefined, true);
+    expect(doc.references(at(md, "c(x)")).map((l) => md.slice(l.offset, l.offset + 4))).toEqual(["c(1)", "c(x)"]);
+  });
   it("takes the syntax from a block's front matter, and places errors after it, and in it", () => {
     const src = "Intro.\n\n```floor\n---\nsyntax: python\n---\nfact a(1)\nrule b(x) if c(x)\n```\n";
     const [p] = checkFile(src, "page.md").problems;

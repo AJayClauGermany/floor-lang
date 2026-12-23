@@ -150,6 +150,90 @@ rule lonely(a) if w(a, _), not hub(a), deg(a) == 0
   });
 });
 
+describe("what a rule reads through a function", () => {
+  const PROGRAM = `
+relation e(a, b)
+relation w(a key, n)
+relation node(a)
+fact node(0), node(1), node(2), node(3), node(4)
+fn out(a) ! reads is len([b for e(a, b)])
+fn into(b) ! reads is len([a for e(a, b)])
+fn worth(a) ! reads is w[a].getOr(0)
+fn both(p, q) ! reads is out(q) * 10 + into(p)
+fn swapped(p, q) ! reads is both(q, p)
+fn hidden(a) ! reads is match a + 1 { a => out(a) }
+fn inner(a) ! reads is [2, 3].map(a => out(a)).sum()
+fn down(a, n) ! reads is if n = 0 then out(a) else down(a + 1, n - 1)
+fn total() ! reads is sum([worth(b) for node(b)])
+fn round(a) ! reads is len([b for e(a, b), worth(b) > 1])
+rule r_out(a, n) if node(a), n = out(a)
+rule r_both(a, b, n) if node(a), node(b), a < b, n = both(a, b)
+rule r_swapped(a, n) if node(a), n = swapped(a, 1)
+rule r_hidden(a, n) if node(a), n = hidden(a)
+rule r_inner(a, n) if node(a), n = inner(a)
+rule r_down(a, n) if node(a), n = down(a, 2)
+rule r_total(n) if n = total()
+rule r_round(a, round(a)) if node(a)
+rule c_rel(n) if n = sum([v for node(a), worth(a, v)])
+rule c_bind(n) if n = sum([v for node(a), v = worth(a)])
+rule c_head(a, n) if node(a), n = max([worth(b) for e(a, b)] ++ [0])
+rule c_guard(a, n) if node(a), n = len([b for node(b), worth(b) > worth(a)])
+rule named(a, worth) if w(a, worth), worth > 1
+rule named_late(a, n) if n = worth + 1, w(a, worth)
+rule named_in(n) if n = sum([worth for w(_, worth)])
+rule not_rel(a) if node(a), not worth(a, 0)
+rule every(a) if node(a), forall e(a, b) { worth(b) > 0 }
+rule lifted(a, n) if node(a), n = [a].map(out).sum()
+rule over(a) if r_out(a, n), n > 1
+`;
+  const print = (rows: readonly (readonly Parameters<typeof show>[0][])[]) => rows.map((x) => x.map(show).join(",")).join(" ");
+
+  it("is found wherever the function is used, and by whichever parameter", () => {
+    for (let run = 1; run <= Number(process.env.FLOOR_SEEDS ?? 12); run++) {
+      let seed = run;
+      const pick = (n: number) => Math.floor(((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) * n);
+      let src = PROGRAM;
+      for (let t = 1; t <= 15; t++) {
+        const ops = Array.from({ length: 1 + pick(2) }, () => {
+          const add = pick(5) < 3;
+          return pick(2) ? `${add ? "insert" : "delete"} e(${pick(5)}, ${pick(5)})` : add ? `insert w(${pick(5)}, ${pick(4)})` : `delete w(${pick(5)}, _)`;
+        });
+        src += `at ${t} { ${ops.join("  ")} }\n`;
+      }
+      const rt = Floor.run(src);
+      expect(rt.history.flatMap((rec) => rec.errors), `run ${run}`).toEqual([]);
+      for (const rec of rt.history) {
+        for (const [rel, set] of evaluate(rt.prog, rec.base, null, new Map()).derived) {
+          expect(print(rec.derived.get(rel)!.sorted()), `run ${run}, tick ${rec.tick}, ${rel}`).toBe(print(set.sorted()));
+        }
+      }
+    }
+  });
+
+  it("only looks again at the arguments that a change is about", () => {
+    const rt = Floor.run(`${PROGRAM}\nat 1 { insert e(1, 2) }`);
+    const reason = (rel: string) => rt.history[1].stats.find((s) => s.rels.includes(rel))!.reason;
+    expect(reason("r_out")).toBe("'e' changed; re-derived for 1 value of a");
+    expect(reason("r_both")).toBe("'e' changed; re-derived for 1 value of b; re-derived for 1 value of a");
+    expect(reason("r_hidden")).toMatch(/read without a key/); // `a` in it is another variable
+    expect(reason("r_down")).toMatch(/read without a key/); // it calls itself, with something else
+    expect(reason("lifted")).toMatch(/read without a key/); // map calls it
+  });
+
+  it("takes a variable with a function's name for the variable", () => {
+    const rt = Floor.run(`
+relation worth(letter key, value)
+fn points(letter) ! reads is worth[letter].getOr(0)
+fact tile("A", 1)
+rule worth(letter, points) if tile(letter, points)
+rule late(letter) if points > 0, tile(letter, points)`);
+    expect(rows(rt, "worth(l, v)")).toEqual(['"A" 1']);
+    expect(rows(rt, "late(l)")).toEqual(['"A"']);
+    // but calling the function is still a cycle
+    expect(compileError(`relation worth(letter key, value)\nfn points(letter) ! reads is worth[letter].getOr(0)\nfact tile("A")\nrule worth(letter, n) if tile(letter), n = points(letter)`)).toMatch(/This cycle has no stable answer/);
+  });
+});
+
 describe("function values read the caller's tick", () => {
   const printed = (src: string) => {
     const out: string[] = [];

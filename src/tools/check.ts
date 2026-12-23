@@ -7,7 +7,7 @@
 // for ever makes this wait for ever. The language server therefore does it in a worker.
 
 import { columnTypes, compileModel, CompileErrors, FloorError, printType, resolvePath, runTests, type CompiledProgram, type Loc, type Program, type ReadFile, type Syntax } from "../lang/index.ts";
-import { isMarkdown, sourcesIn, type FloorSource } from "./literate.ts";
+import { columnIn, isMarkdown, sourcesIn, type FloorSource } from "./literate.ts";
 import { parseAll } from "./parse.ts";
 
 export interface Problem {
@@ -69,6 +69,7 @@ export function checkSource(source: FloorSource, path: string | undefined, opts:
   const none: SourceReport = { problems: [], tests: [], facts: {} };
   if (source.kind === "sketch") return none;
   const report = compileAndTest(source, path, opts);
+  for (const x of [...report.problems, ...report.tests]) x.loc = columnIn(source, x.loc);
   if (source.kind === "program") return report;
   const opens = source.parts[source.parts.length - 1].opens;
   const errors = report.problems.filter((p) => p.severity === "error" && !p.message.startsWith(TEST));
