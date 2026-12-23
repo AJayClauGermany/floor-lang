@@ -292,15 +292,15 @@ npm run floor -- examples/11-relations.floor --ticks
 
 ## What isn't there yet
 
-Parallel values (stage 3a) and relations as values (question 7) are research, with notes and prototypes: [Parallel values](parallel-values.md) and [Relations, functions, expressions and constraints as values](first-class.md). Constraint propagation, joint distributions and a solver (stages 5b to 7) are not started. The [roadmap](relation-roadmap.md#progress) says what each stage became, and its [open questions](relation-roadmap.md#open-questions) are what would unblock the next round.
+Parallel values (stage 3a) and relations as values (question 7) are research, with notes and prototypes: [Parallel values](parallel-values.md) and [Relations, functions, expressions and constraints as values](first-class.md). Searches over whole numbers are [narrowed](language.md#queries) by their conditions (stage 6). Joint distributions and external solvers (stages 5b and 7) are not started. The [roadmap](relation-roadmap.md#progress) says what each stage became, and its [open questions](relation-roadmap.md#open-questions) are what would unblock the next round.
 
 ## What to look for while trying it
 
 Notes on any of these help decide the roadmap's open questions:
 
 1. Did you mark relation parameters with `: Relation`? Did it help a reader, or was it noise?
-2. Did the shadowing hint appear where you meant your own name? Would you rather the library's name were different ([open question 8](relation-roadmap.md#open-questions))?
+2. Did the shadowing hint appear where you meant your own name? Would you rather the library's name were different? `total` became `connex` for that reason ([decision 11](relation-roadmap.md#11-connex-not-total)), and there may be a better word.
 3. Did the `_` hint catch a real mistake, or warn about a merge you wanted?
-4. Did you want an open-ended span, or one over real numbers ([open question 5](relation-roadmap.md#open-questions))?
-5. Did you want to write `let x where …` in the console or a function body ([open question 1](relation-roadmap.md#open-questions))?
-6. Did you want to store a function in a fact, or pick a relation by a value in a row ([open questions 3 and 4](relation-roadmap.md#open-questions))?
+4. Did you want an open-ended span, or one over real numbers ([deferred](relation-roadmap.md#12-defaults-that-now-stand))?
+5. Did you want to write `let x where …` in the console or a function body ([answered no](relation-roadmap.md#12-defaults-that-now-stand), so far)?
+6. Did you want to store a function in a fact, or pick a relation by a value in a row ([deferred](relation-roadmap.md#12-defaults-that-now-stand))?

@@ -1,8 +1,8 @@
 # Solvers and the runtime
 
-**Proposal for [stage 6b](relation-roadmap.md#6b-interchangeable-solvers).** Floor defines the relationships a solution must satisfy and which answers a query requires. The runtime chooses how to find them. The same Floor program should work with a slow reference implementation or a collection of specialists, without naming a solver in the source.
+**Stage [6b](relation-roadmap.md#6b-interchangeable-solvers): the [first experiment](#first-experiment) is done, inside the runtime. Choosing solvers from outside is still a proposal.** Floor defines the relationships a solution must satisfy and which answers a query requires. The runtime chooses how to find them. The same Floor program should work with a slow reference implementation or a collection of specialists, without naming a solver in the source.
 
-The first experiment needs neither a second runtime nor an external dependency. Compare two ways of solving the same bounded problem inside the current interpreter. There is no public solver selection API today.
+There is no public solver selection API today.
 
 ## What works today
 
@@ -17,6 +17,7 @@ The [checker](../src/lang/semantics/checker.ts) creates an interpreter, which co
 | `x in range(0, 5), x * x * x = 8` | `2` | A finite domain lets the planner use forward evaluation instead. |
 | `x + y = 10, x - y = 2` | Planning error | Neither premise alone binds an unknown. A solver for the pair would need to see both. |
 | `x in range(0, 11), x + y = 10, x - y = 2` | `(6, 4)` | Binding one variable makes the existing solver sufficient. |
+| `x in range(0, 1001), y in range(0, 1001), x + y = 10, x - y = 2` | `(6, 4)`, after 10 candidates | With domains for both, [narrowing](../src/lang/semantics/search.ts) uses the two equations together. |
 
 These are observations about the prototype, not a promise that every meaningful equation can be enumerated. See [equations](equations.md#where-it-stops) for the current limits.
 
@@ -67,6 +68,14 @@ A calculus specialist could take priority for a supported problem, but installin
 
 ## First experiment
 
+**Done.** The specialist became [narrowing](../src/lang/semantics/search.ts) ([stage 6](relation-roadmap.md#6-constraint-propagation)). It keeps the contract by never claiming an answer:
+
+- It only leaves out values that some condition certainly rejects, and the reference method checks the rest. So duplicate or invalid candidates can't arise, and a mistake would show as a missing row. [The tests](../tests/search.test.ts) look for that against the reference.
+- It declines one condition at a time: one with a fraction, a very large number, text or an unknown function narrows nothing, and is still checked.
+- A cutoff rejects the tick, or is reported as `complete: false` to a host that asked for what was found so far. The host sets it.
+
+This is what was asked of it:
+
 Use one interpreter and two execution strategies for the same bounded query:
 
 ```floor
@@ -74,7 +83,7 @@ rule solution(x, y) if x in range(0, 101), y in range(0, 101),
   x + y = 10, x - y = 2
 ```
 
-The reference tries all 10,201 pairs and checks both equations forwards. The specialist may derive a candidate directly, but must respect both domains. Both should return only `(6, 4)`. This tests whole-query planning: with both domains bound, the current planner can already reduce the equations to forward checks, so swapping just `Solver.solve` would not test the specialist.
+The reference tries all 10,201 pairs and checks both equations forwards. The specialist may derive a candidate directly, but must respect both domains. Both should return only `(6, 4)`. This tests whole-query planning: with both domains bound, the current planner can already reduce the equations to forward checks, so swapping just `Solver.solve` would not test the specialist. *(It tries 10.)*
 
 - Compare zero, one and multiple solutions, repeated roots, reversed premise order and small generated integer domains. Record candidate counts separately from correctness.
 - Force refusal, a partial answer, duplicate and invalid candidates, and a cutoff. Catch a falsely complete result by comparison with enumeration. Keep the rounding example as a separate regression case, not a claim that unrestricted inversion is solved.

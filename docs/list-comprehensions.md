@@ -48,7 +48,7 @@ The prototype rewrites each `x in xs` to carry the element's position, then runs
 
 | | Result |
 |---|---|
-| 175 programs in the README, docs, examples and tutorial | 3 change: `perfect-numbers`, `word-count`, and the block in [exercism.md](exercism.md#1-a-comprehension-over-a-list-isnt-a-list-comprehension) that shows today's behaviour |
+| 175 programs in the README, docs, examples and tutorial | 3 change: `perfect-numbers`, `word-count`, and the block in [exercism.md](exercism.md#1-a-comprehension-over-a-list-wasnt-a-list-comprehension) that shows today's behaviour |
 | The other tests | 1 more fails, on the wording of an error that the rewrite itself changes. (This leaves out the check that `src/` never imports an experiment, which this trial had to do) |
 | Comprehensions over facts (52 of 87) | None change |
 
@@ -102,7 +102,7 @@ This didn't reopen [decision 5](relation-roadmap.md#5-comprehensions-aggregation
 | | Keeps repeats | Each element once |
 |---|---|---|
 | **Keeps an order** | A list | A unique list: `xs.unique()` gives one, but it is an ordinary list, so nothing keeps it unique |
-| **No order** | A bag. Floor has none: name the column that tells rows apart ([question 7](relation-roadmap.md#open-questions)) | A set: a relation with one column |
+| **No order** | A bag. Floor has none: name the column that tells rows apart ([decision 12](relation-roadmap.md#12-defaults-that-now-stand)) | A set: a relation with one column |
 
 What a comprehension gave before was a fifth thing, a sorted list without repeats: a set, written down. Whether sets and unique lists become types of their own is open. Nothing here stands in the way: a set would go through its elements as a relation does, sorted and each once.
 

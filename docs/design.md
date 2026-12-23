@@ -166,7 +166,8 @@ Syntax errors, unknown names and relations (with suggestions), arity mismatches,
 - Annotations are optional. Annotated code is checked strictly before running and messages at delivery, but unannotated code is inferred (`semantics/types.ts`), and there only errors certain to happen are reported, so most mistakes involving values from outside are still found at run time.
 - A recursive group is recomputed when an input it reads under `not`, in an aggregate or through a lookup changes. When it loses facts and most of it depended on them, as in a dense graph, it is recomputed too; Backward/Forward would do less work there.
 - Min/max columns assume monotone rules, which is not checked, and are recomputed when an input loses facts.
-- Comprehensions have set semantics over their own variables (standard for Datalog, but a common surprise when summing).
+- Comprehensions over facts have set semantics over their own variables (standard for Datalog, but a common surprise when summing). Lists keep their repeats.
+- A search over whole numbers is narrowed by the conditions of its own query only (`semantics/search.ts`), not through the rules or functions it uses.
 - Arithmetic in rule heads can make a relation infinite; the engine stops at 200,000 facts per relation.
 - A query passed to `rt.watch` at run time is not part of the compiled program, so it is evaluated from scratch every tick (the callback still runs only on a change). So is a check, reaction or watch that reads `now`.
 - Every tick is kept in memory, which is right for a playground and wrong for a long-running service (a budget a host should set; see [embedding.md](embedding.md#what-the-prototype-exposed)).
