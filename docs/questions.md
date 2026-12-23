@@ -36,8 +36,16 @@ A test can now have [a setup of its own](language.md#a-setup-of-its-own). These 
 **Suggestion:** the second. New forms would be written the default way in every notation unless someone cares to do better. (S)
 
 **2.2 Who may change a shared fact?** `at "The storm" { … }` makes every handler in the program [keep to its own rows](language.md#actor-only-checking), and may not change facts itself. `at 3 { … }` does neither. Since they are one word now, that is harder to guess than before. In a test, a named block doesn't switch it on.
-*Options:* always keep to your own rows; never, unless the host asks; or a line in the front matter.
-**Suggestion:** always for handlers, since "who can change this?" is what actors are for. An `at` block may still set facts up. That changes programs in which several actors write one table, so I would count those first. (S–M)
+*Counted:* 26 programs in the examples, exercises, experiments and docs have a handler that writes facts.
+
+| Rule for every program | Programs that break | Floor's tests that fail |
+|---|---|---|
+| A handler writes only rows that start with `self` | 13 of 26 | 176 of 1,635, and two files that don't load |
+| A relation is written by one actor class | 0 of 26 | 0 of 1,706 |
+
+The 13 aren't careless. In nine, one actor looks after a table, such as a desk its loans. In four, the row starts with something else that names the actor, such as a room's name or the tick.
+*Options:* own rows everywhere; one class for each relation; no rule, unless the host asks for one; or a line in the front matter.
+**Suggestion:** one class for each relation, whatever a block is called, and `at` blocks may set facts up. It answers "who can change this?" with one name. It allows more than the rule for named blocks does: a character could then write another's row, which the story can't do now. `--actor-only` would stay for programs that want that checked. (S)
 
 ## 3. Small ones
 
