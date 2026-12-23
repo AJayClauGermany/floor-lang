@@ -231,6 +231,7 @@ rt.step();                                         // advance one tick
 rt.query("line(item, cost)");                      // query any tick: rt.query(q, tick)
 rt.select("line", ["apple", null]);               // match a row without parsing source; null leaves a column open
 rt.why("line(item, cost)");                        // why each answer holds; rt.whyNot(q) when there is none
+rt.runUntil("total(t), t > 100");                  // run ticks until it has an answer, and say how it ended
 rt.history;                                        // every tick: messages, effects, changes, state
 ```
 
@@ -278,6 +279,7 @@ npm test
 | `src/lang/semantics/relations.ts` | The relation catalog shared by tables, derived views, actor fields and computed graphs |
 | `src/lang/semantics/generics.ts`, `src/lang/std/relations.ts` | Rules that take relations, each use expanded into an ordinary relation before checking; and Floor's library of relations (closure, inverse, transitivity_gap, reflexive, sets, integer spans, possible worlds, evidence and weights), written that way in Floor |
 | `src/lang/semantics/interp.ts` | Expressions, patterns, and the query planner/solver shared by every part of the language |
+| `src/lang/semantics/search.ts` | Narrows a search over whole numbers before values are tried |
 | `src/lang/semantics/solve.ts` | Running functions backwards in queries: `square(x) = 16` gives x = -4 and x = 4, checked forwards; what can't be solved is a planning error |
 | `src/lang/semantics/checker.ts` | Checker: names, arities, safety, stratification |
 | `src/lang/semantics/temporal.ts`, `formulas.ts`, `clauses.ts` | Compiled away before checking: `once`, `historically` and `since` to rules over `prev`; `forall`, `or` and `not (…)` to ordinary queries; handler clauses to one handler with a `match` |
@@ -302,7 +304,7 @@ npm test
 | `docs/syntax-survey.md` | How 40 other languages write Floor's concepts, what Floor took from them, and the two-letter challenge |
 | `docs/embedding.md` | Embedding: what the host brings and what the language keeps, host-driven ticks, and WebAssembly as a target, with the prototype and next steps |
 | `docs/equations.md` | Functions are relations: how definitions, equality and updates differ, and how queries run functions backwards. `tests/equations.test.ts` pins it down |
-| [Solvers and the runtime](docs/solvers.md) | Proposed solver contract, specialist fallback, completeness and a finite reference experiment |
+| [Solvers and the runtime](docs/solvers.md) | The solver contract, why correct answers can be incomplete, and how narrowing a search keeps to it |
 | `docs/logics.md` | Other logics (modal, deontic, fuzzy, probabilistic, epistemic, three-valued, argumentation, future-time temporal logic in tests, ASP and more) written in Floor: which run, and where Floor breaks down. `tests/logics.test.ts` pins each verdict |
 | [Trying relations that take relations](docs/relations-guide.md) | A hands-on walkthrough of rules over relations and the relation library, step by step, with what to look for while trying it |
 | [Relation research and roadmap](docs/relation-roadmap.md) | The unifying goal (ordinary, possible, constrained, weighted and probabilistic values as relations), the decisions taken and their reasons, runnable experiments on relations as data, finite models and alternative worlds, a staged implementation and testing plan, and the open questions |

@@ -119,6 +119,10 @@ Floor's tick is the *synchrony hypothesis* of Esterel and Lustre ([foundations.m
 | `onInput(rt)` | when input arrives; everything sent in one turn of the event loop shares a tick, then the ticks it causes run until no message is in flight | UIs, servers, devices: input-driven programs |
 | `every(rt, ms)` | every `ms` milliseconds (idle ticks skipped unless asked) | games, simulations, polling |
 
+A host can also stop when a query has an answer: `rt.runUntil("solved(x)", { maxTicks: 100 })` asks after each tick, and says whether it ended with a `match`, `idle` with nothing left to happen, at the `limit`, or `stopped`. Calling it again goes on from there.
+
+How long a tick may take is the host's decision too. `searchLimit` is how many candidates a tick may try before it is [rejected](relation-roadmap.md#9-a-search-that-is-too-large), and `rt.search(query, { limit })` gives what was found within a limit, with `complete` to say whether that is everything.
+
 Two choices in `onInput` matter:
 
 - **Batching.** Inputs sent together are one tick, as React batches the state updates of one event. Two sensor readings that arrive together are seen together by every rule, and can't produce a flicker of half-updated state.

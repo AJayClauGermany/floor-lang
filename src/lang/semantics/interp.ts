@@ -551,7 +551,11 @@ export class Interp {
     let out = it;
     if ((it.k === "atom" || it.k === "not") && it.prev) {
       // the checker declared %prev.rel for every relation read with prev
-      if (!this.relations.has(itemRel(it))) throw new FloorError(this.unknownRel(it.atom.rel, it.atom.loc), it.atom.loc);
+      if (!this.relations.has(itemRel(it))) {
+        // a query from the host, about a past that the program doesn't keep
+        const known = this.relations.has(it.atom.rel), prev = this.frontend?.word("prev") ?? "prev";
+        throw new FloorError(known ? `Nothing in the program reads ${prev} ${it.atom.rel}(...), so it isn't kept. Read it in a rule, and query that` : this.unknownRel(it.atom.rel, it.atom.loc), it.atom.loc);
+      }
       out = { k: it.k, atom: { ...it.atom, rel: itemRel(it) }, loc: it.loc };
     } else if ((it.k === "atom" || it.k === "not") && !this.relations.has(it.atom.rel)) {
       const isFnName = this.globals.has(it.atom.rel);

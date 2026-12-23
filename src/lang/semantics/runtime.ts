@@ -321,6 +321,27 @@ export class Runtime {
     return out;
   }
 
+  /**
+   * Run ticks until a query has an answer. It is asked of each state as it stands after a
+   * tick, the current one first, never of a tick in progress. At most `maxTicks` more ticks
+   * run, and an answer after the last of them counts.
+   *
+   * Without an answer, `ended` says why it stopped, and none of the reasons says that there
+   * never would be one. Nothing is thrown away: messages in flight stay queued, so calling
+   * this, `run` or `step` again goes on from there.
+   */
+  runUntil(src: string, opts: { maxTicks?: number; idleTicks?: boolean } = {}): RunUntil {
+    const body = this.fe.parseQuery(src), max = opts.maxTicks ?? this.opts.maxTicks ?? 200;
+    const ticks: TickRecord[] = [];
+    if (this.tick < 0) ticks.push(this.init());
+    for (let n = 0; ; n++) {
+      const answer = this.stopped === undefined ? this.queryItems(body) : { cols: [], rows: [] };
+      const ended = this.stopped !== undefined ? "stopped" : answer.rows.length ? "match" : this.idle && !opts.idleTicks ? "idle" : n >= max ? "limit" : undefined;
+      if (ended) return { ended, tick: this.tick, answer, ticks };
+      ticks.push(this.step());
+    }
+  }
+
   /** Queue a message from the host; it is delivered on the next tick. */
   send(to: string | Ref, name: string, args: Value[] = [], from = "host") {
     if (this.stopped !== undefined) throw new FloorError(this.stopped);
@@ -1053,6 +1074,21 @@ export class Runtime {
     const answers = this.interp.solutions(body, new Env(bound), { db: this.view(r.base, r.derived), now: r.tick });
     return answers.map(env => args.map(a => copyData(env.get(a.name)!)));
   }
+}
+
+/** Where `runUntil` ended. */
+export interface RunUntil {
+  /**
+   * `match`: the query has an answer. `idle`: nothing is left to happen (no messages, no
+   * `at` blocks to come), though time could still pass. `limit`: as many ticks as allowed
+   * ran. `stopped`: the program can't go on (`Runtime.stopped`).
+   */
+  ended: "match" | "idle" | "limit" | "stopped";
+  /** The tick it ended at: with a match, the first that has an answer. */
+  tick: number;
+  answer: QueryResult;
+  /** The ticks this call ran. */
+  ticks: TickRecord[];
 }
 
 export interface QueryResult {

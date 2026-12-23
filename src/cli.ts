@@ -8,6 +8,7 @@
 // the libraries to have in scope instead (default: what the JavaScript runtime has).
 // --actor-only restricts mutation to actors and their own rows.
 // --why explains, at the last tick, why a fact holds or why nothing matches it.
+// --until stops at the first tick where a query has an answer, and says so.
 // --search-limit <n> is how many candidates each tick may try before it is rejected (default 10 million).
 // --convert prints the program in another notation instead of running it, starting with front
 // matter that names that notation (--pin names the default syntax by its version; --bare leaves
@@ -23,7 +24,7 @@ import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, conver
 
 const args = process.argv.slice(2);
 const opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--sigils", "--env", "--why", "--wasm-out", "--search-limit"].includes(args[i - 1]));
+const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--sigils", "--env", "--why", "--wasm-out", "--search-limit", "--until"].includes(args[i - 1]));
 const verbose = args.includes("--ticks");
 const presetSyntax = (id: string | undefined) => {
   if (id === undefined) return new Syntax();
@@ -35,7 +36,7 @@ const presetSyntax = (id: string | undefined) => {
   return new Syntax(p.options);
 };
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--env none|<library,...>] [--actor-only] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--search-limit <n>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
+  console.error("usage: npm run floor -- <file.floor> [--env none|<library,...>] [--actor-only] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--until <query>] [--search-limit <n>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
   process.exit(2);
 }
 const searchLimit = opt("--search-limit") === undefined ? undefined : Number(opt("--search-limit"));
@@ -129,7 +130,14 @@ const rt = new Runtime(prog, {
 for (const s of prog.shows) void s;
 rt.init();
 for (const s of rt.shows) console.log(`show ${s.loc.line}: ${s.text}`);
-rt.run();
+const until = opt("--until");
+let ended: ReturnType<typeof rt.runUntil> | undefined;
+try {
+  if (until) ended = rt.runUntil(until); else rt.run();
+} catch (e) {
+  if (e instanceof FloorError) { console.error(`--until ${until}: ${e.message}`); process.exit(1); }
+  throw e;
+}
 for (const rec of rt.history) {
   const flags = [rec.rejected ? "REJECTED" : "", ...rec.labels].filter(Boolean).join(" | ");
   if (verbose || rec.violations.length || rec.errors.length) {
@@ -141,6 +149,12 @@ for (const rec of rt.history) {
   for (const e of rec.errors) console.log(`  error (${e.from}${e.loc ? " " + (e.loc.file ? e.loc.file + ":" : "") + e.loc.line + ":" + e.loc.col : ""}): ${e.message}`);
 }
 if (rt.stopped !== undefined) console.log(rt.stopped);
+if (ended) {
+  const { cols } = ended.answer;
+  const rows = ended.answer.rows.map((r) => cols.map((c, i) => `${c}=${show(r[i])}`).join(" ")).join("; ");
+  console.log(ended.ended === "match" ? `until ${until}: tick ${ended.tick}${rows ? `, ${rows}` : ""}`
+    : `until ${until}: no answer by tick ${ended.tick}, ${ended.ended === "idle" ? "and nothing is left to happen" : ended.ended === "limit" ? "the last that may run" : "where the program stopped"}`);
+}
 if (wasm) console.log(`WebAssembly ran ${wasm.stats.calls} call${wasm.stats.calls === 1 ? "" : "s"}; ${wasm.stats.fallbacks} went back to the interpreter`);
 for (const w of prog.watches) {
   const r = rt.watchRows(w);
