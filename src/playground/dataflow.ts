@@ -124,7 +124,7 @@ export function renderFlow(prog: CompiledProgram, rec: TickRecord): string {
   const W = 178, H = 42, GX = 64, GY = 12, PAD = 8;
   const colCount = cols.length;
   if (!colCount) return `<p class="muted">This program has no relations, rules, checks or reactions to draw.</p>`;
-  const rowsMax = Math.max(1, ...cols.map((c) => c?.length ?? 0));
+  const rowsMax = Math.max(1, ...Array.from(cols, (c) => c?.length ?? 0)); // a column can be empty: no facts
   const width = PAD * 2 + colCount * W + (colCount - 1) * GX;
   const height = PAD * 2 + rowsMax * (H + GY);
   const pos = (n: Node) => {
