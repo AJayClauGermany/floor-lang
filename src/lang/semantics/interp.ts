@@ -6,7 +6,7 @@ import { wrongColumns } from "./owned.ts";
 import { isEvent, isPattern } from "../core/rewrite.ts";
 import type { EventNames } from "./events.ts";
 import type { Alias } from "./aliases.ts";
-import type { Atom, BinOp, BodyItem, Expr } from "../core/model.ts";
+import type { Atom, BinOp, BodyItem, Expr, TypeExpr } from "../core/model.ts";
 import { BUILTINS, BUILTIN_CTORS } from "./builtins.ts";
 import { mod } from "../core/divide.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
@@ -257,6 +257,11 @@ export class Interp {
 
   /** What to say about an unknown name: where to import it from, or else `rest`. */
   unknown(what: string, name: string, loc: Loc | undefined, rest = ""): string {
+    const type = this.typeNames.get(name);
+    if (type && what !== "type") {
+      const text = this.frontend?.printType(type) ?? "a type";
+      return `'${ownName(name)}' is only another name for a type, ${text}, so it can't be used as ${/^[aeiou]/.test(what) ? "an" : "a"} ${what}. Only annotations can use it${what === "constructor" ? ": make a value with one of that type's constructors" : ""}`;
+    }
     const from = this.offer?.(name, loc?.file);
     return `Unknown ${what} '${ownName(name)}'${from ? `. ${from}` : rest}`;
   }
@@ -267,6 +272,8 @@ export class Interp {
     if (!fields) return new FloorError(this.unknown("constructor", e.name, e.loc, `. Declare it with: type T = ${e.name} | ...`), e.loc);
     return fields.length === e.args.length ? null : new FloorError(`${e.name} takes ${fields.length} argument${fields.length === 1 ? "" : "s"} but got ${e.args.length}`, e.loc);
   }
+  /** second name of a type -> what it stands for (type-names.ts) */
+  typeNames: ReadonlyMap<string, TypeExpr> = new Map();
   /** constructor name -> field names */
   readonly ctors = new Map<string, string[]>(Object.entries(BUILTIN_CTORS).map(([n, c]) => [n, c.fields]));
   /** constructor name -> where its type's declaration puts it (see `compare`) */

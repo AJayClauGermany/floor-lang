@@ -120,7 +120,9 @@ show [cost(300, Small), cost(300, Large(50))]
 show half(7).getOr(0)
 
 // Ok or Error, when it matters what went wrong. and_then goes on if all is well.
-fn share(n, among): Result(Number, String) is if among = 0 then Error("nobody") else Ok(n / among)
+// With one thing after `is`, `type` gives a type another name.
+type Share is Result(Number, String)
+fn share(n, among): Share is if among = 0 then Error("nobody") else Ok(n / among)
 show share(12, 3).and_then(n => share(n, 2))
 show share(12, 0).and_then(n => share(n, 2))
 

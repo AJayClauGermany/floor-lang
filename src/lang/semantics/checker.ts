@@ -24,6 +24,7 @@ import { eventUses, givenRelations } from "./events.ts";
 import { comprehensionHints } from "./hints.ts";
 import { checkOffers, type Offer } from "./offers.ts";
 import { findDemand } from "./demand.ts";
+import { expandTypeNames, namesIn } from "./type-names.ts";
 import { MAX_FACTS, TupleSet } from "./tuples.ts";
 import { plan as planMoments, timed } from "./moments.ts";
 import { inWorld, plain, worldKey, worldsOf, type World } from "./worlds.ts";
@@ -308,6 +309,10 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   }
   // An actor's own tables become relations that say whose each row is (owned.ts). Linking has done it already, if there was any.
   ast = writeOutTables(ast);
+  // second names for types are written out (type-names.ts)
+  const named = expandTypeNames(ast, BUILTIN_TYPES, aliasError);
+  ast = named.ast;
+  interp.typeNames = named.meaning;
   // shorter ways to write something else, written out
   const lowered = lower(ast, aliasError);
   ast = lowered.ast;
@@ -339,6 +344,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   for (const [d, w] of formulas.written) written.set(d, written.get(w) ?? w);
   for (const [d, w] of clauses.written) written.set(d, written.get(w) ?? w);
   for (const d of ast.decls) { const w = lowered.written.get(written.get(d) ?? d); if (w) written.set(d, w); }
+  for (const d of ast.decls) { const w = named.written.get(written.get(d) ?? d); if (w) written.set(d, w); }
   const rels = interp.catalog.tables;
   const actors = new Map<string, ActorClass>();
   const interfaces = new Map<string, { name: string; msgs: { name: string; params: string[] }[] }>();
@@ -364,14 +370,21 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   const given = givenRelations(ast);
   for (const [name, cols] of given) addRel({ name, arity: cols.length, cols: [...cols], kind: name === "now" ? "clock" : "event" });
   const events = eventUses(ast, new Set([...given.keys()].filter((n) => n !== "now")), aliasError);
+  const kindNames = new Set(ast.decls.flatMap((d) => (d.k === "actor" || d.k === "interface" || (d.k === "type" && d.asRecord) ? [d.name] : [])));
+  const isKind = (n: string) => BUILTIN_TYPES.has(n) || interp.typeNames.has(n) || kindNames.has(n);
   for (const d of ast.decls) {
     attempt(() => {
       switch (d.k) {
         case "import": throw new FloorError("Imports must be linked before a program is checked: compile it from its source", d.loc);
         case "type":
+          if (types.some((t) => t.name === d.name)) throw new FloorError(`Type '${ownName(d.name)}' is defined twice`, d.loc);
           types.push(d);
           for (const c of d.ctors) {
             if (Object.hasOwn(BUILTIN_CTORS, c.name)) throw new FloorError(`${c.name} is built in: it is a constructor of ${BUILTIN_CTORS[c.name].type}. Use that type, or give this constructor another name.`, d.loc);
+            // a type written where constructors go would quietly be a constructor of that name
+            if (!c.fields.length && c.name !== d.name && isKind(c.name)) {
+              throw new FloorError(`'${ownName(c.name)}' is a type already, and this would be a constructor called ${ownName(c.name)}. For a value of any of these types, write brackets: (${d.ctors.map((x) => ownName(x.name)).join(" | ")})`, d.loc);
+            }
             if (interp.ctors.has(c.name)) throw new FloorError(`Constructor '${c.name}' is defined twice`, d.loc);
             interp.ctors.set(c.name, c.fields);
             interp.ctorPlaces.set(c.name, { type: d.name, at: d.ctors.indexOf(c) });
@@ -467,6 +480,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     }
   }
   const typeNames = new Set([...types.map((t) => t.name), ...ast.decls.flatMap((d) => (d.k === "actor" ? [d.name] : [])), ...interfaces.keys()]);
+  const unknownTypes = new Set<string>(); // in what a second name stands for: said there, not at each use
   const checkType = (t: TypeExpr | null | undefined) => {
     if (!t) return;
     attempt(() => {
@@ -474,6 +488,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
         case "tname": {
           const n = BUILTIN_TYPES.get(t.name);
           if (n === undefined && !typeNames.has(t.name)) {
+            if (unknownTypes.has(t.name)) return;
             throw new FloorError(interp.unknown("type", t.name, t.loc, ". Types are Number, String, Bool, Any, Fn, Option(T), Result(T, E), [T], [T, U], {field: T}, and the names of your types, actor classes and interfaces."), t.loc);
           }
           if ((n ?? 0) !== t.args.length) {
@@ -490,6 +505,12 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
       t.args.forEach(checkType);
     });
   };
+  for (const [name, t] of interp.typeNames) {
+    const lone = t.k === "tname" && !BUILTIN_TYPES.has(t.name) && !typeNames.has(t.name) && !interp.offer?.(t.name, t.loc.file) ? t.name : undefined;
+    if (!lone) checkType(t);
+    else if (!unknownTypes.has(lone)) errors.push(new FloorError(`Unknown type '${ownName(lone)}'. With one thing after it, '${ownName(name)}' is another name for a type there is. A type with one constructor is a record: record ${ownName(lone)}()`, t.loc, "check"));
+    for (const n of namesIn(t)) if (!BUILTIN_TYPES.has(n) && !typeNames.has(n)) unknownTypes.add(n);
+  }
   for (const d of ast.decls) {
     if (d.k === "type") d.ctors.forEach((c) => c.types?.forEach(checkType));
     if (d.k === "fn") { d.types?.forEach(checkType); checkType(d.ret); }

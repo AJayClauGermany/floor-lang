@@ -177,7 +177,7 @@ function ownNames(ast: Program): Map<string, Named> {
       case "rel": case "alias": add(d.name, { kind: "relation", loc: d.loc, defined: true }); break;
       case "rule": add(d.head.rel, { kind: "relation", loc: d.head.loc, defined: true }); break;
       case "fact": for (const a of d.atoms) add(a.rel, { kind: "relation", loc: a.loc, defined: true }); break;
-      case "type": case "interface": add(d.name, { kind: d.k, loc: d.loc, defined: true }); break;
+      case "type": case "typealias": case "interface": add(d.name, { kind: d.k === "typealias" ? "type" : d.k, loc: d.loc, defined: true }); break;
       case "actor": add(d.name, { kind: "actor class", loc: d.loc, defined: true }); break;
     }
     // a relation nothing declares, that only handlers write
@@ -345,7 +345,7 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
         mod.imports.set(local, def);
         // facts and rules add to an imported relation; anything else would be a second meaning
         const clash = mod.ast.decls.find((x) =>
-          ((x.k === "fn" || x.k === "rel" || x.k === "alias" || x.k === "type" || x.k === "interface" || x.k === "actor") && x.name === local)
+          ((x.k === "fn" || x.k === "rel" || x.k === "alias" || x.k === "type" || x.k === "typealias" || x.k === "interface" || x.k === "actor") && x.name === local)
           || (def.kind !== "relation" && ((x.k === "rule" && x.head.rel === local) || (x.k === "fact" && x.atoms.some((a) => a.rel === local)))));
         if (clash) fail(`'${local}' is imported from ${where(from)} on ${lineOf(item.loc)}, so it can't be defined here too. Import it under another name: ${example(source, `${item.name} as ${upper(local) ? "Other" : "other"}${upper(local) ? "" : "_"}${local}`)}`, clash.loc);
         mod.own.delete(local);
@@ -537,11 +537,13 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
           const def = mod.own.get(r.name)!;
           return { ...r, name: def.global, ctors: r.ctors.map((c) => ({ ...c, name: ctorName(def, c.name) })) };
         }
+        case "typealias": return { ...r, name: cls(mod, r.name).name };
         case "interface": return { ...r, name: cls(mod, r.name).name };
         case "actor": return { ...r, name: cls(mod, r.name).name, implements: r.implements.map((i) => use(cls(mod, i))) };
         default: return r;
       }
     };
+    const typeParams = d.k === "typealias" ? d.params : [];
     // names that can't be anything but a relation, a type, a class or a constructor
     const fixed = (x: unknown): unknown => {
       if (!x || typeof x !== "object") return x;
@@ -553,7 +555,7 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
       switch (o.k) {
         case "lookup": if (!own.has(o.rel as string)) out.rel = use(relation(mod, o.rel as string)); break;
         case "ctor": out.name = use(ctor(mod, o.name as string)); break;
-        case "tname": out.name = use(cls(mod, (o as unknown as Extract<TypeExpr, { k: "tname" }>).name)); break;
+        case "tname": if (!typeParams.includes(o.name as string)) out.name = use(cls(mod, (o as unknown as Extract<TypeExpr, { k: "tname" }>).name)); break;
         case "qcall": case "spawn": out.cls = use(cls(mod, o.cls as string)); break;
         case "ref":
           fail(`This mentions @${o.name as string}, a particular actor, so it can't be imported: only the program that spawns @${o.name as string} knows it. Take the actor as an argument, or keep its facts out of this file.`, o.loc as Loc);

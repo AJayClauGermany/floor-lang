@@ -104,7 +104,7 @@ at 4 { @ana <- hear(Kindness(@ben)) }
 `;
 
 const structures = `
-type Item = Item(name, qty)
+record Item(name, qty)
 fn total(xs) = match xs { [] => 0, [Item(_, q), ...rest] => q + total(rest) }
 fn names(xs) = match xs { [] => [], [x, ...rest] => [x.name, ...names(rest)] }
 fn push(xs, x) = xs ++ [x]

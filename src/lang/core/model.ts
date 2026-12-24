@@ -223,6 +223,8 @@ export interface Lattice { col: number; fn: "min" | "max" }
 
 export type Decl = (
   | { k: "type"; name: string; ctors: { name: string; fields: string[]; types?: Annotations }[]; loc: Loc; asRecord?: true }
+  /** `type Load(T) is Result(T, Fault)`: a second name for a type (semantics/type-names.ts). */
+  | { k: "typealias"; name: string; params: string[]; of: TypeExpr; loc: Loc }
   /**
    * `effects`: declared with `!`; a function without them is pure. `constant`: `let limit is 5`,
    * a function without parameters that is called by naming it (semantics/lower.ts).

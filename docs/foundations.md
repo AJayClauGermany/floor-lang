@@ -97,7 +97,7 @@ rule m(y) if n(x), y = f(x)
 
 **From:** System F and Hindley–Milner let-polymorphism (ML, Haskell, Elm, Gleam).
 
-Annotations can name `Option(T)` but a user can't write their own `type Tree(a)`, and every function type is `Fn`. Two small additions would let annotations say what learners already mean:
+[A second name](language.md#a-second-name-for-a-type) can have parameters (`type Load(T) is Result(T, LoadFault)`), but a new type can't yet, like `type Tree(a)`. And every function type is `Fn`. Two small additions would let annotations say what learners already mean:
 
 ```floor sketch
 type Tree(a) = Leaf | Node(left: Tree(a), value: a, right: Tree(a))

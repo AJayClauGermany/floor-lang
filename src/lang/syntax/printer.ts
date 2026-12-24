@@ -147,7 +147,12 @@ export class Printer {
     switch (d.k) {
       case "type":
         if (d.asRecord) return [`${p}${recordWord(o)} ${d.name}${this.params(d.ctors[0].fields, d.ctors[0].types)}`];
-        return [`${p}${o.subjectFirst ? "" : w.type + " "}${d.name} ${this.definition} ${d.ctors.map((c) => c.name + (c.fields.length ? this.params(c.fields, c.types) : "")).join(" | ")}`];
+        return [`${p}${o.subjectFirst ? "" : w.type + " "}${d.name} ${this.definition} ${d.ctors.length === 1 ? "| " : ""}${d.ctors.map((c) => c.name + (c.fields.length ? this.params(c.fields, c.types) : "")).join(" | ")}`];
+      case "typealias": {
+        // its parameters keep Name(T) from reading as a fact where a type needs no word
+        const of = this.type(d.of);
+        return [`${p}${o.subjectFirst && !d.params.length ? "" : w.type + " "}${d.name}${d.params.length ? `(${d.params.join(", ")})` : ""} ${this.definition} ${d.of.k === "tunion" ? `(${of})` : of}`];
+      }
       case "fn": {
         if (d.constant) return [`${p}${w.let} ${d.name}${d.ret ? `: ${this.type(d.ret)}` : ""} ${this.definition} ${this.ex(d.body, { ...this.c0(lvl), tail: true })}`];
         const sep = this.definition;

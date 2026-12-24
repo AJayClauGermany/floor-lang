@@ -354,7 +354,7 @@ rule mean(m) if m = range(0, 8000).map(i => uniform(i)).avg()`);
   });
 
   it("takes any value as a seed but a function, whatever its file was called", () => {
-    const file = `${R}pub type Coin is Penny\npub fn toss(x) is roll(1000000, Penny)`;
+    const file = `${R}pub type Coin is | Penny\npub fn toss(x) is roll(1000000, Penny)`;
     expect(shows(`from "a.floor" use toss\nshow toss(1)`, { "a.floor": file })).toEqual(shows(`from "b.floor" use toss, Coin\nshow toss(1)`, { "b.floor": file }));
     expect(shows(`${R}show roll(6, [1, x => x])`)[0]).toContain("A seed can't be or hold a function");
   });

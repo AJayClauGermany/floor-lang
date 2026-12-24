@@ -74,7 +74,7 @@ describe("annotations are checked strictly", () => {
     expect(errors(`fn f(x: Number): String = x + 1`)).toEqual(["The result of f is declared String, but this is Number"]);
     expect(errors(`fn f(x: Number) = x * 2\nfn g() = f("a")`)).toEqual([`Argument 'x' of f is declared Number, but "a" is String`]);
     expect(errors(`relation r(a: String, b: Number)\nfact r("x", "y")`)).toEqual([`Column 'b' of r is declared Number, but "y" is String`]);
-    expect(errors(`type T = P(x: Number)\nfn f() = P("a")`)).toEqual([`Field 'x' of P is declared Number, but "a" is String`]);
+    expect(errors(`record P(x: Number)\nfn f() = P("a")`)).toEqual([`Field 'x' of P is declared Number, but "a" is String`]);
     expect(errors(`actor A { state c: Number = 0\n pub on go() { c := "x" } }`)).toEqual([`A.c is declared Number, but "x" is String`]);
     expect(errors(`actor A(n: Number) { }\nspawn @a = A("x")`)).toEqual([`A.n is declared Number, but "x" is String`]);
     expect(errors(`actor A { pub on go(n: Number) { } }\nspawn @a = A()\nat 1 { @a <- go("x") }`)).toEqual([
@@ -108,7 +108,7 @@ actor A : I { pub relation r(b: Number)  pub on go(n) { insert r(n) } }`)).toEqu
     expect(errors(`fn f(x: Nmber) = x`)[0]).toMatch(/^Unknown type 'Nmber'\. Types are Number, String/);
     expect(errors(`fn f(x: Option) = x`)).toEqual(["Option needs 1 type argument, like Option(Number)"]);
     expect(errors(`fn f(x: Number(String)) = x`)).toEqual(["'Number' takes no type arguments"]);
-    expect(errors(`type Number = N`)).toEqual(["'Number' is a built-in type; give your type another name"]);
+    expect(errors(`type Number = N | M`)).toEqual(["'Number' is a built-in type; give your type another name"]);
   });
 
   it("leaves unannotated code gradual", () => {

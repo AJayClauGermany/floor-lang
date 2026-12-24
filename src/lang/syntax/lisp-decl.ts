@@ -35,12 +35,19 @@ function parseDecl(f: Form, src?: string): Decl {
     case "pub": {
       check(f, 2);
       const d = parseDecl(xs[1], src);
-      if (!["fn", "rel", "alias", "fact", "rule", "type", "interface", "actor", "import"].includes(d.k)) fail(f, "pub lets other files import a definition, and there is nothing here to import");
+      if (!["fn", "rel", "alias", "fact", "rule", "type", "typealias", "interface", "actor", "import"].includes(d.k)) fail(f, "pub lets other files import a definition, and there is nothing here to import");
       return { ...d, pub: true, loc };
     }
     case "type": {
       check(f, 3, Infinity);
-      const ctors = xs.slice(2).map(c => c.text === "(" ? fields(c) : { name: name(c), fields: [] });
+      // (type Load (Result String Fault)) is a second name; (type (Load T) …) takes types; (type Event | (Loss [of])) has one constructor
+      const bar = xs[2].text === "|", over = xs[1].text === "(";
+      if (xs.length === 3 && !bar) {
+        const [id, ...ps] = over ? list(xs[1]) : [xs[1]];
+        return { k: "typealias", name: name(id), params: ps.map(name), of: typeExpr(xs[2]), loc };
+      }
+      const ctors = xs.slice(bar ? 3 : 2).map(c => c.text === "(" ? fields(c) : { name: name(c), fields: [] });
+      if (!ctors.length) fail(f, "Expected a constructor");
       return { k, name: name(xs[1]), ctors, loc };
     }
     case "record": {
@@ -354,9 +361,10 @@ export function declaration(d: Decl): string {
   switch (d.k) {
     case "type": {
       if (d.asRecord) return `(record ${d.name} ${paramsText(d.ctors[0].fields, d.ctors[0].types)})`;
-      return compact(`(type ${d.name}`, d.ctors.map(c => c.fields.length
+      return compact(`(type ${d.name}${d.ctors.length === 1 ? " |" : ""}`, d.ctors.map(c => c.fields.length
         ? `(${c.name} ${paramsText(c.fields, c.types).slice(1, -1)})` : c.name));
     }
+    case "typealias": return `(type ${d.params.length ? `(${[d.name, ...d.params].join(" ")})` : d.name} ${typeText(d.of)})`;
     case "fn": {
       const ret = d.ret ? ` : ${typeText(d.ret)}` : "";
       if (d.constant) return compact(`(let ${d.name}${ret}`, [ex(d.body)]);

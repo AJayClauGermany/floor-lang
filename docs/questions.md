@@ -2,7 +2,7 @@
 
 Everything about Floor that waits for a decision, in one place. What needed none is done. Each question has a **suggestion**, so "yes to section 1, except 1.2" is a complete answer. Sizes are S, M and L.
 
-The reasons are behind the links. When a question is answered, the decision goes there and the question leaves this list. The answers so far are in the roadmap's [decisions](relation-roadmap.md#decisions), the last ones in [20](relation-roadmap.md#20-one-way-to-write-each-thing) and [21](relation-roadmap.md#21-tables-belong-to-actors).
+The reasons are behind the links. When a question is answered, the decision goes there and the question leaves this list. The answers so far are in the roadmap's [decisions](relation-roadmap.md#decisions), the last ones in [21](relation-roadmap.md#21-tables-belong-to-actors) and [22](relation-roadmap.md#22-a-type-can-have-a-second-name).
 
 - [1. What the five examples need](#1-what-the-five-examples-need)
 - [2. One notation](#2-one-notation)
@@ -23,12 +23,6 @@ A test can now have [a setup of its own](language.md#a-setup-of-its-own). These 
 *Options:* functions with a name, compared by name; no functions, as now.
 **Suggestion:** yes, for functions with a name. A lambda has nothing to be compared by. (S–M)
 
-**1.3 Can a type have a second name?** To say what a shape means here: `type Load is Result(String, LoadFault)`. Today that line would declare a type with one constructor, called `Result`.
-*Options:*
-- **The same type under another name.** `type Load is Result(…)` means that whenever there is only one thing on the right. A type with one constructor is then always written `record`.
-- **A new type with the same shape**, which can't be mixed with the first. `record Celsius(value: Number)` does this today.
-**Suggestion:** the first, with parameters allowed (`type Load(T) is Result(T, LoadFault)`). The second is there already. (S–M)
-
 ## 2. One notation
 
 **Should Floor have one notation?** Every new form is designed, printed and tested in nine. All 92 example programs use one of them.
@@ -47,7 +41,7 @@ A test can now have [a setup of its own](language.md#a-setup-of-its-own). These 
 
 ## 4. Later
 
-These can wait, and most should: 1.1 and 1.3 may answer some of them. They keep their suggestions.
+These can wait, and most should: 1.1 may answer some of them. They keep their suggestions.
 
 | | What | Suggestion | Waits for | Size |
 |---|---|---|---|---|
@@ -55,7 +49,7 @@ These can wait, and most should: 1.1 and 1.3 may answer some of them. They keep 
 | 4.2 | [Hypothetical queries](foundations.md#23-higher-order-logic-in-three-strengths): `why not p assuming q` | The mechanism is there: a run with other facts. It needs a way to ask in the console | | M |
 | 4.3 | **Find a plan**: [`choose`](effects.md#next-steps), or several [stable models](logics.md#what-to-do-next-cheapest-first) | Try many (1.1) finds one when there are few candidates. This is for when there are too many | 1.1 | L |
 | 4.4 | [Failure as facts](foundations.md#44-failure-as-facts-links-monitors-and-supervisors): a supervisor written as rules | Next in line after this list. [Events](language.md#events) show the way | | M |
-| 4.5 | [Type parameters and function types](foundations.md#12-parametric-types): `type Tree(a)`, `(Number) -> Number` | With 1.3. `Option` and `Result` have parameters already | 1.3 | M |
+| 4.5 | [Type parameters and function types](foundations.md#12-parametric-types): `type Tree(a)`, `(Number) -> Number` | [Second names](language.md#a-second-name-for-a-type) have parameters, and so do `Option` and `Result`. For new types, wait for an example that needs one | | M |
 | 4.6 | [Totality](foundations.md#11-totality-functions-that-rules-call-must-terminate): a rule can't call a function that may never end | Less pressing, now that a runaway loop is stopped | | M |
 | 4.7 | [Effects in interfaces](effects.md#next-steps), and [warnings about who can affect whom](foundations.md#45-object-capabilities) | Two programs have an interface. Wait for more | | S each |
 | 4.8 | [Catch-all handlers](foundations.md#42-catch-all-handlers-and-forwarding) and [protocols](foundations.md#46-protocols-which-messages-in-which-order) | Wait for an example | | M each |

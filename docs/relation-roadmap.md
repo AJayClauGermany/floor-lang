@@ -318,6 +318,16 @@ Asked, and answered with "not now". Each can come back with an example that need
 - **An actor sees its own changes at once**, in its tables as in its state, when it uses its own name for them. By the full name, and in rules, a table is as it was when the tick began. So two messages can no longer both pass one check, and the warning about that is gone.
 - **Left:** actors inside actors, which wait for an example.
 
+### 22. A type can have a second name
+
+**Decided:** `type Load(T) is Result(T, LoadFault)` is another name for that type, as `relation name is other` is for a relation. [The reference](language.md#a-second-name-for-a-type) has the rules.
+
+- **One thing after `is` is a type, several with `|` are constructors.** So a type with one constructor is written `record`, which was the shorter way already. `type Event is | Storm` is there for one whose constructor has another name.
+- **It adds no kind of type.** Each use is written out before anything else reads the program ([type-names.ts](../src/lang/semantics/type-names.ts)). A type that can't be mixed with another of its shape was there already: a `record`.
+- **It breaks** `type Pair is Pair(left, right)`, which only a few tests here used. The error says to write a `record`, and files that pin `syntax: 3` still run.
+- **It found a trap:** `type X is Number | String` quietly declared two constructors with the names of types. That is an error now, and says to write brackets.
+- **Left:** types of your own with parameters, `type Tree(T) is Leaf | Node(…)`, which wait for an example.
+
 ## Progress
 
 `npm test` covers the implemented examples and the stage 3a prototype.

@@ -748,7 +748,7 @@ Used in handlers, `at` blocks and `when` blocks.
 
 <!--
 ```floor
-type Event is Storm
+type Event is Storm | Calm
 fn budget() is 100
 fact spent("rope", 120)
 rule total(sum([c for spent(_, c)])) if spent(_, _)
@@ -788,7 +788,7 @@ test "state follows inputs" {
 }
 ```
 
-`record Pair(left: Number, right: Number)` is shorthand for `type Pair is Pair(left: Number, right: Number)`. `Pair(1, 2)` is a named record, distinct from the anonymous record `{left: 1, right: 2}`. Both support field access and structural equality. Records can be stored in relation rows but cannot be spawned or messaged.
+`record Pair(left: Number, right: Number)` is a type with one constructor, which has the same name. `Pair(1, 2)` is a named record, distinct from the anonymous record `{left: 1, right: 2}`. Both support field access and structural equality. Records can be stored in relation rows but cannot be spawned or messaged.
 
 A handler's assignments happen in order, and each sees the ones before it. So a swap keeps the old value in a `let`.
 
@@ -1062,6 +1062,7 @@ actor Savings(owner: String) : Account {
 | `{x: T, y: U}` | records with these fields |
 | `A \| B` | either |
 | a `type`, actor class or interface name | its constructors, its actors |
+| [a second name](#a-second-name-for-a-type) | what the type it stands for has |
 | `Relation`, `Relation(T, …)` | only on a relation's column: it takes relations (with these column types) — see [Relations that take relations](#relations-that-take-relations) |
 
 An annotated place is checked strictly: what flows into it must be known to fit, not just possibly fit. So a value that could be anything, like an unannotated message argument, is an error there, and the message names where it came from:
@@ -1075,6 +1076,30 @@ Where the checker can't see what a value will be, the runtime checks it: every m
 > deposit("lots") to @acct from @f was refused: Savings.deposit expects a Number for amount, but got "lots"
 
 Values are checked all the way in: list elements, record fields (a record must have exactly the declared fields), `Some`'s value, constructor fields with declared types, and the class of an actor reference (an interface accepts any class that implements it).
+
+### A second name for a type
+
+`type Name is` followed by one type gives that type another name. Use it for a shape that comes back, and to fix part of one:
+
+```floor
+type LoadFault is Missing(name: String) | Broken(line: Number)
+type Load(T) is Result(T, LoadFault)
+type Row is [Number]
+type Cell is (Number | String)
+
+fn row(name: String): Load(Row) is if name = "" then Error(Missing("row")) else Ok([len(name), 1])
+
+test "Load is a Result" {
+  expect row("ab").map(r => r.sum()) = Ok(3)
+  expect row("") = Error(Missing("row"))
+}
+```
+
+- **It is only a name.** `Load(Row)` and `Result([Number], LoadFault)` are the same type, and messages from the checker show the second. For a type that can't be mixed with another of the same shape, declare a record: `record Celsius(value: Number)`.
+- `T` stands for a type that each use gives. Only second names have such parameters.
+- With `|` between them, names after `is` are constructors. One of several types is written in brackets, as `Cell` is. A type with one constructor is a [record](#records-and-transitions), or has a `|` in front: `type Event is | Storm`.
+- It can't stand for itself. A type that contains itself has a constructor in between: `type Tree is Leaf | Node(all: [Tree])`.
+- It can be `pub`, and imported like any type. Only annotations can use it: values are made with the constructors of the type it stands for.
 
 ## Effects
 
@@ -1202,6 +1227,7 @@ Version 4 of the default syntax has fewer ways to say the same thing. In a new f
 |---|---|
 | `relation r(x) if q(x)` | `rule r(x) if q(x)` |
 | `relation f(x) => x * 2` | `fn f(x) is x * 2` |
+| `type Pair is Pair(left, right)` | `record Pair(left, right)` |
 | `watch q(x)` | `show q(x)` |
 | `scene "Dawn" { … }` | `at "Dawn" { … }` |
 | `on add(x) => { n: n + x }` | `on add(x) { n := n + x }` |

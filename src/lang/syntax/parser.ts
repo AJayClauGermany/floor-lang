@@ -25,7 +25,7 @@ const NOT_GIVEN = "A test can add facts, actors and 'at' blocks, for itself. Eve
 const example = (word: string, rest: string) => `'${word ? `${word} ` : ""}${rest}'`;
 
 /** Declarations another file can import, and an import that passes on what it brings. */
-const PUBLIC: Decl["k"][] = ["fn", "rel", "alias", "fact", "rule", "type", "interface", "actor", "import"];
+const PUBLIC: Decl["k"][] = ["fn", "rel", "alias", "fact", "rule", "type", "typealias", "interface", "actor", "import"];
 
 export function reservedWords(o: SyntaxOptions): Set<string> {
   const out = new Set<string>(["in", "if"]);
@@ -281,6 +281,37 @@ class Parser {
     });
     const plain = pats.every((p) => p.k === "var");
     return { names, ...(types.some((t) => t) ? { types } : {}), ...(plain ? {} : { pats }) };
+  }
+
+  /**
+   * What `type Name is` is followed by: constructors, or one type to give a second name. `Circle(r) | Square` are
+   * constructors, `Result(String, Fault)` a type. One constructor is a record; `| Loss(of)` says so too.
+   */
+  private typeRest(name: string, params: string[], start: Loc): Decl {
+    const ctors: { name: string; fields: string[]; types?: Annotations }[] = [];
+    const bar = this.isP("|") && !!this.next(), first = this.t;
+    /** `Loss(of)` and `Pair(left: Number)` have fields, `Result(String, Fault)` types. */
+    const fields = () => this.isP("(", this.peek()) && this.peek(2).kind !== "upper" && !["[", "{", "("].some((p) => this.isP(p, this.peek(2)));
+    const several = () => this.err(`One of several types is written in brackets: ${this.o.words.type} ${name} ${this.o.definition === "is" ? "is" : "="} (Number | [Number]). Without them, '|' is between constructors`);
+    const alias = this.t.kind !== "upper" || (this.isP("(", this.peek()) ? !fields() : !this.isP("|", this.peek()) && !this.o.older);
+    if (!bar && alias) {
+      const of = this.typeAtom();
+      if (this.isP("|")) several();
+      return { k: "typealias", name, params, of, loc: this.span(start) };
+    }
+    if (params.length) this.err(`Only a second name for a type can have parameters, like ${this.o.words.type} ${name}(${params.join(", ")}) ${this.o.definition === "is" ? "is" : "="} Option(${params[0]})`, first);
+    do {
+      if (this.t.kind !== "upper" ? ["[", "{", "("].some((p) => this.isP(p)) : this.isP("(", this.peek()) && !fields()) several();
+      const c = this.expectUpper("a constructor name").value;
+      const f = this.isP("(") ? this.typedParams("a field name") : { names: [] };
+      ctors.push({ name: c, fields: f.names, ...(f.types ? { types: f.types } : {}) });
+    } while (this.isP("|") && this.next());
+    const [one] = ctors;
+    if (!bar && ctors.length === 1 && one.fields.length) {
+      this.older("A type with one constructor", `it is a record, '${recordWord(this.o)} ${one.name}(${one.fields.join(", ")})'`, first);
+      if (one.name === name) return { k: "type", name, ctors: [{ name, fields: one.fields, types: one.types }], asRecord: true, loc: this.span(start) };
+    }
+    return { k: "type", name, ctors, loc: this.span(start) };
   }
 
   /** A type: `Number`, `[String]`, `[Number, String]`, `{name: String}`, `Option(Number)`, `Shape | Number`. */
@@ -618,15 +649,9 @@ class Parser {
     if (bareType || this.isWord("type")) {
       if (!bareType) this.next();
       const name = this.expectUpper("a type name").value;
+      const params = this.isP("(") ? (this.next(), this.commaList(")", () => this.expectUpper("a type parameter, like T").value)) : [];
       this.expectDefinition();
-      const ctors: { name: string; fields: string[]; types?: Annotations }[] = [];
-      if (this.isP("|")) this.next();
-      do {
-        const c = this.expectUpper("a constructor name").value;
-        const f = this.isP("(") ? this.typedParams("a field name") : { names: [] };
-        ctors.push({ name: c, fields: f.names, ...(f.types ? { types: f.types } : {}) });
-      } while (this.isP("|") && this.next());
-      return { k: "type", name, ctors, loc: this.span(start) };
+      return this.typeRest(name, params, start);
     }
     if (o.words.fn && this.isWord("fn")) {
       this.next();

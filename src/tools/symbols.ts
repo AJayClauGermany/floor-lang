@@ -123,6 +123,7 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
       case "rule": claim(d.head.rel, "relation"); break;
       case "fact": for (const a of d.atoms) claim(a.rel, "relation"); break;
       case "type": for (const c of d.ctors) claim(c.name, "constructor"); claim(d.name, "type"); break;
+      case "typealias": claim(d.name, "type"); break;
       case "interface": claim(d.name, "interface"); break;
       case "actor": claim(d.name, "class"); break;
       case "import": for (const i of d.items) if (!globals.has(i.as ?? i.name)) {
@@ -322,13 +323,20 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
     });
     return from;
   }
-  function type(t: TypeExpr): void {
+  /** `params`: the types that a second name takes, as in `type Load(T) is Result(T, Fault)`. */
+  function type(t: TypeExpr, params?: Scope): void {
+    const go = (x: TypeExpr) => type(x, params);
     switch (t.k) {
-      case "tname": upper(t.name, find(t.name, t.loc)); t.args.forEach(type); break;
-      case "tlist": type(t.elem); break;
-      case "tfixed": t.items.forEach(type); break;
-      case "trec": t.fields.forEach((f) => type(f.ty)); break;
-      case "tunion": t.alts.forEach(type); break;
+      case "tname": {
+        const at = find(t.name, t.loc), id = params?.find(t.name);
+        if (id) use(id, t.name, "parameter", at); else upper(t.name, at);
+        t.args.forEach(go);
+        break;
+      }
+      case "tlist": go(t.elem); break;
+      case "tfixed": t.items.forEach(go); break;
+      case "trec": t.fields.forEach((f) => go(f.ty)); break;
+      case "tunion": t.alts.forEach(go); break;
     }
   }
   const clause = (d: Pick<Handler, "params" | "pats" | "types" | "guard">, whole: Loc, from: number, scope: Scope) => {
@@ -477,6 +485,15 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
           if (!d.asRecord) { define(c.name, c.name, c.name === d.name ? "type" : "constructor", at, at ?? d.loc); entry(c.name, "constructor", at, at ?? d.loc, o.children); }
           from = names(c.fields, d.loc, at?.end ?? from, new Scope(), c.types);
         }
+        break;
+      }
+      case "typealias": {
+        const loc = find(d.name, d.loc);
+        define(d.name, d.name, "type", loc, d.loc, d.c);
+        entry(d.name, "type", loc, d.loc);
+        const scope = new Scope();
+        names(d.params, d.loc, loc?.end ?? d.loc.offset, scope);
+        type(d.of, scope);
         break;
       }
       case "interface": {

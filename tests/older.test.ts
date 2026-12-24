@@ -13,6 +13,7 @@ const PAIRS: [what: string, older: string, now: string][] = [
   ["rules as relations", "fact r(1)\nrelation s(x) if r(x)", "fact r(1)\nrule s(x) if r(x)"],
   ["functions as relations", "relation sq(x: Number): Number => x * x\nrelation sign(x) if x < 0 => -1\nrelation sign(_) => 1", "fn sq(x: Number): Number is x * x\nfn sign(x) if x < 0 is -1\nfn sign(_) is 1"],
   ["scenes", 'scene "One" { }\ntest "t" { expect now(1) at "One" }', 'at "One" { }\ntest "t" { expect now(1) at "One" }'],
+  ["types with one constructor", "type P is P(x: Number)\nshow P(1).x", "record P(x: Number)\nshow P(1).x"],
   ["watches", "fact r(1)\nwatch r(x)", "fact r(1)\nshow r(x)"],
   ["next states", "actor A() {\n  pub state n is 0\n  state log is []\n  pub on add(x) => { n: n + x, log: [x] }\n}", "actor A() {\n  pub state n is 0\n  state log is []\n  pub on add(x) { n := n + x, log := [x] }\n}"],
   ["next states that swap", "actor A() {\n  state a is 1\n  state b is 2\n  pub on swap() => { a: b, b: a }\n}", "actor A() {\n  state a is 1\n  state b is 2\n  pub on swap() { let next_b is a, a := b, b := next_b }\n}"],
