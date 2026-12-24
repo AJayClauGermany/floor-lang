@@ -18,7 +18,7 @@ export type Word =
   | "actor" | "interface" | "implements" | "state" | "on" | "spawn" | "self"
   | "insert" | "retract" | "emit" | "when" | "now" | "key"
   // contextual: only keywords where nothing else could go, so they can still be names
-  | "prev" | "test" | "expect" | "without" | "once" | "forall"
+  | "prev" | "test" | "expect" | "without" | "given" | "once" | "forall"
   // contextual, inside an expectation
   | "always" | "eventually"
   // contextual, at the start of an import
@@ -85,7 +85,7 @@ export const CLASSIC_WORDS: Record<Word, string> = {
   warn: "warn", watch: "watch", for: "for", actor: "actor", interface: "interface", implements: "implements",
   state: "state", pub: "pub", on: "on", spawn: "spawn", self: "self", insert: "insert",
   retract: "retract", emit: "emit", when: "when", now: "now", key: "key",
-  prev: "prev", test: "test", expect: "expect", without: "without",
+  prev: "prev", test: "test", expect: "expect", without: "without", given: "given",
   once: "once", historically: "historically", since: "since", forall: "forall",
   always: "always", eventually: "eventually", leads_to: "leads to", within: "within", only_after: "only after",
   from: "from", use: "use",
@@ -192,7 +192,7 @@ export const PRESETS: Preset[] = [
         show: "sh", rel: "rl", fact: "ft", rule: "ru", never: "no", warn: "nb", watch: "lo", for: "ea",
         actor: "ac", interface: "tr", implements: "is", state: "st", on: "on", spawn: "mk",
         self: "me", insert: "ad", retract: "rm", emit: "io", when: "on", now: "nw", key: "ky",
-        prev: "pv", test: "ts", expect: "ex", without: "wo", once: "oc", historically: "hs", since: "sn", forall: "fa",
+        prev: "pv", test: "ts", expect: "ex", without: "wo", once: "oc", historically: "hs", since: "sn", given: "gv", forall: "fa",
         always: "al", eventually: "ev", leads_to: "to", within: "wi", only_after: "af",
         from: "fr", use: "us", pub: "pb",
       }),
@@ -528,9 +528,9 @@ export function validate(o: SyntaxOptions): string[] {
   if (o.updates === "words" && (!o.words.insert || !o.words.retract)) errs.push("insert and retract need keywords");
   if (o.implements === "keyword" && !o.words.implements) errs.push("implements needs a keyword");
   // contextual words (key after a column, prev and once before an atom, forall at the start
-  // of a query item, test at the start of a declaration, expect and without inside a test)
+  // of a query item, test at the start of a declaration, expect and without inside a test, given after a test's query)
   // may share a spelling with names
-  const contextual: Word[] = ["key", "prev", "test", "expect", "without", "once", "forall", "always", "eventually", "from", "use", "pub"];
+  const contextual: Word[] = ["key", "prev", "test", "expect", "without", "given", "once", "forall", "always", "eventually", "from", "use", "pub"];
   if (o.older) contextual.push("historically", "since", "within");
   for (const k of contextual) {
     if (!o.words[k]) errs.push(`${k} needs a keyword`);

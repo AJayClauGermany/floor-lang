@@ -46,5 +46,5 @@ test "trust" {
   expect self_reliant(@ana) at "Cara trusts Ana"
   expect not self_reliant(@dov)
   expect not relies_on(@ana, @cara) at "Ben has doubts"
-  without "Ben trusts Cara" { expect not relies_on(@ana, @cara) at "Cara trusts Ana" }
+  expect not relies_on(@ana, @cara) at "Cara trusts Ana" given { without "Ben trusts Cara" }
 }

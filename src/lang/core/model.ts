@@ -143,12 +143,23 @@ export type BodyItem =
 /**
  * An item of a test's query, which can also say when: `items at t` held at a tick of the
  * run. `t` is a tick, or a name that stands for any of them. `sceneName`: the tick was
- * written as the name of an `at` block.
+ * written as the name of an `at` block. And it can say in which world: `item given { setup }`
+ * is asked of another run of the program, with that setup too. A comprehension in a test's
+ * query has these items as well.
  */
 export type TestQuery =
   | BodyItem
   | { k: "forall"; cond: TestQuery[]; then: TestQuery[]; loc: Loc }
-  | { k: "at"; items: TestQuery[]; tick: Expr; sceneName?: string; loc: Loc };
+  | { k: "at"; items: TestQuery[]; tick: Expr; sceneName?: string; loc: Loc }
+  | { k: "given"; items: TestQuery[]; setup: Setup[]; loc: Loc }
+  | Prepared;
+
+/** What the checker makes of `given` and of comprehensions that say when (semantics/worlds.ts). Nothing writes or prints them. */
+export type Prepared =
+  /** A query that is asked in the world with the key `world`. `uses`: the names its setup takes from the rest of the query. `names`: those it may give a value. */
+  | { k: "asked"; world: string; query: string; uses: string[]; names: string[]; loc: Loc }
+  /** `name` is the list of what `head` is, for each answer to `body`. */
+  | { k: "gather"; name: string; head: Expr; body: TestQuery[]; loc: Loc };
 
 // ---------- statements (actor handlers, `at` blocks, `when` blocks) ----------
 
@@ -293,15 +304,19 @@ export interface ImportItem { name: string; as?: string; loc: Loc }
  *   `expect forall asked(c) at t { told(c) at u, u >= t }`  who asks is told, then or later
  *
  * `given` and `without` are the test's own setup: the program is run again from the start,
- * with more facts, actors and input, or without some. They count for everything in the same
- * block, wherever they stand in it. `without` with `items` has a block of its own.
+ * with more facts, actors and input, or without some. They count for the whole test,
+ * wherever they stand in it. One query can have more, for itself: TestQuery's `given`.
  */
 export type TestItem = (
-  | { k: "expect"; neg: boolean; body: TestQuery[]; at?: number; sceneName?: string; over?: "always" | "eventually"; loc: Loc }
+  /** `known`, made by the checker: names that have a value already where the query is asked. */
+  | { k: "expect"; neg: boolean; body: TestQuery[]; at?: number; sceneName?: string; over?: "always" | "eventually"; known?: string[]; loc: Loc }
   | { k: "given"; decl: Given; loc: Loc }
   /** What is left out: the `at` blocks of a tick, or the facts that match one of the patterns. */
-  | { k: "without"; tick?: number; sceneName?: string; facts?: Atom[]; items?: TestItem[]; loc: Loc }
+  | { k: "without"; tick?: number; sceneName?: string; facts?: Atom[]; loc: Loc }
 ) & { c?: Trivia };
+
+/** What makes a world different from the program's own. */
+export type Setup = Extract<TestItem, { k: "given" | "without" }>;
 
 /** What a test can add to the program. */
 export type Given = Extract<Decl, { k: "fact" | "spawn" | "at" }>;

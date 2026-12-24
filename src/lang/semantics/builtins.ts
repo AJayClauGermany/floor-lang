@@ -125,6 +125,10 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
   ["%empty", 1, ([xs]) => list(xs, "empty").length === 0],
   // what a message no clause of its handler matches runs into (semantics/clauses.ts), as in Erlang
   ["%noclause", 2, ([m, xs]) => fail(`No clause of '${str(m, "noclause")}' handles ${str(m, "noclause")}(${list(xs, "noclause").map(show).join(", ")})`)],
+  // a name whose value comes with each world that a test's query asks about (semantics/worlds.ts)
+  ["%hole", 0, () => fail("This name has no value yet")],
+  // the elements of a list with their places, for a comprehension that moments.ts answers
+  ["%indexed", 1, ([xs]) => list(xs, "in").map((x, i) => [i, x])],
   // what the standard library's random functions are made of (lang/std/random.ts)
   ["%random", 1, ([x]) => hash01(key(seed(x)))],
   // for products of many small numbers (lang/std/probability.ts)

@@ -2,9 +2,10 @@
 // the order they are written, one a tick. Tests can name them, also before they are written.
 //
 // A test can have some of its own (model.ts, TestItem). One with a name the program uses
-// takes that one's place, and its tick. A new name comes after the program's last.
+// takes that one's place, and its tick. A new name comes after the program's last. The same
+// goes for what one query has of its own, `q given { … }`.
 
-import { FloorError } from "./errors.ts";
+import { FloorError, type Loc } from "./errors.ts";
 import type { Decl, TestItem, TestQuery } from "./model.ts";
 
 type Scenes = Map<string, number>;
@@ -34,31 +35,31 @@ function inTest(items: TestItem[], outer: Scenes, uses: "names" | "numbers" | un
     const mine = d.scene ? "names" : "numbers";
     if ((uses ??= mine) !== mine) throw new FloorError(`${MIXED}: there are ${uses} already`, d.loc, "syntax");
     if (!d.scene) continue;
-    if (own.has(d.label!)) throw new FloorError(`This test has two 'at' blocks called "${d.label}"`, d.loc, "syntax");
+    if (own.has(d.label!)) throw new FloorError(`There are two 'at' blocks called "${d.label}"`, d.loc, "syntax");
     own.add(d.label!);
     d.tick = scenes.get(d.label!) ?? scenes.size + 1;
     scenes.set(d.label!, d.tick);
   }
-  const at = (name: string, it: TestItem | TestQuery) => {
+  const at = (name: string, loc: Loc) => {
     const tick = scenes.get(name);
-    if (tick === undefined) throw new FloorError(`There is no 'at' block called "${name}"`, it.loc, "syntax");
+    if (tick === undefined) throw new FloorError(`There is no 'at' block called "${name}"`, loc, "syntax");
     return tick;
   };
-  const query = (body: TestQuery[]) => {
-    for (const it of body) {
-      if (it.k === "forall") { query(it.cond); query(it.then); }
-      if (it.k !== "at") continue;
-      if (it.sceneName !== undefined) it.tick = { k: "num", v: at(it.sceneName, it), loc: it.tick.loc };
-      query(it.items);
-    }
+  /** A query, with those in its comprehensions. */
+  const query = (x: unknown): void => {
+    if (!x || typeof x !== "object") return;
+    if (Array.isArray(x)) { x.forEach(query); return; }
+    const it = x as TestQuery;
+    if (it.k === "given") { inTest([...it.setup, { k: "expect", neg: false, body: it.items, loc: it.loc }], scenes, uses); return; }
+    if (it.k === "at" && it.sceneName !== undefined) it.tick = { k: "num", v: at(it.sceneName, it.loc), loc: it.tick.loc };
+    for (const [k, v] of Object.entries(it)) if (k !== "loc") query(v);
   };
   for (const it of items) {
     if (it.k === "expect") {
-      if (it.sceneName !== undefined) it.at = at(it.sceneName, it);
+      if (it.sceneName !== undefined) it.at = at(it.sceneName, it.loc);
       query(it.body);
     } else if (it.k === "without") {
-      if (it.sceneName !== undefined) it.tick = at(it.sceneName, it);
-      if (it.items) inTest(it.items, scenes, uses);
+      if (it.sceneName !== undefined) it.tick = at(it.sceneName, it.loc);
     }
   }
 }

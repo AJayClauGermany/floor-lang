@@ -4,7 +4,7 @@
 // same model. Sugar is chosen here (pipes or method chains, <= and !=, self.field),
 // and comments and blank lines are put back where they were.
 
-import type { Annotations, Arm, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, StateField, Table, Stmt, TestItem, TestQuery, Trivia, TypeExpr } from "../core/model.ts";
+import type { Annotations, Arm, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, Setup, StateField, Table, Stmt, TestItem, TestQuery, Trivia, TypeExpr } from "../core/model.ts";
 import { recordWord, type SyntaxOptions } from "./options.ts";
 import { handlerNames, isEvent } from "../core/rewrite.ts";
 import { sugarSelf, sugarSelfExpr } from "./sugar.ts";
@@ -206,10 +206,7 @@ export class Printer {
     return this.nodes(items, lvl, (it) => {
       const p = this.pad(lvl);
       if (it.k === "given") return this.decl(it.decl, lvl);
-      if (it.k === "without") {
-        const what = `${w.without} ${this.leftOut(it, lvl)}`;
-        return it.items ? this.block(what, this.testItems(it.items, lvl + 1), lvl, false) : [p + what];
-      }
+      if (it.k === "without") return [`${p}${w.without} ${this.leftOut(it, lvl)}`];
       const when = it.sceneName !== undefined ? ` at ${this.strLit(it.sceneName)}` : it.at !== undefined ? ` at ${it.at}` : "";
       return [`${p}${w.expect} ${it.over ? `${w[it.over]} ` : ""}${it.neg ? this.notWord() : ""}${this.query(it.body, lvl)}${when}`];
     });
@@ -219,6 +216,28 @@ export class Printer {
   private shown(body: BodyItem[], lvl: number): string {
     const e = body.length === 1 && body[0].k === "guard" ? body[0].e : null;
     return e && ["if", "let", "match", "lambda"].includes(e.k) ? this.ex(e, { lvl, min: 0, tail: true, oneLine: false }) : this.query(body, lvl);
+  }
+
+  /** Whether text is for a message, where a line break has no place. */
+  private display = false;
+  /** A query for display, on one line. */
+  shownQuery(q: TestQuery[]): string {
+    this.display = true;
+    try { return this.query(q, 0, true); } finally { this.display = false; }
+  }
+  /** What is in the braces of `given`: on the same line, if it is short and has no comments. */
+  private setup(items: Setup[], lvl: number): string {
+    if (this.o.blocks === "indent") {
+      // indentation says nothing inside braces, so what is in there has braces too
+      const { o } = this;
+      this.o = { ...o, blocks: "braces" };
+      try { return this.setup(items, lvl); } finally { this.o = o; }
+    }
+    const lines = this.testItems(items, lvl + 1);
+    const one = (this.display ? items.flatMap(({ c: _, ...it }) => this.testItems([it as Setup], 0)) : lines).map((l) => l.trim()).join(this.display ? " " : "  ");
+    if (this.display) return `{ ${one.replace(/\s*\n\s*/g, " ")} }`;
+    if (one.length <= 70 && !one.includes("\n") && lines.length === items.length && !commented(items)) return `{ ${one} }`;
+    return `{\n${lines.join("\n")}\n${this.pad(lvl)}}`;
   }
 
   /** What a `without` leaves out: `at 3`, `"The storm"`, `clue(0, 0, _)`. */
@@ -425,6 +444,12 @@ export class Printer {
       case "in": return `${this.ex(it.pat, { ...c, min: CMP + 1 })} in ${this.ex(it.e, c)}`;
       case "forall": return `${this.o.words.forall} ${this.query(it.cond, lvl, true)} { ${this.query(it.then, lvl, true)} }`;
       case "at": return `${this.query(it.items, lvl, oneLine, inFor)} at ${it.sceneName !== undefined ? this.strLit(it.sceneName) : this.ex(it.tick, { ...c, min: CMP + 1 })}`;
+      case "given": {
+        const [q] = it.items, whole = q.k === "guard" && q.e.k === "binary" && (q.e.op === "and" || q.e.op === "or");
+        const text = this.query(it.items, lvl, oneLine, inFor);
+        return `${whole ? `(${text})` : text} ${this.o.words.given} ${this.setup(it.setup, lvl)}`;
+      }
+      case "asked": case "gather": return "…";
       case "guard": {
         const e = it.e;
         // Forms the parser would read as something else get parentheses.
@@ -639,4 +664,10 @@ export function numText(v: number): string {
 /** ` ! reads, time`, or nothing when no effects are declared. */
 function effectList(effects: readonly string[] | undefined): string {
   return effects ? ` ! ${effects.join(", ")}` : "";
+}
+
+/** Whether there are comments anywhere in it, which end at the end of a line. */
+function commented(x: unknown): boolean {
+  if (!x || typeof x !== "object") return false;
+  return Object.entries(x).some(([k, v]) => (k === "c" && v ? !!((v as Trivia).before?.some((b) => b !== null) || (v as Trivia).after !== undefined || (v as Trivia).trailing?.length) : k !== "loc" && commented(v)));
 }

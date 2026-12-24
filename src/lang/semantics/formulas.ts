@@ -264,7 +264,7 @@ function compiler(names: Names) {
   const body = (b: BodyItem[]): BodyItem[] => b.flatMap((it) => item(it, b));
   /** Every variable a query may bind, for the queries inside it. */
   const namesIn = (b: BodyItem[]) => [...boundBy(b), ...b.flatMap((it) => (it.k === "guard" && it.e.k === "binary" ? variables(it.e) : (sides(it) ?? []).flatMap(variables)))];
-  const isQuery = (o: Record<string, unknown>) => o.k === "comp" || o.k === "for" || o.k === "when" || o.k === "check" || o.k === "show" || o.k === "rule";
+  const isQuery = (o: Record<string, unknown>) => o.k === "comp" || o.k === "gather" || o.k === "for" || o.k === "when" || o.k === "check" || o.k === "show" || o.k === "rule";
   /** The variables that a part of the program binds for what is inside it. */
   const binds = (o: Record<string, unknown>): Iterable<string> => {
     const pats = (xs: unknown) => (Array.isArray(xs) ? xs : xs ? [xs] : []).flatMap((p) => [...patVars(p as Expr)]);

@@ -35,7 +35,7 @@ This pass also changed Floor in three places:
 | Function symbols (Prolog terms) | Partly | Constructors in facts work, bounded recursion works | Unbounded recursion is cut off at 500 levels of nesting or 200,000 facts |
 | Prolog-style relations | **Partly (new)** | `fn append(xs, ys) = xs ++ ys` runs in every direction: `append(xs, ys, [1, 2])` lists the splits ([equations.md](equations.md)) | A rule's head still runs forwards only; solving stops at what has finitely many answers; no logic variables in data |
 | Higher-order logic (HiLog) | **Runs (new)** | `rule reach(edge, x, y) if edge(x, y)`: a column that takes a relation, specialized for each use before checking ([language.md](language.md#relations-that-take-relations)) | The relation is fixed when the program is written; no relation chosen at run time, stored or returned; a definition has one number of columns |
-| Hypothetical reasoning | Partly | `without at N { ... }` in tests | No "assuming q, does p hold?" inside a query |
+| Hypothetical reasoning | Partly | `p given { fact q }` in tests, [also for many `q`](language.md#other-worlds) | Not in rules or the console yet |
 | Linear logic | Runs (as handlers) | A handler that deletes and inserts is a linear rewrite (see foundations.md §2.4) | Not in rules, by design |
 
 ## The logics that run

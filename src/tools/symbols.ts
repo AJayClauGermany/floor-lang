@@ -281,6 +281,8 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
       } else if (it.k === "bind" || it.k === "in") {
         if (isPattern(it.pat)) patVars(it.pat, out);
         else if (it.k === "bind" && isPattern(it.e)) patVars(it.e, out);
+      } else if (it.k === "given") {
+        bound(it.items, out);
       } else if (it.k === "at") {
         bound(it.items, out);
         if (it.tick.k === "var" && !relNames.has(it.tick)) out.add(it.tick.name);
@@ -293,6 +295,7 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
       switch (it.k) {
         case "atom": atom(it.atom, scope); break;
         case "at": items(it.items, scope); expr(it.tick, scope); break;
+        case "given": items(it.items, scope); testItems(it.setup, scope); break;
         case "not": atom(it.atom, scope); break;
         case "bind": case "in": expr(it.pat, scope); expr(it.e, scope); break;
         case "guard": expr(it.e, scope); break;
@@ -389,8 +392,8 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
   // ---- declarations ----
   const sceneUse = (name: string, within: Loc) => use(`scene ${name}`, name, "scene", find(JSON.stringify(name), within));
   /** What a test adds. It is found where it is used, and isn't part of the outline. */
-  const given = (d: Given) => {
-    const top = new Scope();
+  const given = (d: Given, scope?: Scope) => {
+    const top = new Scope(scope);
     if (d.k === "fact") for (const a of d.atoms) atom(a, top);
     else if (d.k === "at") block(d.block, top);
     else {
@@ -399,19 +402,20 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
       d.args.forEach((a) => expr(a, top));
     }
   };
-  const testItems = (list: readonly TestItem[]) => {
+  /** `scope`: the names of the query that this is the setup of another world for. */
+  function testItems(list: readonly TestItem[], scope?: Scope) {
     for (const it of list) {
       if (it.k === "given") {
         // a test's own block with a name of the program's stands in for it
         if (it.decl.k === "at" && it.decl.scene) sceneUse(it.decl.label!, it.loc);
-        given(it.decl);
+        given(it.decl, scope);
         continue;
       }
       if (it.sceneName !== undefined) sceneUse(it.sceneName, it.loc);
       if (it.k === "expect") query(it.body);
-      else { it.facts?.forEach((a) => query([{ k: "atom", atom: a, loc: a.loc }])); testItems(it.items ?? []); }
+      else it.facts?.forEach((a) => query([{ k: "atom", atom: a, loc: a.loc }], scope));
     }
-  };
+  }
   const entry = (name: string, kind: SymbolKind, loc: Loc | undefined, whole: Loc, into = outline): OutlineItem => {
     const o: OutlineItem = { name, kind, loc: loc ?? { ...whole, end: whole.offset }, whole, children: [] };
     into.push(o);

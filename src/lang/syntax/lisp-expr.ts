@@ -1,6 +1,7 @@
-import type { Annotations, Arm, BinOp, Expr, TypeExpr } from "../core/model.ts";
-import { body, goals } from "./lisp-body.ts";
-import { block, check, fail, head, list, name, str, type Form } from "./lisp-reader.ts";
+import type { Annotations, Arm, BinOp, BodyItem, Expr, TypeExpr } from "../core/model.ts";
+import { body } from "./lisp-body.ts";
+import { testBody, testGoal } from "./lisp-decl.ts";
+import { asking, block, check, fail, head, list, name, str, type Form } from "./lisp-reader.ts";
 
 function simple(f: Form): string {
   const n = name(f);
@@ -161,7 +162,7 @@ function application(f: Form): Expr {
       return { k: "lookup", rel: name(a), keys: items.slice(2).map(expr), loc };
     case "comp":
       check(f, 3, Infinity);
-      return { k: "comp", head: expr(a), body: body(items.slice(2)), loc };
+      return { k: "comp", head: expr(a), body: asking ? testBody(items.slice(2)) as BodyItem[] : body(items.slice(2)), loc };
     case "interpolate":
       return { k: "str", parts: items.slice(1).map(p => p.text.startsWith('"') ? str(p) : expr(p)), loc };
     case ".":
@@ -280,6 +281,6 @@ export function ex(e: Expr): string {
       return flat.length > 64 ? block(`(match ${subject}`, arms) : flat;
     }
     case "lookup": return form("lookup", [e.rel, ...e.keys.map(ex)]);
-    case "comp": return form("comp", [ex(e.head), ...goals(e.body)]);
+    case "comp": return form("comp", [ex(e.head), ...e.body.map(testGoal)]);
   }
 }

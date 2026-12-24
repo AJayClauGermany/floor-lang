@@ -1,8 +1,8 @@
 # Open questions
 
-Everything about Floor that waits for a decision, in one place. What needed none is done. Each question has a **suggestion**, so "yes to section 1, except 1.2" is a complete answer. Sizes are S, M and L.
+Everything about Floor that waits for a decision, in one place. What needed none is done. Each question has a **suggestion**, so "yes to section 2, except 2.3" is a complete answer. Sizes are S, M and L.
 
-The reasons are behind the links. When a question is answered, the decision goes there and the question leaves this list. The answers so far are in the roadmap's [decisions](relation-roadmap.md#decisions), the last ones in [22](relation-roadmap.md#22-a-type-can-have-a-second-name) and [23](relation-roadmap.md#23-one-notation).
+The reasons are behind the links. When a question is answered, the decision goes there and the question leaves this list. The answers so far are in the roadmap's [decisions](relation-roadmap.md#decisions), the last ones in [23](relation-roadmap.md#23-one-notation) and [24](relation-roadmap.md#24-a-test-can-try-many-worlds).
 
 - [1. What the five examples need](#1-what-the-five-examples-need)
 - [2. Small ones](#2-small-ones), raised by the exercises
@@ -12,13 +12,9 @@ The reasons are behind the links. When a question is answered, the decision goes
 
 ## 1. What the five examples need
 
-A test can now have [a setup of its own](language.md#a-setup-of-its-own). These build on it.
+A test can now have [a setup of its own](language.md#a-setup-of-its-own) and [try many worlds](language.md#other-worlds). One question is left.
 
-**1.1 Can a test try many?** The same setup once for each answer to a query, and then ask which of them work. It would find a story's missing scene, a puzzle's bad clue and a strategy's worst opponent. **[The design](try-many.md)** has all five examples side by side, with their answers.
-*Options:* a query asked in another world, `knows(@dov, _) given { at "Choice" { who <- go(to) } }`; or `for query` at the start of a test, with or without a way to keep rows of each run.
-**Suggestion:** the first. With it come [three smaller decisions](try-many.md#to-decide): the word, whether `without … { expect … }` goes, and whether a test can ask what was rejected. (M)
-
-**1.2 Can a fact hold a function that has a name?** `Player(copy)` works and `fact strategy(copy)` doesn't, so the dilemma [names every strategy twice](core.md#smaller-a-strategy-in-a-fact).
+**1.1 Can a fact hold a function that has a name?** `Player(copy)` works and `fact strategy(copy)` doesn't, so the dilemma [names every strategy twice](core.md#smaller-a-strategy-in-a-fact).
 *Options:* functions with a name, compared by name; no functions, as now.
 **Suggestion:** yes, for functions with a name. A lambda has nothing to be compared by. (S–M)
 
@@ -34,13 +30,13 @@ A test can now have [a setup of its own](language.md#a-setup-of-its-own). These 
 
 ## 3. Later
 
-These can wait, and most should: 1.1 may answer some of them. They keep their suggestions.
+These can wait, and most should. They keep their suggestions.
 
 | | What | Suggestion | Waits for | Size |
 |---|---|---|---|---|
-| 3.1 | **Give a rule an input**: ten puzzles carry a name through every row ([example](exercism.md#4-a-rule-cant-be-given-an-input)) | [A setup of its own](language.md#a-setup-of-its-own) covers tests. A function that asks a rule needs more | | L |
-| 3.2 | [Hypothetical queries](foundations.md#23-higher-order-logic-in-three-strengths): `why not p assuming q` | The mechanism is there: a run with other facts. It needs a way to ask in the console | | M |
-| 3.3 | **Find a plan**: [`choose`](effects.md#next-steps), or several [stable models](logics.md#what-to-do-next-cheapest-first) | Try many (1.1) finds one when there are few candidates. This is for when there are too many | 1.1 | L |
+| 3.1 | **Give a rule an input**: ten puzzles carry a name through every row ([example](exercism.md#4-a-rule-cant-be-given-an-input)) | [A query in another world](language.md#other-worlds) covers tests: `solution(x) given { fact puzzle("…") }`. A function that asks a rule needs more | | L |
+| 3.2 | [Hypothetical queries](foundations.md#23-higher-order-logic-in-three-strengths): `why not p assuming q` | The same form as in tests, `knows(@dov, s) given { … }`, [in the console](try-many.md#what-else-it-settles) and with `why not` in front of it | | M |
+| 3.3 | **Find a plan**: [`choose`](effects.md#next-steps), or several [stable models](logics.md#what-to-do-next-cheapest-first) | [Trying many](try-many.md) finds one when there are few candidates. This is for when there are too many | An example with too many | L |
 | 3.4 | [Failure as facts](foundations.md#44-failure-as-facts-links-monitors-and-supervisors): a supervisor written as rules | Next in line after this list. [Events](language.md#events) show the way | | M |
 | 3.5 | [Type parameters and function types](foundations.md#12-parametric-types): `type Tree(a)`, `(Number) -> Number` | [Second names](language.md#a-second-name-for-a-type) have parameters, and so do `Option` and `Result`. For new types, wait for an example that needs one | | M |
 | 3.6 | [Totality](foundations.md#11-totality-functions-that-rules-call-must-terminate): a rule can't call a function that may never end | Less pressing, now that a runaway loop is stopped | | M |

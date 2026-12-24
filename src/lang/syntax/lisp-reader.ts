@@ -7,6 +7,14 @@ export interface Form {
   loc: Loc;
 }
 
+/** Whether a test's query is being read: then `at` and `given` are goals in a comprehension too. */
+export let asking = false;
+export function whileAsking<T>(read: () => T, on = true): T {
+  const saved = asking;
+  asking = on;
+  try { return read(); } finally { asking = saved; }
+}
+
 export function fail(f: Form, message: string): never {
   throw new FloorError(message, f.loc, "syntax");
 }

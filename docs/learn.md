@@ -319,6 +319,11 @@ test "a new customer, and no price for bread" {
   at 5 { @cy <- want("pie", 2) }
   expect sold("pie", 2, _) and not sold("bread", _, _)
 }
+// Or one query can: `given` asks it in another world, once for each value that
+// the rest of the query gives the names in the braces.
+test "bread needs its price" {
+  expect [item for price(item, _), not sold("bread", _, _) given { without price(item, _) }] = ["bread"]
+}
 
 // ── 11. Imports ──────────────────────────────────────────────────
 // `from … use …` lists the names to bring in, from a library (a bare name)

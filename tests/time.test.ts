@@ -75,10 +75,9 @@ test "both are seen" {
   expect seen(who)
 }
 test "without ann" {
-  without at 1 {
-    expect not seen("ann")
-    expect seen("bob")
-  }
+  without at 1
+  expect not seen("ann")
+  expect seen("bob")
 }
 test "wrong" {
   expect seen("cid")
@@ -115,7 +114,7 @@ describe("test blocks", () => {
   });
 
   it("rejects a missing at block, a bad query and a repeated name", () => {
-    const errs = errorsOf(`relation r(x)\ntest "a" { without at 7 { expect r(1) } }\ntest "a" { expect q(1) }`);
+    const errs = errorsOf(`relation r(x)\ntest "a" { expect r(1) given { without at 7 } }\ntest "a" { expect q(1) }`);
     expect(errs.some((e) => /no 'at 7' block/.test(e))).toBe(true);
     expect(errs.some((e) => /q/.test(e))).toBe(true);
     expect(errs.some((e) => /"a"|twice|same name/.test(e))).toBe(true);

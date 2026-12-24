@@ -42,7 +42,7 @@ What has been built and tested so far points to the same structure under each ro
 | Function value | A callable computation. | A functional relation, called with its inputs. | Implemented as closures; not storable in rows |
 | Relation value | A relationship queried, composed or passed. | A reference to a live relation. | Implemented at compile time (stage 1); at run time, research |
 | Constraint value | A condition restricting assignments. | A relation of the assignments it admits. | Research |
-| Hypothetical world | A consistent set of assignments or assumptions. | A world id joined to everything that holds in it. | Implemented as data and library definitions (`possibly`, `necessarily`), and in tests as [a setup of its own](language.md#a-setup-of-its-own) |
+| Hypothetical world | A consistent set of assignments or assumptions. | A world id joined to everything that holds in it. | Implemented as data and library definitions (`possibly`, `necessarily`), and in tests by running the program again ([other worlds](language.md#other-worlds)) |
 
 The conceptual progression, with what Floor can say about each step today:
 
@@ -288,7 +288,7 @@ Asked, and answered with "not now". Each can come back with an example that need
 - **A named block replaces** the program's with that name, at its tick. A new name comes after the program's last.
 - **Checked like the program.** An error in a setup is found before anything runs. What a test adds is not there for the program, or for another test.
 - **Used by** the story, which now also asks what would happen if Ben stayed or Ana went herself, and five of the exercises, whose cases no longer share one timeline.
-- **Left:** [trying many](questions.md#1-what-the-five-examples-need).
+- **Left:** trying many, which is [decision 24](#24-a-test-can-try-many-worlds).
 
 ### 20. One way to write each thing
 
@@ -336,6 +336,18 @@ Asked, and answered with "not now". Each can come back with an example that need
 - **A new form is designed once.** It looks the same in the others, which share a parser and a printer with it. Lisp has its own, and may say that it can't write something. [What a new form needs](syntax-survey.md#adding-a-form) is short.
 - **The layer stays.** That meaning doesn't depend on notation is what lets older versions run, and what lets the tools ignore how a program is written.
 - **Left:** removing them. That is worth doing when one of them gets in the way, and not before.
+
+### 24. A test can try many worlds
+
+**Decided:** `q given { … }` in a test asks `q` of another run of the program, one with that setup. A name in the setup that the rest of the query gives values makes one world for each. [Reference](language.md#other-worlds), and [the reasons](try-many.md).
+
+- **One form, and the rest was there.** *All*, *which* and *how many* are `forall`, a comprehension and `len`. In a test, comprehensions can say `at` now, as well as `given`.
+- **`without … { expect … }` went**: it was a second way to say this. A file that pins `syntax: 3` can still use it, and `--convert` rewrites it.
+- **`rejected(message)`** joins `received` and `emitted`, for tests and questions from outside. Without it, a test couldn't tell a rejected scene from one where nothing happened.
+- **Counted first.** A test can ask about 1,000 worlds, unless its host says otherwise. One that asks about more fails before any of them runs.
+- **An error isn't a "no".** A world that breaks fails the test, and says for which values.
+- **It costs** 1 to 6 ms a world in the five examples: the program is compiled once for each `given`, and the values go in when a run starts.
+- **Left:** the same question [in the console](questions.md#3-later).
 
 ## Progress
 

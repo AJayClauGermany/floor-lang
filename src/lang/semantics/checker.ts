@@ -6,7 +6,7 @@
 
 import { collectAliases, resolveAliases } from "./aliases.ts";
 import { lower, lowerInput } from "./lower.ts";
-import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, Stmt, TestItem, TypeExpr } from "../core/model.ts";
+import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, Stmt, TypeExpr } from "../core/model.ts";
 import { Interp, boundBy, exprRelations, isEmptyCall, isPattern, patVars, prevRel, refs, type Plan } from "./interp.ts";
 import { byPlace, FloorError, lineOf, type Loc } from "../core/errors.ts";
 import { BUILTINS, BUILTIN_CTORS } from "./builtins.ts";
@@ -26,8 +26,8 @@ import { checkOffers, type Offer } from "./offers.ts";
 import { findDemand } from "./demand.ts";
 import { expandTypeNames, namesIn } from "./type-names.ts";
 import { MAX_FACTS, TupleSet } from "./tuples.ts";
-import { plan as planMoments, timed } from "./moments.ts";
-import { inWorld, plain, worldKey, worldsOf, type World } from "./worlds.ts";
+import { asksOf, compiledExpect, plan as planMoments, timed, timelinesOf } from "./moments.ts";
+import { inWorld, isCase, plain, worldKey, worldsOf, type World } from "./worlds.ts";
 
 /** prev: a hidden input holding another relation as it was at the end of the previous tick */
 export type RelKind = "base" | "derived" | "state" | "kind" | "clock" | "event" | "prev";
@@ -172,7 +172,15 @@ export interface CheckOptions {
   /** They are only a tool's, which shows any effect: a program can name more in its front matter. */
   listed?: boolean;
   /** This is a program as one of its tests sees it (worlds.ts): `without` leaves out some of its facts. */
-  inTest?: { without(rel: string, row: Value[], loc: Loc): boolean };
+  inTest?: {
+    /** Facts it leaves out. */
+    without(rel: string, row: Value[], loc: Loc): boolean;
+    /** Whether something is written in its setup. */
+    own(loc: Loc): boolean;
+    /** The names in it whose values come with each case, and the patterns of facts to leave out that depend on them. */
+    uses: string[];
+    cases: Atom[];
+  };
 }
 
 export interface CompiledProgram {
@@ -227,6 +235,8 @@ export interface CompiledProgram {
   builtins?: ReadonlyMap<string, string>;
   /** The program as some of a test's expectations see it: compiled again, with the test's setup (worlds.ts). */
   world(w: World): CompiledProgram;
+  /** For a world whose setup has names from a query (`World.uses`): the program with values for them, in that order. Give them again before asking an earlier run anything. */
+  cases?: (values: Value[]) => CompiledProgram;
   /** The same program with one more relation worked out where it is used: one of `interp.demand.candidates` (demand.ts). */
   unlist(rel: string): CompiledProgram;
 }
@@ -301,11 +311,10 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   const aliasError = (e: FloorError) => { e.phase = "check"; errors.push(e); };
   const source = ast;
   // An expectation that a test adds something for is checked in a world of its own (worlds.ts), at the end.
-  const worlds = opts.inTest ? [] : ast.decls.flatMap((d) => (d.k === "test" ? worldsOf(d) : []));
-  if (worlds.some((w) => !plain(w))) {
-    const here = new Set(worlds.filter((w) => !w.given.length).flatMap((w) => w.expects));
-    const expects = (items: TestItem[]): TestItem[] => items.flatMap((it) => (it.k === "without" ? expects(it.items ?? []) : it.k === "expect" && here.has(it) ? [it] : []));
-    ast = { ...ast, decls: ast.decls.map((d) => (d.k === "test" ? { ...d, items: expects(d.items) } : d)) };
+  let worlds: World[] = [];
+  if (!opts.inTest) {
+    attempt(() => { worlds = worldsOf(ast); });
+    if (worlds.length) ast = { ...ast, decls: ast.decls.map((d) => (d.k === "test" ? { ...d, items: worlds.flatMap((w) => (w.test === d && !w.given.length && !w.asks ? w.expects : [])) } : d)) };
   }
   // An actor's own tables become relations that say whose each row is (owned.ts). Linking has done it already, if there was any.
   ast = writeOutTables(ast);
@@ -760,30 +769,40 @@ const { name, less } = asNamed(e.rel, e.keys);
 
   // ---- pass 6: facts ----
   const facts: { rel: string; tuple: Value[]; loc: Loc }[] = [];
-  const byKey = new Map<string, { tuple: Value[]; loc: Loc }>(); // keyed relations: rel and key -> its fact
+  type ByKey = Map<string, { tuple: Value[]; loc: Loc }>; // keyed relations: rel and key -> its fact
+  const byKey: ByKey = new Map();
+  /** Whether a fact is one more. Throws if another has its key. */
+  const admit = (a: (typeof facts)[number], byKey: ByKey): boolean => {
+    const keys = rels.get(a.rel)!.keys;
+    if (!keys) return true;
+    const k = a.rel + "\u0001" + keys.map((i) => key(a.tuple[i])).join("\u0001");
+    const other = byKey.get(k);
+    if (other) {
+      if (tupleKey(other.tuple) === tupleKey(a.tuple)) return false; // the same row twice: a set holds it once
+      throw new FloorError(`'${a.rel}' has one row per ${keys.map((i) => rels.get(a.rel)!.cols[i]).join(" and ")}, but this fact repeats the key of the fact on ${lineOf(other.loc)}`, a.loc);
+    }
+    byKey.set(k, a);
+    return true;
+  };
+  const inCases: Atom[] = []; // facts whose values depend on the case
+  const rowOf = (a: Atom) => a.args.map((x) => {
+    const v = interp.eval(x, globalEnv, {});
+    if (isFn(v)) throw new FloorError("Facts can't store functions", x.loc);
+    return v;
+  });
   for (const d of ast.decls) {
     if (d.k !== "fact" || effectBad.has(d)) continue;
     for (const a of d.atoms) {
       attempt(() => {
         if (rels.get(a.rel)?.kind !== "base") return;
-        const tuple = a.args.map((x) => {
-          if (x.k === "wild") throw new FloorError(`Facts can't contain ${q("wild")}: every column needs a value`, x.loc);
-          const v = interp.eval(x, globalEnv, {});
-          if (isFn(v)) throw new FloorError("Facts can't store functions", x.loc);
-          return v;
-        });
+        const wild = a.args.find((x) => x.k === "wild");
+        if (wild) throw new FloorError(`Facts can't contain ${q("wild")}: every column needs a value`, wild.loc);
+        if (opts.inTest && isCase(a, opts.inTest.uses)) { inCases.push(a); return; }
+        const tuple = rowOf(a);
         if (opts.inTest?.without(a.rel, tuple, a.loc)) return;
-        const keys = rels.get(a.rel)!.keys;
-        if (keys) {
-          const k = a.rel + "\u0001" + keys.map((i) => key(tuple[i])).join("\u0001");
-          const other = byKey.get(k);
-          if (other) {
-            if (tupleKey(other.tuple) === tupleKey(tuple)) return; // the same row twice: a set holds it once
-            throw new FloorError(`'${a.rel}' has one row per ${keys.map((i) => rels.get(a.rel)!.cols[i]).join(" and ")}, but this fact repeats the key of the fact on ${lineOf(other.loc)}`, a.loc);
-          }
-          byKey.set(k, { tuple, loc: a.loc });
-        }
-        facts.push({ rel: a.rel, tuple, loc: a.loc });
+        const f = { rel: a.rel, tuple, loc: a.loc };
+        // whether two facts clash depends on the case, if there are any
+        if (opts.inTest?.uses.length || admit(f, byKey)) facts.push(f);
       });
     }
   }
@@ -792,7 +811,8 @@ const { name, less } = asNamed(e.rel, e.keys);
   for (const d of ast.decls) {
     if (d.k !== "test") continue;
     for (const it of d.items) {
-      if (it.k === "expect") attempt(() => { if (timed(it.body)) planMoments(it.body, new Set(), interp); else interp.plan(it.body as BodyItem[], new Set()); });
+      // one that asks about other worlds is planned with theirs, at the end
+      if (it.k === "expect" && !asksOf(it.body).length) attempt(() => { if (timed(it.body)) planMoments(it.body, new Set(it.known), interp); else interp.plan(it.body as BodyItem[], new Set(it.known)); });
     }
   }
   // `without` must leave something out
@@ -804,7 +824,7 @@ const { name, less } = asNamed(e.rel, e.keys);
     if (!info) throw new FloorError(interp.unknownRel(atom.rel), a.loc);
     if (info.arity !== atom.args.length) throw new FloorError(wrongColumns(atom.rel, info.arity, atom.args), a.loc);
     return facts.filter((f) => {
-      if (f.rel !== atom.rel) return false;
+      if (f.rel !== atom.rel || opts.inTest?.own(f.loc)) return false;
       const row = new TupleSet(info.arity);
       row.add(f.tuple);
       return interp.solutions([{ k: "atom", atom, loc: a.loc }], globalEnv, { db: { get: () => row } }).length > 0;
@@ -984,11 +1004,13 @@ const { name, less } = asNamed(e.rel, e.keys);
     if (!p) {
       // tests that leave out the same see the same world
       const same = worlds.filter((x) => worldKey(x) === id);
-      const left = new Set(same[0].without.flatMap((x) => (x.facts ?? []).flatMap((a) => dropped.get(a) ?? [])));
+      const [{ test, given, uses, without: out }] = same;
+      const some = out.flatMap((x) => x.facts ?? []);
+      const left = new Set(some.flatMap((a) => (isCase(a, uses) ? [] : dropped.get(a) ?? [])));
       // a fact the test adds stays, also if the program has the same one
-      const ownFact = (at: number) => same[0].given.some((d) => at >= d.loc.offset && at < d.loc.end);
-      const without = (rel: string, row: Value[], loc: Loc) => left.has(rowKey(rel, row)) && !(loc.file === same[0].test.loc.file && ownFact(loc.offset));
-      p = compileProgram(inWorld(source, same), frontend, { ...opts, inTest: { without } });
+      const own = (loc: Loc) => loc.file === test.loc.file && given.some((d) => loc.offset >= d.loc.offset && loc.offset < d.loc.end);
+      const without = (rel: string, row: Value[], loc: Loc) => left.has(rowKey(rel, row)) && !own(loc);
+      p = compileProgram(inWorld(source, same), frontend, { ...opts, inTest: { without, own, uses, cases: some.filter((a) => isCase(a, uses)) } });
       if (prog.steps !== undefined) p.steps = prog.steps;
       compiledWorlds.set(id, p);
     }
@@ -1014,6 +1036,18 @@ const { name, less } = asNamed(e.rel, e.keys);
     ...(opts.builtins ? { builtins: opts.builtins } : {}),
   };
 
+  if (opts.inTest?.uses.length) {
+    const { uses, cases, own } = opts.inTest;
+    const holes = uses.map((n) => interp.globals.get(`%${n}`) as Closure);
+    prog.cases = (values) => {
+      holes.forEach((f, i) => { f.constant = { value: interp.adopt(values[i]) }; });
+      interp.allow();
+      const left = new Set(cases.flatMap(matching)), byKey: ByKey = new Map();
+      const all = [...facts.filter((f) => own(f.loc) || !left.has(rowKey(f.rel, f.tuple))), ...inCases.map((a) => ({ rel: a.rel, tuple: rowOf(a), loc: a.loc }))];
+      return { ...prog, facts: all.filter((f) => admit(f, byKey)) };
+    };
+  }
+
   // ---- pass 9: types (reports only errors that will certainly happen) ----
   const typed = inferTypes(prog);
   if (typed.errors.length) throw new CompileErrors(dedupe(typed.errors.map((e) => inDefinition(e, generic))));
@@ -1027,13 +1061,23 @@ const { name, less } = asNamed(e.rel, e.keys);
   // what tests add has to make sense too, each in its own world
   const seen = new Set<string>(), inTests: FloorError[] = [], problems: FloorError[] = [];
   for (const w of worlds) {
-    if (!w.given.length || seen.has(worldKey(w))) continue;
+    if ((!w.given.length && !w.asks) || seen.has(worldKey(w))) continue;
     seen.add(worldKey(w));
     const inside = (e: FloorError) => !!e.loc && e.loc.file === w.test.loc.file && e.loc.offset >= w.test.loc.offset && e.loc.offset < w.test.loc.end;
     try { inTests.push(...world(w).warnings.filter(inside)); } catch (e) {
       if (!(e instanceof CompileErrors)) throw e;
       problems.push(...e.errors.map((x) => (inside(x) ? x : new FloorError(`With what this test adds, the program doesn't compile: ${x.message}${x.loc ? ` (on ${lineOf(x.loc)})` : ""}`, w.test.loc, x.phase))));
     }
+  }
+  if (problems.length) throw new CompileErrors(dedupe(problems.map((e) => {
+    // a name that would have to be the query's
+    const one = e.loc && worlds.some((w) => [w.asks, w.written[0]?.body[0]].some((x) => x?.k === "given" && x.setup.some((s) => e.loc!.offset >= s.loc.offset && e.loc!.offset < s.loc.end)));
+    return one && /^Unknown name '\w+'$/.test(e.message) ? new FloorError(`${e.message}. In the setup of another world, a name needs a value from the rest of the query, like ${/'(\w+)'/.exec(e.message)![1]} in [1, 2, 3]`, e.loc, "check") : e;
+  })));
+  const timelines = timelinesOf(prog);
+  for (const w of worlds) for (const it of w.expects) {
+    if (!asksOf(it.body).length) continue;
+    try { planMoments(compiledExpect(world(w), it).body, new Set(it.known), world(w).interp, timelines); } catch (e) { if (!(e instanceof FloorError)) throw e; problems.push(e); }
   }
   if (problems.length) throw new CompileErrors(dedupe(problems));
   prog.warnings = [...typed.warnings, ...inTests].sort((a, b) => byPlace(a.loc, b.loc));

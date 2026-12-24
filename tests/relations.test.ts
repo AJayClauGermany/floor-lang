@@ -54,8 +54,8 @@ describe("records, actors and scenes", () => {
     at "After" {}
     test "simultaneous" {
       expect setting(Pair(2, 1)) at "Swap"
-      without "Swap" { expect setting(Pair(1, 2)) at "After" }
-      without "After" { expect now(3) at "After" }
+      expect setting(Pair(1, 2)) at "After" given { without "Swap" }
+      expect now(3) at "After" given { without "After" }
     }
   `;
 

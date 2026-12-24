@@ -16,6 +16,8 @@ Two questions, asked together: **what do the [five examples](purpose.md#five-des
 | Game | How often does a tank beat two scouts? | Works in rules, with a column for the run in every one. With actors, only a host can run it 200 times |
 | Puzzle | Take a clue away: is there still one solution? | Counting solutions works. Taking the clue away means editing the program and running it again by hand |
 
+**Since then** a test can [change its own beginning and try many](#built-since-try-many), which answers all but the strategy in a fact.
+
 The last column has one cause. **A program is one world with one timeline**, and "what if?" needs another. There were three ways round it: a column for the world in every rule, a second copy of the program, or JavaScript.
 
 Tests show it most. They feel odd because a test can only look at the one story its file tells. Two tests that need different beginnings have to share a timeline, so the exercises with an actor push every case through one list of scenes.
@@ -43,21 +45,16 @@ test "Dov hears of it if Ben goes to the harbour" {
 ```
 
 - `fact`, `spawn` and `at` add to the program. A scene with the same name replaces the program's.
-- `without` leaves out a scene, as now, or facts.
-- The program is run again from the start, as `without` does today. So nothing in a test can touch the real run, and nothing about ticks, rules or actors changes.
+- `without` leaves out a scene, or facts.
+- The program is run again from the start. So nothing in a test can touch the real run, and nothing about ticks, rules or actors changes.
 
-### Then: try many
+### Built since: try many
 
-**Since then** this has [a design](try-many.md), which writes it another way. This was the first sketch.
-
-The same, once for each answer to a query, and ask which of them work:
+The same, once for each answer to a query, and ask which of them work. A test's query can be asked [in another world](language.md#other-worlds):
 
 ```floor sketch
-test "who has to go where" {
-  for who in [@ana, @ben, @dov], to in ["village", "harbour", "lighthouse"]
-  at "Choice" { who <- go(to) }
-  expect [[who, to] where Character.knows(@dov, true)] = [[@ben, "harbour"]]
-}
+expect [[who, to] for who in [@ana, @ben, @dov], to in ["village", "harbour"], knows(@dov, _) given { at "Choice" { who <- go(to) } }]
+  = [[@ben, "harbour"]]
 ```
 
 | Example | What varies | What is asked |
@@ -68,7 +65,7 @@ test "who has to go where" {
 | Game | The seed | How often does the tank win? |
 | Puzzle | One clue | Is there still one solution? |
 
-This is what [experiments/vary.ts](../experiments/vary.ts) does from outside in 60 lines, and 1,000 runs took it 0.4 s. How the last line is written is the open part. It would also settle three older questions, at least for now: giving a rule an input, asking `why not … assuming …`, and looking for a plan.
+[Trying many](try-many.md) has all five, with their answers. [experiments/vary.ts](../experiments/vary.ts) does the same from outside, for a host. It also settles two older questions for tests: giving a rule an input, and looking for a plan when there are few to choose from.
 
 ### Smaller: a strategy in a fact
 

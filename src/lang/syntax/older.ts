@@ -10,13 +10,14 @@
 //   expect q by 6                      expect q at t, t <= 6
 //   expect p leads to q within 2       expect forall p at t, not p at t - 1 { q at u, u >= t, u <= t + 2 }
 //   expect q only after p              expect forall q at t { p at u, u <= t }
+//   without at 3 { expect q }          expect q given { without at 3 }
 //   historically p(x)                  always_p(x), with two rules over `prev`
 //   q(x) since r(x, y)                 q_since_r(x, y), the same
 //
 // The parser reads each where it stood, if the syntax is `older` (options.ts). Otherwise it
 // says what to write.
 
-import type { Atom, BodyItem, Decl, Expr, Stmt, TestQuery } from "../core/model.ts";
+import type { Atom, BodyItem, Decl, Expr, Setup, Stmt, TestItem, TestQuery, Trivia } from "../core/model.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { canonical } from "../core/compare.ts";
 import { isPattern, patNames } from "../core/rewrite.ts";
@@ -50,6 +51,24 @@ export function onlyAfter(q: TestQuery[], p: TestQuery[], loc: Loc, fresh: Fresh
   const t = v(fresh("t"), loc), u = v(fresh("u"), loc);
   return [{ k: "forall", cond: [{ k: "at", items: q, tick: t, loc }], then: [{ k: "at", items: p, tick: u, loc }, compare("<=", u, t, loc)], loc }];
 }
+
+/** `without … { }`: what is in it, about a world without something. */
+export interface Nested { k: "nested"; setup: Setup; items: (TestItem | Nested)[]; loc: Loc; c?: Trivia }
+
+/** Its expectations, each asked in that world. */
+export function askedIn(it: Nested, outer: Setup[] = []): TestItem[] {
+  const setup = [...outer, it.setup, ...it.items.flatMap((x): Setup[] => (x.k === "given" || x.k === "without" ? [x] : []))];
+  return it.items.flatMap((x): TestItem[] => {
+    if (x.k === "nested") return askedIn(x, setup);
+    if (x.k !== "expect") return [];
+    const { at, sceneName, body, ...rest } = x;
+    const items: TestQuery[] = at === undefined && sceneName === undefined ? body : [{ k: "at", items: body, tick: n(at ?? 0, x.loc), ...(sceneName !== undefined ? { sceneName } : {}), loc: x.loc }];
+    if (x.over && items.length > 1) throw new FloorError("Write this as one query, with 'and' between its parts", x.loc, "syntax");
+    // a condition on what the others found is the same in any world
+    return [{ ...rest, body: items.map((q) => (q.k === "guard" && !reads(q.e) ? q : { k: "given", items: [q], setup, loc: q.loc })) }];
+  });
+}
+const reads = (x: unknown): boolean => !!x && typeof x === "object" && (["call", "qcall", "lookup", "comp"].includes((x as Expr).k) || Object.values(x).some(reads));
 
 /** `<=` and `>=` as the model has them: the parser reads them as `not` with `>` and `<`. */
 function compare(op: "<=" | ">=", l: Expr, r: Expr, loc: Loc): BodyItem {

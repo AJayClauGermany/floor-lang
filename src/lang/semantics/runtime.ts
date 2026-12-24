@@ -26,7 +26,7 @@ import { resolveFormulas } from "./formulas.ts";
 import type { Decl, Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
 import { evaluate, type StratumStat } from "./engine.ts";
 import type { AggState } from "./aggregates.ts";
-import { eventRows, handled } from "./events.ts";
+import { eventRows, handled, ROLLED_BACK } from "./events.ts";
 import { checkOffers } from "./offers.ts";
 import { STEP_LIMIT, isPattern, patVars, queryNames, type Ctx, type DbView } from "./interp.ts";
 import { Contracts, printTypeExpr, senderName } from "./contracts.ts";
@@ -148,8 +148,6 @@ interface Buffer {
   effects: Effect[];
   spawns: { id: string; cls: string; args: Value[] }[];
 }
-
-const ROLLED_BACK = " (tick rolled back)";
 
 /** Errors that leave a tick without a trustworthy state: in a rule, a `never` check or a starting actor. Others are only reported. */
 const blocks = (e: TickRecord["errors"][number]) => e.from === "rules" || e.from === "never" || e.from === "commit" || e.from.startsWith("spawn ");

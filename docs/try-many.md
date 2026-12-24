@@ -1,8 +1,8 @@
 # Trying many
 
-**A design, not in the language yet.** It answers [question 1.1](questions.md#1-what-the-five-examples-need): can a test try many cases, and say which of them work?
+**In the language** ([reference](language.md#other-worlds), [decision 24](relation-roadmap.md#24-a-test-can-try-many-worlds)). It answers a question that all five motivating examples raise: can a test try many cases, and say which of them work?
 
-**In short:** let a test ask a query *in another world*, the way it can already ask one at another tick. One new form, `q given { … }`, where the braces hold [the setup a test can have today](language.md#a-setup-of-its-own):
+**In short:** a test can ask a query *in another world*, the way it can ask one at another tick. One form, `q given { … }`, where the braces hold [the setup a test can have](language.md#a-setup-of-its-own):
 
 ```floor sketch
 expect knows(@dov, _) at 4                                               // at another tick
@@ -11,11 +11,11 @@ expect knows(@dov, _) given { at "Ben comes to help" { @ana <- go("harbour") } }
 
 Nothing else is new. *All of them*, *some*, *which* and *how many* are what `forall`, a query, a comprehension and `len` say already.
 
-The blocks marked *proposed* below don't run yet. Their answers do: [a prototype](../experiments/given.ts) runs each world separately, and [a test](../tests/given.test.ts) checks every answer given here.
+Everything below runs. [A test](../tests/given.test.ts) finds the same answers the slow way, by writing the values into the program and running each world by itself.
 
 ## The five examples
 
-Each has a program that runs today, and one question that it can't be asked.
+Each is a program, and the question that it couldn't be asked before.
 
 ### Puzzle: is every clue needed?
 
@@ -39,25 +39,23 @@ rule answers(n) if n = len([g for answer(g)])
 test "one answer" { expect answers(1) }
 ```
 
-*Proposed:*
+Is every clue needed? `expect forall clue(r, c, v) { answers(n) given { without clue(r, c, v) }, n > 1 }` fails, and names the case: `it isn't so for r = 0, c = 1, v = 2: answers(n) given { without clue(0, 1, 2) }`. The other five are needed:
 
-```floor sketch
-test "every clue is needed" {
-  expect forall clue(r, c, v) { answers(n) given { without clue(r, c, v) }, n > 1 }
+```floor more
+test "every clue is needed but one" {
+  expect [[r, c, v] for clue(r, c, v), answers(1) given { without clue(r, c, v) }] = [[0, 1, 2]]
 }
 ```
 
-It fails, and a `forall` that fails already names the case: `it isn't so for r = 0, c = 1, v = 2`. The other five are needed.
-
 ### Story: which scene gets the secret to Dov?
 
-With [The Lighthouse](../examples/05-story.floor) as it is. *Proposed:*
+With [The Lighthouse](../examples/05-story.floor) as it is:
 
 ```floor sketch
 test "who has to go where" {
   expect [[who, to] for Character(who), to in ["village", "harbour", "lighthouse"],
       knows(@dov, _) given { at "Ben comes to help" { who <- go(to) } }]
-    = [[@ana, "harbour"], [@ben, "lighthouse"], [@cara, "harbour"], [@cara, "village"], [@dov, "lighthouse"]]
+    = [[@ana, "harbour"], [@ben, "lighthouse"], [@cara, "village"], [@cara, "harbour"], [@dov, "lighthouse"]]
 }
 ```
 
@@ -104,9 +102,7 @@ test "copy against sly" {
 }
 ```
 
-*Proposed:*
-
-```floor sketch
+```floor more
 test "copy is nice, whoever it meets, and earns the most" {
   expect forall strategy(t) { not unprovoked(@a, _) given { spawn @a is Player("copy")  spawn @b is Player(t) } }
   expect [[sum([n for strategy(t), Player.score(@a, n) given { spawn @a is Player(s)  spawn @b is Player(t) }]), s] for strategy(s)].sort()
@@ -136,9 +132,7 @@ rule elected(c) if [[_, c], ..._] = [[-n, d] for firsts(d, n)].sort()
 test "Bea wins, with three first places" { expect elected("Bea") }
 ```
 
-*Proposed:*
-
-```floor sketch
+```floor more
 test "two voters would do better by not saying what they think" {
   expect [voter for ballot(voter, honest), other in orders(["Ash", "Bea", "Cy"]), elected(now_wins),
       elected(would_win) given { without ballot(voter, _)  fact ballot(voter, other) },
@@ -146,7 +140,7 @@ test "two voters would do better by not saying what they think" {
 }
 ```
 
-This is the one that decides between the designs. It asks about **two worlds at once**: who wins now, and who would win then.
+This is the one that decided between the designs. It asks about **two worlds at once**: who wins now, and who would win then.
 
 ### Game: how strong does the tank have to be?
 
@@ -180,9 +174,7 @@ test "a weak tank loses" {
 }
 ```
 
-*Proposed:*
-
-```floor sketch
+```floor more
 test "it takes about 30 armour to win more often than not" {
   expect [[armour, len([s for s in range(0, 100), won("red") given { spawn @tank is Unit("red", 10, armour)  fact seed(s) }])] for armour in [20, 25, 30]]
     = [[20, 8], [25, 31], [30, 61]]
@@ -191,9 +183,9 @@ test "it takes about 30 armour to win more often than not" {
 
 The seeds are in the test, so the count is the same each time. It says what happened in these hundred games. It is an estimate of anything else.
 
-## Three ways to write it
+## Why this form
 
-The story again, in the two other forms worth considering.
+The story again, in the two other forms that were considered.
 
 **A. A test with cases.** `for` at the start, and every `expect` has to hold in each case:
 
@@ -224,56 +216,56 @@ test "who has to go where" {
 | Two worlds compared (elections) | No | Yes: the program's own rows are there too | Yes, next to each other |
 | Several questions about the same worlds | Yes | **Yes**, written once | The setup is written again (the run is shared) |
 | New things to learn | `for` in a test | `for` and `rule` in a test, and what is inside or outside | One word after a query |
-| Works outside a test | No | No | Yes: [the console](#what-else-it-settles) |
+| Could work outside a test | No | No | Yes: [the console](#what-else-it-settles) |
 
-**Suggestion: C.** It is the smallest, and the only one that combines with everything else. A can't ask three of the five questions. B can ask all of them, and is the one to come back to if tests end up repeating the same long setup.
+**So C.** It is the smallest, and the only one that combines with everything else. A can't ask three of the five questions. B can ask all of them, and is the one to come back to if tests end up repeating the same long setup.
 
 ## What it means
 
 - **`q given { … }` is `q`, asked at the end of another run**: this test's program with that setup on top, run again from the start. With a tick, `q at t given { … }`, it is asked at that tick of that run.
 - **It belongs to the one query before it.** `clue(r, c, v), answers(n) given { … }` takes the clue from here and the answers from there. For more, use brackets: `(p(x) and q(x)) given { … }`.
-- **Names work as in any query.** What the setup uses has to get a value from the rest of the query, like the names in a condition: one world for each value. What `q` finds comes out: `answers(n) given { … }, n > 1`. A name that nothing gives a value is an error.
-- **A setup is what it is today:** `fact`, `spawn`, `at` and `without`. There is no `given` inside another.
-- **A comprehension in a test can say `at` and `given`.** It can't say `at` today. *Which* and *how many* need it.
+- **Names work as in any query.** What the setup uses has to get a value from the rest of the query, like the names in a condition: one world for each value, and equal ones share a run. What `q` finds comes out: `answers(n) given { … }, n > 1`. A name that nothing gives a value is an error.
+- **A setup is what it is for a test:** `fact`, `spawn`, `at` and `without`. There is no `given` inside another.
+- **A comprehension in a test can say `at` and `given`.** *Which* and *how many* need it.
 - **A world that breaks isn't a "no".** If a run stops with an error or at a limit, the `expect` fails and says for which case. Otherwise a count would quietly be too low.
 - **Not in rules.** A rule that asked about another run would start one at every tick, and each of those would start more. A test looks at runs that are over.
 - **A failure can be replayed.** It names the case, and prints the setup with its values, to paste into a test of its own.
 
 ## What it costs
 
-Each world is a run. With the prototype, which compiles the program again for every world:
+Each world is a run. What the tests above add to their programs:
 
-| Example | Worlds | Compiling | Running |
-|---|---:|---:|---:|
-| Puzzle | 6 | 0.11 s | 0.04 s |
-| Story | 12 | 0.67 s | 0.12 s |
-| Dilemma | 16 | 0.20 s | 0.07 s |
-| Elections | 42 | 0.24 s | 0.02 s |
-| Game | 300 | 3.7 s | 0.5 s |
+| Example | Worlds | Time |
+|---|---:|---:|
+| Puzzle | 6 | 25 ms |
+| Story | 12 | 75 ms |
+| Dilemma | 16 | 50 ms |
+| Elections | 42 | 35 ms |
+| Game | 300 | 310 ms |
 
-So the values should go in when a run starts, with one program compiled for each `given`. That leaves 10 ms a world or less. The work is in `without clue(r, c, v)`, which picks its facts when compiling today.
+The program is compiled once for each `given`, and the values go in when a run starts. Compiling every world by itself, as the first prototype did, took 0.7 s for the story and 4.2 s for the game.
 
-**A limit of 1,000 worlds a test**, which a host can change, counted before any of them runs: "this asks about 4,096 worlds". It never tries only some of them.
+**A limit of 1,000 worlds a test**, which a host can change, counted before any of them runs: "This test asks about 4,096 worlds, and it may ask about 1,000". It never tries only some of them.
 
 **It is not a search.** Every case is run in full, and nothing is learned from one about the next. Three free scenes in the story are 1,728 worlds, and four are 20,736. Beyond that, [finding a plan](questions.md#3-later) is its own question.
 
-The size is M: a form after a query in the parser and printer, worlds in the [evaluator for `at`](../src/lang/semantics/moments.ts), which already joins queries over several ticks, and values that go in at the start.
+How it works: [worlds.ts](../src/lang/semantics/worlds.ts) takes the worlds out of a query, and [moments.ts](../src/lang/semantics/moments.ts), which joins queries over several ticks, joins their answers.
 
 ## What else it settles
 
 - **"What if?" in the console**, [question 3.2](questions.md#3-later): `knows(@dov, s) given { … }` in the playground, and `why not` in front of it. It is the same form, and a step of its own after tests.
-- **`without … { expect … }` can go.** It is `expect … given { without … }`. The examples use it four times. That leaves one way to ask about another world.
+- **`without … { expect … }` is gone.** It is `expect … given { without … }`, which leaves one way to ask about another world. A file that pins `syntax: 3` can still use it.
 - **An input for a rule**, [question 3.1](questions.md#3-later), for tests: `solution(x) given { fact puzzle("…") }`.
+
+- **A scene that is rejected can be seen.** "Which scenes keep the story consistent *and* reach the ending?" needs both halves. But when a `never` rejects a tick, a test sees the tick before it, as if nothing had been tried. So there is [`rejected(message)`](language.md#events), next to `received` and `emitted`, for tests and questions from outside.
 
 ## What it doesn't
 
-**A scene that is rejected can't be seen.** "Which scenes keep the story consistent *and* reach the ending?" needs both halves. When a `never` rejects a tick, the test sees the tick before it, as if nothing had been tried. No `expect` can ask, with or without `given`. A relation like [`received` and `emitted`](language.md#events) would do: `rejected(message)`, for tests only, at the tick it happened. (S)
-
 **Strategies are still names in a text.** `choose("copy", seen)` would be `copy(seen)` if [a fact could hold a function with a name](questions.md#1-what-the-five-examples-need).
 
-## To decide
+## Decided
 
-1. **The form:** `given`, as here? Or A or B?
-2. **The word:** `given` is what [Gherkin](https://cucumber.io/docs/gherkin/reference/) calls the setup of a test. But probability uses it for what is *observed*, and this *changes* something. `with { … }` has no such trouble, and reads worse with `without` inside it. *Suggestion:* `given`.
-3. **Cut `without … { expect … }`** once this is there? *Suggestion:* yes.
-4. **`rejected(message)` in tests?** *Suggestion:* yes, with this. The story needs it.
+1. **The form** is `q given { … }`. Tests with cases that keep rows (B) are what to come back to if tests repeat the same long setup.
+2. **The word** is `given`, as [Gherkin](https://cucumber.io/docs/gherkin/reference/) calls the setup of a test. Probability uses it for what is *observed*, and this *changes* something. But `with { … }` reads worse with `without` inside it.
+3. **`without … { expect … }` went**, since this says the same.
+4. **`rejected(message)` came with it**, for the story.

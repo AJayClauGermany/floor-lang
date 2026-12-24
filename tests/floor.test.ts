@@ -261,6 +261,7 @@ describe("examples", () => {
     // the story's own tests say so too, and what would happen in its place
     expect(Floor.test(src).map((r) => [r.name, r.passed])).toEqual([
       ["Dov learns the secret only because Ben came to help", true],
+      ["five ways for the secret to reach Dov", true],
       ["Dov learns nothing if Ben stays at the harbour", true],
       ["Dov learns it all the sooner if Ana goes herself", true],
     ]);

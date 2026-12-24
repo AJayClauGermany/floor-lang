@@ -174,10 +174,14 @@ test "Dov learns the secret only because Ben came to help" {
   expect grudge("Ben", "Dov") at "Grief"
   expect light_is_on() at "Ana keeps the light"
   expect Character.place(@cara, "lighthouse") at "A continuity error, on purpose"
-  without "Ben comes to help" {
-    expect not knows(@dov, _)
-    expect not grudge("Ben", "Dov")
-  }
+  expect not knows(@dov, _) given { without "Ben comes to help" }
+  expect not grudge("Ben", "Dov") given { without "Ben comes to help" }
+}
+
+// Who else could have gone, and where? The story is run again for each answer.
+test "five ways for the secret to reach Dov" {
+  expect [[who, to] for Character(who), to in ["village", "harbour", "lighthouse"], knows(@dov, _) given { at "Ben comes to help" { who <- go(to) } }]
+    = [[@ana, "harbour"], [@ben, "lighthouse"], [@cara, "village"], [@cara, "harbour"], [@dov, "lighthouse"]]
 }
 
 // What if a scene went another way? A block with the name of a scene stands in

@@ -92,8 +92,8 @@ spawn @a is A()
 at 1 { @a <- go(4) }
 at 2 { @a <- go(9) }
 test "t" { expect A.p(_, 2)
- without at 1 { expect not A.p(_, 2)
- expect A.p(_, 3) } }`;
+ expect not A.p(_, 2) given { without at 1 }
+ expect A.p(_, 3) given { without at 1 } }`;
     expect(Floor.test(src, opts({}, [])).map((t) => t.passed)).toEqual([true]);
   });
 

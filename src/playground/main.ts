@@ -567,11 +567,11 @@ function testsView(): string {
   if (!p.tests.length) {
     const example = inSyntax(syntax, `test "the alarm goes off" {
   expect alarm() at t, t <= 5
-  without at 2 { expect not alarm() }
+  expect not alarm() given { without at 2 }
 }`, "program");
     return `<p class="muted">No tests. A test runs the program and checks its timeline, e.g.</p>` +
       `<pre class="mono">${esc(example)}</pre>` +
-      `<p class="muted"><code>${esc(syntax.word("expect"))}</code> checks the last tick, <code>at 3</code> tick 3, and <code>at t</code> any tick that fits. <code>${esc(syntax.word("without"))}</code> runs the program again without some of its input or facts, and what a test adds is there for that test only.</p>`;
+      `<p class="muted"><code>${esc(syntax.word("expect"))}</code> checks the last tick, <code>at 3</code> tick 3, and <code>at t</code> any tick that fits. <code>${esc(syntax.word("given"))}</code> asks in another world: the program runs again with what is in the braces.</p>`;
   }
   if (testCache?.prog !== p) {
     try { testCache = { prog: p, results: runTests(p) }; } catch (e) { return `<div class="errbox">${esc((e as Error).message)}</div>`; }

@@ -70,9 +70,7 @@ test "the cart puts itself right" {
   expect eventually unpriced("caviar")
   expect forall over_budget() at t, not over_budget() at t - 1 { not over_budget() at t + 1 }
   expect forall over_budget() at t { Shopper.in_cart(_, "coffee", _) at u, u <= t }
-  without at 5 {
-    expect over_budget()                // without scene 5, it ends over budget
-  }
+  expect over_budget() given { without at 5 }    // without scene 5, it ends over budget
 }
 
 // Try typing this in the console below:   @me <- remove("cheese")

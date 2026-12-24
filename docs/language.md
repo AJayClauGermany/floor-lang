@@ -783,7 +783,7 @@ at "Swap" { @s <- swap() }
 at "Observe" {}
 test "state follows inputs" {
   expect Switch.a(@s, 2) at "Swap"
-  without "Swap" { expect Switch.a(@s, 1) at "Observe" }
+  expect Switch.a(@s, 1) at "Observe" given { without "Swap" }
 }
 ```
 
@@ -791,7 +791,7 @@ test "state follows inputs" {
 
 A handler's assignments happen in order, and each sees the ones before it. So a swap keeps the old value in a `let`.
 
-Each `at "name"` supplies input for one tick in source order, starting at tick 1. An empty block lets time pass and queued messages arrive. Names must be unique. Use `at "name"` in expectations and `without "name"` to suppress that input without renumbering the timeline. Use numbered `at N` blocks instead for sparse schedules; a program uses names or numbers, not both.
+Each `at "name"` supplies input for one tick in source order, starting at tick 1. An empty block lets time pass and queued messages arrive. Names must be unique. Use `at "name"` in expectations, and `without "name"` in [a test's setup](#a-setup-of-its-own) to leave that input out without renumbering the timeline. Use numbered `at N` blocks instead for sparse schedules; a program uses names or numbers, not both.
 
 ### Who may change what
 
@@ -908,18 +908,16 @@ at 3 { @dov <- hear("the map") }
 test "Dov learns the secret only because Ben came to help" {
   expect Character.knows(@dov, _) at t, t <= 6
   expect not Character.knows(@dov, _) at 3
-  without at 3 {
-    expect not Character.knows(@dov, _)
-  }
+  expect not Character.knows(@dov, _) given { without at 3 }
 }
 ```
 
 - A `test` block makes claims about the program's timeline. It doesn't change how the program runs.
 - `expect query` holds if the query has an answer at the last tick (or, for [an event](#events), use `at` or `eventually`); `expect not query` if it has none. `at 3` checks tick 3 instead, and `at "name"` the tick of that block. A name in its place [finds a tick](#queries-that-say-when).
-- `without at 3 { … }` checks its expectations against a run of the program without its `at 3` blocks: "what if this scene never happened?", written down. It can leave out facts too, and a test can add some: see [a setup of its own](#a-setup-of-its-own).
+- `q given { without at 3 }` asks `q` of another run of the program, one without its `at 3` blocks: "what if this scene never happened?", written down. A world can differ in other ways, and a test can try many: see [other worlds](#other-worlds).
 - `expect always q` holds if `q` does at every tick, and `expect eventually q` if it does at some tick. Both take `not`: `expect always not q`.
 - Run them with `npm run floor -- file.floor --test` (exits 1 if one fails), in the playground's Tests tab, or with `Floor.test(src)`. A failure says why: for a missing answer, the "why not" of the query; for an unwanted one, where it holds.
-- `test`, `expect`, `without`, `always` and `eventually` are only keywords in that position, so `always(x)` can still be a relation.
+- `test`, `expect`, `without`, `given`, `always` and `eventually` are only keywords in that position, so `always(x)` can still be a relation.
 
 #### Queries that say when
 
@@ -996,15 +994,57 @@ test "without the clue in the corner" {
 test "nothing in the morning" {
   without "Morning"
   expect Buffer.items(@log, ["soup"])
-  without "Evening" { expect Buffer.items(@log, []) }
 }
 ```
 
 - **It can add** `fact`, `spawn` and `at` blocks. They may be anywhere in the block, and count for all of it.
-- **`without` leaves out** an `at` block, or the program's facts that match. By itself it counts for the whole block; with `{ … }` only for what is inside, on top of the rest.
+- **`without` leaves out** an `at` block, or the program's facts that match. 
 - **An `at` block with a name of the program's stands in for it**, at the same tick. One with a new name comes after the program's last. A numbered one adds to that tick.
 - Leaving out a fact and adding another replaces it.
 - A setup is checked before anything runs, like the rest of the program. Tests that change the same share a run.
+
+#### Other worlds
+
+`q given { … }` is `q`, asked of another run of the program: with that setup, on top of the test's own. It is one part of a query like any other, so *all of them*, *which* and *how many* are said as always, with `forall`, a comprehension and `len`:
+
+<!--
+```floor
+fact price("cake", 3), price("bread", 2)
+actor Shop(name) {
+  pub state till is 0
+  pub on buy(item) { for price(item, p) { till := till + p } }
+}
+spawn @corner is Shop("corner")
+at "Ana comes in" { @corner <- buy("cake") }
+at "Ben comes in" { @corner <- buy("bread") }
+never "nobody carries that much" if Shop.till(_, n), n > 50
+```
+-->
+
+```floor more
+test "what if" {
+  expect Shop.till(@corner, 2) given { without "Ana comes in" }
+  // whatever Ben buys, there is something in the till before
+  expect forall price(item, _) { Shop.till(@corner, 3) at "Ana comes in" given { at "Ben comes in" { @corner <- buy(item) } } }
+  // which prices matter, and what the till would be without each
+  expect [[item, n] for price(item, _), Shop.till(@corner, n) given { without price(item, _) }] = [["bread", 3], ["cake", 2]]
+  // two worlds next to each other
+  expect Shop.till(@corner, now_in), Shop.till(@corner, then_in) given { without price("cake", _)  fact price("cake", 9) }, then_in = now_in + 6
+  expect rejected("nobody carries that much") at "Ana comes in" given { without price("cake", _)  fact price("cake", 99) }
+}
+```
+
+- **The braces hold [a setup](#a-setup-of-its-own)**: `fact`, `spawn`, `at` and `without`. There is no `given` inside another.
+- **It belongs to the one part before it.** In `price(item, _), Shop.till(@corner, n) given { … }` the price is from here and the till from there. For more, use brackets: `(p(x) and q(x)) given { … }`.
+- **One world for each value.** A name in the setup gets its values from the rest of the query, like the names in a condition. One that nothing gives a value is an error. What `q` finds comes out, as `n` does here.
+- **It looks at the end of that run.** `q at 3 given { … }` is at tick 3 of it, and `expect always q given { … }` at all of its ticks.
+- **In a test, a comprehension can say `at` and `given` too.** Such a list is worked out before what is around it.
+- **A world that breaks isn't a "no".** If its run stops with an error or at a limit, the `expect` fails and says for which case.
+- **A failure can be replayed.** It gives the part with its values filled in, to paste into a test: `it isn't so for item = "cake": Shop.till(@corner, 3) given { without price("cake", _) }`.
+- **A test can ask about 1,000 worlds.** They are counted before any of them runs, and a test that asks about more fails without trying some. A host can change the number (`worldLimit`, or `--world-limit`).
+- It is only for tests. A rule that asked about another run would start one at every tick.
+
+[Trying many](try-many.md) has larger examples: a puzzle's needless clue, a story's missing scene, an election and a tournament.
 
 ## Types and warnings
 
@@ -1172,7 +1212,7 @@ This describes the runtime a program is for. It doesn't give a runtime effects i
 
 ### Events
 
-What went on in a tick can be asked about like any other relation. `received(who, message)` has a row for each message an actor handled, written as it is sent. `emitted(effect)` has one for each effect:
+What went on in a tick can be asked about like any other relation. `received(who, message)` has a row for each message an actor handled, written as it is sent. `emitted(effect)` has one for each effect. `rejected(message)` says why a tick was rejected:
 
 ```floor
 actor Character(pub name) {
@@ -1184,6 +1224,7 @@ actor Character(pub name) {
 spawn @ben is Character("Ben")
 at 1 { @ben <- learn("the map") }
 at 2 { @ben <- die() }
+at 3 { @ben <- learn("the key") }
 
 never "{who} acted while dead" if received(who, _), prev Character.dead(who)
 when received(who, learn(s)) { emit print("Someone told {who}") }
@@ -1193,15 +1234,17 @@ test "what was said and done" {
   expect forall Character.dead(who) at t { received(who, die()) at u, u <= t }
   expect emitted(print("Ben learns the map")) at 1
   expect always not received(_, learn("the key"))
+  expect rejected("@ben acted while dead") at 3
 }
 ```
 
 - **They hold for one tick**, so `once received(…)` asks about all of them so far.
 - **`received` can be read anywhere a rule can.** `emitted` is only for tests and questions from outside, since what a tick emits isn't complete until its reactions have run.
 - Only messages that were *handled* count. One that was refused, not understood or failed isn't there, and a tick that is rejected received nothing.
+- **`rejected` is all that is left of a rejected tick**: a row for what each `never` said, or the error that stopped it. It is for tests and questions from outside too, since for the program that tick never happened. `expect always not rejected(_)` says that nothing goes wrong.
 - A name that no actor handles, or that nothing emits, is an error with a suggestion. So is the wrong number of arguments.
 - Two equal messages to one actor in one tick are one row. To count them, give each something of its own.
-- A program that has a relation of its own called `received` or `emitted` keeps it.
+- A program that has a relation of its own called `received`, `emitted` or `rejected` keeps it.
 
 ## Why and why not
 

@@ -88,5 +88,5 @@ test "A retelling is not a second witness" {
   expect Person.heard(@ben, _, @ana, @dov, 0.25) at "Dov repeats Ana's story"
   expect confidence(@ben, _, 0.25) at "Dov repeats Ana's story"
   expect confidence(@ben, _, 0.625) at "Ben hears Cara"
-  without "An independent witness" { expect confidence(@ben, _, 0.25) }
+  expect confidence(@ben, _, 0.25) given { without "An independent witness" }
 }

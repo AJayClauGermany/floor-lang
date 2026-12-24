@@ -135,7 +135,7 @@ Query planning: each body is ordered greedily. Conditions run as soon as their v
 
 ## Tests
 
-`semantics/testing.ts` runs a program's `test` blocks. The program runs once to quiet, and each `expect` is a query checked at the last tick, at tick N, or at any tick up to N. `without at N` compiles the program again without those `at` blocks (and without its tests, which may name them) and runs it; runs are shared between expectations that leave out the same blocks. A failed expectation carries the "why not" of its query, or the answers it should not have had.
+`semantics/testing.ts` runs a program's `test` blocks. The program runs once to quiet, and each `expect` is a query checked at the last tick, at tick N, or at any tick up to N. A test's own setup, and `q given { … }`, make other worlds (`semantics/worlds.ts`): the program is compiled again with each setup, and run. Where values come from the rest of the query, it is compiled once and the values go in at the start of each run; `semantics/moments.ts` joins the answers. Expectations that change the same share a run. A failed expectation carries the "why not" of its query, or the answers it should not have had.
 
 ## Keys and annotations
 

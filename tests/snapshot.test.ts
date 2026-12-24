@@ -83,7 +83,7 @@ describe("what actors change", () => {
 
   it("propagates only credible reports and rejects invalid evidence in The Lighthouse", () => {
     const src = readFileSync(new URL("../examples/05-story.floor", import.meta.url), "utf8");
-    expect(Floor.test(src).map(t => t.passed)).toEqual([true, true, true]);
+    expect(Floor.test(src).map(t => t.passed)).toEqual([true, true, true, true]);
     const rt = Floor.run(src);
     const strongest = 0.75 / (1 + 1 / 64);
     expect(rt.query("report(@ben, _, p)", 4).rows).toEqual([[0.5625], [strongest]]);

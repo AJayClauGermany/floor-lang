@@ -363,7 +363,7 @@ Inspirations: Pyret's `check:` blocks (a teaching language), Python doctests, Ru
 ```floor sketch
 test "Dov only learns the secret because Ben came to the lighthouse" {
   expect knows(@dov, _) by tick 6
-  without at 3 { expect not knows(@dov, _) }
+  expect not knows(@dov, _) given { without at 3 }
 }
 ```
 

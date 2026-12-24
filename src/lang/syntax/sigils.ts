@@ -52,7 +52,7 @@ export class Sigils {
     visit.query = body => {
       // A query pattern may bind a name also used by a global function.
       const bindings = new Set(logical);
-      const flat = (items: TestQuery[]): TestQuery[] => items.flatMap(it => it.k === "at" ? [it, ...flat(it.items)] : [it]);
+      const flat = (items: TestQuery[]): TestQuery[] => items.flatMap(it => it.k === "at" ? [it, ...flat(it.items)] : it.k === "given" ? flat(it.items) : [it]);
       for (const it of flat(body)) {
         if (it.k === "at") { if (it.tick.k === "var") bindings.add(it.tick.name); continue; }
         if (it.k === "atom" && !this.functions.has(it.atom.rel)) {
@@ -75,7 +75,7 @@ export class Sigils {
     if (it.k === "expect") return { ...it, body: this.query(it.body) };
     if (it.k === "given") return { ...it, decl: this.decl(it.decl) as Given };
     const facts = it.facts && this.query(it.facts.map((atom) => ({ k: "atom" as const, atom, loc: atom.loc })));
-    return { ...it, ...(facts ? { facts: facts.map((x) => (x as Extract<BodyItem, { k: "atom" }>).atom) } : {}), ...(it.items ? { items: it.items.map(t => this.test(t)) } : {}) };
+    return { ...it, ...(facts ? { facts: facts.map((x) => (x as Extract<BodyItem, { k: "atom" }>).atom) } : {}) };
   }
 
   decl(d: Decl): Decl {

@@ -25,6 +25,7 @@ import { FloorError, lineOf, type Loc } from "./core/errors.ts";
 import type { SyntaxOptions } from "./syntax/options.ts";
 import { BUILTINS, BUILTIN_CTORS } from "./semantics/builtins.ts";
 import { BUILTIN_TYPES } from "./semantics/checker.ts";
+import { EVENT_NAMES } from "./semantics/events.ts";
 import { declaredParams, relationParams, relationRefs } from "./semantics/generics.ts";
 import { editDistance, isPattern, patVars } from "./semantics/interp.ts";
 import { DEFAULT_SYNTAX, Syntax, readSource } from "./syntax/index.ts";
@@ -461,7 +462,7 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
   const scopeOf = (mod: Module): Scope => {
     let s = scopes.get(mod);
     if (!s) {
-      const names = new Set(["now", "received", "emitted", ...mod.own.keys(), ...mod.imports.keys(), ...(env.has(RELATIONS) ? library.own.keys() : [])]);
+      const names = new Set(["now", ...EVENT_NAMES, ...mod.own.keys(), ...mod.imports.keys(), ...(env.has(RELATIONS) ? library.own.keys() : [])]);
       const local = new Map<string, number[]>();
       for (const n of names) { const p = params.get(relation(mod, n).name); if (p) local.set(n, p); }
       s = { params: local, names, isFn: (n) => { const r = lower(mod, n); return r.def ? r.def.kind === "function" : !!mod.natives?.[n] || builtin(mod, n); } };
@@ -505,6 +506,8 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
           else condition(it.e);
         } else if (it.k === "at") {
           if (it.tick.k === "var") out.add(it.tick.name);
+          for (const n of bindings(it.items, out)) out.add(n);
+        } else if (it.k === "given") {
           for (const n of bindings(it.items, out)) out.add(n);
         }
       }

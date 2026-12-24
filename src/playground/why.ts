@@ -66,7 +66,7 @@ function how(rt: Runtime, w: Why, h: WhyHelpers): string {
   switch (x.k) {
     case "fact": return `a fact, ${h.line(x.loc)}`;
     case "clock": return "the clock";
-    case "event": return x.rel === "received" ? "a message handled this tick" : "emitted this tick";
+    case "event": return x.rel === "received" ? "a message handled this tick" : x.rel === "emitted" ? "emitted this tick" : "why this tick was rejected";
     case "prev": return `it held at the end of ${tickLink(x.tick)}`;
     case "spawned": return x.since === 0 ? "set when the actor was spawned" : `set when the actor was spawned at ${tickLink(x.since)}`;
     case "input": return x.since === 0 ? "there from the start" : `inserted at ${tickLink(x.since)}${origin(rt, x.since, x.by, h)}`;

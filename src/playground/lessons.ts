@@ -659,7 +659,7 @@ rule busy(who) if loan(_, who), loans_of(who) >= 2
 <ul>
   <li>${f.kw("expect")} checks that a query holds at the last tick. Add ${f.kw("not")} to check that it has no answer there.</li>
   <li>Add <code>at 3</code> to check tick 3, or <code>at t</code> to ask <em>when</em>: <code>t</code> is a name like any other.</li>
-  <li>${f.kw("without")} runs the program without the input at a given tick: "what if this never happened?"</li>
+  <li>${f.kw("given")} after a query asks it in another world: the program runs again, with what is in the braces. <code>given { without at 2 }</code> asks "what if this never happened?"</li>
   <li>A test can also have a setup of its own: facts, actors and <code>at</code> blocks inside it are there for that test only.</li>
 </ul>`,
     code: `actor Counter(name) {
@@ -690,12 +690,10 @@ test "the clicks add up" {
         }],
       },
       {
-        text: (f) => `Add a test that uses ${f.kw("without")}: without tick 2, the count ends at 1.`,
-        check: (c) => !!c.tests()?.every((t) => t.passed) && (c.tests() ?? []).some((t) => t.expects.some((e) => e.without.length > 0)),
+        text: (f) => `Add a test that uses ${f.kw("given")}: in a world without tick 2, the count ends at 1.`,
+        check: (c) => !!c.tests()?.every((t) => t.passed) && (c.tests() ?? []).some((t) => t.expects.some((e) => e.without.length > 0 || e.elsewhere)),
         answer: [{ add: `test "tick 2 matters" {
-  without at 2 {
-    expect Counter.count(@clicks, 1)
-  }
+  expect Counter.count(@clicks, 1) given { without at 2 }
 }` }],
       },
       {

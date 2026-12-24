@@ -277,7 +277,7 @@ So `len([1 for …])` isn't slow, and a word for counting would be for reading, 
 
 ## One row for each world
 
-`without "Ben comes to help"` replays [The Lighthouse](../examples/05-story.floor) without a scene. The other way to ask what if is a column for the world, with every rule carrying it:
+`given { without "Ben comes to help" }` replays [The Lighthouse](../examples/05-story.floor) without a scene. The other way to ask what if is a column for the world, with every rule carrying it:
 
 ```floor
 // The plot of the story, one row for each thing the author makes happen.
@@ -329,9 +329,9 @@ The test runs the story itself with each of these inputs taken out, and compares
 | Can touch the real world | No | No: rows have no actors, messages or effects |
 | Can be wrong about the story | No | Yes, wherever the model differs from it |
 
-So replaying is right for "was it this scene?", and worlds are for choosing among many. Having both checked against each other is the safeguard. Doing it automatically, so that a program could be read as a model of itself, is an [open question](questions.md#1-what-the-five-examples-need).
+So replaying is right for "was it this scene?", and worlds are for choosing among many. Having both checked against each other is the safeguard. Doing it automatically, so that a program could be read as a model of itself, is an open question.
 
-**Finding a scene** is the same question with other worlds. Suppose the third scene isn't written: one person goes somewhere, and Dov has to learn the secret. That is twelve candidates, and the program above needs four more rules:
+**Finding a scene** is the same question with other worlds. A test can [ask it of the story itself](try-many.md#story-which-scene-gets-the-secret-to-dov). As rows it goes like this. Suppose the third scene isn't written: one person goes somewhere, and Dov has to learn the secret. That is twelve candidates, and the program above needs four more rules:
 
 ```floor more
 rule choice([who, to]) if person(who), to in ["village", "harbour", "lighthouse"]

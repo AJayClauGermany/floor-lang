@@ -53,36 +53,33 @@ test "still as it is" { expect income(3) and not price("cake", _) }`;
     expect(passed(src)).toEqual([true, true, true]);
   });
 
-  it("counts for the whole block, in any order, and for what is in a 'without' as well", () => {
+  it("counts for the whole block, in any order, and for a query's own setup as well", () => {
     const src = `relation r(x)
 fact r(1)
 at 1 { insert r(2) }
 test "all" {
   expect r(1), r(2), r(3)
-  without at 1 {
-    fact r(4)
-    expect r(3), r(4), not r(2)
-  }
+  expect (r(3) and r(4) and not r(2)) given { without at 1  fact r(4) }
   expect not r(4)
   fact r(3)
 }`;
     expect(passed(src)).toEqual([true, true, true]);
   });
 
-  it("leaves out facts that match, for the rest of the block or for one of its own", () => {
+  it("leaves out facts that match, for the whole test or for one query", () => {
     const src = `fact clue(0, 0, 5), clue(0, 1, 3)
 fact clue(1, 1, 4)
 rule count(n) if n = len([x for clue(x, y, _)])
 test "without" {
   without clue(0, 0, _)
   expect count(2)
-  without clue(0, _, 3) { expect count(1) }
-  without clue(_, _, _) { expect count(0) }
+  expect count(1) given { without clue(0, _, 3) }
+  expect count(0) given { without clue(_, _, _) }
 }
 test "with all" { expect count(3) }`;
     expect(passed(src)).toEqual([true, true, true, true]);
-    expect(Floor.test(src)[0].expects.map((e) => e.without)).toEqual([["clue(0, 0, _)"], ["clue(0, 0, _)", "clue(0, _, 3)"], ["clue(0, 0, _)", "clue(_, _, _)"]]);
-    expect(formatTests(Floor.test(src))).toContain("✓ expect count(1) (without clue(0, 0, _), clue(0, _, 3))");
+    expect(Floor.test(src)[0].expects.map((e) => e.without)).toEqual([["clue(0, 0, _)"], ["clue(0, 0, _)"], ["clue(0, 0, _)"]]);
+    expect(formatTests(Floor.test(src))).toContain("✓ expect count(1) given { without clue(0, _, 3) } (without clue(0, 0, _))");
   });
 
   it("replaces a fact, by leaving it out and adding another", () => {
@@ -168,7 +165,7 @@ test "setup" {
   without "One"
   expect Buffer.items(@b, ["a"]) at t, t <= 3
   expect forall clue(x, _, v) at t { clue(x, _, v) at u, u >= t }
-  without "Two" { expect not clue(9, _, _) }
+  expect not clue(9, _, _) given { without "Two" }
 }`;
     const core = DEFAULT_SYNTAX.parse(src);
     for (const p of PRESETS) {

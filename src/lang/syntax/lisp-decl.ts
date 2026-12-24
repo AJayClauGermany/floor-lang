@@ -3,7 +3,8 @@ import { numberScenes } from "../core/scenes.ts";
 import { isRelationType, type Decl, type EffectKind, type Expr, type Given, type Handler, type Table, type TestItem, type TestQuery } from "../core/model.ts";
 import { atom, atomText, body, goals, statement, stmt } from "./lisp-body.ts";
 import { ex, expr, params, paramsText, typeExpr, typeText } from "./lisp-expr.ts";
-import { block, check, fail, head, list, name, str, type Form } from "./lisp-reader.ts";
+import { hasGiven } from "../core/rewrite.ts";
+import { block, check, fail, head, list, name, str, whileAsking, type Form } from "./lisp-reader.ts";
 
 export function declarations(fs: Form[], src?: string): Decl[] {
   const ds = fs.map(f => parseDecl(f, src));
@@ -237,11 +238,10 @@ function testItem(f: Form): TestItem {
   if (op === "fact" || op === "spawn" || op === "at") return { k: "given", decl: parseDecl(f) as Given, loc };
   check(f, 2, Infinity);
   if (op === "without") {
-    // without "The storm", without 3, without [(clue 0 0 _)], each with or without tests of its own
-    const items = xs.length > 2 ? { items: xs.slice(2).map(testItem) } : {};
-    if (xs[1].text === "[") return { k: "without", facts: xs[1].items.map(atom), ...items, loc };
-    return xs[1].text.startsWith('"') ? { k: "without", tick: 0, sceneName: str(xs[1]), ...items, loc }
-      : { k: "without", tick: tick(xs[1]), ...items, loc };
+    // without "The storm", without 3, without [(clue 0 0 _)]
+    check(f, 2);
+    if (xs[1].text === "[") return { k: "without", facts: xs[1].items.map(atom), loc };
+    return xs[1].text.startsWith('"') ? { k: "without", tick: 0, sceneName: str(xs[1]), loc } : { k: "without", tick: tick(xs[1]), loc };
   }
   if (op !== "expect") fail(f, "A test can have expect and without, and add facts, actors (spawn) and what happens (at)");
   let i = 1;
@@ -252,7 +252,7 @@ function testItem(f: Form): TestItem {
   if (neg) i++;
   const q = xs[i++];
   if (!q) fail(f, "Expected a test query");
-  const query = testBody(q.text === "[" ? q.items : [q]);
+  const query = whileAsking(() => testBody(q.text === "[" ? q.items : [q]));
   const it: Extract<TestItem, { k: "expect" }> = { k: "expect", neg, over, body: query, loc };
   if (it.over || i === xs.length) { check(f, i); return it; }
   check(f, i + 2);
@@ -262,8 +262,8 @@ function testItem(f: Form): TestItem {
   return it;
 }
 
-/** A query in which `(at t goal …)` says when its goals held. */
-function testBody(fs: Form[]): TestQuery[] {
+/** A query in which `(at t goal …)` says when its goals held, and `(given [setup …] goal)` in which world. */
+export function testBody(fs: Form[]): TestQuery[] {
   return fs.map((f): TestQuery => {
     const h = f.text === "(" ? head(f) : "";
     if (h === "at") {
@@ -271,6 +271,16 @@ function testBody(fs: Form[]): TestQuery[] {
       const [, when, ...goals] = f.items;
       const items = testBody(goals);
       return when.text.startsWith('"') ? { k: "at", items, tick: { k: "num", v: 0, loc: when.loc }, sceneName: str(when), loc: f.loc } : { k: "at", items, tick: expr(when), loc: f.loc };
+    }
+    if (h === "given") {
+      check(f, 3);
+      const items = testBody([f.items[2]]);
+      if (hasGiven(items)) fail(f, "A query is asked in one other world");
+      const setup = whileAsking(() => list(f.items[1], "[").map((x) => {
+        const it = testItem(x);
+        return it.k === "expect" ? fail(x, "Only the setup of the other world goes here") : it;
+      }), false);
+      return { k: "given", items, setup, loc: f.loc };
     }
     if (h === "forall") {
       check(f, 3);
@@ -339,7 +349,7 @@ function actorText(d: Extract<Decl, { k: "actor" }>): string {
 function testText(it: TestItem): string {
   const scene = it.k !== "given" && it.sceneName !== undefined ? JSON.stringify(it.sceneName) : undefined;
   if (it.k === "given") return declaration(it.decl);
-  if (it.k === "without") return block(`(without ${it.facts ? `[${it.facts.map(atomText).join(" ")}]` : scene ?? it.tick}`, (it.items ?? []).map(testText));
+  if (it.k === "without") return `(without ${it.facts ? `[${it.facts.map(atomText).join(" ")}]` : scene ?? it.tick})`;
   const query = (bs: TestQuery[]) => {
     const gs = bs.map(testGoal);
     return gs.length === 1 && gs[0].startsWith("(") ? gs[0] : `[${gs.join(" ")}]`;
@@ -352,6 +362,8 @@ function testText(it: TestItem): string {
 
 export function testGoal(b: TestQuery): string {
   if (b.k === "at") return `(at ${b.sceneName !== undefined ? JSON.stringify(b.sceneName) : ex(b.tick)} ${b.items.map(testGoal).join(" ")})`;
+  if (b.k === "given") return `(given [${b.setup.map(testText).join(" ")}] ${b.items.map(testGoal).join(" ")})`;
+  if (b.k === "asked" || b.k === "gather") return "…";
   if (b.k === "forall") return `(forall [${b.cond.map(testGoal).join(" ")}] [${b.then.map(testGoal).join(" ")}])`;
   return goals([b])[0];
 }

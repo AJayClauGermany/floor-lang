@@ -2,7 +2,7 @@
 // nearer hides. The parser, the printer, the linker and the checker's lowering share it,
 // so they agree on what is hidden.
 
-import type { Arm, BodyItem, Decl, Expr, Given, Handler, Stmt, TestItem, TestQuery } from "./model.ts";
+import type { Arm, Atom, BodyItem, Decl, Expr, Given, Handler, Setup, Stmt, TestQuery } from "./model.ts";
 
 export interface Rewrite {
   (e: Expr, shadowed: ReadonlySet<string>): Expr | null;
@@ -17,6 +17,18 @@ export function patNames(p: Expr, out: Set<string>) {
     case "alt": p.alts.forEach((a) => patNames(a, out)); break;
   }
 }
+
+/** Whether anything in a test's query, comprehensions included, has one of these kinds. */
+function has(x: unknown, kinds: readonly string[]): boolean {
+  if (!x || typeof x !== "object") return false;
+  if (Array.isArray(x)) return x.some((y) => has(y, kinds));
+  const o = x as Record<string, unknown>;
+  return kinds.includes(o.k as string) || Object.entries(o).some(([k, y]) => k !== "loc" && k !== "c" && k !== "setup" && has(y, kinds));
+}
+/** Whether some of a test's query is asked in another world. */
+export const hasGiven = (x: Expr | TestQuery | TestQuery[]) => has(x, ["given"]);
+/** Whether something in it says when or in which world, so that the query engine can't answer it by itself. */
+export const saysWhen = (x: Expr | TestQuery | TestQuery[]) => has(x, ["at", "given"]);
 
 /** Whether an expression can be matched with a value: names, values and `_`, in lists and constructors. */
 export function isPattern(e: Expr): boolean {
@@ -93,6 +105,12 @@ export function rewriteBody(body: TestQuery[], shadow: ReadonlySet<string>, f: R
       case "bind": case "in": return { ...it, pat: ex(it.pat), e: ex(it.e) };
       case "guard": return { ...it, e: ex(it.e) };
       case "at": return { ...it, items: rewriteBody(it.items, shadow, f), tick: ex(it.tick) };
+      case "given": return { ...it, items: rewriteBody(it.items, shadow, f), setup: it.setup.map((s) => rewriteSetup(s, shadow, f)) };
+      case "asked": return it;
+      case "gather": {
+        const inner = f.query?.(it.body) ?? f;
+        return { ...it, head: rewriteExpr(it.head, shadow, inner), body: rewriteBody(it.body, shadow, inner) };
+      }
       case "forall": {
         const inner = f.query?.([...it.cond, ...it.then]) ?? f;
         return { ...it, cond: rewriteBody(it.cond, shadow, inner), then: rewriteBody(it.then, shadow, inner) };
@@ -145,6 +163,16 @@ export function rewriteExpr(e: Expr, shadow: ReadonlySet<string>, f: Rewrite): E
   }
 }
 
+/** Rewrite what a test, or one query of it, adds to the program or leaves out. */
+export function rewriteSetup(it: Setup, shadow: ReadonlySet<string>, f: Rewrite): Setup {
+  const ex = (e: Expr) => rewriteExpr(e, shadow, f);
+  const atoms = (xs: Atom[]) => xs.map((a) => ({ ...a, args: a.args.map(ex) }));
+  if (it.k === "without") return it.facts ? { ...it, facts: atoms(it.facts) } : it;
+  const d = it.decl;
+  const decl: Given = d.k === "fact" ? { ...d, atoms: atoms(d.atoms) } : d.k === "spawn" ? { ...d, args: d.args.map(ex) } : { ...d, block: rewriteStmts(d.block, shadow, f) };
+  return { ...it, decl };
+}
+
 /** Rewrite every expression of a declaration. A query's own `f.query`, if there is one, decides what its names are. */
 export function rewriteDecl(d: Decl, f: Rewrite): Decl {
   const none: ReadonlySet<string> = new Set();
@@ -160,14 +188,7 @@ export function rewriteDecl(d: Decl, f: Rewrite): Decl {
     case "at": return { ...d, block: rewriteStmts(d.block, none, f) };
     case "spawn": return { ...d, args: d.args.map(ex) };
     case "fact": return { ...d, atoms: d.atoms.map((a) => ({ ...a, args: a.args.map(ex) })) };
-    case "test": {
-      const item = (it: TestItem): TestItem => {
-        if (it.k === "expect") return { ...it, body: query(it.body) };
-        if (it.k === "given") return { ...it, decl: rewriteDecl(it.decl, f) as Given };
-        return { ...it, ...(it.facts ? { facts: it.facts.map((a) => ({ ...a, args: a.args.map(ex) })) } : {}), ...(it.items ? { items: it.items.map(item) } : {}) };
-      };
-      return { ...d, items: d.items.map(item) };
-    }
+    case "test": return { ...d, items: d.items.map((it) => (it.k === "expect" ? { ...it, body: query(it.body) } : rewriteSetup(it, none, f))) };
     case "rule": case "when": case "check": {
       const inner = f.query?.(d.body) ?? f;
       const body = rewriteBody(d.body, none, inner);

@@ -191,9 +191,11 @@ export function checkEffects(decls: Decl[], interp: Interp, frontend: Frontend |
       case "at": row(d, `at ${d.tick}`, "at", d.loc, ctx.stmts(d.block, new Set())); break;
       case "test": {
         const query = (its: TestQuery[]): Use[] => its.flatMap((it) => it.k === "at" ? [...query(it.items), ...ctx.expr(it.tick, new Set())]
-          : it.k === "forall" ? [...query(it.cond), ...query(it.then)] : ctx.body([it], new Set()));
-        const items = (its: typeof d.items): Use[] => its.flatMap((it) => (it.k === "expect" ? query(it.body) : it.k === "without" ? items(it.items ?? []) : []));
-        row(d, `test "${d.name}"`, "test", d.loc, items(d.items));
+          : it.k === "forall" ? [...query(it.cond), ...query(it.then)]
+          : it.k === "gather" ? [...query(it.body), ...ctx.expr(it.head, new Set())]
+          : it.k === "asked" || it.k === "given" ? [] // looked at in the program of its own world
+          : ctx.body([it], new Set()));
+        row(d, `test "${d.name}"`, "test", d.loc, d.items.flatMap((it) => (it.k === "expect" ? query(it.body) : [])));
         break;
       }
       case "actor": {

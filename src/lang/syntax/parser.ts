@@ -5,12 +5,12 @@
 // `<=`, `!=`, `self.field`) becomes plain model nodes.
 
 import { EFFECTS, isRelationType } from "../core/model.ts";
-import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, EffectKind, Expr, Handler, Given, ImportItem, Lattice, MessageSig, Program, StateField, Table, Stmt, TestItem, TestQuery, Trivia, TypeExpr } from "../core/model.ts";
+import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, EffectKind, Expr, Handler, Given, ImportItem, Lattice, MessageSig, Program, StateField, Table, Setup, Stmt, TestItem, TestQuery, Trivia, TypeExpr } from "../core/model.ts";
 import { lex, FloorError, type Lexed, type Loc, type Token } from "./lexer.ts";
 import { activeWords, computedArrow, LAST_OLDER, recordWord, type SyntaxOptions, type Word } from "./options.ts";
-import { handlerNames, patNames } from "../core/rewrite.ts";
+import { handlerNames, hasGiven, patNames } from "../core/rewrite.ts";
 import { numberScenes } from "../core/scenes.ts";
-import { by, leadsTo, nextState, onlyAfter, PastRules, type Fresh } from "./older.ts";
+import { askedIn, by, leadsTo, nextState, onlyAfter, PastRules, type Fresh, type Nested } from "./older.ts";
 import { desugarSelf, desugarSelfExpr } from "./sugar.ts";
 import { Sigils, type Marks } from "./sigils.ts";
 
@@ -162,7 +162,13 @@ class Parser {
     return words.length > 0 && words.every((v, i) => this.isFixed(v, this.peek(i)));
   }
   skipPhrase(c: Word) { for (let n = this.o.words[c].split(" ").filter(Boolean).length; n > 0; n--) this.next(); }
-  err(msg: string, tok = this.t): never { throw new FloorError(msg, tok.loc, "syntax"); }
+  err(msg: string, tok = this.t): never {
+    if (tok === this.t && /^Expected .* but found/.test(msg) && this.isWord("given") && this.isP("{", this.peek())) {
+      const g = this.o.words.given;
+      msg = `'${g} { … }' asks one part of a test's query in another world, so it goes right after that part: '${this.o.words.expect} p(x), q(x) ${g} { … }'. It can't be in brackets with it, in a list by itself, or outside a test`;
+    }
+    throw new FloorError(msg, tok.loc, "syntax");
+  }
   describe(t: Token) {
     if (t.kind === "eof") return "end of input";
     if (t.kind === "string") return "a string";
@@ -774,7 +780,7 @@ class Parser {
     if (t.kind === "ident" && t.value === o.words.test && this.peek().kind === "string") {
       this.next();
       const name = this.next().parts!.filter((p) => typeof p === "string").join("");
-      return { k: "test", name, items: this.block(() => this.testItem()), loc: this.span(start) };
+      return { k: "test", name, items: this.block<TestItem | Nested>(() => this.testItem()).flatMap((it) => (it.k === "nested" ? askedIn(it) : [it])), loc: this.span(start) };
     }
     if ((bare || o.subjectFirst) && (t.kind === "ident" || this.isWord("now")) && this.isP("(", this.peek())) {
       const i = this.afterParens(), after = this.toks[i];
@@ -884,30 +890,85 @@ class Parser {
     return this.isFixed("at") && literal && (block(2) || (this.peek(2).kind === "string" && block(3)));
   }
 
-  /** A test's query: `at t` says when everything before it held, back to the `at` before it. */
-  private testQuery(inForall = false): TestQuery[] {
-    const out: TestQuery[] = [];
-    let items: TestQuery[] = [];
-    while (true) {
-      items.push(this.bodyItem(true));
-      if (this.isFixed("at") && (inForall || !this.atSetup())) {
-        const start = this.next().loc;
-        const loc = () => ({ ...items[0].loc, end: this.span(start).end });
-        if (this.t.kind === "string") {
-          const tick: Expr = { k: "num", v: 0, loc: this.t.loc };
-          out.push({ k: "at", items, sceneName: this.sceneName(), tick, loc: loc() });
-        } else {
-          if (this.t.kind === "number" && !Number.isInteger(this.t.num!)) this.tickNumber("at");
-          out.push({ k: "at", items, tick: this.binary(CMP), loc: loc() });
-        }
-        items = [];
-      }
-      if (!this.isP(",")) return [...out, ...items];
-      this.next();
-    }
+  /** Whether a test's query is being read, so that a comprehension in it can say when and in which world. */
+  private asking = false;
+  private whileAsking<T>(asking: boolean, f: () => T): T {
+    const saved = this.asking;
+    this.asking = asking;
+    try { return f(); } finally { this.asking = saved; }
   }
 
-  testItem(): TestItem {
+  /** A test's query. `inside` something, no block of the test can follow it. */
+  private testQuery(inside = false): TestQuery[] {
+    return this.whileAsking(true, () => {
+      const out: TestQuery[] = [];
+      for (let since = 0; ; this.next()) {
+        since = this.testItems(out, since, inside);
+        if (!this.isP(",")) return out;
+      }
+    });
+  }
+
+  /**
+   * One item of a test's query, and what follows it: `at t` says when everything before it held, back to
+   * the `at` or `given` before it (`since`), and `given { … }` in which world the item was asked.
+   */
+  private testItems(out: TestQuery[], since: number, inside: boolean): number {
+    out.push(this.bodyItem(true));
+    let when: Omit<Extract<TestQuery, { k: "at" }>, "items" | "loc"> | undefined, end = 0;
+    const until = (items: TestQuery[]) => ({ ...items[0].loc, end });
+    const { given } = this.o.words;
+    const atGiven = () => this.isWord("given") && this.isP("{", this.peek());
+    if (this.isFixed("at") && (inside || !this.atSetup())) {
+      const start = this.next().loc;
+      if (this.t.kind === "string") {
+        const { loc } = this.t;
+        when = { k: "at", sceneName: this.sceneName(), tick: { k: "num", v: 0, loc } };
+      } else {
+        if (this.t.kind === "number" && !Number.isInteger(this.t.num!)) this.tickNumber("at");
+        when = { k: "at", tick: this.binary(CMP) };
+      }
+      end = this.span(start).end;
+      // of `p(x), q(x) at t given { … }`, only q(x) is asked in the other world
+      const items = out.splice(since), rest = atGiven() ? items.splice(0, items.length - 1) : [];
+      for (const xs of [rest, items]) if (xs.length) out.push({ ...when, items: xs, loc: until(xs) });
+      since = out.length;
+    }
+    if (!atGiven()) return since;
+    const start = this.next().loc, it = out.pop()!;
+    if (hasGiven(it)) this.err(`A query is asked in one other world, so there is no '${given}' inside another. Put both setups in one '${given} { … }'`, this.toks[this.i - 1]);
+    this.next();
+    this.nest++;
+    const setup: Setup[] = [];
+    const { o } = this;
+    // indentation says nothing inside braces, so what is in there has braces too
+    if (o.blocks === "indent") this.o = { ...o, blocks: "braces" };
+    this.whileAsking(false, () => {
+      while (true) {
+        while (this.isP(";") || this.isP(",")) this.next();
+        if (this.isP("}")) break;
+        if (this.atEof()) this.err("Unclosed block: expected '}'");
+        const lead = this.leading();
+        if (this.isWord("expect")) this.err(`'${given}' says how another world is different: with facts, actors and 'at' blocks of its own, or '${this.o.words.without}' some of the program's. What to expect there goes before it`);
+        const x = this.testItem();
+        if (x.k === "given" || x.k === "without") setup.push(this.trivia(x, lead));
+        else throw new FloorError(`Only the setup of the other world goes here`, x.loc, "syntax");
+      }
+      const rest = this.rest(0);
+      if (rest.length && setup.length) { const last = setup.at(-1)!; last.c = { ...(last.c ?? {}), trailing: [...(last.c?.trailing ?? []), ...rest] }; }
+    });
+    this.o = o;
+    this.nest--;
+    this.next();
+    if (!setup.length) this.err(`'${given} { }' says nothing, so this is the same world. Say what is different in it, like ${given} { ${this.o.words.without} seen(@ana) }`, this.toks[this.i - 1]);
+    end = this.span(start).end;
+    out.push({ k: "given", items: [it], setup, loc: until([it]) });
+    if (this.isFixed("at") && (inside || !this.atSetup())) this.err(`Say when before '${given}': the tick is one of the other world's, like 'q at 3 ${given} { … }'`);
+    if (atGiven()) this.err(`A query is asked in one other world. Put both setups in one '${given} { … }'`);
+    return out.length;
+  }
+
+  testItem(): TestItem | Nested {
     const start = this.t.loc;
     const w = this.o.words;
     if (this.t.kind === "ident" && this.t.value === w.expect) {
@@ -921,8 +982,12 @@ class Parser {
       const body = this.testQuery();
       const older = this.olderExpectation(body, neg, over, start);
       if (older) return older;
-      const when = body.find((it) => it.k === "at");
+      // `always q given { … }`: at every tick of that world's run
+      const world = body.length === 1 && body[0].k === "given" ? body[0].items : body;
+      const when = world.find((it) => it.k === "at");
       if (over && when) throw new FloorError(`'${w[over]}' looks at every tick, so its query can't say when`, when.loc, "syntax");
+      const other = over && world.find(hasGiven);
+      if (other) throw new FloorError(`'${w[over]}' looks at every tick of one world, so '${w.given}' has to be about the whole query: '${w.expect} ${w[over]} q ${w.given} { … }'`, other.loc, "syntax");
       const only = body.length === 1 && body[0].k === "at" && body[0].tick.k === "num" ? body[0] : null;
       if (only) {
         const { items, sceneName, tick } = only;
@@ -940,7 +1005,10 @@ class Parser {
         while (this.isP(",")) { this.next(); facts.push(this.atom()); }
         what = { facts };
       }
-      return { k: "without", ...what, ...(this.atBlock() ? { items: this.block(() => this.testItem()) } : {}), loc: this.span(start) };
+      const out: Extract<Setup, { k: "without" }> = { k: "without", ...what, loc: this.span(start) };
+      if (!this.atBlock()) return out;
+      this.older(`'${w.without} … { ${w.expect} q }'`, `ask the query in that world, '${w.expect} q ${w.given} { ${w.without} … }'`);
+      return { k: "nested", setup: out, items: this.block<TestItem | Nested>(() => this.testItem()), loc: this.span(start) };
     }
     if (GIVEN.some((c) => this.isWord(c)) || this.isFixed("at") || this.t.kind === "ref" || (!this.o.clauseKeywords && (this.atTable() || (this.t.kind === "ident" && this.isP("(", this.peek()))))) {
       const decl = this.decl();
@@ -952,13 +1020,13 @@ class Parser {
   }
 
   /** `by 6`, `leads to … within 2` or `only after …`, if one follows. */
-  private olderExpectation(body: TestQuery[], neg: boolean, over: "always" | "eventually" | undefined, start: Loc): TestItem | null {
+  private olderExpectation(body: TestQuery[], neg: boolean, over: "always" | "eventually" | undefined, start: Loc): Extract<TestItem, { k: "expect" }> | null {
     const w = this.o.words;
     const two = (word: string, how: string) => {
       this.older(`'${word}'`, `say when with 'at', like '${w.expect} ${w.forall} ${how}'`);
       if (over || neg) this.err(`'${word}' compares two queries: write '${w.expect} p ${word} q', without '${over ? w[over] : "not"}'`);
     };
-    const done = (body: TestQuery[]): TestItem => ({ k: "expect", neg: false, body, loc: this.span(start) });
+    const done = (body: TestQuery[]) => ({ k: "expect" as const, neg: false, body, loc: this.span(start) });
     if (this.isPhrase("leads_to")) {
       two(w.leads_to, "asked(c) at t { answered(c) at u, u >= t }");
       this.skipPhrase("leads_to");
@@ -1804,7 +1872,7 @@ class Parser {
       const first = this.bar === "either" ? this.part() : o.comprehension === "bar" && o.logicOps === "single" ? this.binary(2) : this.expr();
       if (o.comprehension === "bar" && !this.bar && this.isP("|")) {
         this.next();
-        const body = this.body();
+        const body = this.asking ? this.testQuery(true) as BodyItem[] : this.body();
         this.expectP("]", "to close the comprehension");
         return { k: "comp", head: first, body, loc: this.span(start) };
       }
@@ -1812,9 +1880,11 @@ class Parser {
         const saved = this.noCondAt;
         this.noCondAt = this.nest;
         const body: BodyItem[] = [];
-        while (this.isWord("for") || this.isP(",") || (body.length && this.isFixed("if"))) {
+        for (let since = 0; this.isWord("for") || this.isP(",") || (body.length && this.isFixed("if"));) {
           this.next();
-          body.push(this.bodyItem());
+          // in a test's query, its items can be asked at a tick or in another world; the checker takes those out (worlds.ts)
+          if (this.asking) since = this.testItems(body as TestQuery[], since, true);
+          else body.push(this.bodyItem());
         }
         this.noCondAt = saved;
         this.expectP("]", "to close the comprehension");

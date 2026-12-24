@@ -69,7 +69,7 @@ export class Syntax implements Frontend {
   parseQuery(src: string): BodyItem[] { return this.options.lisp ? lisp.parseQuery(src) : parseQuery(src, this.options); }
   parseExpr(src: string): Expr { return this.options.lisp ? lisp.parseExpr(src) : parseExpr(src, this.options); }
   parseStmts(src: string): Stmt[] { return this.options.lisp ? lisp.parseStmts(src) : parseStmts(src, this.options); }
-  printQuery(q: TestQuery[]): string { return this.options.lisp ? lisp.printQuery(q) : this.printer.query(this.sigils()?.query(q) ?? q, 0, true); }
+  printQuery(q: TestQuery[]): string { return this.options.lisp ? lisp.printQuery(q) : this.printer.shownQuery(this.sigils()?.query(q) ?? q); }
   printExpr(e: Expr): string { return this.options.lisp ? lisp.printExpr(e) : this.printer.ex(this.sigils()?.expr(e) ?? e, { lvl: 0, min: 0, tail: false, oneLine: true }); }
   printType(t: TypeExpr): string { return this.options.lisp ? lisp.printType(t) : this.printer.type(t); }
   printStmts(ss: Stmt[]): string { return this.options.lisp ? lisp.printStmts(ss) : this.printer.stmts(this.sigils()?.stmts(ss) ?? ss, 0).join("\n"); }

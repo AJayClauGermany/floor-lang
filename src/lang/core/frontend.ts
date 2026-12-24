@@ -16,7 +16,7 @@ export type Concept =
   | "type" | "fn" | "let" | "then" | "else" | "match" | "case" | "true" | "false" | "show"
   | "rel" | "fact" | "rule" | "never" | "warn" | "for"
   | "actor" | "interface" | "implements" | "state" | "pub" | "on" | "spawn" | "self"
-  | "insert" | "retract" | "emit" | "when" | "now" | "key" | "prev" | "test" | "expect" | "without"
+  | "insert" | "retract" | "emit" | "when" | "now" | "key" | "prev" | "test" | "expect" | "without" | "given"
   | "once" | "forall" | "always" | "eventually"
   | "from" | "use"
   // operators and notation
@@ -47,7 +47,7 @@ export const REFERENCE_WORDS: Record<Concept, string> = {
   warn: "warn", for: "for", actor: "actor", interface: "interface", implements: ":",
   state: "state", pub: "pub", on: "on", spawn: "spawn", self: "self", insert: "insert",
   retract: "retract", emit: "emit", when: "when", now: "now", key: "key", prev: "prev", test: "test", expect: "expect",
-  without: "without", once: "once", forall: "forall",
+  without: "without", given: "given", once: "once", forall: "forall",
   always: "always", eventually: "eventually", from: "from", use: "use", not: "not", and: "and", or: "or",
   assign: ":=", send: "<-", neck: ":-", spread: "...", concat: "++", eq: "==", wild: "_",
 };

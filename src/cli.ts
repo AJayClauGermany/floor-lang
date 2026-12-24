@@ -13,6 +13,7 @@
 // matter that names that notation (--pin names the default syntax by its version; --bare leaves
 // the front matter out). A file's own front matter says what it is written in, over --syntax.
 // --test runs the program's test blocks instead, and exits with 1 if any fails.
+// --world-limit <n> is how many worlds each test may ask about, with `given` (default 1,000).
 // --host prints what the program needs from its host and offers it; --wit prints that as a WIT world.
 // --wasm compiles the functions it can to WebAssembly, says which and what they import, and runs with them;
 // --wasm-out <file> also writes the module.
@@ -23,7 +24,7 @@ import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, conver
 
 const args = process.argv.slice(2);
 const opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--sigils", "--env", "--why", "--wasm-out", "--search-limit", "--until"].includes(args[i - 1]));
+const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--sigils", "--env", "--why", "--wasm-out", "--search-limit", "--step-limit", "--world-limit", "--until"].includes(args[i - 1]));
 const verbose = args.includes("--ticks");
 const presetSyntax = (id: string | undefined) => {
   if (id === undefined) return new Syntax();
@@ -35,13 +36,15 @@ const presetSyntax = (id: string | undefined) => {
   return new Syntax(p.options);
 };
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--env none|<library,...>] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--until <query>] [--search-limit <n>] [--step-limit <n>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
+  console.error("usage: npm run floor -- <file.floor> [--env none|<library,...>] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--until <query>] [--search-limit <n>] [--step-limit <n>] [--world-limit <n>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
   process.exit(2);
 }
 const searchLimit = opt("--search-limit") === undefined ? undefined : Number(opt("--search-limit"));
 if (searchLimit !== undefined && !(searchLimit > 0)) { console.error("--search-limit needs a number of candidates"); process.exit(2); }
 const stepLimit = opt("--step-limit") === undefined ? undefined : Number(opt("--step-limit"));
 if (stepLimit !== undefined && !(stepLimit > 0)) { console.error("--step-limit needs a number of calls"); process.exit(2); }
+const worldLimit = opt("--world-limit") === undefined ? undefined : Number(opt("--world-limit"));
+if (worldLimit !== undefined && !(worldLimit > 0)) { console.error("--world-limit needs a number of worlds"); process.exit(2); }
 const src = readFileSync(file, "utf8");
 /** An imported file, or null if there is none. */
 const read = (path: string) => { try { return readFileSync(path, "utf8"); } catch { return null; } };
@@ -81,7 +84,7 @@ try {
 for (const w of prog.warnings) console.error(`${place(w)} (warning)`);
 for (const h of prog.hints) console.error(`${place(h)} (hint)`);
 if (args.includes("--test")) {
-  const results = runTests(prog, { searchLimit, stepLimit });
+  const results = runTests(prog, { searchLimit, stepLimit, worldLimit });
   console.log(formatTests(results));
   process.exit(results.every((r) => r.passed) ? 0 : 1);
 }

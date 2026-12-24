@@ -558,7 +558,7 @@ export function formatWhy(w: Why, indent = ""): string {
   switch (how.k) {
     case "fact": lines.push(`${head}  — a fact (${lineOf(how.loc)})`); break;
     case "clock": lines.push(`${head}  — the clock`); break;
-    case "event": lines.push(`${head}  — ${how.rel === "received" ? "a message handled" : "emitted"} this tick`); break;
+    case "event": lines.push(`${head}  — ${how.rel === "received" ? "a message handled" : how.rel === "emitted" ? "emitted" : "why it was rejected,"} this tick`); break;
     case "prev":
       lines.push(`${head}  — it held at the end of tick ${how.tick}`);
       if (how.why) lines.push(formatWhy(how.why, indent + "    "));
