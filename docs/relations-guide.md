@@ -178,7 +178,7 @@ test "a domain is who exists" {
 
 ```floor
 fact score(1, 2), score(3, 4), score(-1, 7)
-fn allowed(x) is x >= 0 and x <= 1000000
+fn allowed(x) is 0 <= x <= 1000000
 
 rule kept(x, y) if restrict(score, allowed, x, y)
 

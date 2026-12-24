@@ -66,7 +66,7 @@ Twelve worlds, and the five that work. [A model of the story, written by hand as
 ```floor
 // What each strategy does next, having seen the other's moves, oldest first.
 fn copy(seen) is seen.last().getOr("C")
-fn grudge(seen) is if seen.contains("D") then "D" else "C"
+fn grudge(seen) is if "D" in seen then "D" else "C"
 fn sly(seen) is if len(seen) = 2 then "D" else copy(seen)
 fn mean(_) is "D"
 fact strategy(copy), strategy(grudge), strategy(sly), strategy(mean)

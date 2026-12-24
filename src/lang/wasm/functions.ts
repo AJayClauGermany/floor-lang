@@ -59,6 +59,7 @@
 // against the interpreter's own budget (`stepLimit`), so a loop stops at the same call in both.
 
 import { powFunc, remFunc } from "./math.ts";
+import { isIn } from "../core/model.ts";
 import type { BodyItem, Decl, Expr, TypeExpr } from "../core/model.ts";
 import { FloorError } from "../core/errors.ts";
 import type { CompiledProgram } from "../semantics/checker.ts";
@@ -353,6 +354,7 @@ class Inference {
         }
         const name = e.fn.name;
         if (name === "%noclause") return new K(); // bottom: imposes no result kind
+        if (isIn(e)) throw new Skip("asks whether a list has a value with 'in'");
         const callee = this.fns.get(name);
         if (callee) {
           if (e.args.length !== callee.params.length) throw new Skip(`calls ${name} with the wrong number of arguments`);

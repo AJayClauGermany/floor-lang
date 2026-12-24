@@ -1,3 +1,4 @@
+import { IN, isIn } from "../core/model.ts";
 import type { Annotations, Arm, BinOp, BodyItem, Expr, TypeExpr } from "../core/model.ts";
 import { body } from "./lisp-body.ts";
 import { testBody, testGoal } from "./lisp-decl.ts";
@@ -110,7 +111,7 @@ function arm(f: Form): Arm<Expr> {
 }
 
 const binary = new Set<string>(["or", "and", "==", "<", ">", "++", "+", "-", "*", "/", "%"] satisfies BinOp[]);
-const forms = new Set(["not", "=", "!=", "<=", ">=", "|>", "fn", "if", "let", "match", "lookup", "comp", "interpolate", ".", "var", "call", "|"]);
+const forms = new Set(["not", "=", "!=", "<=", ">=", "|>", "fn", "if", "let", "match", "lookup", "comp", "interpolate", ".", "var", "call", "|", "in"]);
 
 /** Also used by the query reader to distinguish goals from conditions. */
 export function special(s: string): boolean { return binary.has(s) || forms.has(s); }
@@ -134,6 +135,9 @@ function application(f: Form): Expr {
     return { k: "binary", op: op === "=" ? "==" : op as BinOp, l, r, loc };
   }
   switch (op) {
+    case "in":
+      check(f, 3);
+      return { k: "call", fn: { k: "var", name: IN, loc }, args: [expr(a), expr(b)], loc };
     case "|>": {
       check(f, 3);
       const x = expr(a), r = expr(b);
@@ -259,6 +263,7 @@ export function ex(e: Expr): string {
     case "alt": return form("|", e.alts.map(ex));
     case "call": {
       if (e.bare && e.fn.k === "var") return ex(e.fn);
+      if (isIn(e)) return form("in", e.args.map(ex));
       const fn = ex(e.fn);
       // A literal constructor or Class.field in head position would change the node kind.
       return form(special(fn) || /^[A-Z]/.test(fn) ? `call ${fn}` : fn, e.args.map(ex));

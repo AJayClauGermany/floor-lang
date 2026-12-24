@@ -44,7 +44,7 @@ rule unpriced(item) if Shopper.in_cart(_, item, _), not price(item, _)
 when total(t), t > budget() {
   emit print("Over budget: {t} > {budget()}")
 }
-when total(t), t <= budget(), t > 0 {
+when total(t), 0 < t <= budget() {
   emit print("Total is now {t}")
 }
 warn "Nobody knows what {item} costs" if unpriced(item)

@@ -19,7 +19,7 @@ A Floor program is a list of top-level declarations, in any order. Comments are 
 
 Floor also accepts `=` in definitions and `==` as an alias for `=` in expressions and queries.
 
-When migrating queries from version 2, parenthesize a comparison or Boolean expression being bound as a value: `p = (x > 0)` or `p = (a and b)`. Since version 3, `=` has comparison precedence just like `==`, so `p = x > 0` is a chained comparison and `p = a and b` means `(p = a) and b`.
+When migrating queries from version 2, parenthesize a comparison or Boolean expression being bound as a value: `p = (x > 0)` or `p = (a and b)`. Since version 3, `=` has comparison precedence just like `==`, so `p = x > 0` is two comparisons in a row, which is an error, and `p = a and b` means `(p = a) and b`.
 
 ## Values
 
@@ -52,7 +52,7 @@ show area(Rect(2, 3))
 - `let name is expr` at the top level defines a **constant**: `let vowels is "aeiou"`. Its value is worked out once, and like a function it can't read facts.
 - Expressions: `if c then a else b`, `let pat is e in body`, `match e { pat [if guard] => e, ... }`, lambdas, calls, field access (`r.name`, or a constructor's field `Rect(2, 3).h`).
 - Method-style calls: `x.f(a)` is the call `f(x, a)`, so calls chain left to right: `xs.filter(odd).map(square).sum()`. Nothing is looked up on `x`; any function works this way, and so does any relation (see [Subject first](#subject-first)).
-- Operators, loosest first: `or`, `and`, `not`, comparisons `= != < <= > >=` (not chained), `++` (join strings or lists), `+ -` (`+` joins a string with anything), `* / %`, unary `-`. `%` goes with [`div`](#whole-numbers).
+- Operators, loosest first: `or`, `and`, `not`, comparisons `= != < <= > >=` and [`x in xs`](#in-a-list-and-between-two-values), `++` (join strings or lists), `+ -` (`+` joins a string with anything), `* / %`, unary `-`. `%` goes with [`div`](#whole-numbers).
 - Comprehensions: `[expr for query]` builds a list from the solutions of a query ([see below](#queries)). Over a list it gives every element, in order: `[x * 2 for x in [3, 1, 3] if x > 1]` is `[6, 6]`. The query's items can be separated by `for`, `,` or `if`, so the Python form reads as you'd expect.
 - `show expr` prints a value when the program loads.
 - Functions are **pure**: the checker rejects a function that reads a relation, uses `now` or uses `self`, unless it declares `! reads` or `! time` (see [Effects](#effects)).
@@ -165,6 +165,20 @@ Which codes make one character is Unicode's to say, and it adds to them. So two 
 
 `div(a, b)` divides and rounds down, and `a % b` is what is left, so `a` is always `div(a, b) * b + a % b`. With a positive `b` the rest is never negative: `-7 % 3` is `2`, and `div(-7, 3)` is `-3`.
 
+### In a list, and between two values
+
+```floor
+fn days_in(month) is if month in [4, 6, 9, 11] then 30 else 31
+fn chance(p) is 0 <= p <= 1
+fn weekday(day) if not day in ["Sat", "Sun"] is true
+fn weekday(_) is false
+```
+
+- **`x in xs`** says whether a list has a value. It goes wherever a condition can: in functions, `if`, guards and queries. In a query it can also [find `x`](#queries).
+- It is for lists. A part of a text is `"floor".contains("oo")`.
+- **`a <= b < c`** is `a <= b and b < c`. All of a chain goes the same way, `<` with `<=` or `>` with `>=`, and `=` can't be part of one.
+- `let x is e in …` has an `in` of its own. To ask about a list there, use brackets: `let small is (n in [1, 2]) in …`.
+
 ### Order
 
 Numbers, texts, booleans and lists can be compared with `<` and sorted. So can the constructors of a type without fields, in the order it declares them: with `type Level is Low | Medium | High`, `Low < High`.
@@ -177,10 +191,12 @@ The others are in [libraries](#the-standard-library). The command line and the p
 
 | Library | Functions |
 |---|---|
-| `unstable_math` | `abs floor ceil round sqrt pow div clamp avg` |
+| `unstable_math` | `abs floor ceil round sqrt pow ln log div clamp avg` |
 | `unstable_strings` | `upper lower trim split join startsWith number chars digit replace repeat pad_left pad_right` |
 | `unstable_lists` | `find first last nth rest take drop reverse sort sortBy unique flatten zip numbered windows` |
 | `unstable_values` | `keys get has` (records), `typeOf` |
+
+`ln(x)` is the natural logarithm, and `log(x)` the one to base ten. For another base, divide: `ln(8) / ln(2)`. Only a number above 0 has a logarithm.
 
 `min` and `max` take a list or several arguments. `first`, `last`, `nth` and `find` return `Some(x)` or `None`. `["a", "b"].numbered(1)` is `[[1, "a"], [2, "b"]]`, and `[1, 2, 3].windows(2)` is `[[1, 2], [2, 3]]`.
 
@@ -231,15 +247,16 @@ These are errors, each saying what to do: a missing file or name, a private defi
 What a program can name without defining it comes in three layers:
 
 1. **The prelude** is in every program: types such as `Number` and `Option`, `Some` and `None`, `now`, and the [functions](#built-in-functions) programs can hardly be written without. Importing one is an error that says so.
-2. **The environment** is what whoever runs the program brings into scope. The JavaScript one, used by the command line and the playground, brings in every library except `unstable_random` and `unstable_probability`.
+2. **The environment** is what whoever runs the program brings into scope. The JavaScript one, used by the command line and the playground, brings in every library except `unstable_numbers`, `unstable_random` and `unstable_probability`.
 3. **Libraries** can be imported in any environment.
 
 | Library | Holds |
 |---|---|
 | `unstable_math`, `unstable_strings`, `unstable_lists`, `unstable_values` | [Built-in functions](#built-in-functions) |
 | `unstable_relations` | [The library of relations](#relations-that-take-relations): `closure`, `transitive`, … |
+| `unstable_numbers` | Less common mathematics: `product gcd lcm factorial binomial` |
 | `unstable_random` | Choices that look random |
-| `unstable_probability` | [Logarithms and checks](#probability) for probability models |
+| `unstable_probability` | [Weights as logarithms, and checks](#probability), for probability models |
 
 **Names starting with `unstable_` can change or go in any version.** A library loses the prefix when it is finished.
 
@@ -250,6 +267,23 @@ npm run floor -- examples/14-imports/main.floor --env none
 ```
 
 A name that is missing says where it is: `Unknown function or relation 'sqrt'. It is in unstable_math. To import it: from unstable_math use sqrt`. A program's own definition wins over one from the environment.
+
+**`unstable_numbers`** has the names from mathematics that few programs need. They have to be imported, so `product` and the rest stay free for a program's own relations:
+
+| Function | Gives |
+|---|---|
+| `product(xs)` | All the numbers of a list multiplied together. Of none, 1 |
+| `gcd(a, b)`, `lcm(a, b)` | The greatest whole number that divides both, and the least that both divide |
+| `factorial(n)` | How many ways there are to put `n` things in order |
+| `binomial(n, k)` | How many ways there are to choose `k` of `n` things |
+
+```floor
+from unstable_numbers use product, gcd
+show product([2, 3, 4])     // 24
+show gcd(12, 18)            // 6
+```
+
+What takes a whole number gives an error for any other: `No clause of 'gcd' handles gcd(1.5, 2)`.
 
 **`unstable_random`** makes choices that look random:
 
@@ -382,8 +416,8 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `show`, 
 | `rel(a, b)`, `a.rel(b)` | Match tuples of `rel`. Unbound names are variables; `_` matches anything; any argument may be a pattern or an expression |
 | `not rel(a, _)` | No matching tuple exists. Its variables must be bound elsewhere |
 | `x = expr`, `square(x) = 16` | Bind a pattern, compare known values or [solve an equation](equations.md) for unknowns. `==` works the same way |
-| `x in list` | One solution per element |
-| any boolean expression | A condition, e.g. `a != b`, `age(y) >= 18` |
+| `x in list` | One solution per element. If `x` is known already, a condition, and `not x in list` always is one |
+| any boolean expression | A condition, e.g. `a != b`, `0 < age(y) < 18` |
 | `Class(x)`, `Interface(x)` | `x` is an actor of that class, or implementing that interface |
 | `Class.field(x, v)` | Actor `x` has public state `field` equal to `v` |
 | `now(t)`, or `now` in an expression | The current tick |
@@ -663,7 +697,7 @@ A model with more than 200,000 facts isn't listed. Its rule takes the place of e
 
 | | |
 |---|---|
-| `log(x)`, `exp(x)` | The natural logarithm, and its inverse. `log(0)` is an error: leave out the row of what can't be |
+| `exp(x)` | The inverse of [`ln(x)`](#built-in-functions). `ln(0)` is an error: leave out the row of what can't be |
 | `normalize_log(weight, h, p)`, `normalize_log_by(weight, g, h, p)` | `normalize` and `normalize_by` over logarithms of weights. The product of a few hundred small chances rounds to 0, which looks impossible. The sum of their logarithms doesn't |
 | `distribution_gap(weight, g, z)` | The groups of `weight(g, h, w)` whose weights don't add up to 1 |
 
@@ -952,7 +986,7 @@ test "Dov learns the secret only because Ben came to help" {
 - `expect query` holds if the query has an answer at the last tick (or, for [an event](#events), use `at` or `eventually`); `expect not query` if it has none. `at 3` checks tick 3 instead, and `at "name"` the tick of that block. A name in its place [finds a tick](#queries-that-say-when).
 - `q given { without at 3 }` asks `q` of another run of the program, one without its `at 3` blocks: "what if this scene never happened?", written down. A world can differ in other ways, and a test can try many: see [other worlds](#other-worlds).
 - `expect always q` holds if `q` does at every tick, and `expect eventually q` if it does at some tick. Both take `not`: `expect always not q`.
-- Run them with `npm run floor -- file.floor --test` (exits 1 if one fails), in the playground's Tests tab, or with `Floor.test(src)`. A failure says why: for a missing answer, the "why not" of the query; for an unwanted one, where it holds.
+- Run them with `npm run floor -- file.floor --test` (exits 1 if one fails), in the playground's Tests tab, or with `Floor.test(src)`. A failure says why: for a missing answer, the "why not" of the query; for an unwanted one, where it holds; for a `forall`, what it isn't so for: `it doesn't hold at tick 0, for a = 2, b = 5`.
 - `test`, `expect`, `without`, `given`, `always` and `eventually` are only keywords in that position, so `always(x)` can still be a relation.
 
 #### Queries that say when
@@ -981,7 +1015,7 @@ test "orders" {
   expect Bakery.ordered(b, "Ana", item) at t, not Bakery.sold(b, item, "Ana", _) at t
   // whatever is ordered is sold within 2 ticks
   expect forall Bakery.ordered(b, who, item) at t, not Bakery.ordered(b, who, item) at t - 1 {
-    Bakery.sold(b, item, who, _) at u, u >= t, u <= t + 2
+    Bakery.sold(b, item, who, _) at u, t <= u <= t + 2
   }
   // nothing is sold that wasn't ordered first
   expect forall Bakery.sold(b, item, who, _) at t { Bakery.ordered(b, who, item) at u, u < t }
@@ -1328,6 +1362,6 @@ Version 4 has fewer ways to say the same thing. In a new file, an older form is 
 | `scene "Dawn" { … }` | `at "Dawn" { … }` |
 | `on add(x) => { n: n + x }` | `on add(x) { n := n + x }` |
 | `expect q by 6` | `expect q at t, t <= 6` |
-| `expect p(x) leads to q(x) within 2` | `expect forall p(x) at t, not p(x) at t - 1 { q(x) at u, u >= t, u <= t + 2 }` |
+| `expect p(x) leads to q(x) within 2` | `expect forall p(x) at t, not p(x) at t - 1 { q(x) at u, t <= u <= t + 2 }` |
 | `expect q(x) only after p(x)` | `expect forall q(x) at t { p(x) at u, u <= t }` |
 | `historically p(x)`, `q(x) since r(x)` | Two rules: see [Rules that remember](#queries) |

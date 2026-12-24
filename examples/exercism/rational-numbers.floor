@@ -1,9 +1,8 @@
 // Rational Numbers: arithmetic on fractions, always in lowest terms.
 
-record Rational(top, bottom)
+from unstable_numbers use gcd
 
-fn gcd(a, 0) is abs(a)
-fn gcd(a, b) is gcd(b, a % b)
+record Rational(top, bottom)
 
 fn over(top, bottom) if bottom < 0 is over(-top, -bottom)
 fn over(top, bottom) is

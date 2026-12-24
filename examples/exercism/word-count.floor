@@ -18,5 +18,5 @@ fn word_count(sentence) is
 test "word count" {
   expect word_count("one fish two fish red fish blue fish") = [["one", 1], ["fish", 4], ["two", 1], ["red", 1], ["blue", 1]]
   expect word_count("go Go GO Stop stop") = [["go", 3], ["stop", 2]]
-  expect word_count("Joe can't tell between 'large' and large.").contains(["large", 2])
+  expect ["large", 2] in word_count("Joe can't tell between 'large' and large.")
 }

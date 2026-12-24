@@ -81,6 +81,8 @@ export interface Miss {
   item?: string;
   itemLoc?: Loc;
   reason: string;
+  /** Of a `forall` or a `not (…)`: what it isn't so for, like `x = 2`. */
+  counter?: string;
   /** Up to three of the bindings that reached that item. */
   tried: [string, Value][][];
   /** Something to ask next: why a blocking fact holds, or why a needed one doesn't. */
@@ -478,7 +480,7 @@ export class Explainer {
     const vals = [...names].filter((n) => e.has(n) && !n.startsWith("_")).map((n) => `${n} = ${show(e.get(n)!)}`).join(", ");
     if (s.k === "guard") {
       const { found, next } = this.counterexample(s.e, e, db, now);
-      return { reason: `It is false${vals ? ` for ${vals}` : ""}${many}${found}`, ...(next ? { next } : {}) };
+      return { reason: `It is false${vals ? ` for ${vals}` : ""}${many}${found ? `. A counterexample: ${found}` : ""}`, ...(found ? { counter: found } : {}), ...(next ? { next } : {}) };
     }
     let v: Value | undefined;
     try { v = interp.eval(s.e, e, { db }); } catch { /* reported as an error above */ }
@@ -511,7 +513,7 @@ export class Explainer {
     const last = body[body.length - 1];
     const pattern = last?.k === "not" && !last.prev && this.prog.rels.get(last.atom.rel)?.kind === "derived" ? this.pattern(last.atom.args, at, db) : undefined;
     return {
-      found: vals.length ? `. A counterexample: ${vals.join(", ")}` : "",
+      found: vals.join(", "),
       ...(pattern && last.k === "not" ? { next: { k: "whyNot" as const, rel: last.atom.rel, pattern, text: this.factText(last.atom.rel, pattern) } } : {}),
     };
   }

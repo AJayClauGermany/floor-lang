@@ -2,7 +2,7 @@
 
 Everything about Floor that is left to decide, in one place. **Nothing waits for an answer now.** What is here can wait, and most of it should: each question has a **suggestion**, and some name what they wait for. Sizes are S, M and L.
 
-The reasons are behind the links. When a question is answered, the decision goes there and the question leaves this list. The answers so far are in the roadmap's [decisions](relation-roadmap.md#decisions), the last ones in [26](relation-roadmap.md#26-the-small-questions) and [27](relation-roadmap.md#27-what-if-in-the-console).
+The reasons are behind the links. When a question is answered, the decision goes there and the question leaves this list. The answers so far are in the roadmap's [decisions](relation-roadmap.md#decisions), the last ones in [27](relation-roadmap.md#27-what-if-in-the-console) and [28](relation-roadmap.md#28-words-from-mathematics).
 
 All that the [five examples](core.md#what-the-examples-lack) lacked is there: [actors with tables](language.md#who-may-change-what), tests with [a setup of their own](language.md#a-setup-of-its-own) that can [try many worlds](language.md#other-worlds), and [functions in rows](language.md#functions-in-rows).
 

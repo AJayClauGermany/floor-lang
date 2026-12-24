@@ -766,27 +766,6 @@ export function definedNames(ast: Program): Set<string> {
   return out;
 }
 
-/** `x` with each instance written as its definition given relations: reach[road](a, b) as reach(road, a, b). */
-export function showInstances<T>(x: T, g: Generics): T {
-  if (!g.instances.size) return x;
-  const go = (v: unknown): unknown => {
-    if (!v || typeof v !== "object") return v;
-    if (Array.isArray(v)) return v.map(go);
-    const o = v as Record<string, unknown>;
-    const out: Record<string, unknown> = {};
-    for (const [k, val] of Object.entries(o)) out[k] = k === "loc" || k === "c" ? val : go(val);
-    const inst = isAtom(o) ? g.instances.get(o.rel) : undefined;
-    const def = inst && g.generics.get(inst.of);
-    if (inst && def) {
-      out.rel = inst.of;
-      out.args = withParams(def, inst.shown.map((name) => ({ k: "var", name, loc: o.loc }) as Expr), out.args as Expr[]);
-      delete out.written;
-    }
-    return out;
-  };
-  return go(x) as T;
-}
-
 function ordinal(i: number) {
   return ["first", "second", "third", "fourth", "fifth", "sixth"][i] ?? `${i + 1}th`;
 }

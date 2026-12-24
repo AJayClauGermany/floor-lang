@@ -226,7 +226,7 @@ Asked as open questions, and answered with the default. Each says what would reo
 - **When.** After 5,000 candidates, so a small sum is added up as before and keeps its digits. Neither way is always quicker, and which one is can't be told ahead, so each then gets a share of the candidates in turn.
 - **What can differ.** The last few digits of a sum of fractions. Whole numbers are the same.
 - **When it declines.** If a calculation fails, a number overflows, or a product is too small to be a number, everything is added up after all. So an error means what it always did.
-- **Too small to be a number.** `unstable_probability` works with logarithms, for evidence whose chance would round to 0 and look impossible. It has to be imported, so `log` and `exp` clash with nobody's names.
+- **Too small to be a number.** `unstable_probability` works with logarithms, for evidence whose chance would round to 0 and look impossible. It has to be imported. (`ln` itself [is not](#28-words-from-mathematics) any more.)
 
 ### 15. A large joint rule is worked out where it is used
 
@@ -383,6 +383,20 @@ Raised by the exercises, and answered as suggested.
 - **One path.** `rt.ask`, `--ask` and the console are the same function, and it reads a question as the only test of a program that is otherwise the same. The checks and messages are those of tests.
 - **Typos.** A setup's fact whose relation nothing reads is an error, in tests as well: it changed nothing, and the answer looked like a "no".
 - **Not in rules**, as in decision 24.
+
+### 28. Words from mathematics
+
+**Decided:** `x in xs` is a condition anywhere, and `0 <= p <= 1` is one too. [Reference](language.md#in-a-list-and-between-two-values), and [where they come from](borrowed-words.md).
+
+- **Both were errors**, so nothing that worked means anything else now. In a query `x in xs` had found `x` all along, but a function had to say `xs.contains(x)`.
+- **`contains` stays**, for a part of a text and as a function to pass on.
+- **A chain goes one way.** `a < b > c` says nothing about `a` and `c`, and an `=` in one would bring back what [version 3 cleared up](language.md#definitions-equality-and-updates).
+- **In a query a chain is several conditions**, as with commas, so [a search narrows](#13-conditions-narrow-a-search-in-another-rule) by each.
+- **Other signs and words are errors that say what to write.** For `≤` that is `<=`, for `mod` it is `%`, and for `while` a rule. No second spelling comes in this way, not even for pasted text. There is no way to define an operator either. Both can be looked at again if a program needs one.
+- **Less common mathematics is imported**, from `unstable_numbers`: `product`, `gcd`, `lcm`, `factorial`, `binomial`. So their names stay free, and the environment doesn't grow.
+- **`ln` and `log` need no import.** They are in `unstable_math`, next to `sqrt` and `pow`: `ln` is the natural one, which `unstable_probability` had as `log`, and `log` is to base ten, as in Typst and at school. Importing the old one is an error that says so, since the same name with another meaning would give wrong numbers without a word.
+- **`x^2` waits** until [equations](equations.md) can be solved backwards through a power.
+- **No `must`, for now.** `must "…" if moving(l) { shut(l) }` would be the check that `never "…" if moving(l), not shut(l)` is already, worded the other way round. It would read better and do nothing new. Look again if checks with a `not` turn out to be hard to read ([more](borrowed-words.md#5-must-and-should)).
 
 ## Progress
 

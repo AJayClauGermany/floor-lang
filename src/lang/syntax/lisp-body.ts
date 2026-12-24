@@ -52,8 +52,7 @@ function goal(f: Form): BodyItem {
       check(q, 3);
       return { k: "forall", cond: body(list(a, "[")), then: body(list(b, "[")), loc };
     case "=": case "in":
-      if (neg && h === "=") break; // (not (= x y)) tests equality rather than binding a pattern.
-      if (neg) fail(q, "'in' cannot be negated directly");
+      if (neg) break; // (not (= x y)) and (not (in x xs)) are conditions: they bind no pattern.
       check(q, 3);
       return { k: h === "=" ? "bind" : "in", pat: pattern(a), e: expr(b), loc };
     case "guard":

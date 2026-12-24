@@ -4,9 +4,10 @@
 // same model. Sugar is chosen here (pipes or method chains, <= and !=, self.field),
 // and comments and blank lines are put back where they were.
 
+import { isIn } from "../core/model.ts";
 import type { Annotations, Arm, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, Setup, StateField, Table, Stmt, TestItem, TestQuery, Trivia, TypeExpr } from "../core/model.ts";
 import { recordWord, type SyntaxOptions } from "./options.ts";
-import { handlerNames, isEvent } from "../core/rewrite.ts";
+import { handlerNames, isConnective, isEvent } from "../core/rewrite.ts";
 import { sugarSelf, sugarSelfExpr } from "./sugar.ts";
 
 /** Builtins printed as methods (`xs.map(f)`) when chains are "method". */
@@ -27,6 +28,7 @@ interface Ctx {
   min: number; // minimum precedence that needs no parentheses
   tail: boolean; // nothing follows on this line (outside brackets)
   oneLine: boolean; // inside a string: no line breaks
+  noIn?: boolean; // the value of a `let`, which an `in` outside brackets would end
 }
 
 export class Printer {
@@ -208,7 +210,7 @@ export class Printer {
       if (it.k === "given") return this.decl(it.decl, lvl);
       if (it.k === "without") return [`${p}${w.without} ${this.leftOut(it, lvl)}`];
       const when = it.sceneName !== undefined ? ` at ${this.strLit(it.sceneName)}` : it.at !== undefined ? ` at ${it.at}` : "";
-      return [`${p}${w.expect} ${it.over ? `${w[it.over]} ` : ""}${it.neg ? this.notWord() : ""}${this.query(it.body, lvl)}${when}`];
+      return [`${p}${w.expect} ${it.over ? `${w[it.over]} ` : ""}${it.neg ? this.notWord() : ""}${it.neg && isConnective(it.body) ? `(${this.query(it.body, lvl)})` : this.query(it.body, lvl)}${when}`];
     });
   }
 
@@ -441,7 +443,12 @@ export class Printer {
       case "atom": return this.temporal(it) + this.atom(it.atom, lvl, oneLine);
       case "not": return this.notWord() + this.temporal(it) + this.atom(it.atom, lvl, oneLine);
       case "bind": return `${this.ex(it.pat, { ...c, min: CMP + 1 })} = ${this.ex(it.e, { ...c, min: this.o.equality === "single" ? CMP + 1 : c.min })}`;
-      case "in": return `${this.ex(it.pat, { ...c, min: CMP + 1 })} in ${this.ex(it.e, c)}`;
+      case "in": {
+        const { e } = it;
+        // what the parser reads to its end without brackets; anything else that is looser than a comparison needs them
+        const whole = (e.k === "if" && this.o.conditional === "then") || e.k === "let" || e.k === "match" || (e.k === "call" && !isIn(e));
+        return `${this.ex(it.pat, { ...c, min: CMP + 1 })} in ${this.ex(e, whole ? c : { ...c, min: CMP + 1 })}`;
+      }
       case "forall": return `${this.o.words.forall} ${this.query(it.cond, lvl, true)} { ${this.query(it.then, lvl, true)} }`;
       case "at": return `${this.query(it.items, lvl, oneLine, inFor)} at ${it.sceneName !== undefined ? this.strLit(it.sceneName) : this.ex(it.tick, { ...c, min: CMP + 1 })}`;
       case "given": {
@@ -455,8 +462,8 @@ export class Printer {
         // Forms the parser would read as something else get parentheses.
         const asMethod = e.k === "call" && e.fn.k === "var" && this.o.chains === "method" && METHOD_NAMES.has(e.fn.name) && e.args.length > 0;
         if (((e.k === "call" && e.fn.k === "var") || e.k === "qcall") && !asMethod) return `(${this.ex(e, c)})`;
-        if (e.k === "binary" && e.op === "==" && this.o.equality === "single") return `(${this.ex(e, c)})`;
-        if (e.k === "unary" && e.op === "not" && ((e.e.k === "call" && e.e.fn.k === "var") || e.e.k === "qcall" || e.e.k === "ctor")) {
+        if ((e.k === "binary" && e.op === "==" && this.o.equality === "single") || isIn(e)) return `(${this.ex(e, c)})`;
+        if (e.k === "unary" && e.op === "not" && ((e.e.k === "call" && e.e.fn.k === "var" && !isIn(e.e)) || e.e.k === "qcall" || e.e.k === "ctor")) {
           return `${this.notWord()}(${this.ex(e.e, c)})`;
         }
         return this.ex(e, c);
@@ -472,7 +479,7 @@ export class Printer {
   ex(e: Expr, c: Ctx): string {
     const [text, prec] = this.raw(e, c);
     if (prec < c.min) {
-      const [t2] = this.raw(e, { ...c, min: 0, tail: false });
+      const [t2] = this.raw(e, { ...c, min: 0, tail: false, noIn: false });
       return `(${t2})`;
     }
     return text;
@@ -540,6 +547,10 @@ export class Printer {
       // only where it can be: in a match arm or a clause, with nothing on either side of it
       case "alt": return [e.alts.map((a) => sub(a, CMP + 1)).join(" | "), 10];
       case "call": {
+        if (isIn(e)) {
+          const text = `${sub(e.args[0], CMP + 1)} in ${sub(e.args[1], CMP + 1, true)}`;
+          return c.noIn ? [`(${text})`, 10] : [text, CMP];
+        }
         if (e.fn.k === "var") {
           const name = e.fn.name;
           if (e.bare) return [name, 10];
@@ -583,6 +594,18 @@ export class Printer {
           "++": [o.concat === "plusplus" ? "++" : "^", 6],
           "+": ["+", 7], "-": ["-", 7], "*": ["*", 8], "/": ["/", 8], "%": ["%", 8],
         };
+        if (e.chain && o.comparisons === "full") {
+          // each comparison goes on from the one before it, whose right side is its left one
+          const link = (x: Expr): [Expr, string, Expr] =>
+            x.k === "unary" && x.e.k === "binary" ? [x.e.l, x.e.op === ">" ? "<=" : ">=", x.e.r] : x.k === "binary" ? [x.l, x.op, x.r] : fail();
+          const fail = (): never => { throw new Error("a chain is made of comparisons"); };
+          const chain = (x: Expr): string => {
+            if (x.k === "binary" && x.chain) { const [, op, r] = link(x.r); return `${chain(x.l)} ${op} ${sub(r, CMP + 1)}`; }
+            const [l, op, r] = link(x);
+            return `${sub(l, CMP + 1)} ${op} ${sub(r, CMP + 1)}`;
+          };
+          return [chain(e), CMP];
+        }
         const [sym, prec] = info[e.op];
         const lmin = prec === CMP ? CMP + 1 : prec;
         return [`${sub(e.l, lmin)} ${sym} ${sub(e.r, prec + 1, true)}`, prec];
@@ -593,7 +616,7 @@ export class Printer {
         return [`${sub(e.t, 1)} if ${sub(e.cond, 1)} ${w.else} ${sub(e.e, 0, true)}`, 0];
       }
       case "let":
-        return [`${w.let} ${this.ex(e.pat, { ...c, min: CMP + 1, tail: false })} ${this.definition} ${inner(e.value)} in ${sub(e.body, 0, true)}`, 0];
+        return [`${w.let} ${this.ex(e.pat, { ...c, min: CMP + 1, tail: false })} ${this.definition} ${this.ex(e.value, { ...c, min: 0, tail: false, noIn: true })} in ${sub(e.body, 0, true)}`, 0];
       case "lambda": {
         const body = sub(e.body, 0, true);
         const plain = !e.pats;

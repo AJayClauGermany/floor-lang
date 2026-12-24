@@ -17,7 +17,7 @@ fn work_out(_, _) is Error("unknown operation")
 // Go on with the number a word stands for, or say that one is missing.
 fn with_number(word, go) is number(word).or_error("syntax error").and_then(go)
 
-fn known(word) is ["plus", "minus", "multiplied", "divided"].contains(word)
+fn known(word) is word in ["plus", "minus", "multiplied", "divided"]
 
 test "wordy" {
   expect answer("What is 5?") = Ok(5)

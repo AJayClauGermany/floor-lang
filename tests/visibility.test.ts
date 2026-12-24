@@ -46,7 +46,7 @@ describe("the prelude and the environment", () => {
     const src = `from unstable_relations use closure, transitive as chained\n${ROADS}fact road(1, 3)\nrule ok(1) if chained(road)\nshow closure(road, a, b)`;
     expect(rows(src, "closure(road, a, b)", {}, [])).toEqual(["1 2", "1 3", "2 3"]);
     expect(rows(src, "ok(x)", {}, [])).toEqual(["1"]);
-    expect(problems(`${src}\nshow transitivity_gap(road, a, b, c)`, {}, [])).toContain("Unknown relation 'transitivity_gap'. It is in unstable_relations");
+    expect(problems(`${src}\nshow transitivity_gap(road, a, b, c)`, {}, [])).toContain("Unknown function or relation 'transitivity_gap'. It is in unstable_relations");
     expect(() => rows(src, "chained(road)", {}, [])).not.toThrow();
     expect(() => rows(src, "closure(ok, a, b)", {}, [])).toThrow("The program never uses closure(ok)");
     expect(problems(`${src}\nshow transitive(road)`, {}, [])).toContain("It is in unstable_relations");

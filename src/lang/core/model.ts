@@ -68,7 +68,8 @@ export type Expr =
   | { k: "call"; fn: Expr; args: Expr[]; bare?: true; loc: Loc }
   | { k: "qcall"; cls: string; name: string; args: Expr[]; loc: Loc } // Character.mood(c, m): an actor-state query
   | { k: "unary"; op: "-" | "not"; e: Expr; loc: Loc }
-  | { k: "binary"; op: BinOp; l: Expr; r: Expr; loc: Loc }
+  /** `chain`: print hint, `a < b and b < c` written as `a < b < c`. In a query its links are items of their own (semantics/formulas.ts). */
+  | { k: "binary"; op: BinOp; l: Expr; r: Expr; chain?: true; loc: Loc }
   | { k: "if"; cond: Expr; t: Expr; e: Expr; loc: Loc }
   | { k: "let"; pat: Expr; value: Expr; body: Expr; loc: Loc }
   | { k: "match"; e: Expr; arms: Arm<Expr>[]; loc: Loc }
@@ -77,6 +78,13 @@ export type Expr =
   /** A list built from a query's solutions. `once`: written by the compiler, where one solution is enough. */
   | { k: "comp"; head: Expr; body: BodyItem[]; once?: true; loc: Loc }
   | { k: "lookup"; rel: string; keys: Expr[]; loc: Loc }; // in_cart[item]: Some(the other columns) or None, for a relation with key columns
+
+/**
+ * What `x in xs` is as a condition: a call of this built-in function, which no program can
+ * name. As an item of a query it is one of its own (BodyItem's `in`), which can also find x.
+ */
+export const IN = "%in";
+export const isIn = (e: Expr): e is Extract<Expr, { k: "call" }> & { fn: { k: "var"; name: typeof IN } } => e.k === "call" && e.fn.k === "var" && e.fn.name === IN;
 
 // ---------- type annotations ----------
 

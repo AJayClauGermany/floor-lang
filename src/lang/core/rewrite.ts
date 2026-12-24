@@ -27,6 +27,10 @@ function has(x: unknown, kinds: readonly string[]): boolean {
   const o = x as Record<string, unknown>;
   return kinds.includes(o.k as string) || Object.entries(o).some(([k, y]) => k !== "loc" && k !== "c" && k !== "setup" && has(y, kinds));
 }
+/** Whether a query is one `and` or `or`, which needs brackets to read as one thing after `not`. */
+export const isConnective = (body: readonly TestQuery[]): boolean =>
+  body.length === 1 && body[0].k === "guard" && body[0].e.k === "binary" && (body[0].e.op === "and" || body[0].e.op === "or") && !body[0].e.chain;
+
 /** Whether some of a test's query is asked in another world. */
 export const hasGiven = (x: Expr | TestQuery | TestQuery[]) => has(x, ["given"]);
 /** Whether something in it says when or in which world, so that the query engine can't answer it by itself. */

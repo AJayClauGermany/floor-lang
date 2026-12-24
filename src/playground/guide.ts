@@ -1,6 +1,6 @@
 // The Guide tab: a one-page tour of Floor, shown in the chosen syntax.
 
-import { PRELUDE, STD, type Syntax } from "../lang/index.ts";
+import { JS_ENV, PRELUDE, STD, type Syntax } from "../lang/index.ts";
 import { makeFmt } from "./lessons.ts";
 
 /** The guide's code, written in the default syntax and converted to the chosen one. */
@@ -89,7 +89,7 @@ ${code("reactive")}
 <h3>Imports: libraries and other files</h3>
 ${code("imports")}
 <p>A definition is private to its file until ${f.kw("pub")} makes it public. Only the names in the list come in, and each brings what it needs. You can import functions, relations, types, interfaces and actor classes. Particular actors, <code>at</code> blocks, reactions, checks and what a file shows stay with the file that runs. Both orders work: ${f.kw("from")} … ${f.kw("use")} … or ${f.kw("use")} … ${f.kw("from")} …. Add a file with <strong>+ File</strong> above the editor, or open the <a href="#imports" data-example="imports">Imports example</a>.</p>
-<p>Every program has the <em>prelude</em>: ${PRELUDE.map((n) => `<code>${n}</code>`).join(" ")}. The rest is in libraries: ${Object.keys(STD).map((n) => `<code>${n}</code>`).join(", ")}. This playground also brings all of them but <code>unstable_random</code> into scope, so importing from those is optional and changes nothing. Tick <strong>Prelude only</strong> above the editor to run without that.</p>
+<p>Every program has the <em>prelude</em>: ${PRELUDE.map((n) => `<code>${n}</code>`).join(" ")}. The rest is in libraries: ${Object.keys(STD).map((n) => `<code>${n}</code>`).join(", ")}. This playground also brings all of them but ${Object.keys(STD).filter((n) => !JS_ENV.includes(n)).map((n) => `<code>${n}</code>`).join(", ")} into scope, so importing from those is optional and changes nothing. Tick <strong>Prelude only</strong> above the editor to run without that.</p>
 <p>Names starting with <code>unstable_</code> are libraries that may change in any version. A random draw is a function of its last argument, the seed, so a run can be replayed. Make draws differ by what you put in the seed, such as ${f.e(`[now, self, "attack"]`)}. For a different run each time, send the program a seed. See the <a href="#random" data-example="random">Random example</a>.</p>
 
 <h3>Effects: what each place may do</h3>

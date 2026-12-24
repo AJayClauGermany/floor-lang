@@ -70,15 +70,17 @@ describe("a joint distribution", () => {
   });
 
   it("logarithms: weights too small to be numbers, and what can't be", () => {
-    const rt = start(`from unstable_probability use normalize_log, normalize_log_by, log
+    const rt = start(`from unstable_probability use normalize_log, normalize_log_by
       fact w("a", 0.2), w("b", 0.6), tiny("a", 0 - 5000), tiny("b", 0 - 5001)
-      rule l(h, log(x)) if w(h, x)\nrule by(g, h, x) if l(h, x), g in ["one", "two"]
+      rule l(h, ln(x)) if w(h, x)\nrule by(g, h, x) if l(h, x), g in ["one", "two"]
       rule out(h, p) if normalize_log(l, h, p)\nrule by_out(g, h, p) if normalize_log_by(by, g, h, p)\nrule tiny_out(h, p) if normalize_log(tiny, h, p)`);
     rt.relation("out").forEach(([, p], i) => near(p as number, [0.25, 0.75][i]));
     rt.relation("by_out").forEach((r, i) => near(r[2] as number, [0.25, 0.75, 0.25, 0.75][i]));
     rt.relation("tiny_out").forEach(([, p], i) => near(p as number, [Math.E / (1 + Math.E), 1 / (1 + Math.E)][i]));
-    expect(errors(start("from unstable_probability use log\nfact w(0)\nrule l(log(x)) if w(x)"))[0]).toContain("0 has no logarithm");
-    expect(() => compile("rule l(1) if now(_), log(2) > 0")).toThrow("from unstable_probability use log"); // no new name unless asked for
+    expect(errors(start("fact w(0)\nrule l(ln(x)) if w(x)"))[0]).toContain("0 has no logarithm");
+    expect(() => compile("rule l(1) if now(_), exp(2) > 0")).toThrow("from unstable_probability use exp"); // no new name unless asked for
+    // it was the natural one, so a program that asks for it has to be told
+    expect(() => compile("from unstable_probability use log\nshow log(2)")).toThrow("The natural logarithm is 'ln' now, in unstable_math. 'log' there is the one to base ten.");
   });
 
   it("distribution_gap finds a table whose rows don't add up", () => {

@@ -2,7 +2,7 @@
 //
 // A factor is a relation from an assignment to a weight. Multiply the factors that agree,
 // add up over what isn't asked about, and normalize.
-from unstable_probability use log, normalize_log, distribution_gap
+from unstable_probability use normalize_log, distribution_gap
 
 // 1. Two people who stick together ---------------------------------------------------
 //
@@ -91,8 +91,8 @@ test "a sighting narrows it down, and drifting spreads it out again" {
 // A coin is fair, or lands heads 6 times in 10. The chance of any 3,000 particular tosses is
 // too small to be a number, and would round to 0 for both. Their logarithms add up.
 rule heads(n) if n in range(0, 3000), n % 9 < 5
-rule fits("fair", 3000 * log(0.5)) if now(_)
-rule fits("bent", k * log(0.6) + (3000 - k) * log(0.4)) if k = len([n for heads(n)])
+rule fits("fair", 3000 * ln(0.5)) if now(_)
+rule fits("bent", k * ln(0.6) + (3000 - k) * ln(0.4)) if k = len([n for heads(n)])
 rule coin(which, p) if normalize_log(fits, which, p)
 
 test "1,668 heads in 3,000 tosses" {
