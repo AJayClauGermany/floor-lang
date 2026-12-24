@@ -10,7 +10,7 @@
 | 2 | [A failing case that is named plainly](#2-a-failing-case-named-plainly) | Gherkin | **In** |
 | 3 | [`x in xs` wherever a condition can be](#3-x-in-xs-wherever-a-condition-can-be) | Mathematics | **In** |
 | 4 | [`0 <= p <= 1`](#4-chained-comparisons) | Mathematics | **In** |
-| 5 | [`must` and `should`](#5-must-and-should), next to `never` and `warn` | RFC 2119, EARS | Open |
+| 5 | [`must` and `should`](#5-must-and-should), next to `never` and `warn` | RFC 2119, EARS | Not now |
 | 6 | [Names in the library](#6-names-in-the-library): `product`, `gcd` and others. `ln` in place of `log` | Mathematics | **In**, but for `ln` |
 | 7 | [`x^2`](#7-powers), once it can be solved backwards | Mathematics | Waits |
 
@@ -142,7 +142,7 @@ rule valid(s, p) if report(_, s, p), 0 <= p <= 1
 
 ### 5. `must` and `should`
 
-**Open.** It can say nothing new, so it waits until checks turn out to be hard to read.
+**Not now.** It can say nothing new: `never … not` does the work. Look again if checks turn out to be hard to read.
 
 A rule, a check and a requirement are easy to mix up, since all three are "what is so":
 
@@ -224,10 +224,10 @@ These mean something else to someone who comes from one of these languages. None
 
 ## To decide
 
-1. **5** is the one with a real choice in it: is a requirement a different sentence from a prohibition, or a second way to write one? `never … not` does the work today.
-2. **`ln`** in place of `log`, while the library is still `unstable_`.
-3. **7** waits for the solver.
-4. **Signs such as `≤` as notation, and operators that a program defines**: no for now. Look again if a program needs one.
+1. **`ln`** in place of `log`, while the library is still `unstable_`.
+2. **7** waits for the solver.
+
+Decided against for now, until a program needs one: `must` and `should`, signs such as `≤` as notation, and operators that a program defines.
 
 ## Sources
 

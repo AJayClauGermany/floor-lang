@@ -25,7 +25,6 @@ All that the [five examples](core.md#what-the-examples-lack) lacked is there: [a
 | 13 | **How many ticks should a host keep?** All of them today: [10 to 25 KB a tick](experiments.md#varying-one-input) in a small game | A number the host sets | A host that runs for long | M |
 | 14 | **Warn about `at` when a host drives the ticks**, where `at 3` means "after the third input" ([more](embedding.md#what-the-prototype-exposed)) | From the component builder | | S |
 | 15 | **How deep may a call that isn't a tail call go?** [Several hundred to 3,000](language.md#loops), depending on the host | Leave it to the host. Loops don't need it any more, and an interpreter with its own stack is slower | A second runtime | M |
-| 16 | **Is a requirement a sentence of its own?** `must "…" if moving(l) { shut(l) }`, for what `never "…" if moving(l), not shut(l)` says today ([proposal](borrowed-words.md#5-must-and-should)) | It would only read better: it can't say anything new. Wait for programs whose checks are hard to read | Checks with a `not` that people get wrong | S |
 
 ## Not questions
 

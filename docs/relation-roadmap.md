@@ -394,7 +394,7 @@ Raised by the exercises, and answered as suggested.
 - **In a query a chain is several conditions**, as with commas, so [a search narrows](#13-conditions-narrow-a-search-in-another-rule) by each.
 - **Other signs and words are errors that say what to write.** For `≤` that is `<=`, for `mod` it is `%`, and for `while` a rule. No second spelling comes in this way, not even for pasted text. There is no way to define an operator either. Both can be looked at again if a program needs one.
 - **Less common mathematics is imported**, from `unstable_numbers`: `product`, `gcd`, `lcm`, `factorial`, `binomial`. So their names stay free, and the environment doesn't grow.
-- **Open:** [`must`](borrowed-words.md#5-must-and-should).
+- **No `must`, for now.** `must "…" if moving(l) { shut(l) }` would be the check that `never "…" if moving(l), not shut(l)` is already, worded the other way round. It would read better and do nothing new. Look again if checks with a `not` turn out to be hard to read ([more](borrowed-words.md#5-must-and-should)).
 
 ## Progress
 
