@@ -33,7 +33,7 @@ import { DEFAULT_SYNTAX, Syntax, readSource } from "./syntax/index.ts";
 import { rewriteDecl, rewriteExpr, type Rewrite } from "./core/rewrite.ts";
 import { writeOutTables } from "./semantics/owned.ts";
 import { relationsLibrary } from "./std/relations.ts";
-import { JS_ENV, PRELUDE, STD } from "./std/index.ts";
+import { JS_ENV, MOVED, PRELUDE, STD } from "./std/index.ts";
 
 /** The text of an imported file, or null if there is none. */
 export type ReadFile = (path: string) => string | null | undefined;
@@ -385,6 +385,8 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
     if (ctor) return `${name} is a constructor of ${ctor.type.name}. Import the type, and its constructors come with it: ${example(source, ctor.type.name)}`;
     if (from.spawned.has(name)) return `'${name}' is a particular actor, which belongs to the program that spawns it. Import its class and spawn one here.`;
     if (from.own.has(name)) return `'${name}' has no definition to import from ${place}: its handlers write it, but nothing declares it. Declare it there as a relation with its columns.`;
+    const moved = from.lib && Object.hasOwn(MOVED, from.id) && MOVED[from.id][name];
+    if (moved) return `${place} doesn't define '${name}'. ${moved}`;
     const names = exports(from);
     const near = closest(name, names);
     return `${place} doesn't define '${name}'.${near ? ` Did you mean '${near}'?` : names.length ? ` What it makes public is ${list(names)}.` : ` It makes nothing public: other files can only import definitions marked '${from.syntax.options.words.pub}'.`}`;

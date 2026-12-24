@@ -22,6 +22,12 @@ const L = [6.666666666666735130e-01, 3.999999999940941908e-01, 2.857142874366239
 const P = [1.66666666666666019037e-01, -2.77777777770155933842e-03, 6.61375632143793436117e-05, -1.65339022054652515390e-06, 4.13813679705723846039e-08];
 const INV_LN2 = 1.44269504088896338700e+00;
 
+/** The logarithm of x to base ten. Of a power of ten it is exact: 1000 gives 3, where ln(1000) / ln(10) is a little less. */
+export function log10(x: number): number {
+  const y = log(x) / 2.302585092994045684, n = Math.round(y);
+  return Number(`1e${n}`) === x ? n : y;
+}
+
 /** The natural logarithm of x. */
 export function log(x: number): number {
   if (x === 0) return -Infinity;

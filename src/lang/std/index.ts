@@ -33,14 +33,19 @@ export const PRELUDE: readonly string[] = [
 ];
 
 export const STD: Readonly<Record<string, StdModule>> = {
-  unstable_math: { builtins: ["abs", "floor", "ceil", "round", "sqrt", "pow", "clamp", "avg", "div"] },
+  unstable_math: { builtins: ["abs", "floor", "ceil", "round", "sqrt", "pow", "ln", "log", "clamp", "avg", "div"] },
   unstable_numbers: { source: NUMBERS },
   unstable_strings: { builtins: ["upper", "lower", "trim", "split", "join", "startsWith", "number", "chars", "digit", "replace", "repeat", "pad_left", "pad_right"] },
   unstable_lists: { builtins: ["find", "first", "last", "nth", "rest", "take", "drop", "reverse", "sort", "sortBy", "unique", "flatten", "zip", "numbered", "windows"] },
   unstable_values: { builtins: ["keys", "get", "has", "typeOf"] },
   unstable_relations: { source: RELATIONS_LIBRARY },
   unstable_random: { source: RANDOM, natives: { draw: "%random" } },
-  unstable_probability: { source: PROBABILITY, natives: { ln: "%log", e_to: "%exp" } },
+  unstable_probability: { source: PROBABILITY, natives: { e_to: "%exp" } },
+};
+
+/** What a library no longer has, where its name means something else now. */
+export const MOVED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  unstable_probability: { log: "The natural logarithm is 'ln' now, in unstable_math. 'log' there is the one to base ten." },
 };
 
 /** What the JavaScript runtime has in scope without an import: all but what is new. */

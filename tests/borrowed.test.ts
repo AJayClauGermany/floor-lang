@@ -198,6 +198,29 @@ describe("what to write instead", () => {
   });
 });
 
+describe("ln and log", () => {
+  it("are the natural logarithm and the one to base ten, without an import", () => {
+    expect(shows("show [log(1000), log(0.01), log(1), ln(1), ln(2)]")).toEqual(["[3, -2, 0, 0, 0.693147]"]);
+    expect(shows("show log(0)\nshow ln(-1)")).toEqual(["0 has no logarithm: only numbers above 0 do", "-1 has no logarithm: only numbers above 0 do"]);
+    expect(shows("from unstable_probability use exp\nshow exp(0) = 1 and ln(exp(1)) = 1")).toEqual(["true"]);
+  });
+  it("leave their names to a program that has its own", () => {
+    const rt = Floor.run(`
+      actor A(pub log) { pub relation ln(x)  pub on go() { insert ln(1) } }
+      spawn @log is A("k")
+      at 1 { @log <- go() }
+      fact p(1), log("ana", "hi")
+      rule a(log) if p(log)
+      rule b(x, ln) if p(x), ln = x + 1
+      rule c(x) if A.ln(@log, x)
+      fn f(log) is log + 1
+      rule d(f(1), [ln for p(ln)]) if now(_)
+    `);
+    expect([rows(rt, "a(x)"), rows(rt, "b(x, y)"), rows(rt, "c(x)"), rows(rt, "log(x, y)")]).toEqual([["1"], ["1,2"], ["1"], ['"ana","hi"']]);
+    expect(rows(rt, "d(x, y)")).toEqual(["2,[1]"]);
+  });
+});
+
 describe("unstable_numbers", () => {
   const using = "from unstable_numbers use product, gcd, lcm, factorial, binomial\n";
   it("has to be imported, so a program's own names win", () => {

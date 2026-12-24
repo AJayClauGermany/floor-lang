@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compile, Floor } from "../src/lang/index.ts";
 import { div, mod } from "../src/lang/core/divide.ts";
-import { exp, log } from "../src/lang/core/log.ts";
+import { exp, log, log10 } from "../src/lang/core/log.ts";
 import { pow } from "../src/lang/core/pow.ts";
 import { ABI_VERSION, compileFunctions, useWasm } from "../src/lang/wasm/functions.ts";
 
@@ -54,6 +54,11 @@ describe("pow", () => {
 });
 
 describe("log and exp", () => {
+  it("gives whole numbers for powers of ten", () => {
+    const ns = Array.from({ length: 632 }, (_, i) => i - 323);
+    expect(ns.filter((n) => log10(Number(`1e${n}`)) !== n)).toEqual([]);
+    for (const x of [2, 0.5, 999, 1001, 1e-7 + 1e-20, 12345.678]) expect(Math.abs(log10(x) - Math.log10(x))).toBeLessThan(1e-14 * Math.max(1, Math.abs(Math.log10(x))));
+  });
   // V8's are fdlibm's too, so here they are the same; another engine may be off in the last place
   it("agree with the engine's to the last place", () => {
     const near = (a: number, b: number) => Object.is(a, b) || Math.abs(a - b) <= Math.max(Math.abs(b) * 2 ** -52, 5e-324);

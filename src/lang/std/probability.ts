@@ -3,17 +3,16 @@
 // A model needs no type of its own. A factor is a relation from an assignment to a weight,
 // and joining factors and adding their products up is an ordinary query, which the engine
 // works out one variable at a time when it is large (semantics/eliminate.ts). So this has
-// only what a program can't write itself, or would get wrong: logarithms, for products of so
-// many small weights that they would round to 0 and look impossible, and a check that a
-// table is a distribution.
+// only what a program can't write itself, or would get wrong: working with logarithms, for
+// products of so many small weights that they would round to 0 and look impossible, and a
+// check that a table is a distribution.
 //
-// `ln` and `e_to` are the parts not written in Floor (semantics/builtins.ts, %log and %exp).
+// `e_to` is the part not written in Floor (semantics/builtins.ts, %exp).
 
 export const PROBABILITY = `---
 syntax: 4
 ---
-// The natural logarithm. What has probability 0 has none: leave its row out.
-pub fn log(x: Number) = ln(x)
+// The inverse of ln. What has probability 0 has no logarithm: leave its row out.
 pub fn exp(x: Number) = e_to(x)
 
 // weight(h, l): one row per hypothesis h, with the logarithm of its weight. The same as

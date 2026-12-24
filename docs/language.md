@@ -191,10 +191,12 @@ The others are in [libraries](#the-standard-library). The command line and the p
 
 | Library | Functions |
 |---|---|
-| `unstable_math` | `abs floor ceil round sqrt pow div clamp avg` |
+| `unstable_math` | `abs floor ceil round sqrt pow ln log div clamp avg` |
 | `unstable_strings` | `upper lower trim split join startsWith number chars digit replace repeat pad_left pad_right` |
 | `unstable_lists` | `find first last nth rest take drop reverse sort sortBy unique flatten zip numbered windows` |
 | `unstable_values` | `keys get has` (records), `typeOf` |
+
+`ln(x)` is the natural logarithm, and `log(x)` the one to base ten. For another base, divide: `ln(8) / ln(2)`. Only a number above 0 has a logarithm.
 
 `min` and `max` take a list or several arguments. `first`, `last`, `nth` and `find` return `Some(x)` or `None`. `["a", "b"].numbered(1)` is `[[1, "a"], [2, "b"]]`, and `[1, 2, 3].windows(2)` is `[[1, 2], [2, 3]]`.
 
@@ -254,7 +256,7 @@ What a program can name without defining it comes in three layers:
 | `unstable_relations` | [The library of relations](#relations-that-take-relations): `closure`, `transitive`, … |
 | `unstable_numbers` | Less common mathematics: `product gcd lcm factorial binomial` |
 | `unstable_random` | Choices that look random |
-| `unstable_probability` | [Logarithms and checks](#probability) for probability models |
+| `unstable_probability` | [Weights as logarithms, and checks](#probability), for probability models |
 
 **Names starting with `unstable_` can change or go in any version.** A library loses the prefix when it is finished.
 
@@ -695,7 +697,7 @@ A model with more than 200,000 facts isn't listed. Its rule takes the place of e
 
 | | |
 |---|---|
-| `log(x)`, `exp(x)` | The natural logarithm, and its inverse. `log(0)` is an error: leave out the row of what can't be |
+| `exp(x)` | The inverse of [`ln(x)`](#built-in-functions). `ln(0)` is an error: leave out the row of what can't be |
 | `normalize_log(weight, h, p)`, `normalize_log_by(weight, g, h, p)` | `normalize` and `normalize_by` over logarithms of weights. The product of a few hundred small chances rounds to 0, which looks impossible. The sum of their logarithms doesn't |
 | `distribution_gap(weight, g, z)` | The groups of `weight(g, h, w)` whose weights don't add up to 1 |
 

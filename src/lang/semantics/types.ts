@@ -345,7 +345,7 @@ const sameList = (t: Ty): Ty => (t.any ? listOf(ANY) : t.list ? listOf(t.list) :
 /** Argument kinds each builtin checks before doing anything, and its result. */
 const SIGS: Record<string, { args: Arg[]; ret: (a: Ty[], fnRet: Ty, written: Expr[]) => Ty; lambda?: number }> = {
   abs: { args: ["n"], ret: () => NUM }, floor: { args: ["n"], ret: () => NUM }, ceil: { args: ["n"], ret: () => NUM },
-  round: { args: ["n"], ret: () => NUM }, sqrt: { args: ["n"], ret: () => NUM }, pow: { args: ["n", "n"], ret: () => NUM },
+  round: { args: ["n"], ret: () => NUM }, sqrt: { args: ["n"], ret: () => NUM }, ln: { args: ["n"], ret: () => NUM }, log: { args: ["n"], ret: () => NUM }, pow: { args: ["n", "n"], ret: () => NUM },
   clamp: { args: ["n", "n", "n"], ret: () => NUM },
   min: { args: [], ret: (a) => (a.length === 1 ? elem(a[0]) : a.reduce(join, BOT)) },
   max: { args: [], ret: (a) => (a.length === 1 ? elem(a[0]) : a.reduce(join, BOT)) },
@@ -360,7 +360,7 @@ const SIGS: Record<string, { args: Arg[]; ret: (a: Ty[], fnRet: Ty, written: Exp
   upper: { args: ["s"], ret: () => STR }, lower: { args: ["s"], ret: () => STR }, trim: { args: ["s"], ret: () => STR },
   split: { args: ["s", "s"], ret: () => listOf(STR) }, join: { args: ["l", "s"], ret: () => STR },
   startsWith: { args: ["s", "s"], ret: () => BOOL },
-  len: { args: ["sl"], ret: () => NUM }, count: { args: ["l"], ret: () => NUM, lambda: 1 }, empty: { args: ["l"], ret: () => BOOL }, "%empty": { args: ["l"], ret: () => BOOL }, "%in": { args: ["*", "l"], ret: () => BOOL }, "%noclause": { args: ["s", "l"], ret: () => BOT }, "%hole": { args: [], ret: () => BOT }, "%random": { args: ["*"], ret: () => NUM }, "%log": { args: ["n"], ret: () => NUM }, "%exp": { args: ["n"], ret: () => NUM },
+  len: { args: ["sl"], ret: () => NUM }, count: { args: ["l"], ret: () => NUM, lambda: 1 }, empty: { args: ["l"], ret: () => BOOL }, "%empty": { args: ["l"], ret: () => BOOL }, "%in": { args: ["*", "l"], ret: () => BOOL }, "%noclause": { args: ["s", "l"], ret: () => BOT }, "%hole": { args: [], ret: () => BOT }, "%random": { args: ["*"], ret: () => NUM }, "%exp": { args: ["n"], ret: () => NUM },
   contains: { args: ["sl"], ret: () => BOOL },
   map: { args: ["lo"], ret: (a, f) => (a[0].any ? ANY : join(a[0].list ? listOf(f) : BOT, holding(a[0], f))), lambda: 1 },
   // what holds no value stays as it is; a value goes on to whatever the step gives

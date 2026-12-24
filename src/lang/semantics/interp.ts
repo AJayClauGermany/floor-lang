@@ -265,7 +265,7 @@ const ELSEWHERE: Readonly<Record<string, string>> = {
   member: "Write 'x in xs'", elem: "Write 'x in xs'",
   mean: "Write 'avg(xs)'", average: "Write 'avg(xs)'",
   exists: "Leave it out: a query asks whether there is an answer",
-  ln: "It is 'log', in unstable_probability. To import it: from unstable_probability use log",
+  log10: "Write 'log(x)'", log2: "Write 'ln(x) / ln(2)'",
   choose: "It is 'binomial', in unstable_numbers. To import it: from unstable_numbers use binomial",
 };
 

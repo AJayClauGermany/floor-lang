@@ -1,7 +1,7 @@
 // Built-in pure functions. Every builtin is pure: same inputs, same output.
 
 import { div } from "../core/divide.ts";
-import { exp, log } from "../core/log.ts";
+import { exp, log, log10 } from "../core/log.ts";
 import { pow } from "../core/pow.ts";
 import * as text from "../core/text.ts";
 import { FloorError } from "../core/errors.ts";
@@ -13,6 +13,8 @@ const fail = (msg: string): never => { throw new FloorError(msg); };
 
 const num = (v: Value, fn: string): number =>
   typeof v === "number" ? v : fail(`${fn} expects a number but got ${typeName(v)} ${show(v)}`);
+/** What has a logarithm. */
+const positive = (v: Value, fn: string): number => { const n = num(v, fn); return n > 0 ? n : fail(`${show(n)} has no logarithm: only numbers above 0 do`); };
 const list = (v: Value, fn: string): readonly Value[] =>
   Array.isArray(v) ? v : fail(`${fn} expects a list but got ${typeName(v)} ${show(v)}`);
 const str = (v: Value, fn: string): string =>
@@ -84,6 +86,8 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
   ["ceil", 1, ([x]) => Math.ceil(num(x, "ceil"))],
   ["round", 1, ([x]) => Math.round(num(x, "round"))],
   ["sqrt", 1, ([x]) => Math.sqrt(num(x, "sqrt"))],
+  ["ln", 1, ([x]) => log(positive(x, "ln"))],
+  ["log", 1, ([x]) => log10(positive(x, "log"))],
   ["pow", 2, ([x, y]) => pow(num(x, "pow"), num(y, "pow"))],
   ["div", 2, ([x, y]) => { const a = num(x, "div"), b = num(y, "div"); return b === 0 ? fail("Division by zero") : div(a, b); }],
   ["clamp", 3, ([x, lo, hi]) => Math.min(num(hi, "clamp"), Math.max(num(lo, "clamp"), num(x, "clamp")))],
@@ -132,8 +136,7 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
   ["%indexed", 1, ([xs]) => list(xs, "in").map((x, i) => [i, x])],
   // what the standard library's random functions are made of (lang/std/random.ts)
   ["%random", 1, ([x]) => hash01(key(seed(x)))],
-  // for products of many small numbers (lang/std/probability.ts)
-  ["%log", 1, ([x]) => { const n = num(x, "log"); return n > 0 ? log(n) : fail(`${show(n)} has no logarithm: only numbers above 0 do`); }],
+  // the inverse of ln, for lang/std/probability.ts
   ["%exp", 1, ([x]) => exp(num(x, "exp"))],
   ["contains", 2, ([xs, x]) =>
     typeof xs === "string" ? text.contains(xs, str(x, "contains")) : list(xs, "contains").some((y) => equals(x, y))],

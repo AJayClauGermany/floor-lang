@@ -1,6 +1,6 @@
 # Words from specifications and mathematics
 
-**1 to 4 below are in the language now, and part of 6. The rest is a proposal.** This looks at two kinds of writing that aren't programming but are declarative too: languages for requirements, and languages for typing mathematics. Which of their words make Floor easier to understand?
+**1 to 4 and 6 below are in the language now. 5 and 7 are not.** This looks at two kinds of writing that aren't programming but are declarative too: languages for requirements, and languages for typing mathematics. Which of their words make Floor easier to understand?
 
 **In short:** Floor already had most of the ideas, often under the same word. What it lacked was less than expected, and the best of it is small:
 
@@ -11,7 +11,7 @@
 | 3 | [`x in xs` wherever a condition can be](#3-x-in-xs-wherever-a-condition-can-be) | Mathematics | **In** |
 | 4 | [`0 <= p <= 1`](#4-chained-comparisons) | Mathematics | **In** |
 | 5 | [`must` and `should`](#5-must-and-should), next to `never` and `warn` | RFC 2119, EARS | Not now |
-| 6 | [Names in the library](#6-names-in-the-library): `product`, `gcd` and others. `ln` in place of `log` | Mathematics | **In**, but for `ln` |
+| 6 | [Names in the library](#6-names-in-the-library): `product`, `gcd` and others, `ln` and `log` | Mathematics | **In** |
 | 7 | [`x^2`](#7-powers), once it can be solved backwards | Mathematics | Waits |
 
 Each had to get past [one way to write each thing](relation-roadmap.md#20-one-way-to-write-each-thing), so each says what it replaces. [What not to take](#what-not-to-take) is the longer list. What was decided is in [decision 28](relation-roadmap.md#28-words-from-mathematics).
@@ -180,12 +180,12 @@ should "{room} should be between 16 and 24, not {c}" if reading(room, c) { 16 <=
 
 ### 6. Names in the library
 
-**In, but for `ln`.** [Typst's `calc`](https://typst.app/docs/reference/foundations/calc/) and AsciiMath's functions mostly had Floor's names already: `abs floor ceil round sqrt pow min max clamp`. The more specific ones are in a library that has to be imported, [`unstable_numbers`](language.md#the-standard-library): `product`, `gcd`, `lcm`, `factorial` and `binomial`.
+**In.** [Typst's `calc`](https://typst.app/docs/reference/foundations/calc/) and AsciiMath's functions mostly had Floor's names already: `abs floor ceil round sqrt pow min max clamp`. The more specific ones are in a library that has to be imported, [`unstable_numbers`](language.md#the-standard-library): `product`, `gcd`, `lcm`, `factorial` and `binomial`.
 
 - **Evidence.** `sum` had no partner: one exercise and two pages here defined `product`, and two more examples fold a product by hand. One exercise defined `gcd`, which is easy to get wrong for negative numbers. No example needs the other three, but they are what someone who looks for the first two expects next to them.
 - **Why imported.** `product` is also a likely name for a *relation*, and [one exercise](../examples/exercism/react.floor) has it.
 - **Not `fact`** for a factorial, as Typst has it: that is Floor's word for a fact. Trigonometry can wait for an example.
-- **Still a proposal: `ln`, in place of `log`.** `log` means different things to different readers: base ten in Typst, and the natural one in Floor. `ln` can't be misread. For now, an unknown `ln` says where `log` is.
+- **`ln` and `log`** are in `unstable_math`, so they need no import here. `log` alone means different things to different readers: base ten in Typst, and the natural one in Floor until now. With both there, each name has its usual meaning.
 
 ### 7. Powers
 
@@ -224,8 +224,7 @@ These mean something else to someone who comes from one of these languages. None
 
 ## To decide
 
-1. **`ln`** in place of `log`, while the library is still `unstable_`.
-2. **7** waits for the solver.
+**7** waits for the solver.
 
 Decided against for now, until a program needs one: `must` and `should`, signs such as `≤` as notation, and operators that a program defines.
 
