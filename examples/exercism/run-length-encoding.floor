@@ -13,8 +13,7 @@ fn decode(code) is read(code.chars(), "")
 // The digits seen so far say how many of the next letter there are.
 fn read([], _) is ""
 fn read([c, ...rest], digits) if c.digit() != None is read(rest, digits ++ c)
-fn read([c, ...rest], "") is c ++ read(rest, "")
-fn read([c, ...rest], digits) is c.repeat(number(digits)) ++ read(rest, "")
+fn read([c, ...rest], digits) is c.repeat(number(digits).getOr(1)) ++ read(rest, "")
 
 test "run-length encoding" {
   expect encode("XYZ") = "XYZ"

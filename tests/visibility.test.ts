@@ -21,7 +21,7 @@ describe("the prelude and the environment", () => {
     const placed = [...PRELUDE, ...Object.values(STD).flatMap((m) => m.builtins ?? [])];
     expect([...placed].sort()).toEqual([...BUILTIN_NAMES].sort());
     expect(new Set(placed).size).toBe(placed.length);
-    expect([...PRELUDE].sort()).toEqual(["all", "and_then", "any", "contains", "count", "empty", "filter", "fold", "getOr", "len", "map", "max", "min", "range", "show", "str", "sum"]);
+    expect([...PRELUDE].sort()).toEqual(["all", "and_then", "any", "contains", "count", "empty", "filter", "fold", "getOr", "len", "map", "max", "min", "or_error", "range", "show", "str", "sum"]);
   });
 
   it("gives a bare program only the prelude, and says where the rest is", () => {

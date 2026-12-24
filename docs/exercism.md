@@ -53,7 +53,7 @@ A character is what a reader sees as one, however it is stored, so `reversed` no
 
 ### 3. Failure had no shared form
 
-**Fixed:** `Result` is built in, next to `Option`. Seven solutions declared their own `Ok` and `Error`. Both can be changed inside with `map`, and followed by another step that may fail with `and_then`:
+**Fixed:** `Result` is built in, next to `Option`. Seven solutions declared their own `Ok` and `Error`. Both can be changed inside with `map`, and followed by another step that may fail with `and_then`. `or_error` makes a `Result` of an `Option`, as in `number(text).or_error("not a number")`:
 
 ```floor
 fn half(n: Number): Result(Number, String) is if n % 2 = 0 then Ok(n / 2) else Error("{n} is odd")
@@ -73,7 +73,7 @@ A function takes arguments. A rule doesn't: it sees one fixed world. So the ten 
 rule longer(words, w) if w in words, len(w) > 3
 ```
 
-This decides which half of the language you write in. 51 solutions have no rules, actors or facts at all, sometimes only because an exercise starts with an argument. *To decide:* a way to ask a rule about given facts, such as "`change` when the till is this" ([later](questions.md#3-later)).
+This decides which half of the language you write in. 51 solutions have no rules, actors or facts at all, sometimes only because an exercise starts with an argument. *To decide:* a way to ask a rule about given facts, such as "`change` when the till is this" ([later](questions.md#later)).
 
 ### 5. Recursion stopped after 850 to 900 calls
 

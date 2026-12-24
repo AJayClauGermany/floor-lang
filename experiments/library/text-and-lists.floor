@@ -8,7 +8,7 @@
 pub fn chars(text) is text.split("")
 
 // The number a character stands for, if it is a digit.
-pub fn digit(c) if len(c) = 1 and "0123456789".contains(c) is Some(number(c))
+pub fn digit(c) if len(c) = 1 and "0123456789".contains(c) is number(c)
 pub fn digit(_) is None
 
 pub fn replace(text, old, by) is text.split(old).join(by)

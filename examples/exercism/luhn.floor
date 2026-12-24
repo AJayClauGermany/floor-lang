@@ -10,7 +10,7 @@ fn luhn_sum([a, b, ...rest]) is a + doubled(b) + luhn_sum(rest)
 
 fn valid(code) is
   let cs is code.chars().filter(c => c != " ") in
-  len(cs) > 1 and all(cs, is_digit) and luhn_sum(cs.map(number).reverse()) % 10 = 0
+  len(cs) > 1 and all(cs, is_digit) and luhn_sum([d for c in cs.reverse(), c.digit() = Some(d)]) % 10 = 0
 
 test "luhn" {
   expect valid("4539 3195 0343 6467")

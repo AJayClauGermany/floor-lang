@@ -13,7 +13,7 @@ import { sugarSelf, sugarSelfExpr } from "./sugar.ts";
 export const METHOD_NAMES = new Set([
   "map", "filter", "fold", "any", "all", "find", "contains", "sort", "sortBy", "take", "drop", "reverse",
   "unique", "zip", "flatten", "first", "last", "nth", "rest", "split", "join", "upper", "lower", "trim",
-  "startsWith", "getOr", "get", "has", "keys", "and_then",
+  "startsWith", "getOr", "get", "has", "keys", "and_then", "or_error",
   "chars", "digit", "replace", "repeat", "pad_left", "pad_right", "numbered", "windows",
 ]);
 

@@ -9,7 +9,7 @@
 
 As in design-next.md, each proposal says where the idea comes from, how it fits Floor's model (immutable facts that change between ticks), what it would cost, and what it would do for learners. Code uses Floor's default syntax; new notation would go through the syntax layer like everything else.
 
-**Progress.** Items 1–6, 9, 16 and the first half of 15 of the [suggested order](#suggested-order) are done. Items 7, 8, 10 to 14 and hypothetical queries need a yes first, and are listed with the other [open questions](questions.md#3-later). The first five:
+**Progress.** Items 1–6, 9, 16 and the first half of 15 of the [suggested order](#suggested-order) are done. Items 7, 8, 10 to 14 and hypothetical queries need a yes first, and are listed with the other [open questions](questions.md#later). The first five:
 
 - **Runaway recursion** (`semantics/interp.ts`). A function that recurses until the host's stack runs out now fails with "Recursion too deep in f", at the outermost call, so the rule's tick rolls back or the handler fails, and the program carries on. The depth counter, which went negative after its limit tripped, unwinds correctly. A call in tail position has since become free, and a budget of calls stops a loop that never ends. Other calls still nest on the host's stack, which in Node holds about 850 of a simple function, below the 3,000 limit.
 - **Laws** (`tests/laws.test.ts`). Each law in [Part 5](#part-5-laws) has its own test group. Message-order independence is checked on every example by reordering each tick's messages to different actors (a `deliveryOrder` runtime option for tests), with two tests showing the exceptions: an insert and a delete of the same fact, and two upserts of one key.

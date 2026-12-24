@@ -247,15 +247,15 @@ The program is compiled once for each `given`, and the values go in when a run s
 
 **A limit of 1,000 worlds a test**, which a host can change, counted before any of them runs: "This test asks about 4,096 worlds, and it may ask about 1,000". It never tries only some of them.
 
-**It is not a search.** Every case is run in full, and nothing is learned from one about the next. Three free scenes in the story are 1,728 worlds, and four are 20,736. Beyond that, [finding a plan](questions.md#3-later) is its own question.
+**It is not a search.** Every case is run in full, and nothing is learned from one about the next. Three free scenes in the story are 1,728 worlds, and four are 20,736. Beyond that, [finding a plan](questions.md#later) is its own question.
 
 How it works: [worlds.ts](../src/lang/semantics/worlds.ts) takes the worlds out of a query, and [moments.ts](../src/lang/semantics/moments.ts), which joins queries over several ticks, joins their answers.
 
 ## What else it settles
 
-- **"What if?" in the console**, [question 3.2](questions.md#3-later): `knows(@dov, s) given { … }` in the playground, and `why not` in front of it. It is the same form, and a step of its own after tests.
+- **"What if?" in the console**, [question 2](questions.md#later): `knows(@dov, s) given { … }` in the playground, and `why not` in front of it. It is the same form, and a step of its own after tests.
 - **`without … { expect … }` is gone.** It is `expect … given { without … }`, which leaves one way to ask about another world. A file that pins `syntax: 3` can still use it.
-- **An input for a rule**, [question 3.1](questions.md#3-later), for tests: `solution(x) given { fact puzzle("…") }`.
+- **An input for a rule**, [question 1](questions.md#later), for tests: `solution(x) given { fact puzzle("…") }`.
 
 - **A scene that is rejected can be seen.** "Which scenes keep the story consistent *and* reach the ending?" needs both halves. But when a `never` rejects a tick, a test sees the tick before it, as if nothing had been tried. So there is [`rejected(message)`](language.md#events), next to `received` and `emitted`, for tests and questions from outside.
 

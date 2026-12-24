@@ -200,7 +200,7 @@ Asked as open questions, and answered with the default. Each says what would reo
 | Question | Answer | Reopens if |
 |---|---|---|
 | A notation `let x where …` | No. A comprehension already solves equations in `show`, functions and tests: `[x for square(x) = 16]`. | A program needs several unknowns shared across expressions, outside a rule. |
-| Functions in facts; choosing a relation by data | Deferred. | An example can't be written with a tag column. |
+| Choosing a relation by data | Deferred. [Functions](#25-a-row-can-hold-a-function-with-a-name) can be. | An example can't be written with a tag column. |
 | Open-ended and real-valued spans | Deferred. | A search needs a domain without an end. |
 | Weights combined along recursive rules | Deferred. A `max` column already finds the best path in a graph with cycles. | A model needs the *sum* over paths. |
 | A form that counts rows | No. Name the column that tells rows apart. | Bags become a type (decision 10). |
@@ -347,7 +347,7 @@ Asked, and answered with "not now". Each can come back with an example that need
 - **Counted first.** A test can ask about 1,000 worlds, unless its host says otherwise. One that asks about more fails before any of them runs.
 - **An error isn't a "no".** A world that breaks fails the test, and says for which values.
 - **It costs** 1 to 6 ms a world in the five examples: the program is compiled once for each `given`, and the values go in when a run starts.
-- **Left:** the same question [in the console](questions.md#3-later).
+- **Left:** the same question [in the console](questions.md#later).
 
 ### 25. A row can hold a function with a name
 
@@ -359,6 +359,18 @@ Asked, and answered with "not now". Each can come back with an example that need
 - **Not one that reads.** A function that reads facts or the clock can't be stored, since a rule that reads the row wouldn't see what it depends on.
 - **Two lambdas aren't equal any more** unless they are written the same and hold the same values. Any two were, so `unique` lost some and a change of state from one to another went unnoticed.
 - **The dilemma** says each strategy once. [Its test](try-many.md#dilemma-who-defects-first-and-who-wins) and the [tournament in rules](experiments.md#a-tournament) lost the function that turned a text into a strategy.
+
+### 26. The small questions
+
+Raised by the exercises, and answered as suggested.
+
+| Question | Decided | Reopens if |
+|---|---|---|
+| Should `number("x")` be an error? | No: it gives `Some(n)` or `None`, like `digit`, so text from outside can be read safely. It is also strict now. `""` was 0, and `"0x10"` was 16. | |
+| Should a lookup say what was missing? | Any `Option` can: `price[item].or_error(NoPrice(item))` is `Ok(…)` or `Error(NoPrice(item))`. Lookups have nothing of their own for it. | |
+| Should equal messages in a tick be counted? | No. `received(@b, hit(1))` is one row however often it was sent. A message that has to be told apart can carry what makes it different. | An example can't do that. |
+| Should the tools know more effects than `print`? | No. A longer list would be one that no real runtime has. The [front matter](language.md#what-a-runtime-offers) names those of a program's own runtime. | |
+| How deep may a call that isn't a tail call go? | As deep as the host allows. | There is a [second runtime](questions.md#later). |
 
 ## Progress
 

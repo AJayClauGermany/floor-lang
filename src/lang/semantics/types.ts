@@ -330,13 +330,14 @@ function singular(t: Ty): string {
 
 // ---------------------------------------------------------------- builtins
 
-type Arg = "n" | "s" | "l" | "r" | "sl" | "lo" | "o" | "*";
-const KIND_WORD: Record<Arg, string> = { n: "a number", s: "a string", l: "a list", r: "a record", sl: "a string or a list", lo: "a list, an Option or a Result", o: "an Option or a Result", "*": "" };
+type Arg = "n" | "s" | "l" | "r" | "sl" | "lo" | "o" | "op" | "*";
+const KIND_WORD: Record<Arg, string> = { n: "a number", s: "a string", l: "a list", r: "a record", sl: "a string or a list", lo: "a list, an Option or a Result", o: "an Option or a Result", op: "an Option", "*": "" };
 const wraps = (t: Ty) => Object.keys(BUILTIN_CTORS).some((n) => t.ctors?.has(n));
 const fits = (t: Ty, k: Arg) =>
   k === "*" || t.any || isEmpty(t) ||
   (k === "n" && !!t.num) || (k === "s" && !!t.str) || (k === "l" && !!t.list) || (k === "r" && !!t.rec) || (k === "sl" && !!(t.str || t.list)) ||
-  (k === "lo" && !!(t.list || wraps(t))) || (k === "o" && wraps(t));
+  (k === "lo" && !!(t.list || wraps(t))) || (k === "o" && wraps(t)) ||
+  (k === "op" && !!(t.ctors?.has("Some") || t.ctors?.has("None")));
 const elem = (t: Ty): Ty => (t.any ? ANY : t.list ?? BOT);
 const sameList = (t: Ty): Ty => (t.any ? listOf(ANY) : t.list ? listOf(t.list) : BOT);
 
@@ -347,7 +348,7 @@ const SIGS: Record<string, { args: Arg[]; ret: (a: Ty[], fnRet: Ty, written: Exp
   clamp: { args: ["n", "n", "n"], ret: () => NUM },
   min: { args: [], ret: (a) => (a.length === 1 ? elem(a[0]) : a.reduce(join, BOT)) },
   max: { args: [], ret: (a) => (a.length === 1 ? elem(a[0]) : a.reduce(join, BOT)) },
-  sum: { args: ["l"], ret: () => NUM }, avg: { args: ["l"], ret: () => NUM }, number: { args: ["s"], ret: () => NUM },
+  sum: { args: ["l"], ret: () => NUM }, avg: { args: ["l"], ret: () => NUM }, number: { args: ["s"], ret: () => option(NUM) },
   str: { args: ["*"], ret: () => STR }, show: { args: ["*"], ret: () => STR },
   div: { args: ["n", "n"], ret: () => NUM },
   chars: { args: ["s"], ret: () => listOf(STR) }, digit: { args: ["s"], ret: () => option(NUM) }, replace: { args: ["s", "s", "s"], ret: () => STR },
@@ -379,6 +380,7 @@ const SIGS: Record<string, { args: Arg[]; ret: (a: Ty[], fnRet: Ty, written: Exp
   keys: { args: ["r"], ret: () => listOf(STR) },
   get: { args: ["r", "s"], ret: () => ANY }, has: { args: ["r", "s"], ret: () => BOOL },
   getOr: { args: ["o", "*"], ret: (a) => (a[0].any ? ANY : join(inside({ ctors: a[0].ctors }), a[1])) },
+  or_error: { args: ["op", "*"], ret: ([o, e]) => (o.any ? result(ANY, e) : { ctors: new Map([...(o.ctors ?? [])].flatMap(([n, x]): [string, Ty[]][] => (n === "Some" ? [["Ok", x]] : n === "None" ? [["Error", [e]]] : []))) }) },
   typeOf: { args: ["*"], ret: () => STR },
 };
 

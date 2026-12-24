@@ -101,6 +101,9 @@ type Share is Result(Number, String)
 fn share(n, among): Share is if among = 0 then Error("nobody") else Ok(n / among)
 show share(12, 3).and_then(n => share(n, 2))
 show share(12, 0).and_then(n => share(n, 2))
+// number reads one from text. or_error gives a None its reason.
+show number("12").or_error("not a number")
+show number("twelve").or_error("not a number")
 
 // ── 4. Facts and rules ───────────────────────────────────────────
 // A relation is a set of rows. Facts are rows you state.

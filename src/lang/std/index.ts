@@ -28,7 +28,7 @@ export const PRELUDE: readonly string[] = [
   "len", "empty", "contains", "map", "filter", "fold", "range", // lists
   "count", "sum", "min", "max", "any", "all", // aggregates
   "str", "show", // text
-  "getOr", "and_then", // options and results
+  "getOr", "and_then", "or_error", // options and results
 ];
 
 export const STD: Readonly<Record<string, StdModule>> = {

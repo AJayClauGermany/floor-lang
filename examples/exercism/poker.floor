@@ -9,7 +9,7 @@ fn rank("J") is 11
 fn rank("Q") is 12
 fn rank("K") is 13
 fn rank("A") is 14
-fn rank(n) is number(n)
+fn rank(n) is number(n).getOr(0)
 
 // "10H" is Card(10, "H").
 fn card(text) is

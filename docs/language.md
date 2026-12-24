@@ -117,12 +117,12 @@ A call that still has work to do afterwards, as in `1 + length(rest)`, has to be
 
 ### A value, or what went wrong
 
-`Option(T)` is `Some(x)` or `None`, for what may be missing. `Result(T, E)` is `Ok(x)` or `Error(e)`, for what may fail and should say why. Both have two functions: `map` changes the value inside, and `and_then` goes on to a step that may fail too. Without a value they change nothing.
+`Option(T)` is `Some(x)` or `None`, for what may be missing. `Result(T, E)` is `Ok(x)` or `Error(e)`, for what may fail and should say why. Both have two functions: `map` changes the value inside, and `and_then` goes on to a step that may fail too. Without a value they change nothing. `or_error` makes a `Result` of an `Option`, by saying what it means that nothing is there.
 
 ```floor
 type Fault is NotANumber(text: String) | Negative(n: Number)
 fn read(text: String): Result(Number, Fault) is
-  if text.chars().all(c => c.digit() != None) then Ok(number(text)) else Error(NotANumber(text))
+  number(text).or_error(NotANumber(text))
 fn root(n: Number): Result(Number, Fault) is if n < 0 then Error(Negative(n)) else Ok(sqrt(n))
 
 test "one failure stops the rest" {
@@ -130,6 +130,14 @@ test "one failure stops the rest" {
   expect read("0").map(n => n - 1).and_then(root) = Error(Negative(-1))
   expect read("x").and_then(root) = Error(NotANumber("x"))
   expect Some(3).map(n => n + 1) = Some(4)
+}
+
+relation price(item: String key, cents: Number)
+fact price("tea", 300)
+fn cost(item, qty) ! reads is price[item].or_error("no price for {item}").map(c => c * qty)
+
+test "a lookup that says what was missing" {
+  expect cost("tea", 2) = Ok(600), cost("jam", 1) = Error("no price for jam")
 }
 ```
 
@@ -142,10 +150,14 @@ test "text" {
   expect len("né 👨‍👩‍👧") = 4
   expect "añb".chars() = ["a", "ñ", "b"]
   expect "7".digit() = Some(7), "x".digit() = None
+  expect number("-2.5") = Some(-2.5), number("2 or 3") = None
+  expect [d for c in "1-2".chars(), c.digit() = Some(d)] = [1, 2]
   expect "a-b-c".replace("-", " ") = "a b c", "ab".repeat(2) = "abab"
   expect "7".pad_left(3) = "  7", "7".pad_left(3, "0") = "007"
 }
 ```
+
+`number` reads what a program could write as a number, with or without a `-` in front, and nothing else: not `""`, `" 7"` or `"0x10"`.
 
 Which codes make one character is Unicode's to say, and it adds to them. So two hosts with different versions of Unicode can disagree about a new emoji.
 
@@ -159,7 +171,7 @@ Numbers, texts, booleans and lists can be compared with `<` and sorted. So can t
 
 ### Built-in functions
 
-Every program has the **prelude**: `len empty contains map filter fold range count sum min max any all str show getOr and_then`. `str` gives a value's display form and `show` its source form.
+Every program has the **prelude**: `len empty contains map filter fold range count sum min max any all str show getOr and_then or_error`. `str` gives a value's display form and `show` its source form.
 
 The others are in [libraries](#the-standard-library). The command line and the playground bring these into scope, so there they need no import:
 

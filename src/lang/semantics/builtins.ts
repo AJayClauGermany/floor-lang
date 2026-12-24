@@ -94,9 +94,10 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
     const l = list(xs, "avg");
     return l.length ? l.reduce((s: number, x) => s + num(x, "avg"), 0) / l.length : fail("avg of an empty list");
   }],
+  // a number as a program writes it, and nothing else JavaScript would take for one: "", " 7", "0x10"
   ["number", 1, ([s]) => {
-    const n = Number(str(s, "number"));
-    return Number.isNaN(n) ? fail(`number: "${s}" is not a number`) : n;
+    const n = /^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$/.test(str(s, "number")) ? Number(s) : NaN;
+    return Number.isFinite(n) ? SOME(n) : NONE;
   }],
   // strings
   ["str", 1, ([x]) => display(x)],
@@ -202,6 +203,11 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
   ["has", 2, ([r, k]) => str(k, "has") in rec(r, "has").fields],
   // options and results
   ["getOr", 2, ([o, d]) => (!(o instanceof Ctor && o.name in BUILTIN_CTORS) ? fail(`getOr expects an Option or a Result, got ${show(o)}`) : o.name === "Some" || o.name === "Ok" ? o.args[0] : d)],
+  ["or_error", 2, ([o, e]) => {
+    if (o instanceof Ctor && o.name === "Some") return new Ctor("Ok", o.args);
+    if (o instanceof Ctor && o.name === "None") return new Ctor("Error", [e]);
+    return fail(`or_error expects an Option but got ${show(o)}${o instanceof Ctor && o.name in BUILTIN_CTORS ? ", which is a Result already" : ""}`);
+  }],
   ["typeOf", 1, ([x]) => typeName(x)],
 ];
 

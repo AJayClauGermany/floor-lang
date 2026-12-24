@@ -24,6 +24,12 @@ describe("text is a list of characters, as its reader sees them", () => {
   it("has two characters at the end of a line that ends in \\r\\n", () => {
     expect(value(String.raw`[len("a\r\nb"), "é\r\n👍".split("\n"), len("👍\r\n")]`)).toBe(String.raw`[4, ["é\r", "👍"], 3]`);
   });
+  it("reads a number as a program writes it, and nothing else", () => {
+    expect(value('["7", "007", "-2.5", "1e3", "2E-1"].map(number)')).toBe("[Some(7), Some(7), Some(-2.5), Some(1000), Some(0.2)]");
+    expect(value('["", " 7", "7 ", "7\\n", "x", "+7", ".5", "5.", "0x10", "1e999", "Infinity", "NaN", "\u0663"].map(number).unique()')).toBe("[None]");
+    expect(problems('show number("3") + 1')).toMatch(/Can't add Some or None and number/);
+    expect(problems("show number(3)")).toMatch(/number expects a string but got number/);
+  });
   it("has helpers for the usual", () => {
     expect(value(`["7".digit(), "x".digit(), "12".digit(), "".digit()]`)).toBe("[Some(7), None, None, None]");
     expect(value(`["a-b-c".replace("-", " "), "ab".repeat(3), "ab".repeat(0), "7".pad_left(3), "ab".pad_right(4), "abc".pad_left(2), str(5).pad_left(2, "0"), "${thumb}".pad_left(2)]`))
@@ -49,6 +55,17 @@ describe("a value that may be missing, and a step that may fail", () => {
     expect(value("[Ok(1).getOr(0), Error(\"no\").getOr(0), Some(1).getOr(0), (None).getOr(0)]")).toBe("[1, 0, 1, 0]");
     expect(() => value("Some(1).and_then(n => n)")).toThrow(/must return Some\(x\) or None too, got 1. To change the value inside, use map/);
     expect(() => value("Some(1).and_then(n => Ok(n))")).toThrow(/must return Some/);
+  });
+  it("gives a reason for what is missing", () => {
+    expect(value('[Some(3).or_error("no"), (None).or_error("no"), [].first().or_error(1).getOr(0)]')).toBe('[Ok(3), Error("no"), 0]');
+    expect(value('[price["tea"].or_error(NoPrice("tea")), price["jam"].or_error(NoPrice("jam"))]', 'relation price(item: String key, cents: Number)\nfact price("tea", 300)\ntype Fault is NoPrice(item) | Sold(item)'))
+      .toBe('[Ok(300), Error(NoPrice("jam"))]');
+    expect(() => value('Ok(3).or_error("no")')).toThrow(/or_error expects an Option but got Ok\(3\), which is a Result already/);
+    expect(problems('show (3).or_error("no")')).toMatch(/or_error expects an Option but got number/);
+    expect(problems('fn f(x: Option(Number)): Result(Number, String) is x.or_error(3)')).toMatch(/declared Result\(Number, String\), but this could be Result\(Number, Number\)/);
+    expect(problems('fn f(x: Option(Number)): Result(Number, String) is x.or_error("no")')).toBe("");
+    // the type says which cases are left
+    expect(Floor.compile("fn f(x: Option(Number)) is match x.or_error(0) {\n Ok(n) => n\n}").warnings.map((w) => w.message)).toEqual(["This match doesn't handle Error(_)"]);
   });
   it("has a type", () => {
     const f = "fn half(n: Number): Result(Number, String) is if n % 2 = 0 then Ok(n / 2) else Error(\"odd\")\n";
