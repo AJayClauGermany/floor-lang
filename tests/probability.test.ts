@@ -248,11 +248,11 @@ describe("a joint relation with too many facts to list", () => {
 
   it("no name in the rule means something else where it is used", () => {
     const src = `fact f(1, 2), f(2, 3), f(3, 5)\nfn twice(x) = x + x
-      rule pair(a, b, twice(p) * q) if f(a, p), f(b, q), twice(a) > b
-      rule out(b, a, p, twice) if pair(b, a, p), f(q, twice), q = a`;
+      rule pair(a, b, round(p) * q) if f(a, p), f(b, q), twice(a) > b
+      rule out(b, a, p, round) if pair(b, a, p), f(q, round), q = a`;
     const rows = (most?: number) => { const rt = start(src, { most }); expect(errors(rt)).toEqual([]); expect(lazy(rt).length > 0).toBe(!!most); return rt.relation("out"); };
     expect(rows(4)).toEqual(rows());
-    expect(rows()).toContainEqual([2, 1, 12, 2]);
+    expect(rows()).toContainEqual([2, 1, 6, 2]);
   });
 
   it("a calculation fails for the facts that something needs", () => {

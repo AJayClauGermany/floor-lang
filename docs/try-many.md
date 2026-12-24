@@ -65,20 +65,20 @@ Twelve worlds, and the five that work. [A model of the story, written by hand as
 
 ```floor
 // What each strategy does next, having seen the other's moves, oldest first.
-fn choose("copy", seen) is seen.last().getOr("C")
-fn choose("grudge", seen) is if seen.contains("D") then "D" else "C"
-fn choose("sly", seen) is if len(seen) = 2 then "D" else seen.last().getOr("C")
-fn choose(_, _) is "D"
-fact strategy("copy"), strategy("grudge"), strategy("sly"), strategy("mean")
+fn copy(seen) is seen.last().getOr("C")
+fn grudge(seen) is if seen.contains("D") then "D" else "C"
+fn sly(seen) is if len(seen) = 2 then "D" else copy(seen)
+fn mean(_) is "D"
+fact strategy(copy), strategy(grudge), strategy(sly), strategy(mean)
 
 fn payoff("C", "C") is 3
 fn payoff("C", "D") is 0
 fn payoff("D", "C") is 5
 fn payoff(_, _) is 1
 
-actor Player(strategy) {
+actor Player(choose) {
   pub state score is 0
-  pub state move is choose(strategy, [])
+  pub state move is choose([])
   state seen is []
   pub relation turn(round, mine, theirs)
   pub on play(other, rounds) {
@@ -86,7 +86,7 @@ actor Player(strategy) {
       insert turn(len(seen) + 1, move, theirs)
       score := score + payoff(move, theirs)
       seen := seen ++ [theirs]
-      move := choose(strategy, seen)
+      move := choose(seen)
       self <- play(other, rounds)
     }
   }
@@ -96,17 +96,17 @@ at 1 { for Player(p), Player(q), p != q { p <- play(q, 10) } }
 rule unprovoked(p, r) if Player.turn(p, r, "D", _), not (Player.turn(p, s, _, "D") and s < r)
 
 test "copy against sly" {
-  spawn @a is Player("copy")
-  spawn @b is Player("sly")
+  spawn @a is Player(copy)
+  spawn @b is Player(sly)
   expect unprovoked(@b, 3), not unprovoked(@a, _)
 }
 ```
 
 ```floor more
 test "copy is nice, whoever it meets, and earns the most" {
-  expect forall strategy(t) { not unprovoked(@a, _) given { spawn @a is Player("copy")  spawn @b is Player(t) } }
+  expect forall strategy(t) { not unprovoked(@a, _) given { spawn @a is Player(copy)  spawn @b is Player(t) } }
   expect [[sum([n for strategy(t), Player.score(@a, n) given { spawn @a is Player(s)  spawn @b is Player(t) }]), s] for strategy(s)].sort()
-    = [[52, "mean"], [66, "sly"], [86, "grudge"], [95, "copy"]]
+    = [[52, mean], [66, sly], [86, grudge], [95, copy]]
 }
 ```
 
@@ -258,10 +258,6 @@ How it works: [worlds.ts](../src/lang/semantics/worlds.ts) takes the worlds out 
 - **An input for a rule**, [question 3.1](questions.md#3-later), for tests: `solution(x) given { fact puzzle("…") }`.
 
 - **A scene that is rejected can be seen.** "Which scenes keep the story consistent *and* reach the ending?" needs both halves. But when a `never` rejects a tick, a test sees the tick before it, as if nothing had been tried. So there is [`rejected(message)`](language.md#events), next to `received` and `emitted`, for tests and questions from outside.
-
-## What it doesn't
-
-**Strategies are still names in a text.** `choose("copy", seen)` would be `copy(seen)` if [a fact could hold a function with a name](questions.md#1-what-the-five-examples-need).
 
 ## Decided
 

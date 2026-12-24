@@ -32,7 +32,7 @@ When migrating queries from version 2, parenthesize a comparison or Boolean expr
 | Record | `{name: "Ana", age: 3}`, `{...r, age: 4}`, `{name}` | Copy-with-changes via `...` |
 | Constructor | `Calm`, `Angry(@ben)`, `Some(3)`, `None` | Declared with `type`; `Some`/`None` and `Ok`/`Error` are [built in](#a-value-or-what-went-wrong) |
 | Actor reference | `@ana`, `self` | Identity of an actor |
-| Function | `fn` declarations, `x => x + 1`, `(a, b) => a * b` | Can't be stored in relations |
+| Function | `fn` declarations, `x => x + 1`, `(a, b) => a * b` | One with a name [can be stored in a row](#functions-in-rows); a lambda can't |
 
 All values are immutable. Equality (`=`) is structural.
 
@@ -84,7 +84,7 @@ fn safe_div(a, b) is Some(a / b)
 
 ### Patterns
 
-Used by `match`, `let`, `in`, `=` in queries, the parameters of functions, lambdas and handlers, and the arguments of relation atoms: `_`, a name (binds it, or compares if already bound), a literal, `@ref`, `Ctor(p, ...)`, `[p, ...]`, `[p, ...rest]`. In a `match`, a function clause or a handler, `p | q` is **either** pattern, if both bind the same names.
+Used by `match`, `let`, `in`, `=` in queries, the parameters of functions, lambdas and handlers, and the arguments of relation atoms: `_`, a name (binds it, or compares if already bound; in a query, also if it is one of the program's constants or functions), a literal, `@ref`, `Ctor(p, ...)`, `[p, ...]`, `[p, ...rest]`. In a `match`, a function clause or a handler, `p | q` is **either** pattern, if both bind the same names.
 
 ```floor
 fn protein(codon) is match codon {
@@ -296,6 +296,30 @@ show offer(item, cost)
 `double(300, cost)` queries the graph of the function, `double(300)` evaluates it, and `double[300]` returns `Some(600)`. The last form also works for `price["bread"]` and `offer["bread"]`. Switching between a keyed table and a formula need not change a query. A computed definition is a function (`fn` works too); all its inputs make up the key. Its result is the last column. Use `! reads` or `! time` for the same effects as a function. A derived definition with `if` is a rule. Use a separate signature for keys or types and `rule` for head expressions or patterns.
 
 Hosts can inspect `rt.prog.catalog.values()` or `rt.relInfo(name)` and call `rt.select(name, pattern, tick?)` with one Floor value per column or `null` to leave a column open. `rt.select("double", [null, 600])` returns `[[300, 600]]`. The planner can solve [some equations](equations.md) backwards. It rejects requests to list an unbounded graph rather than materializing an infinite table. `rt.relation(name, tick?)` lists a finite snapshot table.
+
+### Functions in rows
+
+```floor
+fn copy(seen) is seen.last().getOr("C")
+fn sly(seen) is if len(seen) = 2 then "D" else copy(seen)
+let mean is _ => "D"
+
+fact strategy(copy), strategy(sly), strategy(mean)
+rule opens(s, s([])) if strategy(s)
+
+test "each strategy's first move" {
+  expect opens(copy, "C"), opens(mean, "D")
+  expect [s for strategy(s), s(["C", "C"]) = "D"].sort() = [mean, sly]
+}
+```
+
+A row can hold a function that has a name: one from `fn`, a constant like `mean`, or a built-in one. The name is what it is compared, sorted and printed by, so two functions that do the same are still two.
+
+- **What a name in a row holds can be called**, for a value or as a condition: `test(ok), ok(x)`.
+- **In a query, the name of one of the program's functions is that function**, as a constant's name is its value: `strategy(copy)` asks for that row. So a variable can't have the same name as a function of the file, or one it imports from another file. Where the column holds something else, the error says so. A parameter, `let` or `match` hides it as usual.
+- **A name of the library's stays free**, so that nobody has to know them all: `rule r(first, rest) if p(first, rest)` has two variables. To ask for a built-in function, write `op(f), f = abs`. For `op(abs)` there is a warning.
+- **A lambda can't be in a row**, alone or inside a list, a record or a constructor: it has no name to ask for or to print. Nor can a function that reads facts or the clock, as a rule that reads the row wouldn't see what it reads. This is also so for an actor's public state and parameters, which are rows. Private state can hold any function.
+- **Two lambdas are equal** if they are written the same and hold the same values: `(x => x + n)` for the same `n`.
 
 ### Keys
 
@@ -1186,7 +1210,7 @@ actor Desk() {
 
 - A function may declare `reads` and `time`. It can then be used only where those are allowed: a rule can call `loans_of` but not `due_date` (it can write `now` itself, and give a function the tick), and a pure function can call neither. Naming it counts as using it, so `["Ana", "Ben"].map(loans_of)` reads too.
 - A handler that declares its effects may only do those. Without a declaration it may do anything.
-- A function value reads the facts and clock of the code that calls it, not of the tick it was made in, so a lambda kept in private state or sent in a message never reads an old tick. One that reads facts or the clock can't be kept in public state, because rules read public state and couldn't see what it reads.
+- A function value reads the facts and clock of the code that calls it, not of the tick it was made in, so a lambda kept in private state or sent in a message never reads an old tick. One that reads facts or the clock can't be kept in public state or in a row, because rules read those and couldn't see what it reads.
 - Declarations are optional and never change what a program does. `npm run floor -- file.floor --effects` lists each declaration's effects, declared or inferred. See [effects.md](effects.md) for the design and how other languages do it.
 
 ### What a runtime offers

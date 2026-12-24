@@ -6,12 +6,13 @@
 
 import { collectAliases, resolveAliases } from "./aliases.ts";
 import { lower, lowerInput } from "./lower.ts";
+import { functionNames, nameFunctions, nameInput } from "./functions.ts";
 import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, Stmt, TypeExpr } from "../core/model.ts";
 import { Interp, boundBy, exprRelations, isEmptyCall, isPattern, patVars, prevRel, refs, type Plan } from "./interp.ts";
 import { byPlace, FloorError, lineOf, type Loc } from "../core/errors.ts";
 import { BUILTINS, BUILTIN_CTORS } from "./builtins.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
-import { Closure, Env, isFn, key, ownName, show, tupleKey, type Value } from "./values.ts";
+import { Closure, Env, key, ownName, show, tupleKey, type Value } from "./values.ts";
 import { asNamed, privateReads, writeOutTables, wrongColumns } from "./owned.ts";
 import { declaredTy, eventTys, inferTypes, isEmpty, meet, printType, within, type Ty, type TypeInfo } from "./types.ts";
 import { EFFECTS, checkEffects, type EffectResult } from "./effects.ts";
@@ -19,7 +20,7 @@ import { desugarPast, type Hidden } from "./temporal.ts";
 import { desugarFormulas } from "./formulas.ts";
 import { SENDER, mergeClauses } from "./clauses.ts";
 import { Names } from "./names.ts";
-import { expandGenerics, type Generic, type Generics, type Instance } from "./generics.ts";
+import { definedNames, expandGenerics, type Generic, type Generics, type Instance } from "./generics.ts";
 import { eventUses, givenRelations } from "./events.ts";
 import { comprehensionHints } from "./hints.ts";
 import { checkOffers, type Offer } from "./offers.ts";
@@ -334,6 +335,12 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   interp.aliases = collectAliases(ast, aliasError);
   ast = resolveAliases(ast, interp.aliases, aliasError);
   const resolved = ast;
+  // names of functions in queries, and calls of what a query's names hold
+  const known = definedNames(ast);
+  for (const d of ast.decls) if (d.k === "rule") known.add(d.head.rel); else if (d.k === "fact") d.atoms.forEach((a) => known.add(a.rel));
+  interp.functions = functionNames(ast.decls);
+  const naming = nameFunctions(ast, interp.functions, (n) => known.has(n) || interp.globals.has(n));
+  ast = naming.ast;
   // the past-time operator `once` becomes a hidden relation computed by rules
   const temporal = desugarPast(ast, new Set(ast.decls.flatMap((d) => (d.k === "fn" ? [d.name] : []))), aliasError, frontend?.word("once"));
   ast = temporal.ast;
@@ -349,6 +356,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     const w = generic.written.get(e) ?? e;
     if (d !== w) written.set(d, w);
   });
+  for (const [d, w] of naming.written) written.set(d, written.get(w) ?? w);
   for (const [d, w] of temporal.written) written.set(d, written.get(w) ?? w);
   for (const [d, w] of formulas.written) written.set(d, written.get(w) ?? w);
   for (const [d, w] of clauses.written) written.set(d, written.get(w) ?? w);
@@ -405,6 +413,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
           interp.catalog.define(d);
           { const f = new Closure(d.name, d.params, d.body, globalEnv);
             if (d.constant) f.constant = {};
+            if (d.constant && d.body.k === "lambda") interp.lambdaNames.set(d.body, d.name);
             interp.globals.set(d.name, f); }
           fns.push(d.name);
           break;
@@ -787,7 +796,7 @@ const { name, less } = asNamed(e.rel, e.keys);
   const inCases: Atom[] = []; // facts whose values depend on the case
   const rowOf = (a: Atom) => a.args.map((x) => {
     const v = interp.eval(x, globalEnv, {});
-    if (isFn(v)) throw new FloorError("Facts can't store functions", x.loc);
+    interp.storable([v], x.loc);
     return v;
   });
   for (const d of ast.decls) {
@@ -819,7 +828,8 @@ const { name, less } = asNamed(e.rel, e.keys);
   const atTicks = new Set(ast.decls.flatMap((d) => (d.k === "at" ? [d.tick] : [])));
   /** The program's facts that match a pattern. */
   const matching = (a: Atom): string[] => {
-    const { atom } = resolveAliases(lowerInput([{ k: "atom" as const, atom: a, loc: a.loc }], interp.constants, interp.events), interp.aliases)[0];
+    const written = resolveAliases(lowerInput([{ k: "atom" as const, atom: a, loc: a.loc }], interp.constants, interp.events), interp.aliases);
+    const { atom } = nameInput(written, interp.functions, () => true)[0];
     const info = rels.get(atom.rel);
     if (!info) throw new FloorError(interp.unknownRel(atom.rel), a.loc);
     if (info.arity !== atom.args.length) throw new FloorError(wrongColumns(atom.rel, info.arity, atom.args), a.loc);

@@ -58,7 +58,8 @@ export type Expr =
   | { k: "wild"; loc: Loc } // matches anything (patterns only)
   /** `1 | 2`: one of several patterns that bind the same names. Only in a match arm or a clause (semantics/lower.ts). */
   | { k: "alt"; alts: Expr[]; loc: Loc }
-  | { k: "var"; name: string; loc: Loc }
+  /** `fn`: written by the compiler, where a query names one of the program's functions: that function, not a variable (semantics/functions.ts). */
+  | { k: "var"; name: string; fn?: true; loc: Loc }
   | { k: "ctor"; name: string; args: Expr[]; loc: Loc } // Angry(@ben), Calm
   | { k: "list"; items: Expr[]; rest?: Expr; loc: Loc } // [a, b], [h, ...t]
   | { k: "record"; spread?: Expr; fields: { name: string; value: Expr }[]; loc: Loc }
@@ -239,8 +240,9 @@ export type Decl = (
   /**
    * `effects`: declared with `!`; a function without them is pure. `constant`: `let limit is 5`,
    * a function without parameters that is called by naming it (semantics/lower.ts).
+   * `lib`: linked in from the library, so its name is free for a query's variables.
    */
-  | { k: "fn"; name: string; params: string[]; pats?: Expr[]; guard?: Expr; types?: Annotations; ret?: TypeExpr; effects?: EffectKind[]; body: Expr; loc: Loc; constant?: true }
+  | { k: "fn"; name: string; params: string[]; pats?: Expr[]; guard?: Expr; types?: Annotations; ret?: TypeExpr; effects?: EffectKind[]; body: Expr; loc: Loc; constant?: true; lib?: true }
   /** `keys`: the indexes of the key columns: at most one row per key, and inserting replaces. */
   /** `lattice`: a `min`/`max` column: one row per value of the other columns, keeping the best. */
   /** `owner`: the actor class a table belongs to, once it is written out (semantics/owned.ts); `shown`: others can read it. */

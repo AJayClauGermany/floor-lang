@@ -69,7 +69,7 @@ expect [[who, to] for who in [@ana, @ben, @dov], to in ["village", "harbour"], k
 
 ### Smaller: a strategy in a fact
 
-`spawn @a is Player(copy)` works, and `fact strategy(copy)` is "Facts can't store functions". So the tournament needs a function that turns `"copy"` into `copy`, with one clause each. **A function with a name could be stored**: it is equal to itself and has an order, by its name. A lambda still couldn't be, because two that look alike can't be compared.
+`spawn @a is Player(copy)` worked, and `fact strategy(copy)` was "Facts can't store functions". So the tournament needed a function that turned `"copy"` into `copy`, with one clause each. **[A function with a name can be stored now](language.md#functions-in-rows)**: it is equal to itself and has an order, by its name. A lambda still can't be.
 
 ## What Floor has too much of
 

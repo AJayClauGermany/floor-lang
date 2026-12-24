@@ -138,7 +138,7 @@ An effect is charged **where code is written, or where a function is named**, ne
 - `xs.map(x => len([c for parent(x, c)]))` reads where the lambda is written;
 - `["Ada", "Ben"].map(kids)` reads because `kids` is named there.
 
-So `map`, `filter` and every user function that takes a function stay pure, with no effect variables. This is Effekt's trade-off, and it is sound for Floor because function values can't be stored in relations, every function value reads the facts and clock of the code that *calls* it, and one that reads can't be kept where rules would call it (see [Function values](#function-values-read-the-callers-tick)).
+So `map`, `filter` and every user function that takes a function stay pure, with no effect variables. This is Effekt's trade-off, and it is sound for Floor because every function value reads the facts and clock of the code that *calls* it, and one that reads can't be in a row or public state, where rules would call it (see [Function values](#function-values-read-the-callers-tick)).
 
 ### Running reading functions
 
@@ -154,7 +154,7 @@ A function value never keeps the facts or the clock of the tick it was made in. 
 - a lambda kept in an actor's private state and called ticks later reads that later tick;
 - a lambda sent in a message reads the receiver's tick when the receiver calls it.
 
-Rules read actors' public state, and the engine only tracks what a rule reads *as written*. A function value inside public state could read facts behind the engine's back. So a lambda whose body reads facts or the clock (the checker marks these as it infers effects), or a function declared `! reads` or `! time`, can't be assigned to public state, alone or inside a list, record or constructor. The handler is refused with `'f' is public state, which rules can read, so it can't hold a function that reads facts or the clock. Leave out 'pub', or keep the data instead.` Pure function values can still go anywhere.
+Rules read actors' public state, and the engine only tracks what a rule reads *as written*. A function value inside public state could read facts behind the engine's back. So a lambda whose body reads facts or the clock (the checker marks these as it infers effects), or a function declared `! reads` or `! time`, can't be assigned to public state, alone or inside a list, record or constructor. The handler is refused with `'f' is public state, which rules can read, so it can't hold a function that reads facts or the clock. Leave out 'pub', or keep the data instead.` The same goes for [a function in a row](language.md#functions-in-rows). Pure functions can go anywhere if they have a name; a lambda can go anywhere but in a row or public state.
 
 ### Seeing the rows
 

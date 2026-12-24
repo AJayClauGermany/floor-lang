@@ -7,11 +7,13 @@ import type { Arm, Atom, BodyItem, Decl, Expr, Given, Handler, Setup, Stmt, Test
 export interface Rewrite {
   (e: Expr, shadowed: ReadonlySet<string>): Expr | null;
   query?(body: TestQuery[]): Rewrite;
+  /** Replaces the items of a query, or of a part of one, before the expressions in them. `hidden`: names something around it gives a meaning. */
+  items?(body: TestQuery[], hidden: ReadonlySet<string>): TestQuery[];
 }
 
 export function patNames(p: Expr, out: Set<string>) {
   switch (p.k) {
-    case "var": out.add(p.name); break;
+    case "var": if (!p.fn) out.add(p.name); break;
     case "ctor": p.args.forEach((a) => patNames(a, out)); break;
     case "list": p.items.forEach((a) => patNames(a, out)); if (p.rest) patNames(p.rest, out); break;
     case "alt": p.alts.forEach((a) => patNames(a, out)); break;
@@ -30,13 +32,17 @@ export const hasGiven = (x: Expr | TestQuery | TestQuery[]) => has(x, ["given"])
 /** Whether something in it says when or in which world, so that the query engine can't answer it by itself. */
 export const saysWhen = (x: Expr | TestQuery | TestQuery[]) => has(x, ["at", "given"]);
 
+/** A name for a value of the program's: one of its functions, or a constant. Inside a pattern, that part is compared with it. */
+export const isGiven = (e: Expr) => (e.k === "var" && !!e.fn) || (e.k === "call" && !!e.bare);
+
 /** Whether an expression can be matched with a value: names, values and `_`, in lists and constructors. */
 export function isPattern(e: Expr): boolean {
   switch (e.k) {
-    case "var": case "wild": case "num": case "bool": case "ref": return true;
+    case "var": return !e.fn;
+    case "wild": case "num": case "bool": case "ref": return true;
     case "str": return e.parts.every((p) => typeof p === "string");
-    case "ctor": return e.args.every(isPattern);
-    case "list": return e.items.every(isPattern) && (!e.rest || e.rest.k === "var" || e.rest.k === "wild");
+    case "ctor": return e.args.every((a) => isPattern(a) || isGiven(a));
+    case "list": return e.items.every((a) => isPattern(a) || isGiven(a)) && (!e.rest || e.rest.k === "var" || e.rest.k === "wild");
     default: return false;
   }
 }
@@ -98,7 +104,7 @@ export function rewriteBody(body: BodyItem[], shadow: ReadonlySet<string>, f: Re
 export function rewriteBody(body: TestQuery[], shadow: ReadonlySet<string>, f: Rewrite): TestQuery[];
 export function rewriteBody(body: TestQuery[], shadow: ReadonlySet<string>, f: Rewrite): TestQuery[] {
   const ex = (e: Expr) => rewriteExpr(e, shadow, f);
-  return body.map((it): TestQuery => {
+  return (f.items?.(body, shadow) ?? body).map((it): TestQuery => {
     switch (it.k) {
       case "atom": return { ...it, atom: { ...it.atom, args: it.atom.args.map(ex) } };
       case "not": return { ...it, atom: { ...it.atom, args: it.atom.args.map(ex) } };

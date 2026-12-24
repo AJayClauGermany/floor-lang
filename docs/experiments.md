@@ -69,42 +69,39 @@ A match only tests a strategy against one opponent. Keep the choice in a functio
 
 ```floor
 // What each strategy does next, having seen these moves of its opponent, oldest first.
-fn choose(strategy, seen) is match strategy {
-  "copy" => if seen = [] then "C" else getOr(last(seen), "C"),
-  "grudge" => if contains(seen, "D") then "D" else "C",
-  "sly" => if len(seen) = 2 then "D" else getOr(last(seen), "C"),
-  _ => "C",
-}
-fact strategy("copy"), strategy("grudge"), strategy("sly")
+fn copy(seen) is seen.last().getOr("C")
+fn grudge(seen) is if seen.contains("D") then "D" else "C"
+fn sly(seen) is if len(seen) = 2 then "D" else copy(seen)
+fact strategy(copy), strategy(grudge), strategy(sly)
 
 // Everything an opponent can have done in fewer than 6 rounds, including nothing yet.
 rule history([]) if true
 rule history([m, ...h]) if history(h), len(h) < 5, m in ["C", "D"]
 
-rule niceness_gap(s, h) if strategy(s), history(h), choose(s, h) = "D", not contains(h, "D")
+rule niceness_gap(s, h) if strategy(s), history(h), s(h) = "D", not contains(h, "D")
 rule nice(s) if strategy(s), not niceness_gap(s, _)
 show niceness_gap(s, h)
 
 test "sly defects unprovoked in round 3, and only there" {
   expect 63 = len([h for history(h)])
-  expect nice("copy"), nice("grudge"), not nice("sly")
-  expect niceness_gap("sly", ["C", "C"])
-  expect 1 = len([h for niceness_gap("sly", h)])
+  expect nice(copy), nice(grudge), not nice(sly)
+  expect niceness_gap(sly, ["C", "C"])
+  expect 1 = len([h for niceness_gap(sly, h)])
 }
 ```
 
-`niceness_gap("sly", ["C", "C"])` is the failing prefix: two rounds of cooperation, then a defection. That is every opponent of fewer than 6 rounds, and says nothing about round 7. The histories double with each round, so this reaches about 15 rounds (1.4 seconds). A search over lists isn't narrowed; only one over whole numbers is.
+`niceness_gap(sly, ["C", "C"])` is the failing prefix: two rounds of cooperation, then a defection. That is every opponent of fewer than 6 rounds, and says nothing about round 7. The histories double with each round, so this reaches about 15 rounds (1.4 seconds). A search over lists isn't narrowed; only one over whole numbers is.
 
 ### A tournament
 
 Every strategy against every other, for ten rounds. There are no actors: a row holds what both have played so far, and a rule adds a round.
 
 ```floor
-fn choose("copy", _, theirs) is theirs.last().getOr("C")
-fn choose("grudge", _, theirs) is if theirs.contains("D") then "D" else "C"
-fn choose("sly", _, theirs) is if len(theirs) = 2 then "D" else theirs.last().getOr("C")
-fn choose(_, _, _) is "D"
-fact strategy("copy"), strategy("grudge"), strategy("sly"), strategy("mean")
+fn copy(theirs) is theirs.last().getOr("C")
+fn grudge(theirs) is if theirs.contains("D") then "D" else "C"
+fn sly(theirs) is if len(theirs) = 2 then "D" else copy(theirs)
+fn mean(_) is "D"
+fact strategy(copy), strategy(grudge), strategy(sly), strategy(mean)
 
 fn payoff("C", "C") is 3
 fn payoff("C", "D") is 0
@@ -112,15 +109,15 @@ fn payoff("D", "C") is 5
 fn payoff(_, _) is 1
 
 rule game(a, b, [], []) if strategy(a), strategy(b)
-rule game(a, b, mine ++ [choose(a, mine, theirs)], theirs ++ [choose(b, theirs, mine)]) if
+rule game(a, b, mine ++ [a(theirs)], theirs ++ [b(mine)]) if
   game(a, b, mine, theirs), len(mine) < 10
 rule score(a, b, sum(mine.zip(theirs).map(([x, y]) => payoff(x, y)))) if game(a, b, mine, theirs), len(mine) = 10
 rule total(a, sum([s for score(a, b, s)])) if strategy(a)
 rule winner(a) if total(a, s), s = max([t for total(_, t)])
 
 test "copying wins, though it never beats anyone" {
-  expect winner("copy"), total("copy", 95), total("grudge", 86), total("sly", 66), total("mean", 52)
-  expect [a for score("copy", a, s), score(a, "copy", t), s > t] = []
+  expect winner(copy), total(copy, 95), total(grudge, 86), total(sly, 66), total(mean, 52)
+  expect [a for score(copy, a, s), score(a, copy, t), s > t] = []
 }
 ```
 

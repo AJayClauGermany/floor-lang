@@ -39,7 +39,7 @@ What has been built and tested so far points to the same structure under each ro
 | Weighted value | Results with explicit weights. | Rows with a weight column, keyed by assignment. | Implemented as library definitions (`normalize`, `weight_gap`) |
 | Probabilistic value | Results with a justified distribution. | Weights normalized over disjoint, exhaustive assignments, under a stated model. | Stage 5a baselines and `normalize_by`; joint distributions are stage 5b |
 | Expression value | A computation stored, composed or evaluated later. | A relation from its free variables to its result. | Research ([first-class](first-class.md)) |
-| Function value | A callable computation. | A functional relation, called with its inputs. | Implemented as closures; not storable in rows |
+| Function value | A callable computation. | A functional relation, called with its inputs. | Implemented as closures. Those with a name can be [in a row](language.md#functions-in-rows) |
 | Relation value | A relationship queried, composed or passed. | A reference to a live relation. | Implemented at compile time (stage 1); at run time, research |
 | Constraint value | A condition restricting assignments. | A relation of the assignments it admits. | Research |
 | Hypothetical world | A consistent set of assignments or assumptions. | A world id joined to everything that holds in it. | Implemented as data and library definitions (`possibly`, `necessarily`), and in tests by running the program again ([other worlds](language.md#other-worlds)) |
@@ -275,7 +275,7 @@ Asked, and answered with "not now". Each can come back with an example that need
 | 10 million candidates as the limit | Keep it. A host can choose another |
 | The most likely assignment, one variable at a time; variables as data | When a model is too large to go through, or probability becomes a direction |
 | `--coordination`: which parts could run apart | When distribution is a direction |
-| Relations and functions chosen by data | The [dilemma](core.md#smaller-a-strategy-in-a-fact) has since asked for functions with a name. The rest waits |
+| Relations and functions chosen by data | Functions with a name [can be in a row](#25-a-row-can-hold-a-function-with-a-name). The rest waits |
 | Passing on a file's checks; more kinds of visibility | No |
 | Packages and versions | When a second repository wants a library |
 | Rules in WebAssembly, or a second runtime | While the language is changing, neither |
@@ -348,6 +348,17 @@ Asked, and answered with "not now". Each can come back with an example that need
 - **An error isn't a "no".** A world that breaks fails the test, and says for which values.
 - **It costs** 1 to 6 ms a world in the five examples: the program is compiled once for each `given`, and the values go in when a run starts.
 - **Left:** the same question [in the console](questions.md#3-later).
+
+### 25. A row can hold a function with a name
+
+**Decided:** `fact strategy(copy)` stores the function `copy`, and `strategy(s), s(seen)` calls what is stored. [Reference](language.md#functions-in-rows).
+
+- **By name.** That is what a row needs a value for: to compare, sort, look up and print it. A lambda has none, so it can't be stored. `let double is x => x * 2` gives it one.
+- **A function's name in a query means the function**, as a constant's means its value. Otherwise `strategy(copy)` would bind a variable `copy` and hold for any strategy. Before, it did.
+- **Not the library's names.** Programs use `first`, `rest` and `round` as variables, and nobody should have to know which names are taken. Of 220 programs here, one used the name of a function of its own as a variable.
+- **Not one that reads.** A function that reads facts or the clock can't be stored, since a rule that reads the row wouldn't see what it depends on.
+- **Two lambdas aren't equal any more** unless they are written the same and hold the same values. Any two were, so `unique` lost some and a change of state from one to another went unnoticed.
+- **The dilemma** says each strategy once. [Its test](try-many.md#dilemma-who-defects-first-and-who-wins) and the [tournament in rules](experiments.md#a-tournament) lost the function that turned a text into a strategy.
 
 ## Progress
 

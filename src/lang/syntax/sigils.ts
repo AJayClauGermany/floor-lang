@@ -12,6 +12,8 @@ export class Sigils {
   private functions = new Set(BUILTINS.keys());
   /** Names of values, which are never marked: a query compares with one instead of binding it. */
   private constants = new Set<string>();
+  /** The file's own functions, which a query compares with too. */
+  private own = new Set<string>();
   private empty = new Set<string>();
   /** Relation parameters, and relations passed to them: names of relations, never marked. */
   private params = new Map<string, number[]>();
@@ -21,7 +23,7 @@ export class Sigils {
   private imported = new Set<string>();
 
   constructor(private explicit: boolean, decls?: Decl[], private marks: Marks = new Map()) {
-    for (const d of decls ?? []) if (d.k === "fn" && !d.constant) this.functions.add(d.name);
+    for (const d of decls ?? []) if (d.k === "fn" && !d.constant) { this.functions.add(d.name); this.own.add(d.name); }
     for (const d of decls ?? []) if (d.k === "fn" && d.constant) this.constants.add(d.name);
     for (const d of decls ?? []) if (d.k === "import") for (const i of d.items) this.imported.add(i.as ?? i.name);
     if (decls) {
@@ -32,7 +34,7 @@ export class Sigils {
       for (const r of rules) if (!this.params.has(r.head.rel)) this.defined.add(r.head.rel);
     }
     // Console fragments rely on the running program to resolve user functions.
-    if (!decls) for (const { mark, name } of marks.values()) if (mark === "&") this.functions.add(name);
+    if (!decls) for (const { mark, name } of marks.values()) if (mark === "&") { this.functions.add(name); this.own.add(name); }
   }
 
   private scope(fields = this.empty, logical?: Set<string>): Rewrite {
@@ -46,11 +48,13 @@ export class Sigils {
       if (this.constants.has(name) && !fields.has(name)) return null;
       const prefix = fields.has(name) ? (this.explicit ? "$" : "")
         : logical?.has(name) ? "?" : this.functions.has(name) || this.imported.has(name) ? "&" : logical ? "?" : "";
-      if (this.marks.get(e.loc.offset)?.mark === prefix) this.marks.delete(e.loc.offset);
+      const mark = this.marks.get(e.loc.offset)?.mark;
+      // an imported function can be compared with in a query as well, and only its own file says that it is one
+      if (mark === prefix || (mark === "&" && this.imported.has(name) && prefix === "?")) this.marks.delete(e.loc.offset);
       return prefix ? { ...e, name: prefix + name } : null;
     };
     visit.query = body => {
-      // A query pattern may bind a name also used by a global function.
+      // A query pattern may bind a name also used by a function of the library's, but not one of the file's own.
       const bindings = new Set(logical);
       const flat = (items: TestQuery[]): TestQuery[] => items.flatMap(it => it.k === "at" ? [it, ...flat(it.items)] : it.k === "given" ? flat(it.items) : [it]);
       for (const it of flat(body)) {
@@ -62,6 +66,7 @@ export class Sigils {
           it.e.args.forEach(a => patNames(a, bindings));
         }
       }
+      for (const n of this.own) if (!logical?.has(n)) bindings.delete(n);
       return this.scope(fields, bindings);
     };
     return visit;

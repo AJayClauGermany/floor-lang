@@ -15,6 +15,7 @@
 
 import type { Arm, BodyItem, Decl, Expr, Handler, Program, Stmt } from "../core/model.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
+import { inMainFile } from "./functions.ts";
 import { eventArgs, eventNames, type EventNames } from "./events.ts";
 import { patNames, rewriteBody, rewriteDecl, rewriteExpr, rewriteStmts, type Rewrite } from "../core/rewrite.ts";
 
@@ -33,9 +34,10 @@ export function lower(ast: Program, report: Report): { ast: Program; written: Ma
   }
   for (const [name, loc] of circular(ast.decls, constants)) report(new FloorError(`'${name}' is defined in terms of itself`, loc, "check"));
   const events = eventNames(ast);
-  const it = new Lower(constants, events, report);
+  // linking has written out those that other files name, where a variable can have the name of one of this file's
+  const main = new Lower(constants, events, report), other = new Lower(new Set(), events, report);
   const decls = ast.decls.flatMap((d) => {
-    const out = it.decl(d);
+    const out = (inMainFile(d) ? main : other).decl(d);
     for (const x of out) if (x !== d) written.set(x, d);
     return out;
   });

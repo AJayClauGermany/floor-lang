@@ -2,7 +2,7 @@
 
 relation season(name, results)
 rule game(s, n, home, away, result) if
-  season(s, results), [n, line] in results.numbered(1), [home, away, result] = line.split(";")
+  season(s, results), [n, text] in results.numbered(1), [home, away, result] = text.split(";")
 
 fact opposite("win", "loss"), opposite("loss", "win"), opposite("draw", "draw")
 rule played(s, n, team, result) if game(s, n, team, _, result)

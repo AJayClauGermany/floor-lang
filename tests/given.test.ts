@@ -59,11 +59,11 @@ describe("the page's answers, one world at a time", () => {
     const src = program("Dilemma"), setup = "spawn @a is Player(s)  spawn @b is Player(t)";
     const totals = new Map<string, number>();
     for (const { values: [s], answers: [[n]] } of ask(src, { cases: "strategy(s), strategy(t)", setup, query: "Player.score(@a, n)" })) {
-      totals.set(s as string, (totals.get(s as string) ?? 0) + (n as number));
+      totals.set(show(s), (totals.get(show(s)) ?? 0) + (n as number));
     }
     expect(Object.fromEntries(totals)).toEqual({ copy: 95, grudge: 86, sly: 66, mean: 52 });
     const rules = /```floor\n([\s\S]*?)```/.exec(text("docs/experiments.md").split("### A tournament")[1])![1];
-    expect(new Map(Floor.run(rules).query("total(s, n)").rows as [string, number][])).toEqual(totals);
+    expect(new Map(Floor.run(rules).query("total(s, n)").rows.map(([s, n]) => [show(s), n]))).toEqual(totals);
   });
 
   it("finds the voters who would do better with another ballot", () => {

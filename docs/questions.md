@@ -2,21 +2,17 @@
 
 Everything about Floor that waits for a decision, in one place. What needed none is done. Each question has a **suggestion**, so "yes to section 2, except 2.3" is a complete answer. Sizes are S, M and L.
 
-The reasons are behind the links. When a question is answered, the decision goes there and the question leaves this list. The answers so far are in the roadmap's [decisions](relation-roadmap.md#decisions), the last ones in [23](relation-roadmap.md#23-one-notation) and [24](relation-roadmap.md#24-a-test-can-try-many-worlds).
+The reasons are behind the links. When a question is answered, the decision goes there and the question leaves this list. The answers so far are in the roadmap's [decisions](relation-roadmap.md#decisions), the last ones in [24](relation-roadmap.md#24-a-test-can-try-many-worlds) and [25](relation-roadmap.md#25-a-row-can-hold-a-function-with-a-name).
 
-- [1. What the five examples need](#1-what-the-five-examples-need)
+- [1. What the five examples need](#1-what-the-five-examples-need): nothing more, for now
 - [2. Small ones](#2-small-ones), raised by the exercises
 - [3. Later](#3-later): not needed yet, and why
 
-**Start with** [1](#1-what-the-five-examples-need). Most of this comes from [A smaller core](core.md).
+**Start with** [2](#2-small-ones).
 
 ## 1. What the five examples need
 
-A test can now have [a setup of its own](language.md#a-setup-of-its-own) and [try many worlds](language.md#other-worlds). One question is left.
-
-**1.1 Can a fact hold a function that has a name?** `Player(copy)` works and `fact strategy(copy)` doesn't, so the dilemma [names every strategy twice](core.md#smaller-a-strategy-in-a-fact).
-*Options:* functions with a name, compared by name; no functions, as now.
-**Suggestion:** yes, for functions with a name. A lambda has nothing to be compared by. (S–M)
+Nothing waits here. All that [A smaller core](core.md#what-the-examples-lack) found missing is there: [actors with tables](language.md#who-may-change-what), tests with [a setup of their own](language.md#a-setup-of-its-own) that can [try many worlds](language.md#other-worlds), and [functions in rows](language.md#functions-in-rows).
 
 ## 2. Small ones
 

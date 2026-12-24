@@ -20,6 +20,7 @@ import type { BodyItem, Decl, Expr, Given, Program, Setup, TestItem, TestQuery }
 import type { Frontend } from "../core/frontend.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { isPattern, patNames, rewriteExpr, rewriteSetup, saysWhen, type Rewrite } from "../core/rewrite.ts";
+import { functionNames } from "./functions.ts";
 import { BUILTINS } from "./builtins.ts";
 
 export type Test = Extract<Decl, { k: "test" }>;
@@ -50,15 +51,15 @@ const cache = new WeakMap<Program, World[]>();
 export function worldsOf(program: Program): World[] {
   let out = cache.get(program);
   if (!out) {
-    const functions = new Set(program.decls.flatMap((d) => (d.k === "fn" && !d.constant ? [d.name] : [])));
-    const constants = new Set(program.decls.flatMap((d) => (d.k === "fn" && d.constant ? [d.name] : [])));
-    out = program.decls.flatMap((d) => (d.k === "test" ? ofTest(d, functions, constants) : []));
+    const names = new Set([...functionNames(program.decls), ...program.decls.flatMap((d) => (d.k === "fn" && d.constant ? [d.name] : []))]);
+    out = program.decls.flatMap((d) => (d.k === "test" ? ofTest(d, names) : []));
     cache.set(program, out);
   }
   return out;
 }
 
-function ofTest(test: Test, functions: ReadonlySet<string>, constants: ReadonlySet<string>): World[] {
+/** `names`: the program's functions and constants, which mean themselves wherever a query names one. */
+function ofTest(test: Test, names: ReadonlySet<string>): World[] {
   const out: World[] = [], asked: World[] = [];
   const own = split(test.items.filter((it): it is Setup => it.k !== "expect"));
   const base = { test, written: [], left: own.without, uses: [] };
@@ -69,15 +70,15 @@ function ofTest(test: Test, functions: ReadonlySet<string>, constants: ReadonlyS
     // nothing else is asked, so the whole expectation is about that world
     if (it.body.length === 1 && only.k === "given") {
       const more = split(only.setup), [q] = only.items;
-      loose(more.without, constants);
+      loose(more.without, names);
       const at = q.k === "at" && q.tick.k === "num" ? { at: q.tick.v, ...(q.sceneName !== undefined ? { sceneName: q.sceneName } : {}) } : {};
       out.push({ ...base, given: [...own.given, ...more.given], without: [...own.without, ...more.without], written: [it],
-        expects: [{ ...it, ...at, body: new Prepare(base, own, functions, constants, asked).query("at" in at ? (q as Extract<TestQuery, { k: "at" }>).items : only.items) }] });
+        expects: [{ ...it, ...at, body: new Prepare(base, own, names, asked).query("at" in at ? (q as Extract<TestQuery, { k: "at" }>).items : only.items) }] });
       last = null;
       continue;
     }
     if (!last) out.push(last = { ...base, ...own, expects: [], written: [] });
-    last.expects.push({ ...it, body: new Prepare(base, own, functions, constants, asked).query(it.body) });
+    last.expects.push({ ...it, body: new Prepare(base, own, names, asked).query(it.body) });
     last.written.push(it);
   }
   return [...out, ...asked];
@@ -89,11 +90,11 @@ const split = (setup: Setup[]): Pick<World, "given" | "without"> => ({
 });
 
 /** A name in what a query's setup leaves out that nothing gives a value, so that it would match anything: more likely it was meant to have one. */
-function loose(without: Without[], constants: ReadonlySet<string>) {
+function loose(without: Without[], own: ReadonlySet<string>) {
   for (const a of without.flatMap((w) => w.facts ?? [])) {
     const names = a.args.flatMap((x) => variables(x));
     for (const { name, loc } of names) {
-      if (/^[_%]/.test(name) || constants.has(name) || names.filter((n) => n.name === name).length > 1) continue;
+      if (/^[_%]/.test(name) || own.has(name) || names.filter((n) => n.name === name).length > 1) continue;
       throw new FloorError(`Nothing in the rest of the query gives '${name}' a value, so this would leave out '${a.rel}' whatever is there. Write '_' if it should`, loc, "check");
     }
   }
@@ -107,8 +108,8 @@ class Prepare {
   constructor(
     private readonly base: Pick<World, "test" | "left" | "written" | "uses">,
     private readonly own: Pick<World, "given" | "without">,
-    private readonly functions: ReadonlySet<string>,
-    private readonly constants: ReadonlySet<string>,
+    /** The program's functions and constants. */
+    private readonly fixed: ReadonlySet<string>,
     /** Where the worlds go. */
     private readonly asked: World[],
   ) {}
@@ -144,12 +145,12 @@ class Prepare {
   private world(it: AskedItem, around: ReadonlySet<string>): TestQuery {
     const uses = new Set<string>();
     const hole: Rewrite = (e, hidden) => {
-      if (e.k !== "var" || !around.has(e.name) || hidden.has(e.name) || this.constants.has(e.name)) return null;
+      if (e.k !== "var" || !around.has(e.name) || hidden.has(e.name) || this.fixed.has(e.name)) return null;
       uses.add(e.name);
       return { ...e, name: `%${e.name}` };
     };
     const more = split(it.setup.map((s) => rewriteSetup(s, NOTHING, hole)));
-    loose(more.without, this.constants);
+    loose(more.without, this.fixed);
     const names = [...this.names(it.items)];
     const w: World = {
       ...this.base, given: [...this.own.given, ...more.given], without: [...this.own.without, ...more.without], uses: [...uses], asks: it,
@@ -192,17 +193,17 @@ class Prepare {
 
   /** The names that a query gives a value, in the order they are written. */
   private names(items: TestQuery[], out = new Set<string>()): Set<string> {
-    const pats = (args: Expr[]) => args.forEach((a) => patterns(a).forEach((n) => out.add(n)));
+    const pats = (args: Expr[]) => args.forEach((a) => patterns(a).forEach((n) => { if (!this.fixed.has(n)) out.add(n); }));
     const condition = (e: Expr) => {
       if (e.k === "binary" && (e.op === "and" || e.op === "or")) { condition(e.l); condition(e.r); }
       else if (e.k === "ctor" || e.k === "qcall") pats(e.args);
-      else if (e.k === "call" && e.fn.k === "var" && !this.functions.has(e.fn.name)) pats(e.args);
+      else if (e.k === "call" && e.fn.k === "var" && !this.fixed.has(e.fn.name)) pats(e.args);
     };
     for (const it of items) {
       if (it.k === "atom") pats(it.atom.args);
       else if (it.k === "in") pats([it.pat]);
       // of `f = double`, the function is what f is
-      else if (it.k === "bind") for (const n of [...patterns(it.pat), ...patterns(it.e)]) { if (!this.functions.has(n) && !BUILTINS.has(n)) out.add(n); }
+      else if (it.k === "bind") for (const n of [...patterns(it.pat), ...patterns(it.e)]) { if (!this.fixed.has(n) && !BUILTINS.has(n)) out.add(n); }
       else if (it.k === "guard") condition(it.e);
       else if (it.k === "at") { this.names(it.items, out); pats([it.tick]); }
       else if (it.k === "given") this.names(it.items, out);

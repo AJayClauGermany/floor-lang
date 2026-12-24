@@ -272,7 +272,9 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
   }
 
   // ---- queries ----
-  /** Names a query binds. They are its own even if a function has the same one. */
+  /** What a query's names can't stand for, as they mean something in the file: its constants and functions, and those it imports from other files. */
+  const fixed = new Set(ast.decls.flatMap((d) => (d.k === "fn" ? [d.name] : d.k === "import" && !d.lib ? d.items.map((i) => i.as ?? i.name) : [])));
+  /** Names a query binds. They are its own even if a function of the library's has the same one. */
   const bound = (body: readonly TestQuery[], out = new Set<string>()): Set<string> => {
     const pats = (args: Expr[]) => args.forEach((a) => { if (isPattern(a) && !relNames.has(a)) patVars(a, out); });
     for (const it of body) {
@@ -305,7 +307,7 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
   };
   const open = (body: readonly TestQuery[], parent: Scope | undefined, more: Iterable<string> = []): Scope => {
     const scope = new Scope(parent, true);
-    for (const n of [...bound(body), ...more]) if (!parent?.find(n) && n !== "_") scope.names.set(n, `${n}#${++locals}`);
+    for (const n of [...[...bound(body)].filter((n) => !fixed.has(n)), ...more]) if (!parent?.find(n) && n !== "_") scope.names.set(n, `${n}#${++locals}`);
     return scope;
   };
   function query(body: readonly TestQuery[], parent?: Scope): Scope {

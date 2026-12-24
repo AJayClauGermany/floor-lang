@@ -140,6 +140,10 @@ rule ancestor(a, d) if parent(a, m), ancestor(m, d)        // recursion
 rule childless(p) if born(p, _), not parent(p, _)
 rule kids(p, n) if parent(p, _), n = len([c for parent(p, c)])
 
+// A fact can hold a function that has a name, and a rule can call it.
+fact shape("square", square), shape("factorial", fact_of)
+rule worked_out(name, f(5)) if shape(name, f)
+
 // `or`, `not (…)` and `forall` combine queries.
 rule related(a, b) if parent(a, b) or parent(b, a)
 rule loner(p) if born(p, _), not (parent(p, _) or parent(_, p))

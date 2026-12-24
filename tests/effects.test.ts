@@ -178,9 +178,9 @@ rule c_rel(n) if n = sum([v for node(a), worth(a, v)])
 rule c_bind(n) if n = sum([v for node(a), v = worth(a)])
 rule c_head(a, n) if node(a), n = max([worth(b) for e(a, b)] ++ [0])
 rule c_guard(a, n) if node(a), n = len([b for node(b), worth(b) > worth(a)])
-rule named(a, worth) if w(a, worth), worth > 1
-rule named_late(a, n) if n = worth + 1, w(a, worth)
-rule named_in(n) if n = sum([worth for w(_, worth)])
+rule named(a, abs) if w(a, abs), abs > 1
+rule named_late(a, n) if n = abs + 1, w(a, abs)
+rule named_in(n) if n = sum([abs for w(_, abs)])
 rule not_rel(a) if node(a), not worth(a, 0)
 rule every(a) if node(a), forall e(a, b) { worth(b) > 0 }
 rule lifted(a, n) if node(a), n = [a].map(out).sum()
@@ -220,15 +220,13 @@ rule over(a) if r_out(a, n), n > 1
     expect(reason("lifted")).toMatch(/read without a key/); // map calls it
   });
 
-  it("takes a variable with a function's name for the variable", () => {
-    const rt = Floor.run(`
+  it("takes a function's name for the function, also where a variable could be", () => {
+    // so one that was meant as a variable is an error that says so
+    expect(compileError(`
 relation worth(letter key, value)
 fn points(letter) ! reads is worth[letter].getOr(0)
 fact tile("A", 1)
-rule worth(letter, points) if tile(letter, points)
-rule late(letter) if points > 0, tile(letter, points)`);
-    expect(rows(rt, "worth(l, v)")).toEqual(['"A" 1']);
-    expect(rows(rt, "late(l)")).toEqual(['"A"']);
+rule late(letter) if tile(letter, points)`)).toContain("column 2 of tile holds numbers, never functions. 'points' is a function here, so give the variable another name");
     // but calling the function is still a cycle
     expect(compileError(`relation worth(letter key, value)\nfn points(letter) ! reads is worth[letter].getOr(0)\nfact tile("A")\nrule worth(letter, n) if tile(letter), n = points(letter)`)).toMatch(/This cycle has no stable answer/);
   });

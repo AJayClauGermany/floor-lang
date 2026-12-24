@@ -479,7 +479,7 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
     const own = new Set<string>();
     if (d.k === "rule") for (const i of scope.params.get(d.head.rel) ?? []) { const a = d.head.args[i]; if (a?.k === "var") own.add(a.name); }
 
-    /** Variables a query binds, which are its own names even if a function has the same one. */
+    /** Variables a query binds, which are its own names even if a function of the library's has the same one. */
     const bindings = (body: TestQuery[], around: ReadonlySet<string>) => {
       const out = new Set(around);
       const pats = (args: Expr[]) => args.forEach((a) => { if (isPattern(a) && !relNames.has(a)) patVars(a, out); });
@@ -511,7 +511,11 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
           for (const n of bindings(it.items, out)) out.add(n);
         }
       }
-      for (const n of [...out]) if (!around.has(n) && lower(mod, n).def?.constant) out.delete(n);
+      // but a constant's name, and a function's of the files', mean what they name; only the library's are free to take
+      for (const n of [...out]) {
+        const def = around.has(n) ? undefined : lower(mod, n).def;
+        if (def?.constant || (def?.kind === "function" && !def.native && (!def.mod.lib || def.mod === mod))) out.delete(n);
+      }
       return out;
     };
     const visitor = (bound: ReadonlySet<string>): Rewrite => {
@@ -522,7 +526,12 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
           return { ...e, fn, args: e.args.map((a) => rewriteExpr(a, locals, visit)) };
         }
         if (e.k !== "var" || locals.has(e.name) || own.has(e.name) || (bound.has(e.name) && !relNames.has(e))) return null;
-        const name = use(lower(mod, e.name));
+        const r = lower(mod, e.name), name = use(r);
+        if (!mod.root && !relNames.has(e)) {
+          // in the main file, any name of the program's is what it names; here a variable can have the same one
+          if (r.def?.constant) return { k: "call", fn: { ...e, name }, args: [], bare: true, loc: e.loc };
+          if (r.def?.kind === "function" && !r.def.native) return { ...e, name, fn: true };
+        }
         return name === e.name ? null : { ...e, name };
       };
       visit.query = (body) => visitor(bindings(body, bound));
@@ -573,7 +582,7 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
   const added: Decl[] = [];
   const borrowed: Decl[] = []; // the relations library's, under other names than its own
   /** What is public in its file isn't so in the program that imports it. */
-  const take = (mod: Module, d: Decl) => { const { pub: _, ...own } = rename(mod, d, need); (mod.library ? borrowed : added).push(own as Decl); };
+  const take = (mod: Module, d: Decl) => { const { pub: _, ...own } = rename(mod, d, need); (mod.library ? borrowed : added).push((mod.lib && own.k === "fn" ? { ...own, lib: true } : own) as Decl); };
   const queue: Def[] = [];
   const seen = new Set<Def>();
   const need = (def: Def) => {

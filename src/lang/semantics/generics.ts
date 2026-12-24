@@ -296,7 +296,8 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
   for (const r of rules) {
     r.head.args.forEach((a, i) => {
       if (a.k !== "var" || has(params, r.head.rel, i) || defined.has(a.name) || mixed.has(`${r.head.rel}/${i}`)) return;
-      if (!uses(r.body, a.name, params, heads).rel) return;
+      const { rel, value } = uses(r.body, a.name, params, heads);
+      if (!rel || value) return; // `op(f), y = f(2)`: a function out of a row, which is a value
       const other = rules.find((o) => o.head.rel === r.head.rel && (() => { const v = headVar(o, i); return v !== null && uses([o.body, o.head.args.filter((_, j) => j !== i)], v, params, heads).value; })());
       if (!other) return;
       mixed.add(`${r.head.rel}/${i}`);

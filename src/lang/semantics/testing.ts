@@ -33,7 +33,7 @@ import { Runtime } from "./runtime.ts";
 import { hasGiven, rewriteBody, rewriteSetup, type Rewrite } from "../core/rewrite.ts";
 import { answers, asksOf, compiledExpect, counterexamples, plan, showKnown, shownNames, step, timed, timelinesOf, type Ask, type Known, type Part, type Runs, type Timeline, type Timelines } from "./moments.ts";
 import { formatWhyNot } from "./explain.ts";
-import { Ctor, Rec, Ref, isFn, show, tupleKey, type Value } from "./values.ts";
+import { Ctor, Rec, Ref, isFn, ownName, show, tupleKey, unstorable, type Value } from "./values.ts";
 import { leftOut, worldKey, worldsOf, type Expect, type World } from "./worlds.ts";
 
 export interface ExpectResult {
@@ -152,7 +152,7 @@ function given(t: Timeline, known: Known, fe: CompiledProgram["frontend"]): stri
   const it = t.world.asks!;
   const value: Rewrite = (e, hidden) => {
     const v = e.k === "var" && t.world.uses.includes(e.name) && !hidden.has(e.name) ? known.get(e.name) : undefined;
-    return v === undefined || isFn(v) ? null : written(v, e.loc);
+    return v === undefined || unstorable(v)?.source ? null : written(v, e.loc); // a lambda has no name to write
   };
   const none = new Set<string>();
   return fe ? fe.printQuery([{ ...it, items: rewriteBody(it.items, none, value), setup: it.setup.map((x) => rewriteSetup(x, none, value)) }]) : "another world";
@@ -163,6 +163,7 @@ function written(v: Value, loc: Loc): Expr {
   if (typeof v === "number") return v < 0 ? { k: "unary", op: "-", e: { k: "num", v: -v, loc }, loc } : { k: "num", v, loc };
   if (typeof v === "string") return { k: "str", parts: [v], loc };
   if (typeof v === "boolean") return { k: "bool", v, loc };
+  if (isFn(v)) return { k: "var", name: ownName(v.name), loc };
   if (v instanceof Ref) return { k: "ref", name: v.id, loc };
   if (v instanceof Ctor) return { k: "ctor", name: v.name, args: v.args.map((x) => written(x, loc)), loc };
   if (v instanceof Rec) return { k: "record", fields: Object.entries(v.fields).map(([name, x]) => ({ name, value: written(x, loc) })), loc };

@@ -303,4 +303,4 @@ Notes on any of these help decide the roadmap's open questions:
 3. Did the `_` hint catch a real mistake, or warn about a merge you wanted?
 4. Did you want an open-ended span, or one over real numbers ([deferred](relation-roadmap.md#12-defaults-that-now-stand))?
 5. Did you want to write `let x where …` in the console or a function body ([answered no](relation-roadmap.md#12-defaults-that-now-stand), so far)?
-6. Did you want to store a function in a fact, or pick a relation by a value in a row ([deferred](relation-roadmap.md#12-defaults-that-now-stand))?
+6. Did you want to pick a relation by a value in a row, as [a function can be](language.md#functions-in-rows) ([deferred](relation-roadmap.md#12-defaults-that-now-stand))?

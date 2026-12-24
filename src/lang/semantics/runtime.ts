@@ -20,6 +20,7 @@ import { NONE, SOME } from "./builtins.ts";
 import { checkInputEffects } from "./effects.ts";
 import { reorder, resolveAliases } from "./aliases.ts";
 import { lowerInput } from "./lower.ts";
+import { nameInput } from "./functions.ts";
 import { instanceNamed, resolveInstances } from "./generics.ts";
 import { resolvePast } from "./temporal.ts";
 import { resolveFormulas } from "./formulas.ts";
@@ -36,7 +37,7 @@ import type { Frontend } from "../core/frontend.ts";
 import type { ActorClass, CompiledProgram } from "./checker.ts";
 import type { Relation } from "./relations.ts";
 import { TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
-import { Closure, Ctor, Env, Rec, Ref, display, isFn, key, ownName, show, tupleKey, type Value } from "./values.ts";
+import { Closure, Ctor, Env, Rec, Ref, display, key, ownName, show, tupleKey, unstorable, type Value } from "./values.ts";
 
 export interface Message {
   to: Ref;
@@ -325,7 +326,7 @@ export class Runtime {
   }
 
   private storable(base: Map<string, TupleSet>, rel: string, t: Tuple) {
-    if (t.some(isFn)) throw new FloorError(`Can't store a function in '${rel}'`);
+    this.interp.storable(t);
     base.get(rel)!.add(t);
   }
 
@@ -579,7 +580,6 @@ export class Runtime {
           if (key(before) === key(after)) continue;
           changed = true;
           if (!s.pub) continue;
-          if (isFn(after)) throw new FloorError(`${cls.name}.${s.name} can't hold a function`);
           const rel = touch(`${cls.name}.${s.name}`);
           rel.delete([new Ref(id), before]);
           rel.add([new Ref(id), after]);
@@ -780,12 +780,11 @@ export class Runtime {
         case "assign": {
           const v = I.eval(s.e, env, ctx);
           const field = actor!.cls.state.find((f) => f.name === s.name);
-          if (field?.pub && holdsOpenFn(v)) {
-            // rules read public state, and can't see what a function value inside it reads
-            throw new FloorError(
-              `'${s.name}' is public state, which rules can read, so it can't hold a function that reads facts or the clock. Leave out ${I.q("pub")}, or keep the data instead.`,
-              s.loc,
-            );
+          const f = field?.pub && unstorable(v);
+          if (f) {
+            throw new FloorError(f.open
+              ? `'${s.name}' is public state, which rules can read, so it can't hold a function that reads facts or the clock. Leave out ${I.q("pub")}, or keep the data instead.`
+              : `'${s.name}' is public state, a row that rules can read, and a row can't hold ${I.whyNot(f)}. Or leave out ${I.q("pub")}.`, s.loc);
           }
           actor!.draft.set(s.name, v);
           break;
@@ -807,7 +806,7 @@ export class Runtime {
         }
         case "insert": {
           const tuple = this.evalArgs(s.atom, env, ctx, false) as Value[];
-          if (tuple.some(isFn)) throw new FloorError("Relations can't store functions", s.loc);
+          I.storable(tuple, s.loc);
           buf.ops.push({ op: "insert", rel: s.atom.rel, tuple });
           break;
         }
@@ -905,7 +904,9 @@ export class Runtime {
       const aliases = this.prog.interp.aliases;
       const interp = this.prog.interp;
       r = resolveInstances(lowerInput(x, interp.constants, interp.events), this.prog.generics, this.alias);
-      r = resolvePast(aliases.size ? resolveAliases(r, aliases) : r, this.hidden, this.prog.frontend?.word("once")) as T;
+      if (aliases.size) r = resolveAliases(r, aliases);
+      r = nameInput(r, interp.functions, (n) => interp.relations.has(n) || interp.globals.has(n));
+      r = resolvePast(r, this.hidden, this.prog.frontend?.word("once")) as T;
       r = resolveFormulas(r, { isRel: (n) => interp.relations.has(n), isFn: (n) => interp.globals.has(n), isKind: (n) => interp.kinds.has(n) });
       const secret = privateReads(r, interp.hidden)[0];
       if (secret) throw new FloorError(interp.unknownRel(secret.rel), secret.loc);
@@ -1158,11 +1159,4 @@ export interface QueryChange {
 
 export type WatchCallback = (rows: QueryResult, tick: number, change: QueryChange) => void;
 
-/** Whether a value is, or contains, a function that reads facts or the clock. */
-function holdsOpenFn(v: Value): boolean {
-  if (v instanceof Closure) return v.open;
-  if (Array.isArray(v)) return v.some(holdsOpenFn);
-  if (v instanceof Rec) return Object.values(v.fields).some(holdsOpenFn);
-  if (v instanceof Ctor) return v.args.some(holdsOpenFn);
-  return false;
-}
+

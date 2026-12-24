@@ -15,7 +15,7 @@ import type { Demand } from "./demand.ts";
 import { Elimination } from "./eliminate.ts";
 import { LazySet, type Tuple, type TupleSet } from "./tuples.ts";
 import {
-  Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type CtorPlace, type Value, ownName } from "./values.ts";
+  Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type CtorPlace, type LambdaSource, type Value, ownName, unstorable } from "./values.ts";
 import { Solver } from "./solve.ts";
 import { RelationCatalog } from "./relations.ts";
 import { RANGE, Search, type Bounds } from "./search.ts";
@@ -104,7 +104,7 @@ export const itemRel = (it: { atom: Atom; prev?: true }) => (it.prev ? prevRel(i
 /** Variables bound by a pattern. */
 export function patVars(e: Expr, out = new Set<string>()): Set<string> {
   switch (e.k) {
-    case "var": out.add(e.name); break;
+    case "var": if (!e.fn) out.add(e.name); break;
     case "ctor": e.args.forEach((a) => patVars(a, out)); break;
     case "list": e.items.forEach((a) => patVars(a, out)); if (e.rest) patVars(e.rest, out); break;
   }
@@ -141,6 +141,14 @@ export function refs(e: Expr, out = new Set<string>(), shadow: ReadonlySet<strin
     case "lookup": e.keys.forEach((a) => r(a)); break;
   }
   return out;
+}
+
+/** An expression as text that says everything but where it is. */
+function writtenAs(x: unknown): string {
+  if (Array.isArray(x)) return `[${x.map(writtenAs).join(" ")}]`;
+  if (!x || typeof x !== "object") return JSON.stringify(x) ?? "-";
+  const { k, loc, c, ...rest } = x as Record<string, unknown>;
+  return `(${k ?? ""}${Object.entries(rest).map(([n, v]) => ` ${n}:${writtenAs(v)}`).join("")})`;
 }
 
 /** Every name a query refers to. */
@@ -293,10 +301,44 @@ export class Interp {
   aliases = new Map<string, Alias>();
   /** The program's constants, which a query from the host can name too (see lower.ts). */
   constants: ReadonlySet<string> = new Set();
+  /** The functions of the program's files (see functions.ts). */
+  functions: ReadonlySet<string> = new Set();
   /** The messages and effects that can be asked about (see events.ts). */
   events: EventNames = {};
   /** Lambdas whose bodies read facts or the clock (see effects.ts): they can't be kept in public state. */
   readonly openLambdas = new WeakSet<Expr>();
+  /** Lambdas that a constant names, `let double is x => x * 2`: that is what they are called. */
+  readonly lambdaNames = new WeakMap<Expr, string>();
+  private readonly lambdaSources = new WeakMap<Expr, LambdaSource>();
+  /** How a lambda is written: what makes it equal to another (`key`). */
+  lambdaSource(e: Extract<Expr, { k: "lambda" }>): LambdaSource {
+    let s = this.lambdaSources.get(e);
+    if (!s) {
+      const text = writtenAs([e.params, e.body]);
+      this.lambdaSources.set(e, s = { text, free: [...refs(e)], self: text.includes("(self") });
+    }
+    return s;
+  }
+  /** The value of a lambda where `env` is bound. */
+  lambda(e: Extract<Expr, { k: "lambda" }>, env: Env, ctx?: Ctx): Closure {
+    const name = this.lambdaNames.get(e), f = new Closure(name ?? "lambda", e.params, e.body, env, ctx);
+    if (name === undefined) f.source = this.lambdaSource(e);
+    if (this.openLambdas.has(e)) f.open = true;
+    return f;
+  }
+  /** Stop a function that rows can't hold from getting into one. */
+  storable(row: readonly Value[], loc?: Loc) {
+    for (const v of row) {
+      if (typeof v !== "object") continue;
+      const f = unstorable(v);
+      if (f) throw new FloorError(`A row can't hold ${this.whyNot(f)}`, loc);
+    }
+  }
+  /** What is wrong with a function that `unstorable` found. */
+  whyNot(f: Closure): string {
+    return f.source ? `a function without a name, since nothing could be compared with it. Give it one: ${this.q("fn").replaceAll("'", "")} name(${f.params.map((p) => (/^[a-z]/i.test(p) ? p : "x")).join(", ")})`
+      : `'${ownName(f.name)}', which reads facts or the clock: a rule that reads the row wouldn't see that`;
+  }
   /** Functions declared `! reads` -> every relation they read (see effects.ts). */
   fnReads: ReadonlyMap<string, ReadonlySet<string>> = new Map();
   private depth = 0;
@@ -536,9 +578,7 @@ export class Interp {
       case "lambda": {
         // A lambda keeps the actor it was written in (self), but reads facts and the
         // clock of whoever calls it, so one kept for later never reads an old tick.
-        const f = new Closure("lambda", e.params, e.body, env, ctx.self ? ({ self: ctx.self } satisfies Ctx) : undefined);
-        if (this.openLambdas.has(e)) f.open = true;
-        return f;
+        return this.lambda(e, env, ctx.self ? { self: ctx.self } : undefined);
       }
       case "comp": {
         const { head } = e, at = ctx;
@@ -679,6 +719,7 @@ export class Interp {
     switch (p.k) {
       case "wild": return true;
       case "var": {
+        if (p.fn) return equals(this.globals.get(p.name)!, v);
         const prev = binds.get(p.name) ?? (fresh ? undefined : env.get(p.name));
         if (prev !== undefined) return equals(prev, v);
         binds.set(p.name, v);

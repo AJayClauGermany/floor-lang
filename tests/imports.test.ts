@@ -49,9 +49,9 @@ from "lib/dice.floor" use Throw, Player as Thrower
     expect(shows(`relation route(from, to)
 fact route(1, 2)
 fn use(from) is from + 1
-rule back(from, use) if route(use, from)
+rule back(from, to) if route(to, from)
 show use(1)
-show back(from, use)`)).toEqual(["2"]);
+show back(from, to)`)).toEqual(["2"]);
     expect(rows(`relation use(x)\nrelation from(x)\nfact use(1)\nrule from(use) if use(use)`, "from(x)")).toEqual(["1"]);
   });
 
@@ -124,15 +124,15 @@ pub relation has(item: Number, n: Number)
 pub fact has(1, 10), has(2, 20)
 pub fn f(n) is [n, n + 1].map(item => item * n)
 pub fn g(x) is let n = x + 1 in match [n] { [item] => item + n, _ => 0 }
-pub rule big(item, n) if has(item, n), n > 10
-pub rule sums(s) if s = sum([n for has(item, n)])
-pub rule either(item) if has(item, 10) or has(item, 20)
+pub rule big(thing, m) if has(thing, m), m > 10
+pub rule sums(s) if s = sum([m for has(thing, m)])
+pub rule either(thing) if has(thing, 10) or has(thing, 20)
 pub fn h(x) is n(x) + item(x)
 pub actor Box(item) {
   state n is 0
   pub on add(x) { n := n + x + item, emit out(n) }
 }`;
-    const main = `from "m.floor" use f, g, h, big, sums, either, Box\nshow [f(2), g(1), h(0)]\nspawn @b is Box(5)\nat 1 { @b <- add(1) }\nat 2 { @b <- add(1) }`;
+    const main = `from "m.floor" use f, g, h, big, sums, either, Box\nfn thing(x) is 5\nlet m is 3\nshow [f(2), g(1), h(0)]\nspawn @b is Box(5)\nat 1 { @b <- add(1) }\nat 2 { @b <- add(1) }`;
     const rt = run(main, { "m.floor": file });
     expect(rt.shows[0].text).toBe("[[4, 6], 4, 2000]");
     const q = (s: string) => rt.query(s).rows.map((r) => r.map(show).join(" ")).sort();

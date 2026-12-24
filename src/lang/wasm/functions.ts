@@ -65,7 +65,7 @@ import type { CompiledProgram } from "../semantics/checker.ts";
 import { MAX_CALLS, STEP_LIMIT, refs, type Ctx, type Interp } from "../semantics/interp.ts";
 import type { Ty } from "../semantics/types.ts";
 import { BUILTINS } from "../semantics/builtins.ts";
-import { Builtin, Closure, Ctor, Env, Rec, Ref, compare, tupleKey, type CtorPlace, type Value } from "../semantics/values.ts";
+import { Builtin, Closure, Ctor, Env, Rec, Ref, compare, lambdaText, showFn, tupleKey, type CtorPlace, type Value } from "../semantics/values.ts";
 import { assemble, Code, GC, OP, sleb, uleb, type Func, type FuncType, type FuncTypeDef, type Global, type Import, type ArrayType, type StructType, type ValType } from "./encode.ts";
 
 /**
@@ -115,16 +115,15 @@ export interface WasmBuild {
 
 /** Where a closure comes from: enough for the interpreter to run it, if it must. */
 export interface ClosureSource {
-  /** "lambda", or the named function's or builtin's name */
+  /** "lambda", or the name of the function, the builtin or the constant that a lambda is */
   name: string;
-  /** a builtin, such as `abs` in `map(xs, abs)`: the interpreter's own, with no params or body here */
+  /** a builtin, such as `abs` in `map(xs, abs)`: the interpreter's own, with no params here */
   builtin: boolean;
   params: string[];
-  body: Expr | null;
+  /** its value for the interpreter, given what it captured */
+  make: (env: Env) => Closure | Builtin;
   /** the variables a lambda captures, in the order its closure holds them */
   captured: string[];
-  /** a lambda that reads facts or the clock (see Closure.open) */
-  open: boolean;
 }
 
 // ---------------------------------------------------------------- kinds
@@ -184,8 +183,10 @@ const NUM1 = new Set(["abs", "floor", "ceil", "sqrt", "round"]);
 const HOF: Record<string, number> = { map: 2, filter: 2, fold: 3, count: 2, any: 2, all: 2, find: 2, sortBy: 2 };
 /** Builtins that can be values, by their number of arguments: those with a WebAssembly version and a fixed number. */
 const BUILTIN_VALUES: Record<string, number> = { abs: 1, floor: 1, ceil: 1, sqrt: 1, round: 1, len: 1, pow: 2, div: 2, clamp: 3 };
-/** A closure's fields: its source's id, its name, the values it captured, whether it is a builtin, then (by number of parameters) its code. */
-const C_SRC = 0, C_NAME = 1, C_ENV = 2, C_BUILTIN = 3, C_CODE = 4;
+/** A closure's fields: its source's id, what tells it from others (`key` in values.ts), what is shown of it, the values it captured, which kind it is, then (by number of parameters) its code. */
+const C_SRC = 0, C_TEXT = 1, C_SHOWN = 2, C_ENV = 3, C_KIND = 4, C_CODE = 5;
+/** Kinds of closure, in the order values.ts puts them. */
+const BUILTIN = 0, NAMED = 1, LAMBDA = 2;
 
 interface FnInfo {
   decl: Extract<Decl, { k: "fn" }>;
@@ -535,7 +536,7 @@ class Gen {
     /** every constructor, if `gc` */
     readonly ctors: { name: string; arity: number; fields: string[] }[],
     /** whether a lambda reads facts or the clock */
-    private open: (e: Expr) => boolean,
+    private interp: Interp,
   ) {
     this.tags = new Map(ctors.map((c, i) => [c.name, i]));
     for (const c of ctors) if (!this.shapes.has(c.arity)) this.shapes.set(c.arity, T_FIRST_SHAPE + this.shapes.size);
@@ -579,14 +580,14 @@ class Gen {
    */
   structs(): (StructType | ArrayType | FuncTypeDef)[] {
     if (!this.gc) return [];
-    // a closure: its source's id, its name (for show and ==), the values it captured,
-    // whether it is a builtin (== tells `<fn abs>` from `<builtin abs>`, as `key` does)
-    // and, in the struct for its number of parameters, a reference to its code
+    // a closure: its source's id; for == and compare, its text (a name, or how a lambda is
+    // written), the values it captured and its kind; what show gives; and, in the struct
+    // for its number of parameters, a reference to its code
     const closures: (StructType | FuncTypeDef)[] = this.closure < 0 ? [] : [
-      { fields: ["i32", VT.str, VT.list, "i32"], final: false },
+      { fields: ["i32", VT.str, VT.str, VT.list, "i32"], final: false },
       ...[...this.arities.keys()].flatMap((n) => [
         { func: this.codeType(n) },
-        { fields: ["i32" as const, VT.str, VT.list, "i32" as const, `ref ${this.arities.get(n)!.fn}` as const], extends: this.closure, final: true },
+        { fields: ["i32" as const, VT.str, VT.str, VT.list, "i32" as const, `ref ${this.arities.get(n)!.fn}` as const], extends: this.closure, final: true },
       ]),
     ];
     return [
@@ -625,14 +626,15 @@ class Gen {
     if (id === undefined) {
       id = this.sources.length;
       this.sources.push(decl
-        ? { name, builtin: false, params: decl.params, body: decl.body, captured: [], open: false }
-        : { name, builtin: true, params: [], body: null, captured: [], open: false });
+        ? { name, builtin: false, params: decl.params, captured: [], make: () => this.interp.globals.get(name) as Closure }
+        : { name, builtin: true, params: [], captured: [], make: () => this.interp.globals.get(name) as Builtin });
       this.named.set(name, id);
     }
     c.i32(id);
     this.text(c, name);
+    this.text(c, showFn(name, false));
     c.gc(GC.arrayNewFixed, T_LIST, 0);
-    c.i32(decl ? 0 : 1);
+    c.i32(decl ? NAMED : BUILTIN);
     this.refFixup(c, `floor:value ${name}`);
     c.gc(GC.structNew, this.arities.get(decl ? decl.params.length : BUILTIN_VALUES[name])!.clo);
   }
@@ -977,10 +979,10 @@ class Gen {
       setPart(at(4), () => last("}"));
     });
     sh.get(3); call(sh, "floor:join"); sh.op(OP.return, OP.end);
-    // a closure: "<fn name>", as the interpreter shows any function
+    // a closure: its name, as the interpreter shows any function
     if (this.closure >= 0) {
       is(sh, 0, this.closure);
-      answer(sh, () => { this.text(sh, "<fn "); cast(sh, 0, this.closure).gc(GC.structGet, this.closure, C_NAME); this.text(sh, ">"); sh.gc(GC.arrayNewFixed, T_LIST, 3); call(sh, "floor:join"); });
+      answer(sh, () => cast(sh, 0, this.closure).gc(GC.structGet, this.closure, C_SHOWN));
     }
     sh.op(OP.unreachable);
     add("floor:show", ["anyref"], S, sh, ["i32", "i32", L]);
@@ -1057,15 +1059,17 @@ class Gen {
       call(eq, "floor:eq"); eq.op(OP.i32Eqz); no(eq);
     });
     eq.i32(1).op(OP.return, OP.end);
-    // closures: equal if their names are, and both are builtins or neither (`key` in values.ts), so any two lambdas are; a
+    // closures: equal if they are of one kind, with the same text, and hold equal values (`key` in values.ts); a
     // value of the module's own of another kind isn't, and one of the host's may be
     if (this.closure >= 0) {
       is(eq, 0, this.closure).begin("if");
       is(eq, 1, this.closure).begin("if");
-      cast(eq, 0, this.closure).gc(GC.structGet, this.closure, C_BUILTIN); cast(eq, 1, this.closure).gc(GC.structGet, this.closure, C_BUILTIN);
+      cast(eq, 0, this.closure).gc(GC.structGet, this.closure, C_KIND); cast(eq, 1, this.closure).gc(GC.structGet, this.closure, C_KIND);
       eq.op(OP.i32Ne); no(eq);
-      cast(eq, 0, this.closure).gc(GC.structGet, this.closure, C_NAME); cast(eq, 1, this.closure).gc(GC.structGet, this.closure, C_NAME);
-      call(eq, "floor:text-eq"); eq.op(OP.return, OP.end);
+      cast(eq, 0, this.closure).gc(GC.structGet, this.closure, C_TEXT); cast(eq, 1, this.closure).gc(GC.structGet, this.closure, C_TEXT);
+      call(eq, "floor:text-eq"); eq.op(OP.i32Eqz); no(eq);
+      cast(eq, 0, this.closure).gc(GC.structGet, this.closure, C_ENV); cast(eq, 1, this.closure).gc(GC.structGet, this.closure, C_ENV);
+      call(eq, "floor:eq"); eq.op(OP.return, OP.end);
       for (const heap of [T_NUM, "i31", T_STR, T_ACTOR, T_CTOR, T_LIST, T_REC] as const) { is(eq, 1, heap); no(eq); }
       eq.op(OP.unreachable, OP.end);
     }
@@ -1127,15 +1131,14 @@ class Gen {
       n(0); n(1); co.op(OP.i32Sub, OP.return);
     });
     if (this.closure >= 0) {
-      // two closures: by key, `<fn name>` or `<builtin name>`
-      const keyOf = (l: number) => {
-        cast(co, l, this.closure).gc(GC.structGet, this.closure, C_BUILTIN).begin("if", S); this.text(co, "<builtin ").op(OP.else); this.text(co, "<fn ").op(OP.end);
-        cast(co, l, this.closure).gc(GC.structGet, this.closure, C_NAME);
-        this.text(co, ">");
-        co.gc(GC.arrayNewFixed, T_LIST, 3); call(co, "floor:join");
-      };
+      // two closures: by kind, then text, then the values they hold
+      const both = (field: number) => { for (const l of [0, 1]) cast(co, l, this.closure).gc(GC.structGet, this.closure, field); };
       is(co, 0, this.closure); is(co, 1, this.closure); co.op(OP.i32And);
-      answer(co, () => { keyOf(0); keyOf(1); call(co, "floor:text-cmp"); });
+      answer(co, () => {
+        both(C_KIND); co.op(OP.i32Sub); co.tee(8); answer(co, () => co.get(8));
+        both(C_TEXT); call(co, "floor:text-cmp"); co.tee(8); answer(co, () => co.get(8));
+        both(C_ENV); call(co, "floor:compare");
+      });
     }
     co.op(OP.unreachable);
     add("floor:compare", ["anyref", "anyref"], "i32", co, ["i32", "i32", "f64", "f64", "i32", "i32", "i32"]);
@@ -1471,13 +1474,15 @@ class Gen {
         // a closure: its id, its name, the values it captures, boxed, and its code
         const lam = this.inf.lambdas.get(e)!;
         const id = this.sources.length;
-        this.sources.push({ name: "lambda", builtin: false, params: e.params, body: e.body, captured: lam.captured.map((x) => x.name), open: this.open(e) });
+        const held = lam.captured.map((x) => x.name), name = this.interp.lambdaNames.get(e);
+        this.sources.push({ name: name ?? "lambda", builtin: false, params: e.params, captured: held, make: (env) => this.interp.lambda(e, env) });
         this.pending.push({ e, id });
         c.i32(id);
-        this.text(c, "lambda");
+        this.text(c, name ?? lambdaText(this.interp.lambdaSource(e).text, held));
+        this.text(c, showFn(name ?? "lambda", name === undefined));
         for (const { name, k } of lam.captured) { c.get(scope.get(name)!); this.box(c, kindOf(k)); }
         c.gc(GC.arrayNewFixed, T_LIST, lam.captured.length);
-        c.i32(0);
+        c.i32(name === undefined ? LAMBDA : NAMED);
         this.refFixup(c, `floor:lambda ${id}`);
         c.gc(GC.structNew, this.arities.get(e.params.length)!.clo);
         return;
@@ -1892,7 +1897,7 @@ export function compileFunctions(prog: CompiledProgram): WasmBuild {
   // in the order values.ts compare gives them, so that comparing two tags compares the constructors
   const places = prog.interp.ctorPlaces;
   const ctors = usesCtors ? [...prog.interp.ctors].sort(([a], [b]) => compare(new Ctor(a, [], places.get(a)), new Ctor(b, [], places.get(b)))).map(([name, fields]) => ({ name, arity: fields.length, fields, place: places.get(name) })) : [];
-  const gen = new Gen(inf!, order, kept, usesCtors, ctors, (e) => prog.interp.openLambdas.has(e));
+  const gen = new Gen(inf!, order, kept, usesCtors, ctors, prog.interp);
   const named = order.map((n) => gen.fn(fns.get(n)!));
   const closures = gen.closureFuncs();
   order.push(...closures.map((h) => h.name));
@@ -2058,16 +2063,9 @@ export class WasmFunctions {
     if (known) return known;
     const ex = this.exports;
     const src = this.build.closures[ex["floor:closure-src"](x) as number];
-    let v: Closure | Builtin;
-    const global = src.builtin ? (this.interp?.globals ?? BUILTINS).get(src.name) : src.name !== "lambda" ? this.interp?.globals.get(src.name) : undefined;
-    if (global instanceof Closure || global instanceof Builtin) v = global;
-    else {
-      const env = ex["floor:closure-env"](x);
-      const vars = new Map(src.captured.map((n, i) => [n, this.decode(ex["floor:list-get"](env, i), "any")] as const));
-      v = new Closure(src.name, src.params, src.body!, new Env(vars));
-      v.open = src.open;
-      this.interp?.native.set(v, (args, ctx, depth) => this.apply(x, args, ctx, depth));
-    }
+    const env = ex["floor:closure-env"](x);
+    const v = src.make(new Env(new Map(src.captured.map((n, i) => [n, this.decode(ex["floor:list-get"](env, i), "any")] as const))));
+    if (v instanceof Closure && v !== this.interp?.globals.get(src.name)) this.interp?.native.set(v, (args, ctx, depth) => this.apply(x, args, ctx, depth));
     this.closures.set(x, v);
     this.wasmClosures.set(v, x);
     return v;

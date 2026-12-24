@@ -19,7 +19,7 @@
 
 import { SENDER } from "./clauses.ts";
 import { BUILTIN_CTORS } from "./builtins.ts";
-import { Builtin } from "./values.ts";
+import { Builtin, ownName } from "./values.ts";
 import type { BodyItem, Expr, Stmt, TypeExpr } from "../core/model.ts";
 import { byPlace, FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept } from "../core/frontend.ts";
@@ -852,13 +852,17 @@ class Typer {
           } else {
             const t = this.expr(a, { ...c, env });
             if (isEmpty(t)) return null;
-            if (isEmpty(meet(t, col))) return never(`${from} holds ${this.plural(col)}, never ${this.plural(t)}`, a.loc);
+            if (isEmpty(meet(t, col))) return never(`${from} holds ${this.plural(col)}, never ${this.plural(t)}${this.taken(a)}`, a.loc);
           }
         }
         return env;
       }
       case "not":
-        for (const a of s.args) if (!isPattern(a)) this.expr(a, c);
+        s.args.forEach((a, i) => {
+          if (isPattern(a)) return;
+          const t = this.expr(a, c), col = this.columns(s.rel)[i] ?? ANY;
+          if (this.taken(a) && !isEmpty(col) && isEmpty(meet(t, col))) this.err(`This always holds: ${this.colName(s.rel, i)} holds ${this.plural(col)}, never ${this.plural(t)}${this.taken(a)}`, a.loc);
+        });
         return c.env;
       case "bind": {
         const t = this.expr(s.e, c);
@@ -882,6 +886,11 @@ class Typer {
     }
   }
 
+  /** For a name in a query that was likely meant to be a variable, but means one of the program's functions. */
+  private taken(e: Expr) {
+    return e.k === "var" && e.fn ? `. '${ownName(e.name)}' is a function here, so give the variable another name` : "";
+  }
+
   /**
    * Bind a pattern to a value of type `t`. Returns the new environment, or a reason
    * why no value of that type ever matches. `fresh`: names shadow (let, match).
@@ -898,8 +907,15 @@ class Typer {
     switch (p.k) {
       case "wild": return env;
       case "var": {
+        if (p.fn) {
+          const f = this.expr(p, { env, now: true });
+          return isEmpty(meet(f, t)) ? `${holds()}, never ${this.plural(f)}${this.taken(p)}` : env;
+        }
         const prev = fresh ? undefined : env.get(p.name);
         const out = new Map(env);
+        if (!prev && !fresh && t.fn && !t.any && this.builtin(p.name)) {
+          this.warn(`'${p.name}' is a variable here, as the library's names are in a query, so this holds for any function. To ask for that one, write ${p.name === "f" ? "g" : "f"} here and '${p.name === "f" ? "g" : "f"} = ${p.name}' after it`, p.loc);
+        }
         if (!prev) { out.set(p.name, { ty: t, from }); return out; }
         const m = meet(prev.ty, t);
         if (isEmpty(m) && !isEmpty(prev.ty)) {
