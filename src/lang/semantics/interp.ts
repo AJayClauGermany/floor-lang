@@ -2,16 +2,20 @@
 // bodies (the shared logic core used by rules, comprehensions, for-loops, when-
 // reactions, checks and watches).
 
+import { wrongColumns } from "./owned.ts";
+import { isEvent, isPattern } from "../core/rewrite.ts";
+import type { EventNames } from "./events.ts";
 import type { Alias } from "./aliases.ts";
-import type { Atom, BinOp, BodyItem, Expr } from "../core/model.ts";
-import { BUILTINS } from "./builtins.ts";
+import type { Atom, BinOp, BodyItem, Expr, TypeExpr } from "../core/model.ts";
+import { BUILTINS, BUILTIN_CTORS } from "./builtins.ts";
+import { mod } from "../core/divide.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import type { Demand } from "./demand.ts";
 import { Elimination } from "./eliminate.ts";
 import { LazySet, type Tuple, type TupleSet } from "./tuples.ts";
 import {
-  Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type Value, ownName } from "./values.ts";
+  Builtin, Closure, Ctor, Env, Rec, Ref, compare, compareLists, display, equals, isFn, key, show, typeName, type CtorPlace, type LambdaSource, type Value, ownName, unstorable } from "./values.ts";
 import { Solver } from "./solve.ts";
 import { RelationCatalog } from "./relations.ts";
 import { RANGE, Search, type Bounds } from "./search.ts";
@@ -19,6 +23,8 @@ import { RANGE, Search, type Bounds } from "./search.ts";
 /** Read access to relations. Absent in pure functions. */
 export interface DbView {
   get(rel: string): TupleSet | undefined;
+  /** Only in a handler: a table of the actor's own, with what it did to it in this tick (drafts.ts). */
+  own?(rel: string): TupleSet | undefined;
   /** Only during semi-naive rule evaluation: the newest tuples of a relation. */
   delta?(rel: string): TupleSet | undefined;
   /**
@@ -29,6 +35,11 @@ export interface DbView {
   negGet?(rel: string): TupleSet | undefined;
   /** Three-valued evaluation: the view with certain and possible swapped, for the inside of comprehensions (which `forall` and `not (...)` compile to). */
   flipped?: DbView;
+}
+
+/** The facts to read `rel(args)` from. A table named inside its actor has an implied `self` as its owner (owned.ts). */
+function factsOf(db: DbView, rel: string, args: readonly Expr[]): TupleSet | undefined {
+  return db.own && args[0]?.k === "self" && args[0].implied ? db.own(rel) : db.get(rel);
 }
 
 export interface Ctx {
@@ -74,15 +85,7 @@ const PURE_MSG =
 
 // ---------- static helpers over expressions ----------
 
-export function isPattern(e: Expr): boolean {
-  switch (e.k) {
-    case "var": case "wild": case "num": case "bool": case "ref": return true;
-    case "str": return e.parts.every((p) => typeof p === "string");
-    case "ctor": return e.args.every(isPattern);
-    case "list": return e.items.every(isPattern) && (!e.rest || e.rest.k === "var" || e.rest.k === "wild");
-    default: return false;
-  }
-}
+export { isPattern };
 
 export function hasWild(e: Expr): boolean {
   switch (e.k) {
@@ -101,7 +104,7 @@ export const itemRel = (it: { atom: Atom; prev?: true }) => (it.prev ? prevRel(i
 /** Variables bound by a pattern. */
 export function patVars(e: Expr, out = new Set<string>()): Set<string> {
   switch (e.k) {
-    case "var": out.add(e.name); break;
+    case "var": if (!e.fn) out.add(e.name); break;
     case "ctor": e.args.forEach((a) => patVars(a, out)); break;
     case "list": e.items.forEach((a) => patVars(a, out)); if (e.rest) patVars(e.rest, out); break;
   }
@@ -138,6 +141,14 @@ export function refs(e: Expr, out = new Set<string>(), shadow: ReadonlySet<strin
     case "lookup": e.keys.forEach((a) => r(a)); break;
   }
   return out;
+}
+
+/** An expression as text that says everything but where it is. */
+function writtenAs(x: unknown): string {
+  if (Array.isArray(x)) return `[${x.map(writtenAs).join(" ")}]`;
+  if (!x || typeof x !== "object") return JSON.stringify(x) ?? "-";
+  const { k, loc, c, ...rest } = x as Record<string, unknown>;
+  return `(${k ?? ""}${Object.entries(rest).map(([n, v]) => ` ${n}:${writtenAs(v)}`).join("")})`;
 }
 
 /** Every name a query refers to. */
@@ -227,37 +238,107 @@ export function exprRelations(
 
 // ---------- the interpreter ----------
 
-/** The most function calls that can be inside each other. The compiled module counts the same (wasm). */
+/** The most function calls that can be waiting for each other. The compiled module counts the same (wasm). */
 export const MAX_CALLS = 3000;
+
+/** How many calls one call may make in all, unless the host says otherwise. */
+export const STEP_LIMIT = 10_000_000;
+
+/** What `eval` is told, and tells, when it runs the body of a function. */
+interface Tail {
+  /** The function was tried somewhere else and gave up (`native`): what it calls stays here too. */
+  here: boolean;
+  /** The result has to be true or false: it is the right side of an `and` or `or`, here. */
+  truth?: Loc;
+}
+
+/** Two constructors without fields of one type, like Low and High: they have an order, the one of their declaration. */
+const sameChoice = (a: Value, b: Value) =>
+  a instanceof Ctor && b instanceof Ctor && !a.args.length && !b.args.length && !!a.place && a.place.type === b.place?.type;
 
 export class Interp {
   /** The private parameters and state of actor classes, as `Class.name`: no relation, so a query can't read them. */
-  readonly hidden = new Map<string, "parameter" | "state">();
+  readonly hidden = new Map<string, "parameter" | "state" | "table">();
   readonly globals = new Map<string, Value>(BUILTINS);
   /** For a name the program doesn't have: where it could import it from, if somewhere (lang/modules.ts). */
   offer?: (name: string, file?: string) => string | undefined;
 
   /** What to say about an unknown name: where to import it from, or else `rest`. */
   unknown(what: string, name: string, loc: Loc | undefined, rest = ""): string {
+    const type = this.typeNames.get(name);
+    if (type && what !== "type") {
+      const text = this.frontend?.printType(type) ?? "a type";
+      return `'${ownName(name)}' is only another name for a type, ${text}, so it can't be used as ${/^[aeiou]/.test(what) ? "an" : "a"} ${what}. Only annotations can use it${what === "constructor" ? ": make a value with one of that type's constructors" : ""}`;
+    }
     const from = this.offer?.(name, loc?.file);
     return `Unknown ${what} '${ownName(name)}'${from ? `. ${from}` : rest}`;
   }
   /** What is wrong with making this value, if anything: no such constructor, or one with other fields. */
   wrongCtor(e: Extract<Expr, { k: "ctor" }>): FloorError | null {
+    if (isEvent(e.name)) return null; // a message or an effect, checked where it was read (events.ts)
     const fields = this.ctors.get(e.name);
     if (!fields) return new FloorError(this.unknown("constructor", e.name, e.loc, `. Declare it with: type T = ${e.name} | ...`), e.loc);
     return fields.length === e.args.length ? null : new FloorError(`${e.name} takes ${fields.length} argument${fields.length === 1 ? "" : "s"} but got ${e.args.length}`, e.loc);
   }
+  /** second name of a type -> what it stands for (type-names.ts) */
+  typeNames: ReadonlyMap<string, TypeExpr> = new Map();
   /** constructor name -> field names */
-  readonly ctors = new Map<string, string[]>([["Some", ["value"]], ["None", []]]);
+  readonly ctors = new Map<string, string[]>(Object.entries(BUILTIN_CTORS).map(([n, c]) => [n, c.fields]));
+  /** constructor name -> where its type's declaration puts it (see `compare`) */
+  readonly ctorPlaces = new Map<string, CtorPlace>();
+  /** A value from outside the program, ordered as the program orders its own. */
+  adopt(v: Value): Value {
+    if (Array.isArray(v)) return v.map((x) => this.adopt(x));
+    if (v instanceof Ctor) return new Ctor(v.name, v.args.map((x) => this.adopt(x)), this.ctorPlaces.get(v.name));
+    if (v instanceof Rec) return new Rec(Object.fromEntries(Object.entries(v.fields).map(([k, x]) => [k, this.adopt(x)])));
+    return v;
+  }
   readonly catalog = new RelationCatalog();
   readonly relations = this.catalog.tables;
   /** actor class and interface names, usable as unary membership relations */
   readonly kinds = new Set<string>();
   /** alias -> the relation it stands for (see aliases.ts) */
   aliases = new Map<string, Alias>();
+  /** The program's constants, which a query from the host can name too (see lower.ts). */
+  constants: ReadonlySet<string> = new Set();
+  /** The functions of the program's files (see functions.ts). */
+  functions: ReadonlySet<string> = new Set();
+  /** The messages and effects that can be asked about (see events.ts). */
+  events: EventNames = {};
   /** Lambdas whose bodies read facts or the clock (see effects.ts): they can't be kept in public state. */
   readonly openLambdas = new WeakSet<Expr>();
+  /** Lambdas that a constant names, `let double is x => x * 2`: that is what they are called. */
+  readonly lambdaNames = new WeakMap<Expr, string>();
+  private readonly lambdaSources = new WeakMap<Expr, LambdaSource>();
+  /** How a lambda is written: what makes it equal to another (`key`). */
+  lambdaSource(e: Extract<Expr, { k: "lambda" }>): LambdaSource {
+    let s = this.lambdaSources.get(e);
+    if (!s) {
+      const text = writtenAs([e.params, e.body]);
+      this.lambdaSources.set(e, s = { text, free: [...refs(e)], self: text.includes("(self") });
+    }
+    return s;
+  }
+  /** The value of a lambda where `env` is bound. */
+  lambda(e: Extract<Expr, { k: "lambda" }>, env: Env, ctx?: Ctx): Closure {
+    const name = this.lambdaNames.get(e), f = new Closure(name ?? "lambda", e.params, e.body, env, ctx);
+    if (name === undefined) f.source = this.lambdaSource(e);
+    if (this.openLambdas.has(e)) f.open = true;
+    return f;
+  }
+  /** Stop a function that rows can't hold from getting into one. */
+  storable(row: readonly Value[], loc?: Loc) {
+    for (const v of row) {
+      if (typeof v !== "object") continue;
+      const f = unstorable(v);
+      if (f) throw new FloorError(`A row can't hold ${this.whyNot(f)}`, loc);
+    }
+  }
+  /** What is wrong with a function that `unstorable` found. */
+  whyNot(f: Closure): string {
+    return f.source ? `a function without a name, since nothing could be compared with it. Give it one: ${this.q("fn").replaceAll("'", "")} name(${f.params.map((p) => (/^[a-z]/i.test(p) ? p : "x")).join(", ")})`
+      : `'${ownName(f.name)}', which reads facts or the clock: a rule that reads the row wouldn't see that`;
+  }
   /** Functions declared `! reads` -> every relation they read (see effects.ts). */
   fnReads: ReadonlyMap<string, ReadonlySet<string>> = new Map();
   private depth = 0;
@@ -305,7 +386,23 @@ export class Interp {
    */
   readonly native = new WeakMap<Closure, (args: Value[], ctx: Ctx, depth: number) => Value | undefined>();
   private tooDeep(name: string, loc?: Loc): FloorError {
-    return new FloorError(`Recursion too deep in ${name}: does it call itself forever, or on an argument that never gets smaller? If not, it needs more nested calls than Floor allows: at most ${MAX_CALLS}, and several hundred if each does much work.`, loc);
+    return new FloorError(`Recursion too deep in ${name}: does it call itself forever, or on an argument that never gets smaller? If not, too many calls are waiting for the one inside them. A call that is the last thing a function does waits for nothing, so pass the result so far along as an argument: total([x, ...rest], sum) is total(rest, sum + x)`, loc);
+  }
+  /** How many calls one call from outside the functions (in a rule, a handler, a query) may make. The host's to set. */
+  stepLimit = STEP_LIMIT;
+  /** How many it has made. */
+  steps = 0;
+  private outermost = "";
+  private step(loc?: Loc) {
+    if (++this.steps > this.stepLimit) throw this.tooLong(loc);
+  }
+  tooLong(loc?: Loc): FloorError {
+    return new FloorError(`${this.outermost} was stopped after ${this.stepLimit.toLocaleString("en-US")} calls: does something in it call itself forever, or on an argument that never gets smaller? If not, let the host allow more (stepLimit)`, loc);
+  }
+  private fits(f: Closure, args: Value[], loc?: Loc) {
+    if (args.length !== f.params.length) {
+      throw new FloorError(`${f.name} takes ${f.params.length} argument${f.params.length === 1 ? "" : "s"} but got ${args.length}`, loc);
+    }
   }
   /** The relations with too many facts to list, once the checker has found them (demand.ts). */
   demand?: Demand;
@@ -330,8 +427,13 @@ export class Interp {
 
   // ----- expressions -----
 
-  eval(e: Expr, env: Env, ctx: Ctx): Value {
-    switch (e.k) {
+  /**
+   * With `tail`, `e` is the body of a function: where it ends in a call of another, that
+   * one's body takes its place here. So a loop written as a function that ends by calling
+   * itself needs no more room for a million rounds than for one.
+   */
+  eval(e: Expr, env: Env, ctx: Ctx, tail?: Tail): Value {
+    for (;;) switch (e.k) {
       case "num": return e.v;
       case "bool": return e.v;
       case "str": {
@@ -341,12 +443,13 @@ export class Interp {
         return s;
       }
       case "ref": return new Ref(e.name);
+      case "alt": throw new FloorError("'|' between patterns can only be in a match arm or a clause", e.loc);
       case "self":
         if (!ctx.self) throw new FloorError(`${this.q("self")} only exists inside an actor's handlers`, e.loc);
         return ctx.self;
       case "now":
         if (ctx.now === undefined) {
-          throw new FloorError(`${this.q("now")} is only available in handlers and in at and when blocks (rules use the ${this.frontend?.word("now") ?? "now"}(t) relation)`, e.loc);
+          throw new FloorError(`${this.q("now")} is only available in rules, handlers, and at and when blocks. Give a function the tick it needs`, e.loc);
         }
         return ctx.now;
       case "wild": throw new FloorError(`${this.q("wild")} can only be used in patterns`, e.loc);
@@ -362,7 +465,7 @@ export class Interp {
         if (this.kinds.has(e.name)) return this.atomTest({ rel: e.name, args: e.args, loc: e.loc }, env, ctx);
         const wrong = this.wrongCtor(e);
         if (wrong) throw wrong;
-        return new Ctor(e.name, e.args.map((a) => this.eval(a, env, ctx)));
+        return new Ctor(e.name, e.args.map((a) => this.eval(a, env, ctx)), this.ctorPlaces.get(e.name));
       }
       case "list": {
         const items = e.items.map((a) => this.eval(a, env, ctx));
@@ -417,7 +520,14 @@ export class Interp {
         // `forall` and `not (...)` compile to %empty, a negation: when facts may be
         // undefined, it is certainly empty when no answer may hold (see DbView.flipped)
         const c = isEmptyCall(e) && ctx.db?.flipped ? { ...ctx, db: ctx.db.flipped } : ctx;
-        return this.call(f, e.args.map((a) => this.eval(a, env, c)), e.loc, c);
+        const args = e.args.map((a) => this.eval(a, env, c));
+        if (!tail || !(f instanceof Closure) || f.constant || (!tail.here && this.native.has(f))) return this.call(f, args, e.loc, c);
+        this.fits(f, args, e.loc);
+        this.step(e.loc);
+        env = f.env.extend(new Map(f.params.map((p, i) => [p, args[i]])));
+        ctx = { db: c.db, now: c.now, self: (f.ctx as Ctx | undefined)?.self };
+        e = f.body;
+        break;
       }
       case "qcall":
         return this.atomTest({ rel: `${e.cls}.${e.name}`, args: e.args, loc: e.loc }, env, ctx);
@@ -430,35 +540,51 @@ export class Interp {
         }
         return !this.truth(v, e.e.loc, "not");
       }
-      case "binary": return this.binary(e.op, e.l, e.r, env, ctx, e.loc);
-      case "if": return this.truth(this.eval(e.cond, env, ctx), e.cond.loc, "if") ? this.eval(e.t, env, ctx) : this.eval(e.e, env, ctx);
+      case "binary":
+        if (tail && (e.op === "and" || e.op === "or")) {
+          const l = this.truth(this.eval(e.l, env, ctx), e.l.loc, "and");
+          if (l !== (e.op === "and")) return l;
+          tail.truth ??= e.r.loc;
+          e = e.r;
+          break;
+        }
+        return this.binary(e.op, e.l, e.r, env, ctx, e.loc);
+      case "if":
+        e = this.truth(this.eval(e.cond, env, ctx), e.cond.loc, "if") ? e.t : e.e;
+        break;
       case "let": {
         const v = this.eval(e.value, env, ctx);
         const env2 = this.match(e.pat, v, env, true);
         if (!env2) throw new FloorError(`Pattern ${this.src(e.pat)} doesn't match ${show(v)}`, e.pat.loc);
-        return this.eval(e.body, env2, ctx);
+        env = env2;
+        e = e.body;
+        break;
       }
       case "match": {
         const v = this.eval(e.e, env, ctx);
+        let next: Expr | undefined;
         for (const arm of e.arms) {
           const env2 = this.match(arm.pat, v, env, true);
           if (!env2) continue;
           if (arm.guard && !this.truth(this.eval(arm.guard, env2, ctx), arm.guard.loc, "match guard")) continue;
-          return this.eval(arm.body, env2, ctx);
+          env = env2;
+          next = arm.body;
+          break;
         }
-        throw new FloorError(`No match arm fits ${show(v)}`, e.loc);
+        if (!next) throw new FloorError(`No match arm fits ${show(v)}`, e.loc);
+        e = next;
+        break;
       }
       case "lambda": {
         // A lambda keeps the actor it was written in (self), but reads facts and the
         // clock of whoever calls it, so one kept for later never reads an old tick.
-        const f = new Closure("lambda", e.params, e.body, env, ctx.self ? ({ self: ctx.self } satisfies Ctx) : undefined);
-        if (this.openLambdas.has(e)) f.open = true;
-        return f;
+        return this.lambda(e, env, ctx.self ? { self: ctx.self } : undefined);
       }
       case "comp": {
-        if (e.once) return this.holds(e.body, env, ctx) ? [this.eval(e.head, env, ctx)] : [];
+        const { head } = e, at = ctx;
+        if (e.once) return this.holds(e.body, env, ctx) ? [this.eval(head, env, ctx)] : [];
         const sols = this.solutions(e.body, env, ctx, e.loc, true);
-        return sols.map((s) => this.eval(e.head, s, ctx));
+        return sols.map((s) => this.eval(head, s, at));
       }
       case "lookup": {
         const k = this.catalog.get(e.rel);
@@ -467,7 +593,7 @@ export class Interp {
         const vals = e.keys.map((x) => this.eval(x, env, ctx));
         if (k.kind === "computed") return new Ctor("Some", [this.call(this.globals.get(k.name)!, vals, e.loc, ctx)]);
         if (!ctx.db) throw new FloorError(PURE_MSG, e.loc);
-        const rows = ctx.db.get(e.rel)?.lookup(k.keys, vals) ?? [];
+        const rows = factsOf(ctx.db, e.rel, e.keys)?.lookup(k.keys, vals) ?? [];
         if (!rows.length) return new Ctor("None", []);
         if (rows.length > 1) throw new FloorError(`'${e.rel}' has ${rows.length} rows for the key ${vals.map(show).join(", ")}`, e.loc);
         return new Ctor("Some", [keyedValue(rows[0], { keys: k.keys, cols: k.cols })]);
@@ -502,11 +628,11 @@ export class Interp {
       case "-": case "*": case "/": case "%": {
         if (typeof a !== "number" || typeof b !== "number") throw new FloorError(`'${op}' needs numbers, not ${typeName(a)} and ${typeName(b)}`, loc);
         if ((op === "/" || op === "%") && b === 0) throw new FloorError("Division by zero", loc);
-        return op === "-" ? a - b : op === "*" ? a * b : op === "/" ? a / b : a % b;
+        return op === "-" ? a - b : op === "*" ? a * b : op === "/" ? a / b : mod(a, b);
       }
       case "<": case ">": {
         // <=, >= and != are notation: the parser writes a <= b as not (a > b).
-        if (typeName(a) !== typeName(b)) throw new FloorError(`Can't compare ${typeName(a)} with ${typeName(b)}`, loc);
+        if (typeName(a) !== typeName(b) && !sameChoice(a, b)) throw new FloorError(`Can't compare ${typeName(a)} with ${typeName(b)}`, loc);
         const c = compare(a, b);
         return op === "<" ? c < 0 : c > 0;
       }
@@ -531,10 +657,19 @@ export class Interp {
         throw err;
       }
     }
+    if (f instanceof Closure && f.constant) {
+      const c = f.constant;
+      if (c.value !== undefined) return c.value;
+      if (c.busy) throw new FloorError(`'${f.name}' is defined in terms of itself`, loc);
+      c.busy = true;
+      // worked out once, by whichever call needs it first: that one isn't charged for it
+      const before = this.steps;
+      this.steps = 0;
+      try { return c.value = this.eval(f.body, f.env, ctx); } finally { delete c.busy; this.steps = before; }
+    }
     if (f instanceof Closure) {
-      if (args.length !== f.params.length) {
-        throw new FloorError(`${f.name} takes ${f.params.length} argument${f.params.length === 1 ? "" : "s"} but got ${args.length}`, loc);
-      }
+      this.fits(f, args, loc);
+      if (this.depth === 0) { this.steps = 0; this.outermost = f.name; }
       const native = this.native.get(f);
       if (native) {
         try {
@@ -545,12 +680,15 @@ export class Interp {
           throw err;
         }
       }
+      this.step(loc);
       if (this.depth >= MAX_CALLS) throw this.tooDeep(f.name, loc);
       this.depth++;
       try {
         const env = f.env.extend(new Map(f.params.map((p, i) => [p, args[i]])));
         const own = f.ctx as Ctx | undefined;
-        return this.eval(f.body, env, { db: ctx.db, now: ctx.now, self: own?.self });
+        const tail: Tail = { here: native !== undefined };
+        const v = this.eval(f.body, env, { db: ctx.db, now: ctx.now, self: own?.self }, tail);
+        return tail.truth ? this.truth(v, tail.truth, "and") : v;
       } catch (err) {
         // The host's stack can run out before the depth limit. Report it as a Floor
         // error, so a looping function fails its rule or handler, not the whole runtime.
@@ -581,6 +719,7 @@ export class Interp {
     switch (p.k) {
       case "wild": return true;
       case "var": {
+        if (p.fn) return equals(this.globals.get(p.name)!, v);
         const prev = binds.get(p.name) ?? (fresh ? undefined : env.get(p.name));
         if (prev !== undefined) return equals(prev, v);
         binds.set(p.name, v);
@@ -656,7 +795,7 @@ export class Interp {
     if (out.k === "atom" || out.k === "not") {
       const ar = this.relations.get(out.atom.rel)!.arity;
       if (ar !== out.atom.args.length) {
-        throw new FloorError(`Relation '${out.atom.rel}' has ${ar} column${ar === 1 ? "" : "s"} but is used with ${out.atom.args.length}`, out.atom.loc);
+        throw new FloorError(wrongColumns(out.atom.rel, ar, out.atom.args), out.atom.loc);
       }
     }
     if (out.k === "bind" && (hasWildExpr(out.pat) || hasWildExpr(out.e))) {
@@ -673,14 +812,14 @@ export class Interp {
     if (hidden) {
       const [cls, field] = name.split(".");
       const pub = this.frontend?.word("pub") ?? "pub", state = this.frontend?.word("state") ?? "state";
-      return `'${field}' is private to ${cls}: only the actor itself can read it. To let rules and queries read it, write ${pub} before it: ${hidden === "state" ? [pub, state, field].filter(Boolean).join(" ") : `${this.frontend?.word("actor") ?? "actor"} ${cls}(${pub} ${field})`}`;
+      return `'${field}' is private to ${cls}: only the actor itself can read it. To let rules and queries read it, write ${pub} before it: ${hidden === "table" ? `${pub} ${this.frontend?.word("rel") ?? "relation"} ${field}(…)` : hidden === "state" ? [pub, state, field].filter(Boolean).join(" ") : `${this.frontend?.word("actor") ?? "actor"} ${cls}(${pub} ${field})`}`;
     }
-    const near = [...this.relations.keys(), ...this.aliases.keys()]
+    const near = [...this.relations.keys(), ...this.aliases.keys(), ...this.globals.keys()]
       .filter((r) => !r.startsWith("%")) // hidden views of checks, reactions and watches
       .map((r) => [r, editDistance(r, name)] as const)
       .filter(([, d]) => d <= Math.max(1, Math.min(2, Math.floor(name.length / 3))))
       .sort((a, b) => a[1] - b[1])[0]?.[0];
-    return this.unknown("relation", name, loc, near ? `. Did you mean '${near}'?` : ". Declare it with rel, or give it a fact or a rule.");
+    return this.unknown("relation", name, loc, near ? `. Did you mean '${near}'?` : `. Declare it with ${quoteWord(this.frontend, "rel")}, or give it a fact or a rule.`);
   }
 
   /**
@@ -970,7 +1109,7 @@ export class Interp {
 
   /** The rows an atom step looks at, if they are listed. */
   rows(s: Extract<Step, { k: "atom" }>, env: Env, ctx: Ctx): readonly Tuple[] | undefined {
-    const set = s.delta ? ctx.db?.delta?.(s.rel) : ctx.db?.get(s.rel);
+    const set = s.delta ? ctx.db?.delta?.(s.rel) : ctx.db && factsOf(ctx.db, s.rel, s.args);
     if (set instanceof LazySet) return undefined;
     const cols: number[] = [], vals: Value[] = [];
     s.args.forEach((a, j) => {
@@ -1049,7 +1188,7 @@ export class Interp {
       }
       case "atom": case "not": {
         if (!ctx.db) throw new FloorError(PURE_MSG, s.loc);
-        const set = s.k === "atom" && s.delta ? ctx.db.delta?.(s.rel) : s.k === "not" && ctx.db.negGet ? ctx.db.negGet(s.rel) : ctx.db.get(s.rel);
+        const set = s.k === "atom" && s.delta ? ctx.db.delta?.(s.rel) : s.k === "not" && ctx.db.negGet ? ctx.db.negGet(s.rel) : factsOf(ctx.db, s.rel, s.args);
         const cols: number[] = [];
         const vals: Value[] = [];
         const free: number[] = [];

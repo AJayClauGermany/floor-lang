@@ -50,7 +50,7 @@ describe("varying one input of a repeated game", () => {
   });
   it("keeps equal actions apart, by round", () => {
     const { rt } = play(prog, inputs(base), { until: "false", maxTicks: 30 });
-    expect(rt.query('turn(@alice, @bob, r, "C", "C")').rows).toHaveLength(6);
+    expect(rt.query('Player.turn(@alice, @bob, r, "C", "C")').rows).toHaveLength(6);
   });
 });
 

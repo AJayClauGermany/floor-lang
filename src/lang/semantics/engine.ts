@@ -27,7 +27,7 @@ import { FloorError, type Loc } from "../core/errors.ts";
 import { isPattern, patVars, type Ctx, type DbView, type Plan } from "./interp.ts";
 import { relLabel, type CompiledProgram, type RuleInfo, type Stratum } from "./checker.ts";
 import { LazySet, MAX_FACTS, TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
-import { Ctor, Env, Rec, compare, isFn, show, tupleKey, type Value } from "./values.ts";
+import { Ctor, Env, Rec, compare, show, tupleKey, type Value } from "./values.ts";
 import { build, groupKey, ruleReads, update, valueOf, type AggSite, type AggState } from "./aggregates.ts";
 import * as H from "./hamt.ts";
 
@@ -483,7 +483,7 @@ function headTuple(prog: CompiledProgram, rule: RuleInfo, env: Env, ctx: Ctx): T
   return rule.head.args.map((a) => {
     try {
       const v = prog.interp.eval(a, env, ctx);
-      if (isFn(v) && !prog.rels.get(rule.head.rel)!.view) throw new FloorError("Relations can't store functions", a.loc);
+      if (typeof v === "object" && !prog.rels.get(rule.head.rel)!.view) prog.interp.storable([v], a.loc);
       return v;
     } catch (e) {
       if (e instanceof FloorError) prog.interp.nameRow(e, [a], env);

@@ -19,7 +19,7 @@ describe("the host contract", () => {
       ],
     }]);
     expect(c.functions.map((f) => `${f.name} ${f.effects.join(",")}`)).toEqual(["fee ", "available reads"]);
-    expect(c.signals.map((s) => s.query)).toEqual(["loan(title, who, due)", "busy_reader(who)"]);
+    expect(c.signals.map((s) => s.query)).toEqual(["Desk.loan(_, title, who, due)", "busy_reader(who)"]);
     expect(c.canReject).toBe(false);
   });
 
@@ -41,7 +41,7 @@ describe("the host contract", () => {
     expect(wit).toContain("  print: func(arg1: string);");
     expect(wit).toContain("  desk-lend: func(actor: actor, title: string, who: string) -> result<_, string>;");
     expect(wit).toContain("  fee: func(days-late: f64) -> result<f64, string>;");
-    expect(wit).toContain("  loan: func() -> list<tuple<string, string, f64>>;");
+    expect(wit).toContain("  desk-loan: func() -> list<tuple<string, string, f64>>;");
     expect(wit).toMatch(/world program \{\n  import effects;\n  export inputs;\n  export clock;\n  export signals;\n  export functions;\n\}/);
   });
 
@@ -145,7 +145,7 @@ describe("a program's typed world", () => {
         record: [{ name: "band", field: "band", type: { def: "band-type" } }, { name: "power", field: "power", type: { def: "power" } }],
       },
     ]);
-    expect(plan.effects.map((e) => `${e.name}(${e.params.map((p) => `${p.name}: ${printWit(p.type)}`).join(", ")})`)).toEqual(["heater(room: string, power: power)", "notify(arg1: string)"]);
+    expect(plan.effects.map((e) => `${e.name}(${e.params.map((p) => `${p.name}: ${printWit(p.type)}`).join(", ")})`)).toEqual(["heater(room: string, power: power)", "notify(text: string)"]);
     expect(plan.inputs.map((i) => `${camel(i.name)}(${i.params.map((p) => printWit(p.type)).join(", ")})`)).toEqual(["roomReading(actor, f64)", "roomSetTarget(actor, f64)"]);
     expect(plan.signals.map((s) => `${s.name}: ${s.cols.map(printWit).join(", ")}`)).toEqual(["heat: string, f64", "feels: string, band-type"]);
     expect(plan.functions.map((f) => `${f.name} -> ${printWit(f.result)}`)).toEqual(["fahrenheit -> f64", "demand -> f64", "band -> band-type", "advice -> advice-result"]);
@@ -204,13 +204,13 @@ pub fn biggest(xs: [Number]) = if len(xs) == 0 then None else Some(max(xs))`;
   });
 
   it("actors cross as their id", () => {
-    const prog = compile("actor Cat(name: String) { pub on chase(who: Cat) { insert chased(self, who) } }\nrelation chased(a: Cat, b: Cat)\nspawn @tom = Cat(\"Tom\")\nspawn @kit = Cat(\"Kit\")\nwatch chased(a, b)");
+    const prog = compile("actor Cat(name: String) { pub relation chased(b: Cat)  pub on chase(who: Cat) { insert chased(who) } }\nspawn @tom = Cat(\"Tom\")\nspawn @kit = Cat(\"Kit\")\nshow Cat.chased(a, b)");
     expect(toWit(hostContract(prog))).toContain("cat-chase: func(actor: actor, who: actor) -> result<_, string>;");
     const c = typedExports(prog, {});
     c.clock.step();
     c.inputs.catChase("tom", "@kit");
     c.clock.step();
-    expect(c.signals.chased()).toEqual([["tom", "kit"]]);
+    expect(c.signals.catChased()).toEqual([["tom", "kit"]]);
   });
 
   it("records cross as WIT records, named where they first cross", () => {
@@ -274,13 +274,13 @@ describe("real time and chance are input", () => {
     const ask = (q: string) => rt.query(q).rows.map((r) => r.map(show).join(" "));
     d.send("@door", "arrive", ["ana", start, seed]);
     d.flush();
-    const greeting = ask("greeting(_, text)");
+    const greeting = ask("Door.greeting(_, _, text)");
     d.send("@door", "clock", [start + 29 * minute]);
     d.flush();
-    const during = ask("session(u, _)");
+    const during = ask("Door.session(_, u, _)");
     d.send("@door", "clock", [start + 31 * minute]);
     d.flush();
-    return { greeting, during, after: ask("session(u, _)"), history: JSON.stringify(rt.history.map((h) => [h.tick, h.messages, h.errors])) };
+    return { greeting, during, after: ask("Door.session(_, u, _)"), history: JSON.stringify(rt.history.map((h) => [h.tick, h.messages, h.errors])) };
   };
 
   it("a session ends half an hour after it began, by the host's clock", () => {

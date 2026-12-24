@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { compile, Floor } from "../src/lang/index.ts";
+import { div, mod } from "../src/lang/core/divide.ts";
+import { exp, log } from "../src/lang/core/log.ts";
 import { pow } from "../src/lang/core/pow.ts";
 import { ABI_VERSION, compileFunctions, useWasm } from "../src/lang/wasm/functions.ts";
 
 // `%` and `pow` give the same bits in the interpreter and in the WebAssembly module,
 // which imports neither (docs/embedding.md, finding 2).
 
-const SRC = "fn p(x: Number, y: Number) is pow(x, y)\nfn r(x: Number, y: Number) is x % y";
+const SRC = "fn p(x: Number, y: Number) is pow(x, y)\nfn r(x: Number, y: Number) is x % y\nfn d(x: Number, y: Number) is div(x, y)";
 const build = compileFunctions(compile(SRC));
 const ex = new WebAssembly.Instance(new WebAssembly.Module(build.bytes as BufferSource), {}).exports as Record<string, (...a: number[]) => number> & { "floor:abi": { value: number }; "floor:fuel": { value: bigint } };
 const wasm = (f: string, x: number, y: number) => { ex["floor:fuel"].value = 10n; return ex[f](x, y); };
@@ -51,14 +53,42 @@ describe("pow", () => {
   });
 });
 
+describe("log and exp", () => {
+  // V8's are fdlibm's too, so here they are the same; another engine may be off in the last place
+  it("agree with the engine's to the last place", () => {
+    const near = (a: number, b: number) => Object.is(a, b) || Math.abs(a - b) <= Math.max(Math.abs(b) * 2 ** -52, 5e-324);
+    const xs = pairs(5000).flat();
+    expect(xs.filter((x) => !near(log(x), Math.log(x)) || !near(exp(x), Math.exp(x)))).toEqual([]);
+  });
+  it("are fixed, whatever the engine does", () => {
+    const bits = (x: number) => { const v = new DataView(new ArrayBuffer(8)); v.setFloat64(0, x); return v.getBigUint64(0).toString(16); };
+    expect([log(2), log(0.1), log(3), exp(1), exp(-1), exp(0.1), exp(700), exp(-740)].map(bits)).toEqual(["3fe62e42fefa39ef","c0026bb1bbb55515","3ff193ea7aad030a","4005bf0a8b145769","3fd78b56362cef38","3ff1aec7b35a00d4","7f0d945df4f8ec8e","55"]);
+  });
+});
+
 describe("%", () => {
-  it("is the engine's, which ECMAScript says is exact", () => {
-    const ps = pairs(1500).filter(([, y]) => y !== 0);
-    expect(differ(ps, (x, y) => x % y, (x, y) => wasm("r", x, y))).toEqual([]);
+  const ps = pairs(1500).filter(([, y]) => y !== 0);
+  it("is the same, bit for bit, in the module and in the interpreter, and so is div", () => {
+    expect(differ(ps, mod, (x, y) => wasm("r", x, y))).toEqual([]);
+    expect(differ(ps, div, (x, y) => wasm("d", x, y))).toEqual([]);
+  });
+
+  it("is the engine's, which is exact, on the side of 0 where the divisor is", () => {
+    const same = ps.filter(([x, y]) => x < 0 === y < 0 && x % y !== 0);
+    expect(differ(same, mod, (x, y) => x % y)).toEqual([]);
+    expect(ps.filter(([x, y]) => { const r = mod(x, y); return r < 0 && y > 0 || r > 0 && y < 0 || Object.is(r, -0); })).toEqual([]);
+  });
+
+  it("goes with div: a = b * div(a, b) + a % b", () => {
+    expect([[7, 3], [-7, 3], [7, -3], [-7, -3], [6, 3], [-6, 3], [0, -5]].map(([a, b]) => [div(a, b), mod(a, b)])).toEqual([[2, 1], [-3, 2], [-3, -2], [2, -1], [2, 0], [-2, 0], [0, 0]]);
+    for (let a = -60; a <= 60; a++) for (let b = -9; b <= 9; b++) if (b) { expect(div(a, b)).toBe(Math.floor(a / b) + 0); expect(b * div(a, b) + mod(a, b)).toBe(a); }
+    expect(Floor.run("").evalExpr("[div(-1, 1440), -1 % 1440]")).toEqual([-1, 1439]);
   });
 
   it("is an error for 0, in the module too", () => {
     expect(() => wasm("r", 1, 0)).toThrow(WebAssembly.RuntimeError);
+    expect(() => wasm("d", 1, 0)).toThrow(WebAssembly.RuntimeError);
+    expect(() => Floor.run("").evalExpr("div(1, 0)")).toThrow(/Division by zero/);
   });
 });
 
@@ -71,7 +101,7 @@ describe("the module", () => {
   it("holds each only if something uses it", () => {
     const size = (src: string) => compileFunctions(compile(src)).bytes.length;
     const none = size("fn f(x: Number) is x + 1"), rem = size("fn f(x: Number) is x % 2"), both = size("fn f(x: Number) is pow(x, 3) % 2");
-    expect(rem - none).toBeLessThan(200);
+    expect(rem - none).toBeLessThan(250);
     expect(both - rem).toBeLessThan(2000);
     expect(rem).toBeGreaterThan(none);
   });

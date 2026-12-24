@@ -1,6 +1,6 @@
 // Matching Brackets: does every bracket close, in the right order?
 
-fn paired(text) is closes(text.split(""), [])
+fn paired(text) is closes(text.chars(), [])
 
 // `waiting` is the brackets still to come, soonest first.
 fn closes([], waiting) is empty(waiting)

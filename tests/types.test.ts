@@ -19,12 +19,12 @@ const warnings = (src: string) => compile(src).warnings.map((w) => w.message);
 const story = `
 actor Character(pub name) {
   pub state place = "village"
+  pub relation knows(secret)
   pub on go(to) { place := to }
-  pub on learn(secret) { insert knows(self, secret) }
+  pub on learn(secret) { insert knows(secret) }
 }
 spawn @ana = Character("Ana")
 spawn @ben = Character("Ben")
-relation knows(who, secret)
 relation born(who, year)
 fact born("Ada", 1950)
 at 1 { @ana <- learn("x") }
@@ -32,14 +32,14 @@ at 1 { @ana <- learn("x") }
 
 describe("certain errors", () => {
   it("finds joins that can never match", () => {
-    expect(errors(story + `rule told(n, s) if Character.name(c, n), knows(n, s)`)).toEqual([
-      "This query can never match: 'n' holds strings (from column 'name' of Character.name), but column 'who' of knows holds Character actors",
+    expect(errors(story + `rule told(n, s) if Character.name(c, n), Character.knows(n, s)`)).toEqual([
+      "This query can never match: 'n' holds strings (from column 'name' of Character.name), but column 'character' of Character.knows holds Character actors",
     ]);
-    expect(errors(story + `watch born(p, "1950")`)).toEqual([
+    expect(errors(story + `show born(p, "1950")`)).toEqual([
       `This query can never match: column 'year' of born holds numbers, never "1950"`,
     ]);
     // the same join on the right column is fine
-    expect(errors(story + `rule told(n, s) if Character.name(c, n), knows(c, s)`)).toEqual([]);
+    expect(errors(story + `rule told(n, s) if Character.name(c, n), Character.knows(c, s)`)).toEqual([]);
   });
 
   it("finds operators applied to the wrong kinds of value", () => {
@@ -63,7 +63,8 @@ describe("certain errors", () => {
     // a column holding numbers and strings
     expect(errors(`fact v(1)\nfact v("a")\nrule small(x) if v(x), x < 3`)).toEqual([]);
     // message arguments can come from the host, so they could be anything
-    expect(errors(`actor A() { pub on put(x) { insert got(x) } }\nrule big(x) if got(x), x > 1`)).toEqual([]);
+    expect(errors(`actor A() { pub relation got(x)  pub on put(x) { insert got(x) } }
+rule big(x) if A.got(_, x), x > 1`)).toEqual([]);
     // a relation nothing ever fills: the code never runs, so nothing is reported
     expect(errors(`relation r(x)\nrule s(y) if r(x), y = x - "a"`)).toEqual([]);
     // sum of a list of strings is fine when the list is empty
@@ -135,9 +136,9 @@ describe("warnings", () => {
 
 describe("inferred types", () => {
   it("are known for every relation column", () => {
-    const p = compile(story + `rule told(c, s) if knows(c, s)`);
+    const p = compile(story + `rule told(c, s) if Character.knows(c, s)`);
     expect(columnTypes(p, "born")).toEqual(["String", "Number"]);
-    expect(columnTypes(p, "knows")).toEqual(["Character", "Any"]);
+    expect(columnTypes(p, "Character.knows")).toEqual(["Character", "Any"]);
     // go(to) can be sent anything by the host
     expect(columnTypes(p, "Character.place")).toEqual(["Character", "Any"]);
     expect(columnTypes(p, "Character.name")).toEqual(["Character", "String"]);

@@ -18,19 +18,23 @@ actor Robot(start_x, start_y, start_facing) {
   pub state y is start_y
   pub state facing is start_facing
 
-  on step("R") => {facing: facing.right()}
-  on step("L") => {facing: facing.left()}
-  on step("A") => {x: x + facing.ahead().x, y: y + facing.ahead().y}
+  on step("R") { facing := facing.right() }
+  on step("L") { facing := facing.left() }
+  on step("A") { x := x + facing.ahead().x, y := y + facing.ahead().y }
   pub on follow(instructions) {
-    for letter in instructions.split("") { self <- step(letter) }
+    for letter in instructions.chars() { self <- step(letter) }
   }
 }
 
-spawn @robot is Robot(7, 3, North)
-scene "Orders" { @robot <- follow("RAALAL") }
+rule robot_at(x, y, facing) if Robot.x(r, x), Robot.y(r, y), Robot.facing(r, facing)
 
-test "the robot follows its orders" {
-  expect Robot.x(@robot, 9)
-  expect Robot.y(@robot, 4)
-  expect Robot.facing(@robot, West)
+test "follows its orders" {
+  spawn @robot is Robot(7, 3, North)
+  at 1 { @robot <- follow("RAALAL") }
+  expect robot_at(9, 4, West)
+}
+test "ends where it began after a full circle" {
+  spawn @robot is Robot(0, 0, East)
+  at 1 { @robot <- follow("ALALALAL") }
+  expect robot_at(0, 0, East)
 }

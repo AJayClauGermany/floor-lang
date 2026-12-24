@@ -1,15 +1,13 @@
 // Largest Series Product: the largest product of neighbouring digits in a number.
 
-type Largest is Ok(product) | Error(why)
-
-fn windows(xs, size) is range(0, len(xs) - size + 1).map(i => xs.drop(i).take(size))
 fn product(xs) is xs.fold(1, (a, b) => a * b)
 
 fn largest_product(digits, span) is
+  let ds is [d for c in digits.chars(), c.digit() = Some(d)] in
   if span < 0 then Error("span must not be negative")
   else if span > len(digits) then Error("span must not exceed string length")
-  else if digits.split("").any(d => not "0123456789".contains(d)) then Error("digits input must only contain digits")
-  else Ok(digits.split("").map(number).windows(span).map(product).max())
+  else if len(ds) < len(digits) then Error("digits input must only contain digits")
+  else Ok(ds.windows(span).map(product).max())
 
 test "largest product" {
   expect largest_product("63915", 3) = Ok(162)

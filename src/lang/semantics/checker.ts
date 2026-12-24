@@ -5,25 +5,34 @@
 // aggregation are only applied to relations that are already complete.
 
 import { collectAliases, resolveAliases } from "./aliases.ts";
-import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, Stmt, TestItem, TypeExpr } from "../core/model.ts";
+import { lower, lowerInput } from "./lower.ts";
+import { functionNames, nameFunctions, nameInput } from "./functions.ts";
+import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, Stmt, TestQuery, TypeExpr } from "../core/model.ts";
 import { Interp, boundBy, exprRelations, isEmptyCall, isPattern, patVars, prevRel, refs, type Plan } from "./interp.ts";
 import { byPlace, FloorError, lineOf, type Loc } from "../core/errors.ts";
-import { BUILTINS } from "./builtins.ts";
+import { BUILTINS, BUILTIN_CTORS } from "./builtins.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
-import { Closure, Env, isFn, key, show, tupleKey, type Value } from "./values.ts";
-import { declaredTy, inferTypes, isEmpty, meet, printType, within, type Ty, type TypeInfo } from "./types.ts";
+import { Closure, Env, key, ownName, show, tupleKey, type Value } from "./values.ts";
+import { asNamed, privateReads, writeOutTables, wrongColumns } from "./owned.ts";
+import { declaredTy, eventTys, inferTypes, isEmpty, meet, printType, within, type Ty, type TypeInfo } from "./types.ts";
 import { EFFECTS, checkEffects, type EffectResult } from "./effects.ts";
 import { desugarPast, type Hidden } from "./temporal.ts";
 import { desugarFormulas } from "./formulas.ts";
 import { SENDER, mergeClauses } from "./clauses.ts";
 import { Names } from "./names.ts";
-import { expandGenerics, type Generic, type Generics, type Instance } from "./generics.ts";
+import { definedNames, expandGenerics, type Generic, type Generics, type Instance } from "./generics.ts";
+import { eventUses, givenRelations } from "./events.ts";
 import { comprehensionHints } from "./hints.ts";
+import { checkOffers, type Offer } from "./offers.ts";
 import { findDemand } from "./demand.ts";
-import { MAX_FACTS } from "./tuples.ts";
+import { expandTypeNames, namesIn } from "./type-names.ts";
+import { MAX_FACTS, TupleSet } from "./tuples.ts";
+import { asksOf, compiledExpect, plan as planMoments, timed, timelinesOf } from "./moments.ts";
+import { withQuestion } from "./questions.ts";
+import { inWorld, isCase, namesOutsideFacts, plain, worldKey, worldsOf, type World } from "./worlds.ts";
 
 /** prev: a hidden input holding another relation as it was at the end of the previous tick */
-export type RelKind = "base" | "derived" | "state" | "kind" | "clock" | "prev";
+export type RelKind = "base" | "derived" | "state" | "kind" | "clock" | "event" | "prev";
 
 export interface RelInfo {
   name: string;
@@ -31,10 +40,10 @@ export interface RelInfo {
   cols: string[];
   kind: RelKind;
   loc?: Loc;
-  /** for state relations: owning class and field */
+  /** The actor class it belongs to: its state, or a table of its own (owned.ts), which only it can change. */
   owner?: string;
   /** a hidden relation the engine maintains for a check, reaction or watch (its answers) */
-  view?: { of: "check" | "when" | "watch"; id: number };
+  view?: { of: "check" | "when" | "show"; id: number };
   /** declared column types */
   types?: Annotations;
   /** for kind prev: the relation it holds the previous tick of */
@@ -50,7 +59,7 @@ export interface RelInfo {
 }
 
 /** Type names every program has. A declared type, class or interface can't reuse them. */
-export const BUILTIN_TYPES = new Map<string, number>([["Number", 0], ["String", 0], ["Bool", 0], ["Any", 0], ["Fn", 0], ["Option", 1]]);
+export const BUILTIN_TYPES = new Map<string, number>([["Number", 0], ["String", 0], ["Bool", 0], ["Any", 0], ["Fn", 0], ["Option", 1], ["Result", 2]]);
 
 export interface RuleInfo {
   id: number;
@@ -146,8 +155,6 @@ export interface WatchInfo {
 }
 
 export interface CheckOptions {
-  /** Only handlers may mutate, and only rows belonging to the receiving actor. */
-  actorOnly?: boolean;
   /**
    * Definitions with relation parameters a program may use without writing them (Floor's
    * library of relations, src/lang/std/relations.ts). The program's own names come first.
@@ -162,12 +169,25 @@ export interface CheckOptions {
   offer?: (name: string, file?: string) => string | undefined;
   /** For tests: how many facts are too many to list (demand.ts). */
   most?: number;
+  /** The effects the runtime offers (offers.ts), if it says. */
+  offers?: ReadonlyMap<string, Offer>;
+  /** They are only a tool's, which shows any effect: a program can name more in its front matter. */
+  listed?: boolean;
+  /** This is a program as one of its tests sees it (worlds.ts): `without` leaves out some of its facts. */
+  inTest?: {
+    /** Facts it leaves out. */
+    without(rel: string, row: Value[], loc: Loc): boolean;
+    /** Whether something is written in its setup. */
+    own(loc: Loc): boolean;
+    /** The names in it whose values come with each case, and the patterns of facts to leave out that depend on them. */
+    uses: string[];
+    cases: Atom[];
+  };
 }
 
 export interface CompiledProgram {
   /** All queryable definitions, including graphs that are only computed on demand. */
   readonly catalog: Interp["catalog"];
-  readonly actorOnly: boolean;
   /** The program the semantics runs: aliases resolved, temporal operators compiled to rules, formulas to queries. */
   ast: Program;
   /** The program as written. */
@@ -176,11 +196,17 @@ export interface CompiledProgram {
   shown: Map<Loc, BodyItem>;
   /** The notation the program was written in: parses console input, prints display text, spells messages. */
   frontend: Frontend | null;
+  /** How many calls one call may make, if the program's front matter says (see RuntimeOptions.stepLimit). */
+  steps?: number;
   interp: Interp;
   rels: Map<string, RelInfo>;
   strata: Stratum[];
   rules: RuleInfo[];
   facts: { rel: string; tuple: Value[]; loc: Loc }[];
+  /** Something in it other than a test reads `received`, so each tick keeps the messages it handled as rows (events.ts). */
+  logs: boolean;
+  /** The effects of the runtime it was compiled for, if that said (offers.ts). */
+  offers?: ReadonlyMap<string, Offer>;
   actors: Map<string, ActorClass>;
   interfaces: Map<string, { name: string; msgs: { name: string; params: string[] }[] }>;
   spawns: Extract<Decl, { k: "spawn" }>[];
@@ -188,7 +214,8 @@ export interface CompiledProgram {
   whens: WhenInfo[];
   checks: CheckInfo[];
   watches: WatchInfo[];
-  shows: Extract<Decl, { k: "show" }>[];
+  /** Values to show once, before tick 0. */
+  shows: { e: Expr; loc: Loc }[];
   /** run by the test runner (testing.ts), not by the program */
   tests: Extract<Decl, { k: "test" }>[];
   fns: string[];
@@ -208,6 +235,12 @@ export interface CompiledProgram {
   /** The library and built-in functions it was compiled with, to compile it again the same way. */
   library?: Program;
   builtins?: ReadonlyMap<string, string>;
+  /** The program as some of a test's expectations see it: compiled again, with the test's setup (worlds.ts). */
+  world(w: World): CompiledProgram;
+  /** For a world whose setup has names from a query (`World.uses`): the program with values for them, in that order. Give them again before asking an earlier run anything. */
+  cases?: (values: Value[]) => CompiledProgram;
+  /** The program with a question from outside, as its only test (questions.ts). */
+  asking(question: TestQuery[]): CompiledProgram;
   /** The same program with one more relation worked out where it is used: one of `interp.demand.candidates` (demand.ts). */
   unlist(rel: string): CompiledProgram;
 }
@@ -224,17 +257,11 @@ export function relLabel(prog: CompiledProgram, name: string): string {
   if (v.of === "check") { const c = prog.checks[v.id]; return `${word(c.level)} ${c.text || `#${v.id + 1}`}`; }
   if (v.of === "when") return `${word("when")} #${v.id + 1}`;
   const w = prog.watches[v.id];
-  return `${word("watch")} ${w.src || `#${v.id + 1}`}`;
+  return `${word("show")} ${w.src || `#${v.id + 1}`}`;
 }
 
-/** A past-time operator as written: `once knows`, or a whole `q since r`. */
-function pastLabel(prog: CompiledProgram, h: Hidden): string {
-  const fe = prog.frontend;
-  if (h.op !== "since") return `${fe?.word(h.op) ?? h.op} ${h.of}`;
-  const item: BodyItem = { k: "atom", atom: h.hold, since: h.from, loc: h.hold.loc };
-  try { if (fe) return fe.printQuery([item]); } catch { /* fall through */ }
-  return `${h.hold.rel}(…) since ${h.from.rel}(…)`;
-}
+/** A past-time operator as written: `once knows`. */
+const pastLabel = (prog: Pick<CompiledProgram, "frontend">, h: Hidden) => `${prog.frontend?.word("once") ?? "once"} ${h.once}`;
 
 /** The inferred type of each column of a relation, printed, e.g. ["string", "number"]. */
 export function columnTypes(prog: CompiledProgram, rel: string): string[] {
@@ -248,6 +275,7 @@ export function columnTys(prog: CompiledProgram, rel: string): Ty[] {
   if (info.kind === "prev") return columnTys(prog, info.of!);
   let cols = prog.typing.rels.get(rel);
   if (info.kind === "clock") cols = [{ num: true }];
+  if (info.kind === "event") cols = eventTys(info.arity);
   if (info.kind === "kind") {
     const impl = prog.actors.has(rel) ? [rel] : [...prog.actors.values()].filter((a) => a.implements.includes(rel)).map((a) => a.name);
     cols = [{ refs: new Set(impl) }];
@@ -267,7 +295,6 @@ export class CompileErrors extends Error {
  * used to spell keywords in messages and to print display text.
  */
 export function compileProgram(ast: Program, frontend: Frontend | null = null, opts: CheckOptions = {}): CompiledProgram {
-  const actorOnly = !!opts.actorOnly || ast.decls.some(d => d.k === "at" && d.scene);
   const q = (c: Concept, fallback?: string) => quoteWord(frontend, c, fallback);
   const written = new Map<Decl, Decl>(); // a declaration as written, before its aliases were resolved
   const header = (d: Decl) => (frontend ? frontend.printHeader(written.get(d) ?? d) : d.k);
@@ -287,6 +314,23 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   // aliases are only other names: rewrite them away before anything reads the program
   const aliasError = (e: FloorError) => { e.phase = "check"; errors.push(e); };
   const source = ast;
+  // An expectation that a test adds something for is checked in a world of its own (worlds.ts), at the end.
+  let worlds: World[] = [];
+  if (!opts.inTest) {
+    attempt(() => { worlds = worldsOf(ast); });
+    if (worlds.length) ast = { ...ast, decls: ast.decls.map((d) => (d.k === "test" ? { ...d, items: worlds.flatMap((w) => (w.test === d && !w.given.length && !w.asks ? w.expects : [])) } : d)) };
+  }
+  // An actor's own tables become relations that say whose each row is (owned.ts). Linking has done it already, if there was any.
+  ast = writeOutTables(ast);
+  // second names for types are written out (type-names.ts)
+  const named = expandTypeNames(ast, BUILTIN_TYPES, aliasError);
+  ast = named.ast;
+  interp.typeNames = named.meaning;
+  // shorter ways to write something else, written out
+  const lowered = lower(ast, aliasError);
+  ast = lowered.ast;
+  interp.constants = lowered.constants;
+  interp.events = lowered.events;
   // relation parameters: each use of a definition becomes an ordinary relation with its own rules
   const generic = expandGenerics(ast, aliasError, opts.library, opts.offer);
   const expanded = generic.ast;
@@ -294,8 +338,14 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   interp.aliases = collectAliases(ast, aliasError);
   ast = resolveAliases(ast, interp.aliases, aliasError);
   const resolved = ast;
-  // past-time operators (once, historically, since) become hidden relations computed by rules
-  const temporal = desugarPast(ast, new Set(ast.decls.flatMap((d) => (d.k === "fn" ? [d.name] : []))), aliasError, (w) => frontend?.word(w) ?? w);
+  // names of functions in queries, and calls of what a query's names hold
+  const known = definedNames(ast);
+  for (const d of ast.decls) if (d.k === "rule") known.add(d.head.rel); else if (d.k === "fact") d.atoms.forEach((a) => known.add(a.rel));
+  interp.functions = functionNames(ast.decls);
+  const naming = nameFunctions(ast, interp.functions, (n) => known.has(n) || interp.globals.has(n));
+  ast = naming.ast;
+  // the past-time operator `once` becomes a hidden relation computed by rules
+  const temporal = desugarPast(ast, new Set(ast.decls.flatMap((d) => (d.k === "fn" ? [d.name] : []))), aliasError, frontend?.word("once"));
   ast = temporal.ast;
   // forall, and or / not over relations, become queries the engine already runs (Lloyd–Topor)
   const formulas = desugarFormulas(ast, new Set(interp.globals.keys()));
@@ -309,9 +359,12 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     const w = generic.written.get(e) ?? e;
     if (d !== w) written.set(d, w);
   });
+  for (const [d, w] of naming.written) written.set(d, written.get(w) ?? w);
   for (const [d, w] of temporal.written) written.set(d, written.get(w) ?? w);
   for (const [d, w] of formulas.written) written.set(d, written.get(w) ?? w);
   for (const [d, w] of clauses.written) written.set(d, written.get(w) ?? w);
+  for (const d of ast.decls) { const w = lowered.written.get(written.get(d) ?? d); if (w) written.set(d, w); }
+  for (const d of ast.decls) { const w = named.written.get(written.get(d) ?? d); if (w) written.set(d, w); }
   const rels = interp.catalog.tables;
   const actors = new Map<string, ActorClass>();
   const interfaces = new Map<string, { name: string; msgs: { name: string; params: string[] }[] }>();
@@ -334,23 +387,37 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   };
 
   // ---- pass 1: types, functions, interfaces, actors, declared relations ----
-  addRel({ name: "now", arity: 1, cols: ["tick"], kind: "clock" });
+  const given = givenRelations(ast);
+  for (const [name, cols] of given) addRel({ name, arity: cols.length, cols: [...cols], kind: name === "now" ? "clock" : "event" });
+  const events = eventUses(ast, new Set([...given.keys()].filter((n) => n !== "now")), aliasError);
+  const kindNames = new Set(ast.decls.flatMap((d) => (d.k === "actor" || d.k === "interface" || (d.k === "type" && d.asRecord) ? [d.name] : [])));
+  const isKind = (n: string) => BUILTIN_TYPES.has(n) || interp.typeNames.has(n) || kindNames.has(n);
   for (const d of ast.decls) {
     attempt(() => {
       switch (d.k) {
         case "import": throw new FloorError("Imports must be linked before a program is checked: compile it from its source", d.loc);
         case "type":
+          if (types.some((t) => t.name === d.name)) throw new FloorError(`Type '${ownName(d.name)}' is defined twice`, d.loc);
           types.push(d);
           for (const c of d.ctors) {
+            if (Object.hasOwn(BUILTIN_CTORS, c.name)) throw new FloorError(`${c.name} is built in: it is a constructor of ${BUILTIN_CTORS[c.name].type}. Use that type, or give this constructor another name.`, d.loc);
+            // a type written where constructors go would quietly be a constructor of that name
+            if (!c.fields.length && c.name !== d.name && isKind(c.name)) {
+              throw new FloorError(`'${ownName(c.name)}' is a type already, and this would be a constructor called ${ownName(c.name)}. For a value of any of these types, write brackets: (${d.ctors.map((x) => ownName(x.name)).join(" | ")})`, d.loc);
+            }
             if (interp.ctors.has(c.name)) throw new FloorError(`Constructor '${c.name}' is defined twice`, d.loc);
             interp.ctors.set(c.name, c.fields);
+            interp.ctorPlaces.set(c.name, { type: d.name, at: d.ctors.indexOf(c) });
           }
           break;
         case "fn":
           if (rels.has(d.name)) throw new FloorError(`'${d.name}' is already a table, so it can't also be a function`, d.loc);
           if (interp.globals.has(d.name) && fns.includes(d.name)) throw new FloorError(`Function '${d.name}' is defined twice`, d.loc);
           interp.catalog.define(d);
-          interp.globals.set(d.name, new Closure(d.name, d.params, d.body, globalEnv));
+          { const f = new Closure(d.name, d.params, d.body, globalEnv);
+            if (d.constant) f.constant = {};
+            if (d.constant && d.body.k === "lambda") interp.lambdaNames.set(d.body, d.name);
+            interp.globals.set(d.name, f); }
           fns.push(d.name);
           break;
         case "interface":
@@ -368,6 +435,8 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
           }
           const names = new Set<string>();
           for (const n of [...d.params, ...d.state.map((s) => s.name)]) {
+            const table = ast.decls.find((x) => x.k === "rel" && x.owner === d.name && x.name === `${d.name}.${n}`);
+            if (table) throw new FloorError(`${d.name} has a table and a field called '${n}'. Give one of them another name.`, table.loc);
             if (names.has(n)) throw new FloorError(`${d.name} has two fields called '${n}'`, d.loc);
             names.add(n);
           }
@@ -401,7 +470,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
             const group = d.cols.map((_, i) => i).filter((i) => i !== d.lattice!.col);
             if (group.length) keys = group;
           }
-          addRel({ name: d.name, arity: d.cols.length, cols: d.cols, kind: "base", loc: d.loc, ...(d.types ? { types: d.types } : {}), ...(keys ? { keys } : {}), ...(d.lattice ? { lattice: d.lattice } : {}) });
+          addRel({ name: d.name, arity: d.cols.length, cols: d.cols, kind: "base", loc: d.loc, ...(d.owner ? { owner: d.owner } : {}), ...(d.types ? { types: d.types } : {}), ...(keys ? { keys } : {}), ...(d.lattice ? { lattice: d.lattice } : {}) });
           break;
         }
       }
@@ -431,7 +500,8 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
       errors.push(new FloorError(`'${d.name}' is a built-in type; give your ${d.k === "type" ? "type" : d.k === "actor" ? "actor class" : "interface"} another name`, d.loc, "check"));
     }
   }
-  const typeNames = new Set([...types.map((t) => t.name), ...actors.keys(), ...interfaces.keys()]);
+  const typeNames = new Set([...types.map((t) => t.name), ...ast.decls.flatMap((d) => (d.k === "actor" ? [d.name] : [])), ...interfaces.keys()]);
+  const unknownTypes = new Set<string>(); // in what a second name stands for: said there, not at each use
   const checkType = (t: TypeExpr | null | undefined) => {
     if (!t) return;
     attempt(() => {
@@ -439,14 +509,16 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
         case "tname": {
           const n = BUILTIN_TYPES.get(t.name);
           if (n === undefined && !typeNames.has(t.name)) {
-            throw new FloorError(interp.unknown("type", t.name, t.loc, ". Types are Number, String, Bool, Any, Fn, Option(T), [T], {field: T}, and the names of your types, actor classes and interfaces."), t.loc);
+            if (unknownTypes.has(t.name)) return;
+            throw new FloorError(interp.unknown("type", t.name, t.loc, ". Types are Number, String, Bool, Any, Fn, Option(T), Result(T, E), [T], [T, U], {field: T}, and the names of your types, actor classes and interfaces."), t.loc);
           }
           if ((n ?? 0) !== t.args.length) {
-            throw new FloorError(n ? `${t.name} needs ${n} type argument${n === 1 ? "" : "s"}, like ${t.name}(Number)` : `'${t.name}' takes no type arguments`, t.loc);
+            throw new FloorError(n ? `${t.name} needs ${n} type argument${n === 1 ? "" : "s"}, like ${t.name}(${n === 1 ? "Number" : "Number, String"})` : `'${t.name}' takes no type arguments`, t.loc);
           }
           break;
         }
         case "tlist": checkType(t.elem); break;
+        case "tfixed": t.items.forEach(checkType); break;
         case "trec": t.fields.forEach((f) => checkType(f.ty)); break;
         case "tunion": t.alts.forEach(checkType); break;
       }
@@ -454,6 +526,12 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
       t.args.forEach(checkType);
     });
   };
+  for (const [name, t] of interp.typeNames) {
+    const lone = t.k === "tname" && !BUILTIN_TYPES.has(t.name) && !typeNames.has(t.name) && !interp.offer?.(t.name, t.loc.file) ? t.name : undefined;
+    if (!lone) checkType(t);
+    else if (!unknownTypes.has(lone)) errors.push(new FloorError(`Unknown type '${ownName(lone)}'. With one thing after it, '${ownName(name)}' is another name for a type there is. A type with one constructor is a record: record ${ownName(lone)}()`, t.loc, "check"));
+    for (const n of namesIn(t)) if (!BUILTIN_TYPES.has(n) && !typeNames.has(n)) unknownTypes.add(n);
+  }
   for (const d of ast.decls) {
     if (d.k === "type") d.ctors.forEach((c) => c.types?.forEach(checkType));
     if (d.k === "fn") { d.types?.forEach(checkType); checkType(d.ret); }
@@ -489,10 +567,15 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     if (interp.globals.has(atom.rel) && fns.includes(atom.rel)) {
       throw new FloorError(`'${atom.rel}' is a function, so it can't also be a relation`, atom.loc);
     }
+    // a class has the tables and the fields it says, so this can't be a new one
+    if (/^(.*\/)?[A-Z]\w*\./.test(atom.rel) && !rels.has(atom.rel)) throw new FloorError(interp.unknownRel(atom.rel, atom.loc), atom.loc);
+    const there = rels.get(atom.rel);
+    if (there && there.arity !== atom.args.length) throw new FloorError(wrongColumns(atom.rel, there.arity, atom.args), atom.loc);
     const info = addRel({ name: atom.rel, arity: atom.args.length, cols: colsFrom(atom), kind, loc: atom.loc });
     if (info.kind === "state") throw new FloorError(`'${atom.rel}' is actor state; only ${info.owner}'s handlers can change it (with ${q("assign")})`, atom.loc);
     if (info.kind === "kind") throw new FloorError(`'${atom.rel}' lists actors of that kind; it changes only when actors are spawned`, atom.loc);
     if (info.kind === "clock") throw new FloorError(`${q("now")} is the clock; it changes only when time advances`, atom.loc);
+    if (info.kind === "event") throw new FloorError(`'${atom.rel}' is what happened; the runtime writes it down`, atom.loc);
     return info;
   };
   const walkStmts = (stmts: Stmt[], f: (s: Stmt) => void) => {
@@ -507,6 +590,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     attempt(() => {
       if (d.k === "rule") {
         const info = implicit(d.head, "derived");
+        if (info.owner) throw new FloorError(`'${ownName(info.name)}' belongs to ${ownName(info.owner)}, whose handlers write it, so no rule can add to it. Give the rule a relation of its own, which can read this one.`, d.head.loc);
         if (info.kind === "base") info.kind = "derived"; // declared with rel, computed by rules
       }
     });
@@ -519,15 +603,12 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
         if (s.k !== "insert" && s.k !== "retract") return;
         const info = implicit(s.atom, "base");
         baseOnly(info, s.atom.loc, s.k);
-        if (!actorOnly || d.k !== "actor") return;
-        // Check canonical column order after alias expansion. An upsert must
-        // never evict a different actor's row, even if the payload matches.
-        if (s.atom.args[0]?.k !== "self") {
-          throw new FloorError(`Only the owner can change '${info.name}': put ${q("self")} in the first column or send the owner a message.`, s.atom.loc);
-        }
-        if (info.keys && !info.keys.includes(0)) {
-          throw new FloorError(`The key of '${info.name}' must include its owner '${info.cols[0]}' so actors cannot replace each other's rows.`, info.loc);
-        }
+        // What an actor changes is its own: its state and its tables. The rest it asks for, with a message.
+        if (d.k !== "actor" || (info.owner === d.name && s.atom.args[0]?.k === "self")) return;
+        const name = ownName(info.name);
+        if (info.owner === d.name) throw new FloorError(`${name}(…) can be another ${ownName(d.name)}'s row, and an actor changes only its own. Inside ${ownName(d.name)} those are '${name.slice(name.indexOf(".") + 1)}(…)', without saying whose.`, s.atom.loc);
+        if (info.owner) throw new FloorError(`'${name}' belongs to ${ownName(info.owner)}, and only it can change it. Send it a message.`, s.atom.loc);
+        throw new FloorError(`'${name}' belongs to the world, and no actor can change that. If it is for ${ownName(d.name)} to change, declare it inside: ${q("rel").replaceAll("'", "")} ${name}(…). Otherwise send a message to the actor it belongs to.`, s.atom.loc);
       });
     });
   }
@@ -553,6 +634,11 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     }
   }
 
+  // a table without `pub` is only for the actor it belongs to
+  const secret = ast.decls.flatMap((d) => (d.k === "rel" && d.owner && !d.shown ? [d.name] : []));
+  secret.forEach((n) => interp.hidden.set(n, "table"));
+  if (secret.length) for (const d of ast.decls) for (const { rel, loc } of privateReads(d, interp.hidden)) errors.push(new FloorError(interp.unknownRel(rel), loc, "check"));
+
   // `prev rel(...)` reads a hidden input, %prev.rel, that the runtime sets each tick
   for (const d of ast.decls) {
     for (const it of findAll(d, (x) => ((x.k as string) === "atom" || (x.k as string) === "not") && !!(x as unknown as { prev?: true }).prev) as unknown as { atom: Atom; prev: true }[]) {
@@ -572,10 +658,11 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
         const info = interp.catalog.get(e.rel);
         if (!info && interp.hidden.has(e.rel)) throw new FloorError(interp.unknownRel(e.rel), e.loc);
         if (!info) throw new FloorError(`'${e.rel}[…]' looks up a row by its key, but there is no relation '${e.rel}'. For the n-th element of a list, use nth(list, n).`, e.loc);
-        if (!info?.keys) throw new FloorError(`'${e.rel}' has no key columns, so it can't be looked up with ${e.rel}[…]. Mark its key columns with ${q("key")}, like ${e.rel}(${info?.cols[0] ?? "id"} ${frontend ? frontend.word("key") : "key"}, …)`, e.loc);
+const { name, less } = asNamed(e.rel, e.keys);
+                if (!info?.keys) throw new FloorError(`'${name}' has no key columns, so it can't be looked up with ${name}[…]. Mark its key columns with ${q("key")}, like ${name}(${info?.cols[less] ?? "id"} ${frontend ? frontend.word("key") : "key"}, …)`, e.loc);
         if (info.keys.length !== e.keys.length) {
           if (info.kind === "computed") throw new FloorError(`'${e.rel}' computes a result from ${info.keys.length} inputs, but this lookup supplies ${e.keys.length}`, e.loc);
-          throw new FloorError(`'${e.rel}' is keyed by ${info.keys.map((i) => info.cols[i]).join(" and ")}, so ${e.rel}[…] needs ${info.keys.length} value${info.keys.length === 1 ? "" : "s"}`, e.loc);
+          throw new FloorError(`'${name}' is keyed by ${info.keys.slice(less).map((i) => info.cols[i]).join(" and ")}, so ${name}[…] needs ${info.keys.length - less} value${info.keys.length - less === 1 ? "" : "s"}`, e.loc);
         }
       });
     }
@@ -590,7 +677,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     e.phase = "check";
     errors.push(e);
     effectBad.add(d);
-  }, actorOnly);
+  });
   for (const [name, effs] of effects.fnEffects) {
     const f = interp.globals.get(name);
     if (effs.length && f instanceof Closure) f.open = true; // reads facts or the clock (of whoever calls it)
@@ -600,12 +687,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   // what a rule made for a past-time operator says, in explanations
   const generatedSrc = (g: { rel: string; step: "start" | "carry" }) => {
     const h = temporal.hidden.get(g.rel)!;
-    const label = pastLabel({ frontend } as CompiledProgram, h);
-    const words = (c: Concept) => frontend?.word(c) ?? c;
-    if (h.op === "once") return g.step === "start" ? `${label}: it holds now` : `${label}: it held at an earlier tick`;
-    if (h.op === "historically") return g.step === "start" ? `${label}: it holds at tick 0` : `${label}: it holds now, and has held at every tick before`;
-    if (h.op !== "since") return label;
-    return g.step === "start" ? `${label}: ${h.from.rel} holds now` : `${label}: ${h.hold.rel} holds now, and the answer held at the last tick (${words("prev")})`;
+    return `${pastLabel({ frontend }, h)}: ${g.step === "start" ? "it holds now" : "it held at an earlier tick"}`;
   };
 
   // names that nothing defines, in what isn't a rule's own query (semantics/names.ts)
@@ -614,7 +696,21 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   // ---- pass 4: rules ----
   const rules: RuleInfo[] = [];
   const ruleDecls = ast.decls.filter((d): d is Extract<Decl, { k: "rule" }> => d.k === "rule" && !effectBad.has(d) && rels.get(d.head.rel)?.kind === "derived");
-  interp.demand = findDemand(interp, ruleDecls, ast.decls.flatMap((d) => (d.k === "check" || d.k === "when" || d.k === "watch" ? [d.body] : [])), rels, opts.most);
+  // `show` takes a query, or a value. A value that reads facts or the clock is shown as a query is: `value = total()`.
+  const values = new Map<Decl, Expr>();
+  if (ast.decls.some((d) => d.k === "show")) ast = { ...ast, decls: ast.decls.map((d) => {
+    if (d.k !== "show" || effectBad.has(d) || d.body.length !== 1) return d;
+    let it: BodyItem;
+    try { it = interp.normalize(d.body[0]); } catch { return d; /* reported with the query */ }
+    // `1 + 1 = 2` binds nothing, so it is true or false
+    if (it.k === "bind" && ![it.pat, it.e].some((e) => [...refs(e)].some((n) => !interp.globals.has(n)))) it = { k: "guard", e: { k: "binary", op: "==", l: it.pat, r: it.e, loc: it.loc }, loc: it.loc };
+    if (it.k !== "guard") return d;
+    if (!effects.rows.some((r) => r.context === "show" && r.loc === d.loc && r.effects.length)) { values.set(d, it.e); return d; }
+    const out: Decl = { ...d, body: [{ k: "bind", pat: { k: "var", name: "value", loc: d.loc }, e: it.e, loc: d.loc }] };
+    written.set(out, written.get(d) ?? d);
+    return out;
+  }) };
+  interp.demand = findDemand(interp, ruleDecls, ast.decls.flatMap((d) => (d.k === "check" || d.k === "when" || (d.k === "show" && !values.has(d)) ? [d.body] : [])), rels, opts.most);
   const analyse = (d: Extract<Decl, { k: "rule" }>) => {
       const norm = d.body.map((it) => interp.normalize(it));
       const posAtoms: { index: number; rel: string }[] = [];
@@ -685,52 +781,79 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
 
   // ---- pass 6: facts ----
   const facts: { rel: string; tuple: Value[]; loc: Loc }[] = [];
-  const byKey = new Map<string, { tuple: Value[]; loc: Loc }>(); // keyed relations: rel and key -> its fact
+  type ByKey = Map<string, { tuple: Value[]; loc: Loc }>; // keyed relations: rel and key -> its fact
+  const byKey: ByKey = new Map();
+  /** Whether a fact is one more. Throws if another has its key. */
+  const admit = (a: (typeof facts)[number], byKey: ByKey): boolean => {
+    const keys = rels.get(a.rel)!.keys;
+    if (!keys) return true;
+    const k = a.rel + "\u0001" + keys.map((i) => key(a.tuple[i])).join("\u0001");
+    const other = byKey.get(k);
+    if (other) {
+      if (tupleKey(other.tuple) === tupleKey(a.tuple)) return false; // the same row twice: a set holds it once
+      throw new FloorError(`'${a.rel}' has one row per ${keys.map((i) => rels.get(a.rel)!.cols[i]).join(" and ")}, but this fact repeats the key of the fact on ${lineOf(other.loc)}`, a.loc);
+    }
+    byKey.set(k, a);
+    return true;
+  };
+  const inCases: Atom[] = []; // facts whose values depend on the case
+  const rowOf = (a: Atom) => a.args.map((x) => {
+    const v = interp.eval(x, globalEnv, {});
+    interp.storable([v], x.loc);
+    return v;
+  });
   for (const d of ast.decls) {
     if (d.k !== "fact" || effectBad.has(d)) continue;
     for (const a of d.atoms) {
       attempt(() => {
         if (rels.get(a.rel)?.kind !== "base") return;
-        const tuple = a.args.map((x) => {
-          if (x.k === "wild") throw new FloorError(`Facts can't contain ${q("wild")}: every column needs a value`, x.loc);
-          const v = interp.eval(x, globalEnv, {});
-          if (isFn(v)) throw new FloorError("Facts can't store functions", x.loc);
-          return v;
-        });
-        const keys = rels.get(a.rel)!.keys;
-        if (keys) {
-          const k = a.rel + "\u0001" + keys.map((i) => key(tuple[i])).join("\u0001");
-          const other = byKey.get(k);
-          if (other) {
-            if (tupleKey(other.tuple) === tupleKey(tuple)) return; // the same row twice: a set holds it once
-            throw new FloorError(`'${a.rel}' has one row per ${keys.map((i) => rels.get(a.rel)!.cols[i]).join(" and ")}, but this fact repeats the key of the fact on ${lineOf(other.loc)}`, a.loc);
-          }
-          byKey.set(k, { tuple, loc: a.loc });
-        }
-        facts.push({ rel: a.rel, tuple, loc: a.loc });
+        const wild = a.args.find((x) => x.k === "wild");
+        if (wild) throw new FloorError(`Facts can't contain ${q("wild")}: every column needs a value`, wild.loc);
+        if (opts.inTest && isCase(a, opts.inTest.uses)) { inCases.push(a); return; }
+        const tuple = rowOf(a);
+        if (opts.inTest?.without(a.rel, tuple, a.loc)) return;
+        const f = { rel: a.rel, tuple, loc: a.loc };
+        // whether two facts clash depends on the case, if there are any
+        if (opts.inTest?.uses.length || admit(f, byKey)) facts.push(f);
       });
     }
   }
 
-  // ---- tests: their queries must make sense, and `without at N` must name an at block ----
-  const atTicks = new Set(ast.decls.flatMap((d) => (d.k === "at" ? [d.tick] : [])));
-  const checkTest = (items: TestItem[]) => {
-    for (const it of items) {
-      attempt(() => {
-        if (it.k === "without") {
-          if (!atTicks.has(it.tick)) throw new FloorError(`There is no 'at ${it.tick}' block to leave out`, it.loc);
-          checkTest(it.items);
-        } else {
-          const first = interp.plan(it.body, new Set());
-          // the second query of `leads to` and `only after` sees the first one's variables
-          const second = it.leadsTo?.body ?? it.after;
-          if (second) interp.plan(second, new Set(first.locals));
-        }
-      });
+  // ---- tests: their queries must make sense ----
+  for (const d of ast.decls) {
+    if (d.k !== "test") continue;
+    for (const it of d.items) {
+      // one that asks about other worlds is planned with theirs, at the end
+      if (it.k === "expect" && !asksOf(it.body).length) attempt(() => { if (timed(it.body)) planMoments(it.body, new Set(it.known), interp); else interp.plan(it.body as BodyItem[], new Set(it.known)); });
     }
+  }
+  // `without` must leave something out
+  const atTicks = new Set(ast.decls.flatMap((d) => (d.k === "at" ? [d.tick] : [])));
+  /** The program's facts that match a pattern. */
+  const matching = (a: Atom): string[] => {
+    const written = resolveAliases(lowerInput([{ k: "atom" as const, atom: a, loc: a.loc }], interp.constants, interp.events), interp.aliases);
+    const { atom } = nameInput(written, interp.functions, () => true)[0];
+    const info = rels.get(atom.rel);
+    if (!info) throw new FloorError(interp.unknownRel(atom.rel), a.loc);
+    if (info.arity !== atom.args.length) throw new FloorError(wrongColumns(atom.rel, info.arity, atom.args), a.loc);
+    return facts.filter((f) => {
+      if (f.rel !== atom.rel || opts.inTest?.own(f.loc)) return false;
+      const row = new TupleSet(info.arity);
+      row.add(f.tuple);
+      return interp.solutions([{ k: "atom", atom, loc: a.loc }], globalEnv, { db: { get: () => row } }).length > 0;
+    }).map((f) => rowKey(f.rel, f.tuple));
   };
-  for (const d of ast.decls) if (d.k === "test") checkTest(d.items);
-  {
+  const rowKey = (rel: string, row: Value[]) => `${rel}\u0001${tupleKey(row)}`;
+  const dropped = new Map<Atom, string[]>();
+  for (const it of new Set(worlds.flatMap((w) => w.without))) {
+    if (!it.facts) attempt(() => { if (!atTicks.has(it.tick!)) throw new FloorError(it.sceneName !== undefined ? `The program has no 'at' block called "${it.sceneName}" to leave out` : `There is no 'at ${it.tick}' block to leave out`, it.loc); });
+    for (const a of it.facts ?? []) attempt(() => {
+      const found = matching(a);
+      if (!found.length) throw new FloorError(`The program has no fact like this one to leave out${rels.get(a.rel)?.kind === "derived" ? `: '${a.rel}' comes from rules` : ""}`, a.loc);
+      dropped.set(a, found);
+    });
+  }
+  if (!opts.inTest) {
     const names = new Map<string, Loc>();
     for (const d of ast.decls) {
       if (d.k !== "test") continue;
@@ -745,7 +868,7 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
   // to date like any rule: a check's violations, a reaction's or a watch's answers. A
   // `when` then fires on the rows its view gained. Queries that use the clock as an
   // expression (`now`) can't be rules, so they are evaluated each tick instead.
-  const makeView = (of: "check" | "when" | "watch", id: number, body: BodyItem[], plan: Plan, loc: Loc): string | undefined => {
+  const makeView = (of: "check" | "when" | "show", id: number, body: BodyItem[], plan: Plan, loc: Loc): string | undefined => {
     if (bodyHas(body, (e) => e.k === "now")) return undefined;
     const name = `%${of}${id + 1}`;
     addRel({ name, arity: plan.locals.length, cols: [...plan.locals], kind: "derived", loc, view: { of, id } });
@@ -775,10 +898,10 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
         const id = whens.length;
         whens.push({ id, body: d.body, plan, block: d.block, loc: d.loc, src: header(d), view: makeView("when", id, d.body, plan, d.loc) });
       }
-      if (d.k === "watch") {
+      if (d.k === "show" && !values.has(d)) {
         const id = watches.length;
         const plan = interp.plan(d.body, new Set());
-        watches.push({ id, body: d.body, plan, src: frontend ? frontend.printQuery((written.get(d) as typeof d | undefined ?? d).body) : "", loc: d.loc, view: makeView("watch", id, d.body, plan, d.loc) });
+        watches.push({ id, body: d.body, plan, src: frontend ? frontend.printQuery((written.get(d) as typeof d | undefined ?? d).body) : "", loc: d.loc, view: makeView("show", id, d.body, plan, d.loc) });
       }
     });
   }
@@ -886,18 +1009,44 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     const next: CompiledProgram = { ...prog, interp, rules, strata: strataOf(rules, interp), hints: allHints(interp), unlist: (rel) => unlist(next, rel) };
     return next;
   };
+  const compiledWorlds = new Map<string, CompiledProgram>();
+  const world = (w: World): CompiledProgram => {
+    if (plain(w)) return prog;
+    const id = worldKey(w);
+    let p = compiledWorlds.get(id);
+    if (!p) {
+      // tests that leave out the same see the same world
+      const same = worlds.filter((x) => worldKey(x) === id);
+      const [{ test, given, uses, without: out }] = same;
+      const some = out.flatMap((x) => x.facts ?? []);
+      const left = new Set(some.flatMap((a) => (isCase(a, uses) ? [] : dropped.get(a) ?? [])));
+      // a fact the test adds stays, also if the program has the same one
+      const own = (loc: Loc) => loc.file === test.loc.file && given.some((d) => loc.offset >= d.loc.offset && loc.offset < d.loc.end);
+      const without = (rel: string, row: Value[], loc: Loc) => left.has(rowKey(rel, row)) && !own(loc);
+      p = compileProgram(inWorld(source, same), frontend, { ...opts, inTest: { without, own, uses, cases: some.filter((a) => isCase(a, uses)) } });
+      if (prog.steps !== undefined) p.steps = prog.steps;
+      compiledWorlds.set(id, p);
+    }
+    return p;
+  };
   const prog: CompiledProgram = {
-    ast, source, actorOnly, shown: formulas.shown, frontend, interp, catalog: interp.catalog, rels, strata, rules, facts, actors, interfaces,
+    ast, source, shown: formulas.shown, frontend, interp, catalog: interp.catalog, logs: events.received, ...(opts.offers ? { offers: opts.offers } : {}), rels, strata, rules, facts, actors, interfaces,
     spawns: ast.decls.filter((d): d is Extract<Decl, { k: "spawn" }> => d.k === "spawn"),
     ats: ast.decls.filter((d): d is Extract<Decl, { k: "at" }> => d.k === "at").sort((a, b) => a.tick - b.tick),
     whens, checks, watches,
-    shows: ast.decls.filter((d): d is Extract<Decl, { k: "show" }> => d.k === "show"),
+    shows: [...values].map(([d, e]) => ({ e, loc: d.loc })),
     tests: ast.decls.filter((d): d is Extract<Decl, { k: "test" }> => d.k === "test"),
     fns, types,
     pubs: new Set(source.decls.flatMap((d) => (d.pub && "name" in d ? [d.name] : []))),
     typing: { rels: new Map(), fields: new Map(), fns: new Map(), ctorOwner: new Map(), emits: new Map(), ctors: new Map() },
     warnings: [],
     hints: allHints(interp),
+    world,
+    asking: (question) => {
+      const p = compileProgram(withQuestion(source, question, interp), frontend, opts);
+      if (prog.steps !== undefined) p.steps = prog.steps;
+      return p;
+    },
     unlist: (rel) => unlist(prog, rel),
     effects,
     generics: { generics: generic.generics, instances: generic.instances },
@@ -905,20 +1054,65 @@ export function compileProgram(ast: Program, frontend: Frontend | null = null, o
     ...(opts.builtins ? { builtins: opts.builtins } : {}),
   };
 
+  if (opts.inTest?.uses.length) {
+    const { uses, cases, own } = opts.inTest;
+    const holes = uses.map((n) => interp.globals.get(`%${n}`) as Closure);
+    prog.cases = (values) => {
+      holes.forEach((f, i) => { f.constant = { value: interp.adopt(values[i]) }; });
+      interp.allow();
+      const left = new Set(cases.flatMap(matching)), byKey: ByKey = new Map();
+      const all = [...facts.filter((f) => own(f.loc) || !left.has(rowKey(f.rel, f.tuple))), ...inCases.map((a) => ({ rel: a.rel, tuple: rowOf(a), loc: a.loc }))];
+      return { ...prog, facts: all.filter((f) => admit(f, byKey)) };
+    };
+  }
+
   // ---- pass 9: types (reports only errors that will certainly happen) ----
   const typed = inferTypes(prog);
   if (typed.errors.length) throw new CompileErrors(dedupe(typed.errors.map((e) => inDefinition(e, generic))));
   prog.typing = typed.info;
   const declaredColumns = relationArgTypes(prog, generic);
   if (declaredColumns.length) throw new CompileErrors(declaredColumns);
-  prog.warnings = typed.warnings;
+  if (opts.offers) {
+    const wrong = checkOffers(source.decls, opts.offers, !!opts.listed);
+    if (wrong.length) throw new CompileErrors(wrong);
+  }
+  // what tests add has to make sense too, each in its own world
+  const seen = new Set<string>(), inTests: FloorError[] = [], problems: FloorError[] = [];
+  for (const w of worlds) {
+    if ((!w.given.length && !w.asks) || seen.has(worldKey(w))) continue;
+    seen.add(worldKey(w));
+    const inside = (e: FloorError) => !!e.loc && e.loc.file === w.test.loc.file && e.loc.offset >= w.test.loc.offset && e.loc.offset < w.test.loc.end;
+    try { inTests.push(...world(w).warnings.filter(inside)); } catch (e) {
+      if (!(e instanceof CompileErrors)) throw e;
+      problems.push(...e.errors.map((x) => (inside(x) ? x : new FloorError(`With what ${w.test.outside ? "the question" : "this test"} adds, the program doesn't compile: ${x.message}${x.loc ? ` (on ${lineOf(x.loc)})` : ""}`, w.test.loc, x.phase))));
+    }
+  }
+  if (!problems.length) for (const w of worlds) {
+    // a fact that neither the program nor the query knows of would change nothing: more likely, its name is misspelled
+    const read = namesOutsideFacts(w.test);
+    for (const a of new Set(w.given.flatMap((d) => (d.k === "fact" ? d.atoms : [])))) {
+      if (!rels.has(a.rel) && !interp.aliases.has(a.rel) && !read.has(a.rel)) problems.push(new FloorError(`${interp.unknownRel(a.rel).replace(/ Declare it with .*$/, "")} Nothing reads '${a.rel}', so this fact would change nothing`, a.loc, "check"));
+    }
+  }
+  if (problems.length) throw new CompileErrors(dedupe(problems.map((e) => {
+    // a name that would have to be the query's
+    const one = e.loc && worlds.some((w) => [w.asks, w.written[0]?.body[0]].some((x) => x?.k === "given" && x.setup.some((s) => e.loc!.offset >= s.loc.offset && e.loc!.offset < s.loc.end)));
+    return one && /^Unknown name '\w+'$/.test(e.message) ? new FloorError(`${e.message}. In the setup of another world, a name needs a value from the rest of the query, like ${/'(\w+)'/.exec(e.message)![1]} in [1, 2, 3]`, e.loc, "check") : e;
+  })));
+  const timelines = timelinesOf(prog);
+  for (const w of worlds) for (const it of w.expects) {
+    if (!asksOf(it.body).length) continue;
+    try { planMoments(compiledExpect(world(w), it).body, new Set(it.known), world(w).interp, timelines); } catch (e) { if (!(e instanceof FloorError)) throw e; problems.push(e); }
+  }
+  if (problems.length) throw new CompileErrors(dedupe(problems));
+  prog.warnings = [...typed.warnings, ...inTests].sort((a, b) => byPlace(a.loc, b.loc));
   return prog;
 }
 
 /** A library rule as people read it, without a keyword: `closure(r, x, z) if closure(r, x, y), r(y, z)`. */
 function libraryRule(lib: Extract<Decl, { k: "rule" }>, fe: Frontend | null): string {
   if (!fe) return lib.head.rel;
-  const text = fe.printHeader({ ...lib, asRelation: undefined, types: undefined } as Decl);
+  const text = fe.printHeader({ ...lib, types: undefined } as Decl);
   const kw = `${fe.word("rule")} `;
   return text.startsWith(kw) ? text.slice(kw.length) : text;
 }

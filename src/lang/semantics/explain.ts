@@ -13,6 +13,7 @@
 // that leaves no candidates, with the reason: no matching row, a `not` whose fact holds,
 // a condition that is false, an error.
 
+import { eventRows } from "./events.ts";
 import { FloorError, lineOf, type Loc } from "../core/errors.ts";
 import type { BodyItem, Expr } from "../core/model.ts";
 import { withParams } from "./generics.ts";
@@ -42,6 +43,7 @@ export type How =
   | { k: "state"; since: number; actor: string; messages: number[] } // actor state, as set by these messages of tick `since`
   | { k: "spawned"; since: number } // an actor's kind or constructor argument
   | { k: "clock" }
+  | { k: "event"; rel: string }
   | { k: "prev"; tick: number; why?: Why } // read with prev: it held at the end of `tick`
   // view: a check's, reaction's or watch's query. library: a library rule as the library writes it; loc is then where the program uses it
   | { k: "rule"; rule: number; src: string; loc: Loc; bindings: [string, Value][]; premises: Premise[]; view: boolean; library?: string }
@@ -60,7 +62,7 @@ export interface WhyNot {
   present: Tuple[];
   /** For an input relation: the last time a matching fact was there. */
   /** how a missing input fact went away; `replaced` is an insert into a keyed relation, `with` the row that took its key */
-  removed?: { tick: number; tuple: Tuple; by?: Origin; kind: "deleted" | "replaced" | "clock" | "state"; messages?: number[]; with?: Tuple };
+  removed?: { tick: number; tuple: Tuple; by?: Origin; kind: "deleted" | "replaced" | "clock" | "event" | "state"; messages?: number[]; with?: Tuple };
   input: boolean;
   rules: Miss[];
   /** For a relation with a min/max column: the row of the same group that holds a better value. */
@@ -103,12 +105,13 @@ export class Explainer {
   constructor(readonly prog: CompiledProgram, private readonly history: readonly TickRecord[]) {}
 
   private db(r: TickRecord): DbView {
-    const get = (rel: string) => r.derived.get(rel) ?? r.base.get(rel);
+    const get = (rel: string) => this.set(r, rel);
     // with undefined facts, `not` holds only of what is certainly false
     return r.undef.size ? polarView(get, possibleOf(get, r.undef)) : { get };
   }
 
   private set(r: TickRecord, rel: string): TupleSet | undefined {
+    if (this.prog.rels.get(rel)?.kind === "event") return eventRows(r, rel);
     return r.derived.get(rel) ?? r.base.get(rel);
   }
 
@@ -116,22 +119,13 @@ export class Explainer {
   factText(rel: string, t: Pattern): string {
     const info = this.prog.rels.get(rel);
     if (info?.view) return relLabel(this.prog, rel);
-    if (info?.kind === "prev" && this.prog.rels.get(info.of!)?.past?.op === "since") return `${relLabel(this.prog, rel)}${this.sinceVals(info.of!, t)}`;
     if (info?.kind === "prev") return `${relLabel(this.prog, rel)}(${t.map((v) => (v === null ? "_" : show(v))).join(", ")})`;
-    if (info?.past?.op === "since") return `${relLabel(this.prog, rel)}${this.sinceVals(rel, t)}`;
     if (info?.past) return `${relLabel(this.prog, rel)}(${t.map((v) => (v === null ? "_" : show(v))).join(", ")})`;
     const vals = t.map((v) => (v === null ? "_" : show(v)));
     const inst = info?.instance;
     const g = inst && this.prog.generics.generics.get(inst.of);
     if (inst && g) return `${inst.of}(${withParams(g, inst.shown, vals).join(", ")})`;
     return `${rel}(${vals.join(", ")})`;
-  }
-
-  /** The values of a `q since r` answer's variables: ` (c = @ana, t = 3)`. */
-  private sinceVals(rel: string, t: Pattern): string {
-    const h = this.prog.rels.get(rel)?.past;
-    if (h?.op !== "since" || !h.vars.length) return "";
-    return ` (${h.vars.map((n, i) => `${n} = ${t[i] === null ? "_" : show(t[i]!)}`).join(", ")})`;
   }
 
   private itemText(s: Step): string {
@@ -142,9 +136,7 @@ export class Explainer {
     }
     const past = s.k === "atom" || s.k === "not" ? this.prog.rels.get(s.rel)?.past : undefined;
     if (fe && past) {
-      const item: BodyItem = past.op === "since"
-        ? { k: "atom", atom: past.hold, since: past.from, loc: s.loc }
-        : { k: s.k as "atom" | "not", atom: { rel: past.of, args: (s as { args: Expr[] }).args, loc: s.loc }, past: past.op, loc: s.loc };
+      const item: BodyItem = { k: s.k as "atom" | "not", atom: { rel: past.once, args: (s as { args: Expr[] }).args, loc: s.loc }, once: true, loc: s.loc };
       try { return fe.printQuery([item]); } catch { /* below */ }
     }
     const prevOf = s.k === "atom" || s.k === "not" ? this.prog.rels.get(s.rel)?.of : undefined;
@@ -209,6 +201,7 @@ export class Explainer {
   private inputHow(rel: string, tuple: Tuple, r: TickRecord): How {
     const info = this.prog.rels.get(rel)!;
     if (info.kind === "clock") return { k: "clock" };
+    if (info.kind === "event") return { k: "event", rel };
     const k = tupleKey(tuple);
     let since = r.tick;
     while (since > 0 && this.history[since - 1].base.get(rel)?.hasKey(k)) since--;
@@ -219,7 +212,7 @@ export class Explainer {
       const messages = at.messages.flatMap((m, i) => (m.to.id === actor && m.status === "handled" ? [i] : []));
       return { k: "state", since, actor, messages };
     }
-    if (info.kind === "kind" || info.owner) return { k: "spawned", since };
+    if (info.kind === "kind") return { k: "spawned", since };
     if (since === 0) {
       const f = this.prog.facts.find((f) => f.rel === rel && tupleKey(f.tuple) === k);
       if (f) return { k: "fact", loc: f.loc };
@@ -341,11 +334,11 @@ export class Explainer {
     if (undef.length) out.undef = undef;
     if (info.kind !== "derived") {
       for (let t = r.tick - 1; t >= 0; t--) {
-        const before = this.matching(this.history[t].base.get(rel), pattern);
+        const before = this.matching(this.set(this.history[t], rel), pattern);
         if (!before.length) continue;
         const gone = before[0];
         const at = this.history[t + 1];
-        if (info.kind === "clock") out.removed = { tick: t + 1, tuple: gone, kind: "clock" };
+        if (info.kind === "clock" || info.kind === "event") out.removed = { tick: t + 1, tuple: gone, kind: info.kind };
         else if (info.kind === "state") {
           const actor = (gone[0] as Ref).id;
           const messages = at.messages.flatMap((m, i) => (m.to.id === actor && m.status === "handled" ? [i] : []));
@@ -565,6 +558,7 @@ export function formatWhy(w: Why, indent = ""): string {
   switch (how.k) {
     case "fact": lines.push(`${head}  — a fact (${lineOf(how.loc)})`); break;
     case "clock": lines.push(`${head}  — the clock`); break;
+    case "event": lines.push(`${head}  — ${how.rel === "received" ? "a message handled" : how.rel === "emitted" ? "emitted" : "why it was rejected,"} this tick`); break;
     case "prev":
       lines.push(`${head}  — it held at the end of tick ${how.tick}`);
       if (how.why) lines.push(formatWhy(how.why, indent + "    "));
@@ -591,6 +585,7 @@ export function formatWhyNot(w: WhyNot): string {
   if (w.input) {
     const r = w.removed;
     if (r?.kind === "clock") return `${w.text} is not there: the clock moved on at tick ${r.tick}`;
+    if (r?.kind === "event") return `${w.text} is not there: it was at tick ${r.tick - 1}, and an event holds for one tick`;
     if (r?.kind === "state") return `${w.text} is not there: the actor's state changed at tick ${r.tick}`;
     if (r?.kind === "replaced") return `${w.text} is not there: ${w.rel}(${r.with!.map(show).join(", ")}) replaced it at tick ${r.tick}${r.by ? `, inserted by ${r.by.from}` : ""}`;
     if (r) return `${w.text} is not there: it was deleted at tick ${r.tick}${r.by ? ` by ${r.by.from}` : ""}`;

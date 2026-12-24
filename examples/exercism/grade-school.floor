@@ -1,32 +1,24 @@
 // Grade School: who is in which grade? A student can be enrolled only once.
 
-relation enrolled(school key, student key, grade)
-
 actor School() {
-  pub on add(student, grade) if enrolled[self, student] = None {
-    insert enrolled(self, student, grade)
-  }
-  pub on add(student, grade) {
-    emit refused(student, grade)
-  }
+  // The table is the school's own, so a second request in one tick sees what the first did.
+  pub relation enrolled(student key, grade)
+
+  pub on add(student, grade) if enrolled[student] != None { emit print("{student} is in a grade already") }
+  pub on add(student, grade) { insert enrolled(student, grade) }
 }
 spawn @school is School()
 
-// By grade, and by name within a grade.
-fn roster() ! reads is
-  [[grade, student] for enrolled(@school, student, grade)].sort().map(name_of)
+fn roster() ! reads is [[grade, name] for School.enrolled(@school, name, grade)].sort().map(([_, name]) => name)
+fn in_grade(grade) ! reads is [name for School.enrolled(@school, name, grade)]
 
-fn name_of([_, student]) is student
-
-fn in_grade(grade) ! reads is [student for enrolled(@school, student, grade)]
-
-scene "Jim" { @school <- add("Jim", 3) }
-scene "Anna" { @school <- add("Anna", 2) }
-scene "Barb" { @school <- add("Barb", 3) }
-scene "Jim again" { @school <- add("Jim", 1) }
-
-test "grade school" {
+test "sorts by grade, and then by name" {
+  at 1 { @school <- add("Jim", 3), @school <- add("Anna", 2), @school <- add("Barb", 3) }
   expect roster() = ["Anna", "Barb", "Jim"]
   expect in_grade(3) = ["Barb", "Jim"]
+}
+test "enrolls a student only once" {
+  at 1 { @school <- add("Jim", 3), @school <- add("Jim", 1) }
+  expect in_grade(3) = ["Jim"]
   expect in_grade(1) = []
 }

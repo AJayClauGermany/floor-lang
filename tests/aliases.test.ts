@@ -14,25 +14,29 @@ const errors = (src: string): string[] => {
 const rows = (rt: Runtime, q: string, tick?: number) => rt.query(q, tick).rows.map((r) => r.map(show).join(" ")).sort();
 
 const src = `
-relation friends(a, b)
+relation friends = P.friends
 relation friends_with = friends
 relation pals = friends_with
-relation in_cart(item key, qty)
-relation basket = in_cart
+relation basket = P.in_cart
 fact @ana.friends_with(@cara), friends(@ben, @ana)
 rule a.knows_of(c) if a.pals(b), b.friends_with(c), a != c
 actor P() {
+  pub relation friends(b)
+  pub relation in_cart(item key, qty)
   pub on befriend(o) {
     if self.friends_with(o) { emit already(o) } else { insert self.friends_with(o) }
   }
   pub on unfriend(o) { delete pals(self, o) }
-  pub on add(item) { insert basket(item, basket[item].getOr(0) + 1) }
+  pub on add(item) { insert basket(self, item, in_cart[item].getOr(0) + 1) }
 }
+spawn @ana = P()
+spawn @ben = P()
 spawn @cara = P()
+spawn @dov = P()
 at 1 { @cara <- befriend(@dov)  @cara <- add("pear") }
 at 2 { @cara <- befriend(@dov)  @cara <- add("pear") }
 at 3 { @cara <- unfriend(@dov) }
-watch a.friends_with(b)
+show a.friends_with(b)
 test "aliases" {
   expect @cara.pals(@dov) at 2
   expect not friends(@cara, _)
@@ -47,13 +51,13 @@ describe("relation aliases", () => {
     expect(rows(rt, "a.pals(b)", 2)).toEqual(["@ana @cara", "@ben @ana", "@cara @dov"]);
     expect(rows(rt, "knows_of(a, c)", 2)).toEqual(["@ana @dov", "@ben @cara"]);
     expect(rows(rt, "friends_with(@cara, x)", 3)).toEqual([]);
-    expect(rows(rt, "basket(i, n)", 2)).toEqual(['"pear" 2']);
+    expect(rows(rt, "basket(who, i, n)", 2)).toEqual(['@cara "pear" 2']);
     expect(rt.history[2].effects.map((e) => e.name)).toEqual(["already"]);
-    expect(rt.relation("friends", 1).length).toBe(3);
+    expect(rt.relation("P.friends", 1).length).toBe(3);
   });
 
   it("work in the console, why, watches and tests", () => {
-    expect(show(rt.evalExpr("basket[\"pear\"]", 2))).toBe('Some(2)');
+    expect(show(rt.evalExpr("basket[@cara, \"pear\"]", 2))).toBe('Some(2)');
     expect(formatWhy(rt.why("@cara.pals(x)", 2)[0])).toContain("inserted at tick 1 by @cara");
     expect(rt.prog.watches[0].src).toBe("a.friends_with(b)");
     expect(formatTests(Floor.test(src))).not.toMatch(/fail/i);
@@ -75,7 +79,7 @@ describe("relation aliases", () => {
     expect(errors("fn f(x) = x\nrelation g = f")).toEqual(["'f' is a function; only a relation can have an alias"]);
     expect(errors("relation g = f\nrelation g = h\nfact f(1)")).toEqual(["'g' is made an alias twice"]);
     expect(errors("relation a = b\nrelation b = a\nfact a(1)")[0]).toMatch(/^Aliases go round in a circle: a = b = a/);
-    expect(errors("relation f(a, b)\nrelation friends_with = f\nwatch frends_with(x, y)")).toEqual(["Unknown relation 'frends_with'. Did you mean 'friends_with'?"]);
+    expect(errors("relation f(a, b)\nrelation friends_with = f\nshow frends_with(x, y)")).toEqual(["Unknown relation 'frends_with'. Did you mean 'friends_with'?"]);
   });
 
   describe("with columns in another order", () => {
@@ -86,14 +90,9 @@ relation kid_of = child_of
 relation same(p, child) = parent(p, child)
 fact parent("Ada", "Ben"), "Cy".child_of("Ben")
 rule c.grandchild_of(g) if c.child_of(p), p.kid_of(g)
-actor Registry() {
-  pub on adopt(c, p) { if not c.child_of(p) { insert c.child_of(p) } }
-  pub on disown(c) { delete child_of(c, _) }
-}
-spawn @reg = Registry()
-at 1 { @reg <- adopt("Dee", "Cy") }
-at 2 { @reg <- disown("Ben") }
-watch c.child_of(p)
+at 1 { if not "Dee".child_of("Cy") { insert "Dee".child_of("Cy") } }
+at 2 { delete child_of("Ben", _) }
+show c.child_of(p)
 `;
     const rt = Floor.run(family);
 
@@ -112,7 +111,7 @@ watch c.child_of(p)
 
     it("explain facts through the alias", () => {
       expect(formatWhy(rt.why('"Cy".kid_of(p)', 0)[0])).toContain('parent("Ben", "Cy")');
-      expect(formatWhy(rt.whyFact("child_of", ["Dee", "Cy"], 1))).toContain("inserted at tick 1 by @reg");
+      expect(formatWhy(rt.whyFact("child_of", ["Dee", "Cy"], 1))).toContain("inserted at tick 1");
     });
 
     it("print as written, in every preset", () => {
@@ -133,8 +132,8 @@ watch c.child_of(p)
       expect(errors(base + "relation child_of(c, p) = parent(c, c)")[0]).toMatch(/'p' is left out$/);
       expect(errors(base + "relation child_of(c, c) = parent(c, c)")).toEqual(["'child_of' has two columns called 'c'"]);
       expect(errors(base + "relation one(a) = parent(a)")).toEqual(["'parent' has 2 columns, but here it has 1"]);
-      expect(errors(base + "relation child_of(c, p) = parent(p, c)\nwatch child_of(x)")).toEqual(["'child_of' has 2 columns, but here it has 1"]);
-      expect(errors("relation r(k key, v)\nrelation s(v, k) = r(k, v)\nwatch x = s[1]")[0]).toMatch(/look rows up with r\[…\]/);
+      expect(errors(base + "relation child_of(c, p) = parent(p, c)\nshow child_of(x)")).toEqual(["'child_of' has 2 columns, but here it has 1"]);
+      expect(errors("relation r(k key, v)\nrelation s(v, k) = r(k, v)\nshow x = s[1]")[0]).toMatch(/look rows up with r\[…\]/);
       expect(() => DEFAULT_SYNTAX.parse("relation child_of(c: Number, p) = parent(p, c)")).toThrow(/can't declare types or keys/);
     });
   });

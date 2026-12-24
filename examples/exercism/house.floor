@@ -1,6 +1,6 @@
 // House: this is the house that Jack built, one verse longer each time.
 
-fn story() is [
+let story is [
   ["house that Jack built.", ""],
   ["malt", "lay in"],
   ["rat", "ate"],
@@ -18,7 +18,7 @@ fn story() is [
 fn tale([[house, _]]) is house
 fn tale([[who, did], ...earlier]) is "{who} that {did} the {tale(earlier)}"
 
-fn verse(n) is "This is the {story().take(n).reverse().tale()}"
+fn verse(n) is "This is the {story.take(n).reverse().tale()}"
 fn recite(from_verse, to_verse) is range(from_verse, to_verse + 1).map(verse)
 
 test "the house" {

@@ -59,8 +59,8 @@ never "{who}'s balance would drop to {b}" if balance(who, b), b < 0
 // Interfaces are relations too: Account(a) lists every account.
 rule accounts(n) if n = len([a for Account(a)])
 
-watch balance(who, b)
-watch richest(who)
+show balance(who, b)
+show richest(who)
 
 at 1 "Pay day" {
   for Account(a) { a <- deposit(100) }

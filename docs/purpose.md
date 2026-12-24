@@ -11,9 +11,9 @@ The iterated prisoner's dilemma is the starting point. These five examples test 
 - **Functions** describe a relationship through an expression. Given the same moves, a pure payoff function always returns the same score.
 - **Logic** describes relationships through facts and rules. Given a snapshot of the match, a query can find every unprovoked defection without changing the match.
 - **Actors** give changes an owner and a cause. A player handles a message, updates its own score and chooses its next move. The message and tick tell us where to look when a score changes unexpectedly.
-- **Reactivity** lets the programmer declare what to observe. A `watch` follows the score; a `when` reacts to a newly matching row. The runtime tracks dependencies. The player never needs a list of listeners or a call to notify them.
+- **Reactivity** lets the programmer declare what to observe. A `show` follows the score; a `when` reacts to a newly matching row. The runtime tracks dependencies. The player never needs a list of listeners or a call to notify them.
 
-The definitions stay fixed even as the answers change between ticks. Different machines can share the same rules and read the same immutable snapshot without coordinating writes during a query. Coordination belongs at the boundary where changes become visible. In the prototype, [actor-only checking](language.md#actor-only-checking) enforces ownership for named scenes and can be enabled elsewhere. Without it, numbered input blocks and handlers can also write shared tables.
+The definitions stay fixed even as the answers change between ticks. Different machines can share the same rules and read the same immutable snapshot without coordinating writes during a query. Coordination belongs at the boundary where changes become visible. So [an actor changes only what is its own](language.md#who-may-change-what), its state and its tables, and asks for anything else with a message. Facts outside actors are a world that none of them changes.
 
 ## Language and runtime
 
@@ -58,7 +58,7 @@ Keep the ballot ID through aggregation: `len([1 for rank(i, c, 0)])` counts firs
 
 ### 3. Storytelling
 
-[The Lighthouse](../examples/05-story.floor) already separates a report from what a character believes. Named scenes, past-time rules, `warn` and `never` check continuity. `without "Ben comes to help"` removes that input without moving the other scenes and shows why Dov learned the secret. The author decides which contradictions are impossible and which are interesting.
+[The Lighthouse](../examples/05-story.floor) already separates a report from what a character believes. Named scenes, past-time rules, `warn` and `never` check continuity. `without "Ben comes to help"` removes that input without moving the other scenes and shows why Dov learned the secret. A test can also [put another scene in its place](language.md#a-setup-of-its-own). The author decides which contradictions are impossible and which are interesting.
 
 Checking a written sequence works better than finding one. To explore a missing scene, supply a finite set of candidate actions and ask which preserve continuity **and** reach the intended ending. Show the first conflicting scene in a rejected version. This is a planning problem shared with puzzles, not a request for a prose generator.
 
@@ -76,9 +76,11 @@ Change one clue and show a second solution if uniqueness breaks. Count distinct 
 
 ## Recommended priorities
 
+**What the five lack today, and what could be cut to make room,** is in [A smaller core](core.md).
+
 These are experiments, not changes to the [roadmap's recorded decisions or status](relation-roadmap.md#progress). The first three are done: [what they showed](experiments.md).
 
-1. **Make a counterexample easy to reproduce.** *Done with ordinary relations, for all three.* Start with the dilemma above, a strategy that fails late, and the voting profile. Use ordinary relations and existing temporal tests first. Prioritize [events as facts](foundations.md#33-events-as-facts) where manual logging repeats. A delivered `play` request is not itself the chosen move. Check that repeated identical actions remain distinguishable and a rejected tick produces no committed action.
+1. **Make a counterexample easy to reproduce.** *Done with ordinary relations, for all three.* Start with the dilemma above, a strategy that fails late, and the voting profile. Use ordinary relations and existing temporal tests first. Where manual logging repeats, [`received`](language.md#events) says what was handled. A delivered `play` request is not itself the chosen move. Check that repeated identical actions remain distinguishable and a rejected tick produces no committed action.
 2. **Bring host-driven comparisons forward.** Stopping on an observation is done ([stage 6a](relation-roadmap.md#6a-iterative-refinement-and-convergence)). *So is the [host experiment](experiments.md#varying-one-input).* It varies one input at a time, stops on a matching observation, inactivity or a budget, and reports which occurred. Replay a failing run from its inputs. Compare batch summaries with individual runs and measure the cost of retaining every tick before changing history storage.
 3. **Measure aggregation before adding array features.** *Done: [rows or counts](experiments.md#counting-ballots) are quick enough without new notation.* Extend the [array comparison](relation-roadmap.md#array-programming-comparison) with ballots and repeated games. Compare lists, indexed rows and grouped counts against a direct tally, including duplicate ballots and tied outcomes. Measure time and memory as input size grows. Use the results to decide whether [counting rows](relation-roadmap.md#12-defaults-that-now-stand) needs new notation or better library support.
 4. **Move up the finite part of [stage 6](relation-roadmap.md#6-constraint-propagation).** *Done for whole numbers, within a query and through rules too large to list; [scene choices](experiments.md#one-row-for-each-world) and [strategy histories](experiments.md#a-strategy-that-fails-late) work as lists of candidates, which aren't narrowed.* Count candidates before optimizing. Compare pruned search with exhaustive small puzzles, strategy histories and scene choices. Require the same witnesses and solution sets, fewer candidates, and an explicit incomplete result on cutoff. Keep general solver integration optional.

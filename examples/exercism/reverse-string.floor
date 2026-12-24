@@ -1,9 +1,10 @@
 // Reverse String.
 
-fn reversed(s) is s.split("").reverse().join()
+fn reversed(s) is s.chars().reverse().join()
 
 test "reversed" {
   expect reversed("") = ""
   expect reversed("Ramen") = "nemaR"
   expect reversed("I'm hungry!") = "!yrgnuh m'I"
+  expect reversed("Würstchenstand") = "dnatsnehctsrüW"
 }

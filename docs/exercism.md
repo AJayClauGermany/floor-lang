@@ -2,7 +2,7 @@
 
 [Exercism's shared problem set](https://github.com/exercism/problem-specifications) is a list of small tasks that people solve in every language. This page uses it to test Floor. Can Floor do ordinary things, and does the result read naturally to someone who didn't write it? The solutions are in [examples/exercism](../examples/exercism). They are for this repository, not for publishing on Exercism.
 
-**Floor can do most of it.** 74 of the 139 current exercises are solved. Exercism's own test data passes in 1,179 of 1,184 cases across 72 of them, and the [five that fail](#the-five-cases-that-fail) are limits of the language. The other two (`react`, `robot-name`) have no data that fits, so they have only their own tests. The median solution is 9 lines.
+**Floor can do most of it.** 74 of the 139 current exercises are solved. Exercism's own test data passed in 1,179 of 1,184 cases across 72 of them. Of the [five that failed](#the-five-cases-that-failed), three pass now. The other two (`react`, `robot-name`) have no data that fits, so they have only their own tests. The median solution is 9 lines.
 
 **The one to fix first was the list comprehension.** It looked like Python's and meant something else. Two of these solutions were wrong at first because of it, though they were written with the reference open. It has been [fixed since](list-comprehensions.md).
 
@@ -16,8 +16,8 @@ These show the range. The question for each is whether you can follow it without
 | [matching-brackets](../examples/exercism/matching-brackets.floor), [bowling](../examples/exercism/bowling.floor) | List patterns. Is a name used twice clearly "the same value"? |
 | [raindrops](../examples/exercism/raindrops.floor), [anagram](../examples/exercism/anagram.floor) | Method chains |
 | [saddle-points](../examples/exercism/saddle-points.floor), [relative-distance](../examples/exercism/relative-distance.floor) | Rules, `forall` and `min` columns |
-| [game-of-life](../examples/exercism/game-of-life.floor), [react](../examples/exercism/react.floor) | Time: `prev`, scenes and `when` |
-| [bank-account](../examples/exercism/bank-account.floor), [circular-buffer](../examples/exercism/circular-buffer.floor) | Actors, blocks and `=>` transitions |
+| [game-of-life](../examples/exercism/game-of-life.floor), [react](../examples/exercism/react.floor) | Time: `prev`, named `at` blocks and `when` |
+| [bank-account](../examples/exercism/bank-account.floor), [circular-buffer](../examples/exercism/circular-buffer.floor) | Actors, and tests with [a setup of their own](language.md#a-setup-of-its-own) |
 | [poker](../examples/exercism/poker.floor), [word-count](../examples/exercism/word-count.floor), [say](../examples/exercism/say.floor) | Where it starts to strain |
 
 ## What reads well
@@ -28,47 +28,42 @@ These show the range. The question for each is whether you can follow it without
 - **Method chains.** `phrase.words().map(initial).join().upper()` reads in the order it happens, and your own functions fit in the chain.
 - **Tests beside the code.** They were often the quickest explanation of a program.
 
-## What gets in the way
+## What got in the way
 
-In order of how much each would mislead a reader. The programs below are checked with the rest of the docs, so this page fails the tests when one of them stops being true.
+In order of how much each misled a reader. Most of it has been fixed since, and the solutions use what came of it. The programs below are checked with the rest of the docs, so this page fails the tests when one of them stops being true.
 
 ### 1. A comprehension over a list wasn't a list comprehension
 
-**Fixed:** `[x * 2 for x in [3, 1, 3]]` is now `[6, 2, 6]`. See [why and how](list-comprehensions.md). What it was:
+**Fixed:** `[x * 2 for x in [3, 1, 3]]` is now `[6, 2, 6]`. See [why and how](list-comprehensions.md). It had one element for each distinct *solution*, sorted by its variables, so it dropped repeats and changed the order. The first `sum-of-multiples` here counted 15 twice for that reason. The first `perfect-numbers` relied on repeats going away, called 6 abundant, and still passed the tests in its file.
 
-It had one element for each distinct *solution*, sorted by its variables. So it dropped repeats, changed the order, and could still give the same value twice:
+### 2. Text was awkward
 
-```floor sketch
-test "a comprehension over a list" {
-  expect [c for c in "hello".split("")] = ["e", "h", "l", "o"]   // sorted, and one l
-  expect [x * 2 for x in [3, 1, 3]] = [2, 6]
-  expect [n for f in [3, 5], n in [15]] = [15, 15]                // one for each f and n
+**Fixed:** a text has helpers with names. 30 of the 74 solutions contained `.split("")`, six wrote their own `replace`, `spaces` or `repeat`, and five spelled out `"0123456789"` to recognize a digit:
+
+```floor
+test "text" {
+  expect "Zoë 👍🏽".chars() = ["Z", "o", "ë", " ", "👍🏽"]
+  expect "a-b-c".replace("-", " ") = "a b c"
+  expect str(7).pad_left(3, "0") = "007"
+  expect ["7", "x"].map(digit) = [Some(7), None]
 }
 ```
 
-That is right for a query over a relation, which has no order or repeats, and is still what one gives. The first `sum-of-multiples` here counted 15 twice, for the last reason. The first `perfect-numbers` relied on repeats going away, called 6 abundant, and still passed the tests in its file.
+A character is what a reader sees as one, however it is stored, so `reversed` now passes Exercism's two cases with combining characters.
 
-Many of the solutions use `map` and `filter` because of this. Seven have been rewritten.
+### 3. Failure had no shared form
 
-### 2. Text is awkward
+**Fixed:** `Result` is built in, next to `Option`. Seven solutions declared their own `Ok` and `Error`. Both can be changed inside with `map`, and followed by another step that may fail with `and_then`. `or_error` makes a `Result` of an `Option`, as in `number(text).or_error("not a number")`:
 
-A string isn't a list, and little works on it directly. 30 of the 74 solutions contain `.split("")`, and 15 of them `.join()`. There is no way to replace, slice, repeat or pad text, find a position, test an ending, or get a character's code:
-
-```floor error
-show "Floor".take(3)
+```floor
+fn half(n: Number): Result(Number, String) is if n % 2 = 0 then Ok(n / 2) else Error("{n} is odd")
+test "steps that may fail" {
+  expect Some(3).map(n => n + 1) = Some(4)
+  expect half(12).and_then(half).and_then(half) = Error("3 is odd")
+}
 ```
 
-*To decide:* let list functions and patterns work on strings, or add `chars`, `replace`, `slice`, `repeat`, `pad`, `endsWith` and `isDigit`. Five solutions spell out `"0123456789"` to recognize a digit, because `number("x")` is an error and not `None`.
-
-### 3. Failure has no shared form
-
-Seven solutions declare their own `type … is Ok(…) | Error(why)`. `Option` can be matched or given a default, but not mapped, so [space-age](../examples/exercism/space-age.floor) needs a whole `match` to divide by a number that might be missing:
-
-```floor error
-show Some(3).map(n => n + 1)
-```
-
-Seven solutions use `getOr` with a value that can never be used, such as `row.nth(c).getOr(0)`. A reader can't tell that from a real default. *To decide:* a built-in `Result`, `map` and `then` for both, and a lookup that is an error when it misses.
+*Still open:* solutions use `getOr` with a value that can never be used, such as `row.nth(c).getOr(0)`. A reader can't tell that from a real default. A lookup that is an error when it misses would say so.
 
 ### 4. A rule can't be given an input
 
@@ -78,63 +73,55 @@ A function takes arguments. A rule doesn't: it sees one fixed world. So the ten 
 rule longer(words, w) if w in words, len(w) > 3
 ```
 
-This decides which half of the language you write in. 51 solutions have no rules, actors or facts at all, sometimes only because an exercise starts with an argument. *To decide:* a way to ask a rule about given facts, such as "`change` when the till is this".
+This decides which half of the language you write in. 51 solutions have no rules, actors or facts at all, sometimes only because an exercise starts with an argument. *To decide:* a way to ask a rule about given facts, such as "`change` when the till is this" ([later](questions.md#later)).
 
-### 5. Recursion stops after 850 to 900 calls
+### 5. Recursion stopped after 850 to 900 calls
 
-There are no loops, and recursion is the natural way to write them. A tail call counts like any other, and [prime-factors](../examples/exercism/prime-factors.floor) fails on 93819012551 for this reason. *To decide:* make tail calls free, or raise the limit. (The error now names the limit as well as asking whether the function calls itself forever.)
+**Fixed for loops:** a call that is the last thing a function does takes its place, so a loop written as a function needs no more room for a million rounds than for one. [prime-factors](../examples/exercism/prime-factors.floor) finds the factors of 93819012551. A function that never ends is stopped by a limit on calls, which the host sets.
 
-### 6. Every list with positions starts with a helper
+*Still there:* calls that wait for the one inside them, as in `1 + steps(n / 2)`, still run out of room after several hundred. The error says how to write it instead.
 
-Nine solutions pair a list with `range(0, len(xs))`, six of them through their own `numbered` or `indexed`. Others define `windows`, `replace` and `spaces`. *To decide:* add these to `unstable_lists`.
+### 6. Every list with positions started with a helper
 
-### 7. A pair isn't a type, and a lambda can't open one
+**Fixed:** `xs.numbered(1)` and `xs.windows(2)`. Nine solutions paired a list with `range(0, len(xs))`, six of them through their own helper.
 
-`zip` makes pairs, but `[a, b]` is a list of any length. So `fn differ([a, b])` warns that it doesn't handle `[]`, and most of the warnings in this folder are of that kind. A lambda takes only names, so the function also needs a name of its own:
+### 7. A pair wasn't a type, and a lambda couldn't open one
 
-```floor error
+**Fixed:** `[Number, String]` is a list of exactly those two, which `zip` and `numbered` give, and a lambda takes any pattern a clause does:
+
+```floor
 show zip([1, 2], [3, 4]).map(([a, b]) => a * b)
 ```
 
-`xs.map(_ => 0)` isn't accepted either. *To decide:* patterns in lambdas, and a fixed-length list type.
+A function that opens a list still warns that it doesn't handle `[]` when nothing says how long the list is.
 
 ### 8. Two messages in one tick can both pass a check
 
-A handler reads tables as they were when the tick began. A guard such as `if enrolled[self, student] = None` therefore lets the same student in twice, and the second replaces the first:
+A handler read tables as they were when the tick began. A guard such as `if enrolled[student] = None` therefore let the same student in twice, and the second replaced the first. Keeping the list in the actor's state avoided it, but nothing said so.
+
+**Fixed.** A table now [belongs to an actor](language.md#who-may-change-what), and the actor sees its own changes at once, as it does with state:
 
 ```floor
-relation enrolled(school key, student key, grade)
 actor School() {
-  pub on add(student, grade) if enrolled[self, student] = None { insert enrolled(self, student, grade) }
+  pub relation enrolled(student key, grade)
+  pub on add(student, grade) if enrolled[student] = None { insert enrolled(student, grade) }
   pub on add(_, _) { }
 }
 spawn @school is School()
-scene "Twice" { @school <- add("Jim", 3), @school <- add("Jim", 1) }
-test "the second one wins" { expect enrolled(@school, "Jim", 1) }
+at "Twice" { @school <- add("Jim", 3), @school <- add("Jim", 1) }
+test "the first one wins" { expect School.enrolled(@school, "Jim", 3) }
 ```
 
-This follows from snapshot reads, but nothing at the guard shows it. [grade-school](../examples/exercism/grade-school.floor) is written this way and passes only because each scene adds one student. The actor's own state would be safe. *To decide:* warn when a handler inserts a row that its own guard looked up.
+[grade-school](../examples/exercism/grade-school.floor) is written that way.
 
 ### 9. Smaller things
 
-- **No constants.** 11 solutions have a function without arguments, such as `fn alphabet() is …`.
-- **No "either" pattern.** `match n { 1 | 2 => … }` is an error, so [protein-translation](../examples/exercism/protein-translation.floor) uses guards.
-- **Constructors have no order.** `Low < High` is an error, so [poker](../examples/exercism/poker.floor) ranks hands with the bare numbers 0 to 8.
-- **Whole-number division** is `floor(a / b)` every time.
+Fixed: constants (`let alphabet is …`), either-patterns (`"UUU" | "UUC"`), an order for constructors (`Low < High`), whole-number division (`div(a, b)`), `forall [i, x] in …`, and `\r`, `\u{…}` and `1e3`.
+
+Still there:
+
 - **A function can't build a table.** [word-count](../examples/exercism/word-count.floor) returns a list of pairs. Record fields can't be computed, or start with a capital.
-- **Tests can't see `emit`.** [bank-account](../examples/exercism/bank-account.floor) records refusals as facts so that a test can check them.
-- **`forall [i, x] in …`** isn't accepted, though `forall i in …` is.
 - **`=>` in a handler** needs a record written out, not an `if` or a call that gives one.
-- **`\r`, `\u…` and `1e3`** can't be written.
-
-One was a bug, fixed since. A rule's *variable* was taken for a function of the same name when the checker looked for cycles, so this didn't compile:
-
-```floor
-relation worth(letter key, value)
-fn points(letter) ! reads is worth[letter].getOr(0)
-fact tile("A", 1)
-rule worth(letter, points) if tile(letter, points)
-```
 
 ## Idioms to choose between
 
@@ -148,13 +135,13 @@ I had to pick one of these each time. If a pick is wrong, it's better to say so 
 | Asking about an actor | Public state, read by rules | A reply to `sender`, which arrives a tick later and needs an actor to receive it |
 | A row in a table | A list, `[value, letters]` | A record, which names its parts but takes more room |
 
-## The five cases that fail
+## The five cases that failed
 
-| Exercise | Case | Why |
-|---|---|---|
-| armstrong-numbers | 2 numbers of more than 30 digits | Numbers are 64-bit floats, and lose digits past about 16 without saying so |
-| prime-factors | A six-digit prime factor | [Recursion depth](#5-recursion-stops-after-850-to-900-calls) |
-| reverse-string | 2 with combining characters | `split("")` splits by UTF-16 unit, not by visible character |
+| Exercise | Case | Why | Now |
+|---|---|---|---|
+| armstrong-numbers | 2 numbers of more than 30 digits | Numbers are 64-bit floats, and lose digits past about 16 without saying so | Still fails |
+| prime-factors | A six-digit prime factor | [Recursion depth](#5-recursion-stopped-after-850-to-900-calls) | Passes |
+| reverse-string | 2 with combining characters | `split("")` split by UTF-16 unit, not by visible character | Passes |
 
 ## What was left out
 
@@ -163,7 +150,7 @@ I had to pick one of these each time. If a pick is wrong, it's better to say so 
 - **More of the same**, with nothing new to learn expected: affine-cipher, atbash-cipher, bottle-song, complex-numbers, crypto-square, custom-set, darts, difference-of-squares, dnd-character, eliuds-eggs, food-chain, hello-world, high-scores, isbn-verifier, killer-sudoku-helper, line-up, list-ops, matrix, rail-fence-cipher, the four resistor-colors, series, simple-cipher, square-root, strain, sublist, swift-scheduling, transpose, twelve-days.
 - **Bigger, and worth trying next:** book-store, camicia, forth, go-counting, ocr-numbers, pov, prism, satellite, sgf-parsing, state-of-tic-tac-toe, zipper.
 - **Search.** [zebra-puzzle](../examples/exercism/zebra-puzzle.floor) works, because its clues are written in an order that rules things out early. The same matters for alphametics: `SEND + MORE = MONEY` took 10 seconds with the letters in reading order, and half a second worked column by column by hand. "Order doesn't matter" holds for the answer, not for the wait. See [constraint propagation](relation-roadmap.md#6-constraint-propagation).
-- **Needs something Floor lacks:** grains and variable-length-quantity (large whole numbers, bits), nth-prime and palindrome-products (long loops), gigasecond (dates), micro-blog (visible characters), intergalactic-transmission (bits), split-second-stopwatch (time that isn't ticks).
+- **Needs something Floor lacks:** grains and variable-length-quantity (large whole numbers, bits), gigasecond (dates), intergalactic-transmission (bits), split-second-stopwatch (time that isn't ticks).
 - **About another language's features, or given code to rework:** baffling-birthdays, dot-dsl, error-handling, grep, ledger, lens-person, linked-list, markdown, paasio, parallel-letter-frequency, piecing-it-together, rest-api, simple-linked-list, tree-building.
 
 The 13 exercises that Exercism has deprecated aren't counted.

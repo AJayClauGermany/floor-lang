@@ -13,10 +13,8 @@ fact orbital_period("Neptune", 164.79132)
 fn earth_years(seconds) is seconds / 31557600
 fn two_decimals(x) is round(x * 100) / 100
 
-fn age(seconds, planet) ! reads is match orbital_period[planet] {
-  Some(period) => Some(two_decimals(earth_years(seconds) / period)),
-  None => None,
-}
+fn age(seconds, planet) ! reads is
+  orbital_period[planet].map(period => two_decimals(earth_years(seconds) / period))
 
 test "space age" {
   expect age(1000000000, "Earth") = Some(31.69)

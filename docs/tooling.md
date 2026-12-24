@@ -2,7 +2,7 @@
 
 Floor's tools find mistakes before a program runs. There is one checker behind all of them, so the command line, an editor and the test suite never disagree about whether a file is right.
 
-It works on what a program means rather than on how it is written. Every [syntax](learn.md#the-same-program-in-every-syntax) becomes the same model before anything looks at it, so a change of notation needs no change here, and a page in Python syntax gets the same help as one in Lisp's.
+It works on what a program means rather than on how it is written. Every [look](learn.md#other-looks) becomes the same model before anything looks at it, so a change of notation needs no change here, and a page in Python syntax gets the same help as one in Lisp's.
 
 ## On the command line
 

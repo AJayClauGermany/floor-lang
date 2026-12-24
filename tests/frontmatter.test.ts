@@ -28,7 +28,7 @@ describe("front matter", () => {
   it("names a version of the default syntax, so a file keeps reading the same when the default moves on", () => {
     expect(SYNTAX_VERSIONS.at(-1)!.options).toEqual(RECOMMENDED);
     expect(SYNTAX_VERSION).toBe(SYNTAX_VERSIONS.at(-1)!.version);
-    expect(readSource("---\nsyntax: 1\n---\n").syntax.options).toEqual(CLASSIC);
+    expect(readSource("---\nsyntax: 1\n---\n").syntax.options).toEqual({ ...CLASSIC, older: true });
     expect(readSource(`---\nsyntax: ${SYNTAX_VERSION}\n---\n`).syntax.options).toEqual(RECOMMENDED);
     // version 1 is classic Floor: Prolog-style rules
     expect(Floor.run("---\nsyntax: 1\n---\nfact p(1)\nrule q(x) :- p(x)").query("q(x)").rows.length).toBe(1);
@@ -36,7 +36,9 @@ describe("front matter", () => {
     const v2 = readSource("---\nsyntax: 2\n---\n").syntax;
     expect(v2.print(v2.parse("fn zero(x) = x == 0")).trim()).toBe("fn zero(x) = x == 0");
     expect(() => v2.parse("fn zero(x) is x = 0")).toThrow();
-    expect(errors("---\nsyntax: 99\n---\n")[0]).toMatch(/^2:9: '99' is not a syntax Floor knows.*versions? of the default syntax \(1, 2, 3\)/);
+    // version 3 is the last with the older forms (tests/older.test.ts)
+    expect(readSource("---\nsyntax: 3\n---\n").syntax.options).toEqual({ ...RECOMMENDED, older: true });
+    expect(errors("---\nsyntax: 99\n---\n")[0]).toMatch(/^2:9: '99' is not a syntax Floor knows.*versions? of the default syntax \(1, 2, 3, 4\)/);
   });
 
   it("changes single options and spellings on top of a preset", () => {
@@ -74,7 +76,7 @@ q(x) if p(x)
   it("decides how the runtime reads queries and messages", () => {
     const rt = Floor.start("---\nsyntax: minimal\n---\np(1)\nac A() { st n = 0  on hit() { n = n + 1 } }\nmk @a = A()");
     expect(rt.query("p(x)").rows.length).toBe(1);
-    expect(rt.prog.frontend?.word("watch")).toBe("lo");
+    expect(rt.prog.frontend?.word("show")).toBe("sh");
   });
 
   it("wins over the syntax a caller assumes", () => {

@@ -10,7 +10,7 @@ import { LESSON_PREFIX, allDone, lessonProgramId, taskStates, tutorialHtml, upda
 import {
   compile, CompileErrors, FloorError, Runtime, show, display, key, Ref, Ctor, columnTypes, relLabel,
   Syntax, CLASSIC, CLASSIC_SYNTAX, DEFAULT_SYNTAX, PRESETS, FEATURES, VOCABULARY, validate, samePrograms, convert, runTests,
-  readSource, frontMatterFor, parseFrontMatter, resolvePath,
+  readSource, frontMatterFor, parseFrontMatter, resolvePath, whereAsked, lineOf,
 } from "../lang/index.ts";
 import type { CompiledProgram, Loc, TickRecord, Value, SyntaxOptions, Group, TestResult } from "../lang/index.ts";
 import { LazySet, type Tuple } from "../lang/semantics/tuples.ts";
@@ -158,8 +158,8 @@ const editor = createEditor($("editor"), "", syntax, (text) => {
 const pageOf = (loc: Loc) => (loc.file === undefined ? 0 : pages.findIndex((p) => p.name === loc.file));
 /** A place in the program: a button that shows it, unless it is in the standard library. */
 function lineLink(loc: Loc, cls = "linkish"): string {
-  const text = `${loc.file ? `${esc(loc.file)} ` : ""}line ${loc.line}`;
-  const p = pageOf(loc);
+  const own = lineOf({ ...loc, file: undefined }), text = `${loc.file ? `${esc(loc.file)} ` : ""}${own}`;
+  const p = own === `line ${loc.line}` ? pageOf(loc) : -1; // what a question adds is on no page
   return p < 0 ? `<span class="muted">${text}</span>` : `<button class="${cls}" data-page="${p}" data-line="${loc.line}" data-col="${loc.col}">${text}</button>`;
 }
 
@@ -266,7 +266,7 @@ function fingerprint(rec: TickRecord): string {
 function runProgram(fresh: boolean) {
   const t0 = performance.now();
   try {
-    prog = compile(pages[0].text, { syntax, file: MAIN, ...(bare ? { env: [] } : {}), read: (path) => pages.find((p) => p.name === path)?.text });
+    prog = compile(pages[0].text, { syntax, effects: "listed", file: MAIN, ...(bare ? { env: [] } : {}), read: (path) => pages.find((p) => p.name === path)?.text });
     errors = [];
   } catch (e) {
     if (e instanceof CompileErrors) {
@@ -550,9 +550,11 @@ function stateView(rec: TickRecord, prev: TickRecord | null): string {
   }
   const rels = [...p.rels.values()].filter((r) => !filter || r.name.toLowerCase().includes(filter));
   const derived = rels.filter((r) => r.kind === "derived" && !r.view && !r.past); // views and temporal operators are hidden
-  const base = rels.filter((r) => r.kind === "base");
+  const base = rels.filter((r) => r.kind === "base" && !r.owner);
+  const owned = rels.filter((r) => r.kind === "base" && r.owner);
   const other = rels.filter((r) => r.kind === "state" || r.kind === "kind" || r.kind === "clock");
   if (derived.length) h += `<h3>Derived by rules</h3>` + derived.map((r) => relTable(r.name, rec, prev, r.cols)).join("");
+  if (owned.length) h += `<h3>Actors' own tables</h3>` + owned.map((r) => relTable(r.name, rec, prev, r.cols)).join("");
   if (base.length) h += `<h3>Facts</h3>` + base.map((r) => relTable(r.name, rec, prev, r.cols)).join("");
   if (other.length) h += `<h3>Actor state and the clock, as relations rules can read</h3>` + other.map((r) => relTable(r.name, rec, prev, r.cols)).join("");
   return h;
@@ -564,12 +566,12 @@ function testsView(): string {
   const p = prog!;
   if (!p.tests.length) {
     const example = inSyntax(syntax, `test "the alarm goes off" {
-  expect alarm() by 5
-  without at 2 { expect not alarm() }
+  expect alarm() at t, t <= 5
+  expect not alarm() given { without at 2 }
 }`, "program");
     return `<p class="muted">No tests. A test runs the program and checks its timeline, e.g.</p>` +
       `<pre class="mono">${esc(example)}</pre>` +
-      `<p class="muted"><code>${esc(syntax.word("expect"))}</code> checks the last tick, <code>at N</code> tick N, <code>by N</code> any tick up to N. <code>${esc(syntax.word("without"))}</code> runs the program again without the specified inputs.</p>`;
+      `<p class="muted"><code>${esc(syntax.word("expect"))}</code> checks the last tick, <code>at 3</code> tick 3, and <code>at t</code> any tick that fits. <code>${esc(syntax.word("given"))}</code> asks in another world: the program runs again with what is in the braces.</p>`;
   }
   if (testCache?.prog !== p) {
     try { testCache = { prog: p, results: runTests(p) }; } catch (e) { return `<div class="errbox">${esc((e as Error).message)}</div>`; }
@@ -580,7 +582,7 @@ function testsView(): string {
   for (const r of rs) {
     h += `<div class="test ${r.passed ? "ok" : "bad"}"><div><span class="mark">${r.passed ? "✓" : "✗"}</span> <button class="linkish" data-page="0" data-line="${r.loc.line}" data-col="${r.loc.col}">${esc(r.name)}</button></div><ul>`;
     for (const e of r.expects) {
-      const where = e.without.length ? ` <span class="muted">without at ${e.without.join(", at ")}</span>` : "";
+      const where = e.without.length ? ` <span class="muted">without ${esc(e.without.join(", "))}</span>` : "";
       h += `<li class="${e.passed ? "ok" : "bad"}"><span class="mark">${e.passed ? "✓" : "✗"}</span> <button class="linkish mono" data-page="0" data-line="${e.loc.line}" data-col="${e.loc.col}">${esc(e.src)}</button>${where}` +
         `<div class="${e.passed ? "muted small" : "o-err"}">${esc(e.detail)}</div></li>`;
     }
@@ -591,8 +593,8 @@ function testsView(): string {
 
 function watchView(rec: TickRecord, prev: TickRecord | null): string {
   const p = prog!;
-  if (!p.watches.length) return `<p class="muted">No watches. Add one to your program, e.g. <code>${esc(inSyntax(syntax, "watch together(a, b)", "program"))}</code>: it's a query whose answer you follow over time, a signal.</p>`;
-  let h = `<p class="muted">A watch is a query you keep looking at: a signal. Green rows became true at this tick; struck rows stopped being true.</p>`;
+  if (!p.watches.length) return `<p class="muted">Nothing yet. Add to your program, e.g. <code>${esc(inSyntax(syntax, "show together(a, b)", "program"))}</code>: a query whose answer you follow over time, a signal.</p>`;
+  let h = `<p class="muted">What <code>show</code> follows: each query is a signal. Green rows became true at this tick; struck rows stopped being true.</p>`;
   for (const w of p.watches) {
     let cols: string[] = [], rows: Value[][] = [], before: Value[][] = [], undef: Value[][] = [], err = "";
     try {
@@ -617,7 +619,7 @@ function watchView(rec: TickRecord, prev: TickRecord | null): string {
 }
 
 function flowView(rec: TickRecord): string {
-  let h = `<p class="muted">Facts flow left to right through rules into checks, reactions and watches. At each tick only the rule groups whose inputs changed are evaluated again.</p>`;
+  let h = `<p class="muted">Facts flow left to right through rules into checks, reactions and shown queries. At each tick only the rule groups whose inputs changed are evaluated again.</p>`;
   h += `<div class="flow-legend"><span><span class="sw" style="background:var(--obj-bg)"></span>actor state</span><span><span class="sw" style="background:var(--panel2)"></span>facts</span>` +
     `<span><span class="sw" style="background:var(--pure-bg)"></span>derived</span><span><span class="sw" style="border:2px solid var(--fun)"></span>incremental</span>` +
     `<span><span class="sw" style="border:2px solid var(--react)"></span>recomputed</span><span>dashed edge: read under not or in an aggregate</span></div>`;
@@ -652,8 +654,9 @@ function convertInputs(from: Syntax, to: Syntax) {
     try { return [to.printStmts(from.parseStmts(line))]; } catch { return []; }
   });
   for (const target of [whyTarget, ...whyBack]) {
-    if (!target || !("src" in target)) continue;
-    try { target.src = to.printQuery(from.parseQuery(target.src)); } catch { /* keep an incomplete query */ }
+    const again = (src: string) => { try { return to.printQuery(from.parseQuestion(src)); } catch { return src; /* keep an incomplete query */ } };
+    if (target && "src" in target) target.src = again(target.src);
+    else if (target?.there !== undefined) target.there = again(target.there);
   }
 }
 
@@ -751,26 +754,32 @@ const GROUP_TITLES: Record<Group, string> = {
   general: "General", functional: "Functions and expressions", logic: "Facts and rules", objects: "Actors", reactive: "Reactions",
 };
 
+let featuresOpen = false;
+
 function syntaxView(): string {
   const o = syntax.options;
-  let h = `<h2>How Floor looks</h2><p>Pick a notation${o.lisp ? "" : " or change one feature at a time"}. Floor rewrites the code in the editor and checks it is still the same program.</p>`;
+  const button = (p: (typeof PRESETS)[number]) =>
+    `<button data-preset="${p.id}" class="${p.id === syntax.name ? "on" : ""}" aria-pressed="${p.id === syntax.name}"><strong>${esc(p.label)}</strong><small>${esc(p.blurb)}</small></button>`;
+  const [floor, ...others] = PRESETS;
+  let h = `<h2>How Floor looks</h2><p>Floor has one notation, and everything here is written in it. What a program means doesn't depend on it, so Floor can also rewrite the code in the editor to look like another language, and checks that it is still the same program.</p>`;
   if (syntaxNote) h += `<div class="${syntaxNote.ok ? "okbox" : "errbox"}">${esc(syntaxNote.text)}</div>`;
-  h += `<h3>Starting points</h3><div class="presets">` + PRESETS.map((p) =>
-    `<button data-preset="${p.id}" class="${p.id === syntax.name ? "on" : ""}" aria-pressed="${p.id === syntax.name}"><strong>${esc(p.label)}</strong><small>${esc(p.blurb)}</small></button>`).join("") + `</div>`;
+  h += `<div class="presets">${button(floor)}</div>
+    <h3>Other looks</h3><p class="muted">They go on working, and newer parts of Floor look the same in all of them.</p><div class="presets">${others.map(button).join("")}</div>`;
   if (o.lisp) {
     const preview = inSyntax(syntax, `fn square(x) is x * x
 fact goal(square(5))
-watch goal(a)`, "program");
+show goal(a)`, "program");
     h += `<h3>Lisp preview</h3><pre class="mono">${esc(preview)}</pre>
-      <p>Lisp uses fixed notation. Put the operation first, enclose parameters in <code>[]</code> and start comments with <code>;</code>. Choose another preset to customize individual features and keywords.</p>`;
+      <p>Lisp uses fixed notation. Put the operation first, enclose parameters in <code>[]</code> and start comments with <code>;</code>. Choose another look to change single features and keywords.</p>`;
   }
   let hasFm = false;
   try { hasFm = !!parseFrontMatter(pages[page].text); } catch { hasFm = true; }
   h += `<h3>Front matter</h3><p class="muted">A file can start with a few lines between <code>---</code> that say which syntax it is in, so any tool reads it right.
-    Without them it is in the latest default syntax; <code>syntax: 3</code> pins this version of the default. See <code>docs/learn.md</code>.</p>
+    Without them it is in the latest default syntax; <code>syntax: 4</code> pins this version of it. See <code>docs/learn.md</code>.</p>
     <pre>${esc(frontMatterFor(syntax).trimEnd())}</pre>
     <button data-frontmatter class="fm-toggle">${hasFm ? `Remove the front matter from ${pages.length > 1 ? pages[page].name : "this program"}` : `Add this front matter to ${pages.length > 1 ? pages[page].name : "the program"}`}</button>`;
   if (o.lisp) return h;
+  h += `<details class="features"${syntax.name === "custom" || featuresOpen ? " open" : ""}><summary>Change one feature at a time</summary>`;
   for (const g of Object.keys(GROUP_TITLES) as Group[]) {
     const feats = FEATURES.filter((f) => f.group === g);
     const vocab = VOCABULARY.filter((v) => v.group === g);
@@ -793,7 +802,7 @@ watch goal(a)`, "program");
       }).join("") + `</div>`;
     }
   }
-  return h;
+  return h + `</details>`;
 }
 
 // ---------- console ----------
@@ -806,7 +815,7 @@ function runConsole(input: string) {
   const ask = /^why(\s+not)?\s+(.+)$/.exec(line);
   if (ask) {
     openWhy({ src: ask[2] });
-    consoleLog.push(`${srcHtml}<div class="muted">explained in the Why tab, at tick ${sel}</div></div>`);
+    consoleLog.push(`${srcHtml}<div class="muted">explained in the Why tab</div></div>`);
     renderOutput();
     updateTutorial();
     return;
@@ -823,22 +832,14 @@ function runConsole(input: string) {
       sel = rec.tick;
       consoleLog.push(`${srcHtml}<div class="muted">sent; ran tick ${rec.tick} (it replays after edits)</div></div>`);
     } else {
-      const items = syntax.parseQuery(line);
-      // A call like (square 3) is an expression, but (square 3 y) asks for a binding.
-      const first = items[0];
-      const kind = first?.k === "atom" && prog.interp.globals.has(first.atom.rel) && !first.past && !first.since && !first.prev
-        ? prog.interp.normalize(first).k : first?.k;
-      const isQuery = items.length > 1 || kind !== "guard" ||
-        (first?.k === "guard" && first.e.k === "ctor" && prog.interp.kinds.has(first.e.name));
-      if (isQuery) {
-        const r = rt.queryItems(items, sel);
+      const r = rt.ask(line, { tick: sel }), where = `<div class="muted">${esc(whereAsked(r))}</div>`;
+      if (r.value === undefined) {
         const table = r.cols.length
           ? `<div class="scroll"><table><thead><tr>${r.cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${r.rows.map((row) => `<tr>${row.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${r.cols.length}" class="muted">no results</td></tr>`}</tbody></table></div>`
           : `<div>${r.rows.length ? val(true) : val(false)}</div>`;
-        consoleLog.push(`${srcHtml}<div class="muted">at tick ${sel}</div>${table}</div>`);
+        consoleLog.push(`${srcHtml}${where}${table}</div>`);
       } else {
-        const v = rt.evalExpr(line, sel);
-        consoleLog.push(`${srcHtml}<div>${typeof v === "string" ? `${val(v)}` : val(v)}</div></div>`);
+        consoleLog.push(`${srcHtml}${r.worlds ? where : ""}<div>${val(r.value)}</div></div>`);
       }
     }
   } catch (e) {
@@ -954,6 +955,10 @@ $("panel").addEventListener("click", (e) => {
   if (f) { setSyntax({ ...syntax.options, [f.dataset.feat!]: JSON.parse(f.dataset.val!) }); return; }
   if (t.closest("[data-frontmatter]")) toggleFrontMatter();
 });
+$("panel").addEventListener("toggle", (e) => {
+  const d = e.target as HTMLDetailsElement;
+  if (d.classList.contains("features")) featuresOpen = d.open;
+}, true);
 $("panel").addEventListener("change", (e) => {
   const t = e.target as HTMLSelectElement;
   if (t.dataset.word) setSyntax({ ...syntax.options, words: { ...syntax.options.words, [t.dataset.word]: t.value } });

@@ -4,7 +4,8 @@
 //   1. at-blocks scheduled for this tick run (input from the "outside world")
 //   2. every queued message is delivered to its actor, one at a time.
 //      Handlers read a consistent snapshot of the previous tick; their writes
-//      (state :=, insert, retract, spawn) are buffered, never visible mid-tick.
+//      (state :=, insert, retract, spawn) are buffered. Mid-tick only the actor
+//      itself sees what it did to its own state and tables (see drafts.ts).
 //   3. the buffered changes are applied to the base facts
 //   4. the reactive core re-derives only what changed (see engine.ts)
 //   5. `never` checks run; if one fails the whole tick is rolled back
@@ -12,25 +13,35 @@
 //      messages (delivered next tick) and emit effects
 //   7. effects are handed to the host, after the tick is committed
 
+import { privateReads } from "./owned.ts";
+import { apply, Draft, type Change } from "./drafts.ts";
 import { SENDER } from "./clauses.ts";
 import { NONE, SOME } from "./builtins.ts";
 import { checkInputEffects } from "./effects.ts";
 import { reorder, resolveAliases } from "./aliases.ts";
+import { lowerInput } from "./lower.ts";
+import { nameInput } from "./functions.ts";
 import { instanceNamed, resolveInstances } from "./generics.ts";
 import { resolvePast } from "./temporal.ts";
 import { resolveFormulas } from "./formulas.ts";
-import type { Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
+import type { Decl, Atom, BodyItem, Expr, Stmt, TestQuery } from "../core/model.ts";
 import { evaluate, type StratumStat } from "./engine.ts";
 import type { AggState } from "./aggregates.ts";
-import { isPattern, patVars, queryNames, type Ctx, type DbView } from "./interp.ts";
+import { eventRows, handled, ROLLED_BACK } from "./events.ts";
+import { checkOffers } from "./offers.ts";
+import { STEP_LIMIT, isPattern, patVars, queryNames, type Ctx, type DbView } from "./interp.ts";
 import { Contracts, printTypeExpr, senderName } from "./contracts.ts";
+import { answers, asksOf, plan, shownNames, timelinesOf } from "./moments.ts";
+import { VALUE, aboutQuestion, asksValue, isExpression, onePlace, otherRuns, withQuestion } from "./questions.ts";
+import { worldsOf } from "./worlds.ts";
+import { hasGiven, saysWhen } from "../core/rewrite.ts";
 import { Explainer, type ExplainLimits, type Why, type WhyNot } from "./explain.ts";
 import { FloorError, NOWHERE, type Loc } from "../core/errors.ts";
 import type { Frontend } from "../core/frontend.ts";
-import type { ActorClass, CompiledProgram } from "./checker.ts";
+import { CompileErrors, type ActorClass, type CompiledProgram } from "./checker.ts";
 import type { Relation } from "./relations.ts";
 import { TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
-import { Closure, Ctor, Env, Rec, Ref, display, isFn, key, ownName, show, tupleKey, type Value } from "./values.ts";
+import { Closure, Ctor, Env, Rec, Ref, display, key, ownName, show, tupleKey, unstorable, type Value } from "./values.ts";
 
 export interface Message {
   to: Ref;
@@ -119,6 +130,13 @@ export interface RuntimeOptions {
    */
   searchLimit?: number;
   /**
+   * How many calls one function call in a rule, a handler or a query may make before it is
+   * stopped, those it makes in turn included (default 10,000,000). It is what stops a
+   * function that never ends. The program can say how many it needs in its front matter
+   * (`steps: 50000000`); what the host says goes first.
+   */
+  stepLimit?: number;
+  /**
    * For tests of the language's laws: reorder a tick's messages before they are
    * delivered. Floor delivers them in the order they were sent; messages to different
    * actors commute, so a reordering that keeps each actor's own order gives the same tick.
@@ -126,9 +144,7 @@ export interface RuntimeOptions {
   deliveryOrder?: (messages: readonly Message[], tick: number) => Message[];
 }
 
-type Op =
-  | { op: "insert"; rel: string; tuple: Tuple; by?: Origin }
-  | { op: "retract"; rel: string; args: (Value | null)[]; by?: Origin }; // null = wildcard
+type Op = Change & { by?: Origin };
 
 interface Buffer {
   spawnCount: number;
@@ -137,8 +153,6 @@ interface Buffer {
   effects: Effect[];
   spawns: { id: string; cls: string; args: Value[] }[];
 }
-
-const ROLLED_BACK = " (tick rolled back)";
 
 /** Errors that leave a tick without a trustworthy state: in a rule, a `never` check or a starting actor. Others are only reported. */
 const blocks = (e: TickRecord["errors"][number]) => e.from === "rules" || e.from === "never" || e.from === "commit" || e.from.startsWith("spawn ");
@@ -150,7 +164,7 @@ const newBuffer = (spawnCount = 0): Buffer => ({ spawnCount, ops: [], sends: [],
 function copyData(v: Value): Value {
   if (Array.isArray(v)) return v.map(copyData);
   if (v instanceof Ref) return new Ref(v.id);
-  if (v instanceof Ctor) return new Ctor(v.name, v.args.map(copyData));
+  if (v instanceof Ctor) return new Ctor(v.name, v.args.map(copyData), v.place);
   if (v instanceof Rec) return new Rec(Object.fromEntries(Object.entries(v.fields).map(([k, x]) => [k, copyData(x)])));
   return v;
 }
@@ -168,6 +182,8 @@ export class Runtime {
   actors = new Map<string, ActorSnap>();
   pending: Message[] = [];
   history: TickRecord[] = [];
+  /** What came from outside, and after which tick: a message, statements that ran as a tick, or a tick with nothing to do in it. */
+  private inputs: ({ after: number } & ({ k: "send"; message: Message } | { k: "stmts"; stmts: Stmt[] } | { k: "wait" }))[] = [];
   shows: { loc: Loc; text: string; error?: boolean }[] = [];
   /** answers last seen by reactions that are evaluated each tick (those that use `now`) */
   private whenPrev = new Map<number, Set<string>>();
@@ -188,17 +204,37 @@ export class Runtime {
 
   private readonly contracts: Contracts;
 
+  /** Start on the next thing that may take long: with a new allowance of candidates, and the host's limit on calls. */
+  private allow(candidates = this.opts.searchLimit) {
+    this.interp.stepLimit = this.opts.stepLimit ?? this.prog.steps ?? STEP_LIMIT;
+    return this.interp.allow(candidates);
+  }
+
   constructor(prog: CompiledProgram, opts: RuntimeOptions = {}) {
     this.prog = prog;
     this.opts = opts;
     this.contracts = new Contracts(prog.ast, prog.frontend ? (t) => prog.frontend!.printType(t) : printTypeExpr);
     this.maxAt = prog.ats.reduce((m, a) => Math.max(m, a.tick), 0);
+    if (!prog.offers) this.offered(prog.source.decls);
   }
 
   get interp() { return this.prog.interp; }
 
+  /** Nothing can ask this runtime for an effect it doesn't have, if it said which those are. */
+  private offered(code: Decl[] | Stmt[]) {
+    const { effects, onEffect } = this.opts;
+    const offers = this.prog.offers ?? (effects && !onEffect ? new Map(Object.keys(effects).map((name) => [name, { name }])) : undefined);
+    const [wrong] = offers ? checkOffers(code, offers, false) : [];
+    if (wrong) throw wrong;
+  }
+
   private view(base = this.base, derived = this.derived): DbView {
     return { get: (rel) => derived.get(rel) ?? base.get(rel) };
+  }
+
+  /** A finished tick, with what happened in it (events.ts). */
+  private viewOf(r: TickRecord): DbView {
+    return { get: (rel) => (this.prog.rels.get(rel)?.kind === "event" ? eventRows(r, rel) : r.derived.get(rel) ?? r.base.get(rel)) };
   }
 
   // ---------------- tick 0 ----------------
@@ -209,7 +245,7 @@ export class Runtime {
     const env0 = new Env(new Map());
 
     for (const s of p.shows) {
-      this.interp.allow(this.opts.searchLimit);
+      this.allow();
       try {
         this.shows.push({ loc: s.loc, text: show(this.interp.eval(s.e, env0, {})) });
       } catch (e) {
@@ -218,7 +254,7 @@ export class Runtime {
       }
     }
 
-    const work = this.interp.allow(this.opts.searchLimit);
+    const work = this.allow();
     for (const r of p.rels.values()) if (r.kind !== "derived") this.base.set(r.name, new TupleSet(r.arity));
     for (const f of p.facts) this.base.get(f.rel)!.add(f.tuple);
     this.base.get("now")!.add([0]);
@@ -260,7 +296,7 @@ export class Runtime {
     const violations = errors.length ? [] : [...this.keyViolations(this.derived, changes), ...this.runChecks(this.view(), this.derived, this.viewErrors, errors)];
     const effects: Effect[] = [];
     const failure = errors.find(blocks) ?? (work.spent ? errors[errors.length - 1] : undefined);
-    this.interp.allow(this.opts.searchLimit);
+    this.allow();
     if (failure) {
       this.stopped = `The program can't start: ${failure.message}`;
       this.pending = [];
@@ -296,7 +332,7 @@ export class Runtime {
   }
 
   private storable(base: Map<string, TupleSet>, rel: string, t: Tuple) {
-    if (t.some(isFn)) throw new FloorError(`Can't store a function in '${rel}'`);
+    this.interp.storable(t);
     base.get(rel)!.add(t);
   }
 
@@ -347,21 +383,43 @@ export class Runtime {
   /** Queue a message from the host; it is delivered on the next tick. */
   send(to: string | Ref, name: string, args: Value[] = [], from = "host") {
     if (this.stopped !== undefined) throw new FloorError(this.stopped);
-    this.pending.push({ to: new Ref(typeof to === "string" ? to.replace(/^@/, "") : to.id), name, args: copyRow(args), from });
+    const message = { to: new Ref(typeof to === "string" ? to.replace(/^@/, "") : to.id), name, args: copyRow(args).map((v) => this.interp.adopt(v)), from };
+    this.inputs.push({ after: this.tick, k: "send", message });
+    this.pending.push(message);
   }
 
   /** Run one tick. */
   step(): TickRecord {
     if (this.stopped !== undefined) throw new FloorError(this.stopped);
     if (this.tick < 0) return this.init();
+    if (this.idle) this.inputs.push({ after: this.tick, k: "wait" });
     return this.advance();
+  }
+
+  /**
+   * The same run of another program: one that differs in what a question gives it. It gets the
+   * same input at the same ticks. If nothing is left to happen here, it runs until that is so
+   * there, and otherwise as far as this one is. Its effects go nowhere.
+   */
+  private again(prog: CompiledProgram): Runtime {
+    const { maxTicks, searchLimit, stepLimit, deliveryOrder } = this.opts;
+    const rt = new Runtime(prog, { maxTicks, searchLimit, stepLimit, deliveryOrder });
+    const upTo = (tick: number) => { while (rt.tick < tick) rt.step(); };
+    for (const x of this.inputs) {
+      upTo(x.after);
+      if (x.k === "send") rt.send(x.message.to, x.message.name, x.message.args, x.message.from);
+      else if (x.k === "stmts") rt.performStmts(x.stmts);
+      else upTo(x.after + 1);
+    }
+    if (this.idle) rt.run(); else upTo(this.tick);
+    return rt;
   }
 
   private advance(input?: Stmt[]): TickRecord {
     const t = this.tick + 1;
     const p = this.prog;
     const snapshot = this.view();
-    const work = this.interp.allow(this.opts.searchLimit);
+    const work = this.allow();
     let buf = newBuffer(this.spawnCount);
     const collect = (local: Buffer, by: Origin) => {
       for (const op of local.ops) op.by = by;
@@ -399,7 +457,8 @@ export class Runtime {
     }
 
     // 2. deliver messages
-    const working = new Map<string, Map<string, Value>>(); // actor id -> draft fields
+    const working = new Map<string, Draft>(); // by actor
+    const setUp = [...buf.ops]; // by the `at` blocks
     const messages: MessageLog[] = [];
     const arriving = [...inbox, ...atSends];
     for (const m of this.opts.deliveryOrder ? this.opts.deliveryOrder(arriving, t) : arriving) {
@@ -426,19 +485,22 @@ export class Runtime {
         errors.push({ message: `${m.name}(${m.args.map(show).join(", ")}) to @${m.to.id} from ${senderName(m.from)} was refused: ${error}`, loc: m.at, from: m.from });
         continue;
       }
-      const draft = new Map(working.get(actor.id) ?? actor.fields);
+      let own = working.get(actor.id);
+      if (!own) working.set(actor.id, own = new Draft(m.to, actor.fields, (rel) => snapshot.get(rel), p.rels, setUp));
       const local = newBuffer(buf.spawnCount);
+      const draft = own.begin(local.ops);
       try {
         // `sender`: the actor that sent the message, if one did; fields and parameters of that name hide it
         const sender = m.from.startsWith("@") ? SOME(new Ref(m.from.slice(1))) : NONE;
         const env = new Env(draft, new Env(new Map([[SENDER, sender]]))).extend(new Map(h.params.map((pn, i) => [pn, m.args[i]])));
-        this.exec(h.body, env, { db: snapshot, now: t, self: m.to }, local, `@${actor.id}`, { cls, draft });
-        working.set(actor.id, draft);
+        this.exec(h.body, env, { db: { get: snapshot.get, own: own.table }, now: t, self: m.to }, local, `@${actor.id}`, { cls, draft });
+        own.end(true);
         collect(local, { from: `@${actor.id}`, message: messages.length });
         buf.sends.push(...local.sends);
         messages.push({ ...m, status: "handled" });
       } catch (e) {
         if (!(e instanceof FloorError)) throw e;
+        own.end(false);
         messages.push({ ...m, status: "error", error: e.message, loc: e.loc });
         errors.push({ message: `${cls.name} handling ${m.name}: ${e.message}`, loc: e.loc, from: `@${actor.id}` });
       }
@@ -448,7 +510,7 @@ export class Runtime {
     let rejected = false;
     let violations: Violation[] = [];
     if (work.spent) errors[errors.length - 1].message += ROLLED_BACK; // a handler's search wasn't finished
-    let attempt = work.spent ? null : this.commit(t, buf, working, errors);
+    let attempt = work.spent ? null : this.commit(t, buf, working, errors, messages);
     const before = this.prog;
     if (attempt) {
       this.prog = attempt.prog;
@@ -462,7 +524,7 @@ export class Runtime {
       // roll back: the tick happens, but none of its changes do
       buf = newBuffer(this.spawnCount);
       this.prog = before;
-      this.interp.allow(this.opts.searchLimit);
+      this.allow();
       const failedViolations = violations;
       const again: TickRecord["errors"] = [];
       attempt = this.commit(t, buf, new Map(), again);
@@ -484,7 +546,7 @@ export class Runtime {
     this.pending.push(...buf.sends);
 
     // 6. reactions
-    this.interp.allow(this.opts.searchLimit);
+    this.allow();
     const effects = [...buf.effects];
     const reactions = this.runWhens(t, effects, errors, attempt.changes, rejected);
 
@@ -512,8 +574,9 @@ export class Runtime {
   private commit(
     t: number,
     buf: Buffer,
-    working: Map<string, Map<string, Value>>,
+    working: ReadonlyMap<string, Draft>,
     errors: TickRecord["errors"],
+    messages: MessageLog[] = [],
   ) {
     const p = this.prog;
     const base = new Map(this.base);
@@ -532,28 +595,11 @@ export class Runtime {
         m.set(k, o);
       };
       for (const op of buf.ops) {
-        const set = touch(op.rel);
-        if (op.op === "insert") {
-          const keys = p.rels.get(op.rel)?.keys;
-          if (keys) {
-            // upsert: the new row replaces the row that has its key
-            for (const old of set.lookup(keys, keys.map((i) => op.tuple[i]))) {
-              const k = tupleKey(old);
-              if (k !== tupleKey(op.tuple) && set.deleteKey(k)) by(op.rel, k, op.by);
-            }
-          }
-          if (set.add(op.tuple)) by(op.rel, tupleKey(op.tuple), op.by);
-        }
-        else if (op.args.every((a) => a !== null)) { if (set.delete(op.args as Value[])) by(op.rel, tupleKey(op.args as Value[]), op.by); }
-        else {
-          for (const [k, tup] of [...set.rows]) {
-            if (op.args.every((a, i) => a === null || key(a) === key(tup[i]))) { set.deleteKey(k); by(op.rel, k, op.by); }
-          }
-        }
+        apply(touch(op.rel), op, p.rels.get(op.rel)?.keys, (k) => by(op.rel, k, op.by));
       }
       // actor state
       const actors = new Map(this.actors);
-      for (const [id, draft] of working) {
+      for (const [id, { fields: draft }] of working) {
         const old = this.actors.get(id)!;
         const cls = p.actors.get(old.cls)!;
         let changed = false;
@@ -562,7 +608,6 @@ export class Runtime {
           if (key(before) === key(after)) continue;
           changed = true;
           if (!s.pub) continue;
-          if (isFn(after)) throw new FloorError(`${cls.name}.${s.name} can't hold a function`);
           const rel = touch(`${cls.name}.${s.name}`);
           rel.delete([new Ref(id), before]);
           rel.add([new Ref(id), after]);
@@ -589,6 +634,10 @@ export class Runtime {
       const clock = touch("now");
       clock.deleteKey(tupleKey([t - 1]));
       clock.add([t]);
+      if (p.logs) {
+        base.set("received", handled(messages));
+        touched.add("received");
+      }
 
       const changes = new Map<string, Delta>();
       for (const r of touched) {
@@ -685,7 +734,7 @@ export class Runtime {
     // a watch that failed keeps its last answer: say so
     for (const w of this.prog.watches) {
       const err = w.view && this.viewErrors.get(w.view);
-      if (err) errors.push({ message: err.message, loc: err.loc ?? w.loc, from: `watch #${w.id + 1}` });
+      if (err) errors.push({ message: err.message, loc: err.loc ?? w.loc, from: `show #${w.id + 1}` });
     }
     const reactions: Reaction[] = [];
     const fire = (w: (typeof this.prog.whens)[number], s: Env, bindings: [string, Value][]) => {
@@ -759,12 +808,11 @@ export class Runtime {
         case "assign": {
           const v = I.eval(s.e, env, ctx);
           const field = actor!.cls.state.find((f) => f.name === s.name);
-          if (field?.pub && holdsOpenFn(v)) {
-            // rules read public state, and can't see what a function value inside it reads
-            throw new FloorError(
-              `'${s.name}' is public state, which rules can read, so it can't hold a function that reads facts or the clock. Leave out ${I.q("pub")}, or keep the data instead.`,
-              s.loc,
-            );
+          const f = field?.pub && unstorable(v);
+          if (f) {
+            throw new FloorError(f.open
+              ? `'${s.name}' is public state, which rules can read, so it can't hold a function that reads facts or the clock. Leave out ${I.q("pub")}, or keep the data instead.`
+              : `'${s.name}' is public state, a row that rules can read, and a row can't hold ${I.whyNot(f)}. Or leave out ${I.q("pub")}.`, s.loc);
           }
           actor!.draft.set(s.name, v);
           break;
@@ -786,7 +834,7 @@ export class Runtime {
         }
         case "insert": {
           const tuple = this.evalArgs(s.atom, env, ctx, false) as Value[];
-          if (tuple.some(isFn)) throw new FloorError("Relations can't store functions", s.loc);
+          I.storable(tuple, s.loc);
           buf.ops.push({ op: "insert", rel: s.atom.rel, tuple });
           break;
         }
@@ -870,6 +918,7 @@ export class Runtime {
    * relations as people read it, `reach(trusts)`, as well as by its internal name `reach[trusts]`.
    */
   private relName(name: string): string {
+    if (this.prog.interp.hidden.has(this.alias(name))) throw new FloorError(this.prog.interp.unknownRel(this.alias(name)));
     if (this.relInfo(name)) return name;
     const plain = this.alias(name);
     if (plain !== name) return plain;
@@ -882,9 +931,13 @@ export class Runtime {
     if (!r) {
       const aliases = this.prog.interp.aliases;
       const interp = this.prog.interp;
-      r = resolveInstances(x, this.prog.generics, this.alias);
-      r = resolvePast(aliases.size ? resolveAliases(r, aliases) : r, this.hidden, (w) => this.prog.frontend?.word(w) ?? w) as T;
+      r = resolveInstances(lowerInput(x, interp.constants, interp.events), this.prog.generics, this.alias);
+      if (aliases.size) r = resolveAliases(r, aliases);
+      r = nameInput(r, interp.functions, (n) => interp.relations.has(n) || interp.globals.has(n));
+      r = resolvePast(r, this.hidden, this.prog.frontend?.word("once")) as T;
       r = resolveFormulas(r, { isRel: (n) => interp.relations.has(n), isFn: (n) => interp.globals.has(n), isKind: (n) => interp.kinds.has(n) });
+      const secret = privateReads(r, interp.hidden)[0];
+      if (secret) throw new FloorError(interp.unknownRel(secret.rel), secret.loc);
       this.resolved.set(x, r);
     }
     return r;
@@ -909,10 +962,25 @@ export class Runtime {
   queryItems(body: BodyItem[], tick?: number, bound?: ReadonlyMap<string, Value>): QueryResult {
     body = this.resolve(body);
     const r = this.record(tick);
-    const db = this.view(r.base, r.derived);
-    const env = new Env(new Map(bound ?? []));
-    this.interp.allow(this.opts.searchLimit);
+    const db = this.viewOf(r);
+    const env = new Env(new Map([...(bound ?? [])].map(([n, v]) => [n, this.interp.adopt(v)])));
+    this.allow();
     return this.asRows(body, this.interp.solutions(body, env, { db, now: r.tick }), bound);
+  }
+
+  /**
+   * For a test's query that says when (moments.ts): what its variables stand for in each answer
+   * at a tick, `known` ones included. At a tick that the run doesn't have, nothing holds.
+   */
+  solutionsAt(body: BodyItem[], tick: number, known: ReadonlyMap<string, Value>): Map<string, Value>[] {
+    body = this.resolve(body);
+    const r = this.history[tick];
+    const db: DbView = r ? this.viewOf(r) : { get: (rel) => { const info = this.prog.rels.get(rel); return info && new TupleSet(info.arity); } };
+    this.allow();
+    const env = new Env(new Map([...known].map(([n, v]) => [n, this.interp.adopt(v)])));
+    const names = queryNames(body);
+    const { locals } = this.interp.cachedPlan(body, new Set([...known.keys()].filter((n) => names.has(n))));
+    return this.interp.solutions(body, env, { db, now: tick }).map((s) => new Map([...known, ...locals.map((n) => [n, copyData(s.get(n)!)] as [string, Value])]));
   }
 
   private asRows(body: BodyItem[], sols: Env[], bound?: ReadonlyMap<string, Value>): QueryResult {
@@ -929,8 +997,8 @@ export class Runtime {
    */
   search(src: string, opts: { limit: number; tick?: number }): QueryResult & { complete: boolean; tried: number } {
     const body = this.resolve(this.fe.parseQuery(src)), r = this.record(opts.tick);
-    const work = this.interp.allow(opts.limit);
-    const { found, complete } = this.interp.search(body, new Env(new Map()), { db: this.view(r.base, r.derived), now: r.tick }, undefined, false, true);
+    const work = this.allow(opts.limit);
+    const { found, complete } = this.interp.search(body, new Env(new Map()), { db: this.viewOf(r), now: r.tick }, undefined, false, true);
     return { ...this.asRows(body, found), complete, tried: work.tried };
   }
 
@@ -943,8 +1011,8 @@ export class Runtime {
   evalItem(e: Expr, tick?: number): Value {
     e = this.resolve(e);
     const r = this.record(tick);
-    this.interp.allow(this.opts.searchLimit);
-    return copyData(this.interp.eval(e, new Env(new Map()), { db: this.view(r.base, r.derived), now: r.tick }));
+    this.allow();
+    return copyData(this.interp.eval(e, new Env(new Map()), { db: this.viewOf(r), now: r.tick }));
   }
 
   /** Run statements as if from the outside world (e.g. `@ana <- go("cave")`) and advance one tick. */
@@ -953,25 +1021,101 @@ export class Runtime {
   }
 
   /** Run statements of the model as input from the outside world, and advance one tick. */
-  performStmts(stmts: Stmt[]): TickRecord {
-    stmts = this.resolve(stmts);
+  performStmts(written: Stmt[]): TickRecord {
+    const stmts = this.resolve(written);
+    this.offered(stmts);
     // input from outside handles the same effects as a reaction: it can ask, not change
     checkInputEffects(stmts, this.interp, this.prog.frontend, this.prog.effects.fnEffects);
     if (this.tick < 0) this.init();
-    return this.advance(stmts);
+    const after = this.tick, rec = this.advance(stmts);
+    this.inputs.push({ after, k: "stmts", stmts: written });
+    return rec;
+  }
+
+  // ---------------- questions that a test could ask ----------------
+
+  /**
+   * Ask anything a test can expect, or what an expression is. Beside a query, that is one that
+   * says when, `knows(@dov, s) at t`, or asks in another world, `knows(@dov, s) given { without
+   * at 3 }`. That world is the program with this setup, run again from the start with the input
+   * this one got. What says neither is asked of `tick`, and what has a `given` of the last tick
+   * of its own run, as in a test.
+   */
+  ask(src: string, opts: AskOptions = {}): Answer {
+    const { tick } = this.record(opts.tick), question = this.question(src);
+    if (!saysWhen(question)) {
+      if (question.length === 1 && isExpression(question[0], this.interp)) return { cols: [], rows: [], value: this.evalExpr(src, tick), tick, worlds: 0 };
+      return { ...this.query(src, tick), tick, worlds: 0 };
+    }
+    return this.asking(() => {
+      const other = hasGiven(question) ? this.prog.asking(question) : null;
+      const source = other?.source ?? withQuestion(this.prog.source, question, this.interp);
+      const body = this.resolve(worldsOf(source).find((w) => !w.asks)!.expects[0].body);
+      const { runs, tried } = this.others(opts.worldLimit);
+      const parts = plan(body, new Set(), this.interp, other ? timelinesOf(other) : undefined);
+      const value = asksValue(question, this.interp), rows = new Map<string, Value[]>();
+      const found = [...answers(this, parts, [{ known: new Map(), tick, from: 0 }], runs)];
+      // of closure(road, a, b), `road` is the relation, unless something gives it a value
+      const names = shownNames(body).filter((n) => (found.length ? found[0].known.has(n) : !this.interp.relations.has(n)));
+      for (const { known } of found) {
+        const row = [...names.map((n) => known.get(n)!), ...(value ? [known.get(VALUE)!] : [])];
+        rows.set(tupleKey(row), row);
+      }
+      const all = [...rows.values()], ends = [...tried.values()].map((rt) => rt!.tick);
+      return {
+        cols: value ? [...names, "value"] : names, rows: all, ...(value && !names.length && all.length === 1 ? { value: all[0][0] } : {}),
+        ...(question.every((it) => it.k === "at" || it.k === "given") ? {} : { tick }), worlds: ends.length, ...(question.length === 1 && question[0].k === "given" ? { ended: ends[0] } : {}),
+      };
+    });
+  }
+
+  /** A question as it is written. */
+  private question(src: string): TestQuery[] { return this.fe.parseQuestion(src); }
+
+  /** An error in what a question adds is one error, in the question. */
+  private asking<T>(f: () => T): T {
+    try { return f(); } catch (e) {
+      if (e instanceof CompileErrors) throw new FloorError(e.errors.map((x) => x.message).join("; "), e.errors.length === 1 ? aboutQuestion(e.errors[0]).loc : undefined, "check");
+      throw e instanceof FloorError ? aboutQuestion(e) : e;
+    }
+  }
+
+  private others(most?: number) {
+    return otherRuns({ asker: "question", most, start: (p) => this.again(p), frontend: this.fe });
+  }
+
+  /**
+   * Where a question that says when or in which world is asked: a run, a tick of it, and what is
+   * asked there. Null if it says neither. It has to be about one tick of one world.
+   */
+  elsewhere(src: string): { rt: Runtime; tick: number; src: string } | null {
+    const question = this.question(src);
+    if (!saysWhen(question)) return null;
+    const at = onePlace(question), one = "Ask why about one tick of one world: the last, or one with a number";
+    if (!at) throw new FloorError(one, undefined, "check");
+    let rt: Runtime = this;
+    if (at.given) rt = this.asking(() => {
+      const other = this.prog.asking(question), [it] = asksOf(worldsOf(other.source).find((w) => !w.asks)!.expects[0].body);
+      return this.others().runs(timelinesOf(other)(it), [[]])[0]();
+    });
+    const tick = at.tick ?? rt.tick;
+    if (tick > rt.tick) throw new FloorError(`No tick ${tick} (${at.given ? "that world" : "the program"} is at tick ${rt.tick})`);
+    return { rt, tick, src: this.fe.printQuery(at.body) };
   }
 
   // ---------------- why and why not ----------------
 
   private explainerCache: Explainer | null = null;
   private get explainer(): Explainer {
-    this.interp.allow(this.opts.searchLimit);
+    this.allow();
     if (this.explainerCache?.prog !== this.prog) this.explainerCache = new Explainer(this.prog, this.history);
     return this.explainerCache;
   }
 
   /** Why each fact matching `rel(args)` holds at a tick (at most `max` of them). Open arguments (`_`, variables) match anything. */
   why(src: string, tick?: number, limits?: ExplainLimits, max = 5): Why[] {
+    const there = this.elsewhere(src);
+    if (there) return there.rt.why(there.src, there.tick, limits, max);
     const { rel, pattern } = this.factPattern(src);
     const r = this.record(tick);
     const w = this.explainer.whyNot(rel, pattern, r.tick);
@@ -986,6 +1130,8 @@ export class Runtime {
 
   /** Why nothing matches a fact pattern (`told(@ana, _)`) or a whole query at a tick. */
   whyNot(src: string, tick?: number): WhyNot {
+    const there = this.elsewhere(src);
+    if (there) return there.rt.whyNot(there.src, there.tick);
     return this.whyNotItems(this.fe.parseQuery(src), src, tick);
   }
 
@@ -1077,13 +1223,13 @@ export class Runtime {
     const bound = new Map<string, Value>();
     const args = pattern.map((v, i) => {
       const column = `%column${i}`;
-      if (v !== null) bound.set(column, v);
+      if (v !== null) bound.set(column, this.interp.adopt(v));
       return { k: "var" as const, name: column, loc: NOWHERE };
     });
     const r = this.record(tick);
     const body: BodyItem[] = [{ k: "atom", atom: { rel: name, args, loc: NOWHERE }, loc: NOWHERE }];
-    this.interp.allow(this.opts.searchLimit);
-    const answers = this.interp.solutions(body, new Env(bound), { db: this.view(r.base, r.derived), now: r.tick });
+    this.allow();
+    const answers = this.interp.solutions(body, new Env(bound), { db: this.viewOf(r), now: r.tick });
     return answers.map(env => args.map(a => copyData(env.get(a.name)!)));
   }
 }
@@ -1110,6 +1256,25 @@ export interface QueryResult {
   undef?: Value[][];
 }
 
+export interface AskOptions {
+  /** The tick to ask at (default: the last). */
+  tick?: number;
+  /** How many worlds the question may ask about (default 1,000). They are counted before any of them runs. */
+  worldLimit?: number;
+}
+
+/** What `ask` found. */
+export interface Answer extends QueryResult {
+  /** What an expression is, if the question is one. */
+  value?: Value;
+  /** The tick it was asked of, if some of it doesn't say. */
+  tick?: number;
+  /** How many other worlds it asked about. */
+  worlds: number;
+  /** The last tick of the other world, for a question that is all about one. */
+  ended?: number;
+}
+
 /** Rows that became true and rows that stopped being true. */
 export interface QueryChange {
   added: Value[][];
@@ -1118,11 +1283,4 @@ export interface QueryChange {
 
 export type WatchCallback = (rows: QueryResult, tick: number, change: QueryChange) => void;
 
-/** Whether a value is, or contains, a function that reads facts or the clock. */
-function holdsOpenFn(v: Value): boolean {
-  if (v instanceof Closure) return v.open;
-  if (Array.isArray(v)) return v.some(holdsOpenFn);
-  if (v instanceof Rec) return Object.values(v.fields).some(holdsOpenFn);
-  if (v instanceof Ctor) return v.args.some(holdsOpenFn);
-  return false;
-}
+

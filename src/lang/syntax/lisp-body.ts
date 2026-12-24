@@ -25,7 +25,7 @@ function query(bs: BodyItem[]): string { return `[${goals(bs).join(" ")}]`; }
 
 // Only in a goal position do names like `once` or `lookup` need escaping.
 function reserved(h: string): boolean {
-  return special(h) || ["atom", "query", "guard", "in", "forall", "prev", "once", "historically", "since"].includes(h);
+  return special(h) || ["atom", "query", "guard", "in", "forall", "prev", "once"].includes(h);
 }
 
 function relation(f: Form): Atom {
@@ -44,13 +44,9 @@ function goal(f: Form): BodyItem {
   const [, a, b] = q.items;
   const k = neg ? "not" : "atom";
   switch (h) {
-    case "prev": case "once": case "historically":
+    case "prev": case "once":
       check(q, 2);
-      return h === "prev" ? { k, atom: relation(a), prev: true, loc } : { k, atom: relation(a), past: h, loc };
-    case "since":
-      if (neg) fail(q, "'since' requires a positive query");
-      check(q, 3);
-      return { k: "atom", atom: relation(a), since: relation(b), loc };
+      return { k, atom: relation(a), [h]: true, loc };
     case "forall":
       if (neg) fail(q, "'forall' cannot be negated directly");
       check(q, 3);
@@ -77,10 +73,9 @@ function goalText(b: BodyItem): string {
   switch (b.k) {
     case "atom": case "not": {
       const rel = (a: Atom) => reserved(a.rel) ? `(atom ${atomText(a)})` : atomText(a);
-      const op = b.prev ? "prev" : b.past;
+      const op = b.prev ? "prev" : b.once ? "once" : undefined;
       let text = rel(b.atom);
       if (op) text = `(${op} ${text})`;
-      else if (b.k === "atom" && b.since) text = `(since ${text} ${rel(b.since)})`;
       else if (b.k === "atom" && /^[A-Z][^.]*$/.test(b.atom.rel)) text = `(atom ${text})`;
       return b.k === "not" ? `(not ${text})` : text;
     }

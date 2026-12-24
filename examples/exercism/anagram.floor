@@ -1,6 +1,6 @@
 // Anagram: which candidates use exactly the letters of a word, without being that word?
 
-fn sorted_letters(word) is word.lower().split("").sort()
+fn sorted_letters(word) is word.lower().chars().sort()
 
 fn anagram_of(candidate, word) is
   lower(candidate) != lower(word) and sorted_letters(candidate) = sorted_letters(word)

@@ -20,15 +20,17 @@
 //   - A relation is one relation wherever it is imported: a fact or rule for it in any of
 //     the program's files adds to it.
 
-import type { Atom, BodyItem, Decl, Expr, ImportItem, Program, Stmt, TypeExpr } from "./core/model.ts";
+import type { Atom, Decl, Expr, ImportItem, Program, Stmt, TestQuery, TypeExpr } from "./core/model.ts";
 import { FloorError, lineOf, type Loc } from "./core/errors.ts";
 import type { SyntaxOptions } from "./syntax/options.ts";
 import { BUILTINS, BUILTIN_CTORS } from "./semantics/builtins.ts";
 import { BUILTIN_TYPES } from "./semantics/checker.ts";
+import { EVENT_NAMES } from "./semantics/events.ts";
 import { declaredParams, relationParams, relationRefs } from "./semantics/generics.ts";
 import { editDistance, isPattern, patVars } from "./semantics/interp.ts";
 import { DEFAULT_SYNTAX, Syntax, readSource } from "./syntax/index.ts";
-import { handlerNames, rewriteBody, rewriteExpr, rewriteStmts, type Rewrite } from "./syntax/sugar.ts";
+import { rewriteDecl, rewriteExpr, type Rewrite } from "./core/rewrite.ts";
+import { writeOutTables } from "./semantics/owned.ts";
 import { relationsLibrary } from "./std/relations.ts";
 import { JS_ENV, PRELUDE, STD } from "./std/index.ts";
 
@@ -74,6 +76,8 @@ interface Def {
   native?: true;
   /** For a function: how many arguments it takes. */
   arity?: number;
+  /** A constant: a query compares with it, and never binds it. */
+  constant?: true;
   /** The name it has in the linked program. */
   global: string;
   /** The program can name it: it is its own, or it imports it. */
@@ -154,7 +158,7 @@ function walk(x: unknown, f: (o: Record<string, unknown>) => void) {
 
 const isAtom = (o: Record<string, unknown>): boolean => o.k === undefined && typeof o.rel === "string" && Array.isArray(o.args);
 
-type Named = Pick<Def, "kind" | "loc" | "defined" | "pub" | "arity">;
+type Named = Pick<Def, "kind" | "loc" | "defined" | "pub" | "arity" | "constant">;
 
 /** The names a file gives meaning to. `Class.field` belongs to its class. */
 function ownNames(ast: Program): Map<string, Named> {
@@ -170,11 +174,11 @@ function ownNames(ast: Program): Map<string, Named> {
   for (const d of ast.decls) {
     pub = !!d.pub;
     switch (d.k) {
-      case "fn": add(d.name, { kind: "function", loc: d.loc, defined: true, arity: d.params.length }); break;
+      case "fn": add(d.name, { kind: "function", loc: d.loc, defined: true, arity: d.params.length, ...(d.constant ? { constant: true as const } : {}) }); break;
       case "rel": case "alias": add(d.name, { kind: "relation", loc: d.loc, defined: true }); break;
       case "rule": add(d.head.rel, { kind: "relation", loc: d.head.loc, defined: true }); break;
       case "fact": for (const a of d.atoms) add(a.rel, { kind: "relation", loc: a.loc, defined: true }); break;
-      case "type": case "interface": add(d.name, { kind: d.k, loc: d.loc, defined: true }); break;
+      case "type": case "typealias": case "interface": add(d.name, { kind: d.k === "typealias" ? "type" : d.k, loc: d.loc, defined: true }); break;
       case "actor": add(d.name, { kind: "actor class", loc: d.loc, defined: true }); break;
     }
     // a relation nothing declares, that only handlers write
@@ -187,6 +191,7 @@ function ownNames(ast: Program): Map<string, Named> {
 /** Replaces a program's imports with the definitions they name. Problems are reported, and the rest linked. */
 export function link(program: Program, opts: LinkOptions, report: (e: FloorError) => void): Linked {
   const syntax = opts.syntax ?? DEFAULT_SYNTAX;
+  program = writeOutTables(program);
   const env = new Set(opts.env ?? JS_ENV);
   const fromStd = (name: string, have = env.has(RELATIONS)) => {
     if (have && stdNames(RELATIONS).includes(name)) return "It takes relations, so it has answers only where the program gives it some. Use it there, in a watch or a rule, to ask about it.";
@@ -279,7 +284,7 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
       return null;
     }
     failed.delete(key);
-    const mod = load(path, placed(ast, path), { syntax: written });
+    const mod = load(path, writeOutTables(placed(ast, path)), { syntax: written });
     modules.set(key, mod);
     follow(mod);
     return mod;
@@ -300,6 +305,24 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
     return def.mod.ast.decls.flatMap((t) => (t.k === "type" && t.name === def.name ? t.ctors.map((c): [string, string] => [c.name === t.name ? local : c.name, c.name]) : []));
   }
 
+  /** What a file lets others import by a name: its own definition, or one it passes on (`pub from … use …`). */
+  function exported(mod: Module, name: string, seen = new Set<Module>()): Def | undefined {
+    const own = mod.own.get(name);
+    if (own?.pub) return own;
+    if (seen.has(mod)) return undefined;
+    seen.add(mod);
+    for (const d of mod.ast.decls) {
+      if (d.k !== "import" || !d.pub) continue;
+      const it = d.items.find((i) => (i.as ?? i.name) === name), from = targets.get(d);
+      const def = it && from && exported(from, it.name, seen);
+      if (def) return def;
+    }
+    return undefined;
+  }
+  /** Every name a file lets others import. */
+  const exports = (mod: Module) => [...[...mod.own.values()].filter((d) => d.pub).map((d) => d.name),
+    ...mod.ast.decls.flatMap((d) => (d.k === "import" && d.pub ? d.items.map((i) => i.as ?? i.name) : []))];
+
   // ---- what each import names ----
   const where = (m: Module) => (m.root && !rootId ? "the program" : m.id);
   for (const mod of modules.values()) {
@@ -312,8 +335,8 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
       const source = d.lib ? d.from : JSON.stringify(d.from);
       for (const item of d.items) {
         const local = item.as ?? item.name;
-        const def = from.own.get(item.name);
-        if (!def?.pub) { fail(whyNot(item.name, from, source), item.loc); continue; }
+        const def = exported(from, item.name);
+        if (!def) { fail(whyNot(item.name, from, source), item.loc); continue; }
         if (mod.imports.get(local) === def) continue; // the same import again
         const twice = lines.get(local);
         if (twice) { fail(`'${local}' is imported twice, as different things (the other is on ${lineOf(twice.loc)}). Give one of them another name: ${item.name} as …`, item.loc); continue; }
@@ -323,7 +346,7 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
         mod.imports.set(local, def);
         // facts and rules add to an imported relation; anything else would be a second meaning
         const clash = mod.ast.decls.find((x) =>
-          ((x.k === "fn" || x.k === "rel" || x.k === "alias" || x.k === "type" || x.k === "interface" || x.k === "actor") && x.name === local)
+          ((x.k === "fn" || x.k === "rel" || x.k === "alias" || x.k === "type" || x.k === "typealias" || x.k === "interface" || x.k === "actor") && x.name === local)
           || (def.kind !== "relation" && ((x.k === "rule" && x.head.rel === local) || (x.k === "fact" && x.atoms.some((a) => a.rel === local)))));
         if (clash) fail(`'${local}' is imported from ${where(from)} on ${lineOf(item.loc)}, so it can't be defined here too. Import it under another name: ${example(source, `${item.name} as ${upper(local) ? "Other" : "other"}${upper(local) ? "" : "_"}${local}`)}`, clash.loc);
         mod.own.delete(local);
@@ -356,12 +379,12 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
     if (own?.defined && !own.pub) return `'${name}' is private to ${place}. To let other files import it, write '${from.syntax.options.words.pub}' before its definition there.`;
     if (from.lib && PRELUDE.includes(name)) return `'${name}' is in the prelude: every program has it, without an import.`;
     const via = from.imports.get(name) ?? importOf(from, name);
-    if (via) return `'${name}' isn't defined in ${place}, which imports it itself. Import it from ${where(via.mod)}, where it is '${via.name}'.`;
+    if (via) return `'${name}' isn't defined in ${place}, which imports it itself. Import it from ${where(via.mod)}, where it is '${via.name}', or let ${place} pass it on: write '${from.syntax.options.words.pub}' before its import there.`;
     const ctor = from.ctors.get(name);
     if (ctor) return `${name} is a constructor of ${ctor.type.name}. Import the type, and its constructors come with it: ${example(source, ctor.type.name)}`;
     if (from.spawned.has(name)) return `'${name}' is a particular actor, which belongs to the program that spawns it. Import its class and spawn one here.`;
     if (from.own.has(name)) return `'${name}' has no definition to import from ${place}: its handlers write it, but nothing declares it. Declare it there as a relation with its columns.`;
-    const names = [...from.own.values()].filter((d) => d.pub).map((d) => d.name);
+    const names = exports(from);
     const near = closest(name, names);
     return `${place} doesn't define '${name}'.${near ? ` Did you mean '${near}'?` : names.length ? ` What it makes public is ${list(names)}.` : ` It makes nothing public: other files can only import definitions marked '${from.syntax.options.words.pub}'.`}`;
   }
@@ -439,7 +462,7 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
   const scopeOf = (mod: Module): Scope => {
     let s = scopes.get(mod);
     if (!s) {
-      const names = new Set(["now", ...mod.own.keys(), ...mod.imports.keys(), ...(env.has(RELATIONS) ? library.own.keys() : [])]);
+      const names = new Set(["now", ...EVENT_NAMES, ...mod.own.keys(), ...mod.imports.keys(), ...(env.has(RELATIONS) ? library.own.keys() : [])]);
       const local = new Map<string, number[]>();
       for (const n of names) { const p = params.get(relation(mod, n).name); if (p) local.set(n, p); }
       s = { params: local, names, isFn: (n) => { const r = lower(mod, n); return r.def ? r.def.kind === "function" : !!mod.natives?.[n] || builtin(mod, n); } };
@@ -456,8 +479,9 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
     const own = new Set<string>();
     if (d.k === "rule") for (const i of scope.params.get(d.head.rel) ?? []) { const a = d.head.args[i]; if (a?.k === "var") own.add(a.name); }
 
-    /** Variables a query binds, which are its own names even if a function has the same one. */
-    const bindings = (body: BodyItem[], out: Set<string>) => {
+    /** Variables a query binds, which are its own names even if a function of the library's has the same one. */
+    const bindings = (body: TestQuery[], around: ReadonlySet<string>) => {
+      const out = new Set(around);
       const pats = (args: Expr[]) => args.forEach((a) => { if (isPattern(a) && !relNames.has(a)) patVars(a, out); });
       const condition = (e: Expr) => {
         if (e.k === "binary" && (e.op === "and" || e.op === "or")) { condition(e.l); condition(e.r); }
@@ -474,14 +498,23 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
             const arity = r.def?.arity ?? (typeof b === "number" ? b : -1);
             if (it.atom.args.length === arity + 1) pats(it.atom.args.slice(-1));
           }
-          if (it.since) pats(it.since.args);
         } else if (it.k === "bind" || it.k === "in") {
           if (isPattern(it.pat)) patVars(it.pat, out);
           else if (it.k === "bind" && isPattern(it.e)) patVars(it.e, out);
         } else if (it.k === "guard") {
           if (it.e.k === "binary" && it.e.op === "==") pats(isPattern(it.e.l) ? [it.e.l] : [it.e.r]);
           else condition(it.e);
+        } else if (it.k === "at") {
+          if (it.tick.k === "var") out.add(it.tick.name);
+          for (const n of bindings(it.items, out)) out.add(n);
+        } else if (it.k === "given") {
+          for (const n of bindings(it.items, out)) out.add(n);
         }
+      }
+      // but a constant's name, and a function's of the files', mean what they name; only the library's are free to take
+      for (const n of [...out]) {
+        const def = around.has(n) ? undefined : lower(mod, n).def;
+        if (def?.constant || (def?.kind === "function" && !def.native && (!def.mod.lib || def.mod === mod))) out.delete(n);
       }
       return out;
     };
@@ -493,51 +526,36 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
           return { ...e, fn, args: e.args.map((a) => rewriteExpr(a, locals, visit)) };
         }
         if (e.k !== "var" || locals.has(e.name) || own.has(e.name) || (bound.has(e.name) && !relNames.has(e))) return null;
-        const name = use(lower(mod, e.name));
+        const r = lower(mod, e.name), name = use(r);
+        if (!mod.root && !relNames.has(e)) {
+          // in the main file, any name of the program's is what it names; here a variable can have the same one
+          if (r.def?.constant) return { k: "call", fn: { ...e, name }, args: [], bare: true, loc: e.loc };
+          if (r.def?.kind === "function" && !r.def.native) return { ...e, name, fn: true };
+        }
         return name === e.name ? null : { ...e, name };
       };
-      visit.query = (body) => visitor(bindings(body, new Set(bound)));
+      visit.query = (body) => visitor(bindings(body, bound));
       return visit;
     };
     const top = visitor(new Set());
-    const none: ReadonlySet<string> = new Set();
-    const ex = (e: Expr, locals = none) => rewriteExpr(e, locals, top);
 
     const scoped = (): Decl => {
-      switch (d.k) {
-        case "fn": {
-          const locals = new Set(handlerNames(d));
-          return { ...d, name: lower(mod, d.name).name, guard: d.guard && ex(d.guard, locals), body: ex(d.body, locals) };
-        }
-        case "rel": return { ...d, name: lower(mod, d.name).name };
-        case "alias": return { ...d, name: lower(mod, d.name).name, of: use(relation(mod, d.of)) };
-        case "fact": return { ...d, atoms: d.atoms.map((a) => ({ ...a, args: a.args.map((x) => ex(x)) })) };
-        case "rule": {
-          const visit = top.query!(d.body);
-          return { ...d, body: rewriteBody(d.body, none, visit), head: { ...d.head, args: d.head.args.map((x) => rewriteExpr(x, none, visit)) } };
-        }
+      const r = rewriteDecl(d, top);
+      switch (r.k) {
+        case "fn": return { ...r, name: lower(mod, r.name).name };
+        case "rel": return { ...r, name: relation(mod, r.name).name, ...(r.owner ? { owner: cls(mod, r.owner).name } : {}) };
+        case "alias": return { ...r, name: lower(mod, r.name).name, of: use(relation(mod, r.of)) };
         case "type": {
-          const def = mod.own.get(d.name)!;
-          return { ...d, name: def.global, ctors: d.ctors.map((c) => ({ ...c, name: ctorName(def, c.name) })) };
+          const def = mod.own.get(r.name)!;
+          return { ...r, name: def.global, ctors: r.ctors.map((c) => ({ ...c, name: ctorName(def, c.name) })) };
         }
-        case "interface": return { ...d, name: cls(mod, d.name).name };
-        case "actor": {
-          const params = new Set(d.params);
-          const fields = new Set([...params, ...d.state.map((s) => s.name), "sender"]);
-          return {
-            ...d,
-            name: cls(mod, d.name).name,
-            implements: d.implements.map((i) => use(cls(mod, i))),
-            state: d.state.map((s) => ({ ...s, init: ex(s.init, params) })),
-            handlers: d.handlers.map((h) => {
-              const locals = new Set([...fields, ...handlerNames(h)]);
-              return { ...h, guard: h.guard && ex(h.guard, locals), body: rewriteStmts(h.body, locals, top) as Stmt[] };
-            }),
-          };
-        }
-        default: return d;
+        case "typealias": return { ...r, name: cls(mod, r.name).name };
+        case "interface": return { ...r, name: cls(mod, r.name).name };
+        case "actor": return { ...r, name: cls(mod, r.name).name, implements: r.implements.map((i) => use(cls(mod, i))) };
+        default: return r;
       }
     };
+    const typeParams = d.k === "typealias" ? d.params : [];
     // names that can't be anything but a relation, a type, a class or a constructor
     const fixed = (x: unknown): unknown => {
       if (!x || typeof x !== "object") return x;
@@ -549,7 +567,7 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
       switch (o.k) {
         case "lookup": if (!own.has(o.rel as string)) out.rel = use(relation(mod, o.rel as string)); break;
         case "ctor": out.name = use(ctor(mod, o.name as string)); break;
-        case "tname": out.name = use(cls(mod, (o as unknown as Extract<TypeExpr, { k: "tname" }>).name)); break;
+        case "tname": if (!typeParams.includes(o.name as string)) out.name = use(cls(mod, (o as unknown as Extract<TypeExpr, { k: "tname" }>).name)); break;
         case "qcall": case "spawn": out.cls = use(cls(mod, o.cls as string)); break;
         case "ref":
           fail(`This mentions @${o.name as string}, a particular actor, so it can't be imported: only the program that spawns @${o.name as string} knows it. Take the actor as an argument, or keep its facts out of this file.`, o.loc as Loc);
@@ -564,7 +582,7 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
   const added: Decl[] = [];
   const borrowed: Decl[] = []; // the relations library's, under other names than its own
   /** What is public in its file isn't so in the program that imports it. */
-  const take = (mod: Module, d: Decl) => { const { pub: _, ...own } = rename(mod, d, need); (mod.library ? borrowed : added).push(own as Decl); };
+  const take = (mod: Module, d: Decl) => { const { pub: _, ...own } = rename(mod, d, need); (mod.library ? borrowed : added).push((mod.lib && own.k === "fn" ? { ...own, lib: true } : own) as Decl); };
   const queue: Def[] = [];
   const seen = new Set<Def>();
   const need = (def: Def) => {
@@ -583,12 +601,13 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
     };
     for (const d of mod.ast.decls) {
       if (d.k === "rule") add(d.head.rel, d);
-      if (d.k === "fact") for (const a of d.atoms) add(a.rel, d.atoms.length === 1 ? d : { ...d, atoms: [a] });
+      // a row of an actor's own table is about a particular actor, which stays with its program
+      if (d.k === "fact") for (const a of d.atoms) if (!a.rel.includes(".")) add(a.rel, d.atoms.length === 1 ? d : { ...d, atoms: [a] });
     }
   }
   while (queue.length) {
     const def = queue.shift()!;
-    for (const d of def.mod.ast.decls) if ("name" in d && d.k !== "spawn" && d.k !== "test" && d.name === def.name) take(def.mod, d);
+    for (const d of def.mod.ast.decls) if ("name" in d && d.k !== "spawn" && d.k !== "test" && (d.name === def.name || (d.k === "rel" && d.owner === def.name))) take(def.mod, d);
     for (const { mod, decl } of adds.get(def) ?? []) take(mod, decl);
   }
 
@@ -604,8 +623,8 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
       const name = global.slice(global.lastIndexOf("/") + 1);
       for (const [d, from] of targets) {
         if (!mod.ast.decls.includes(d) || d.k !== "import") continue;
-        const def = from.own.get(name);
-        if (def && !def.pub) return whyNot(name, from, "");
+        const def = exported(from, name);
+        if (!def && from.own.has(name)) return whyNot(name, from, "");
         if (def || from.ctors.has(name)) return def ? `It is in ${where(from)}. To import it: ${example(d.lib ? d.from : JSON.stringify(d.from), name)}` : whyNot(name, from, JSON.stringify(d.from));
       }
       const got = mod.imports.get(name);

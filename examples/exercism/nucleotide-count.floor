@@ -1,7 +1,7 @@
 // Nucleotide Count: how often is each nucleotide in a strand of DNA?
 
 fn count_nucleotides(strand) is
-  let found is strand.split("") in
+  let found is strand.chars() in
   if found.any(c => not "ACGT".contains(c)) then None
   else Some([[base, n] for base in ["A", "C", "G", "T"], n = found.count(c => c = base)])
 

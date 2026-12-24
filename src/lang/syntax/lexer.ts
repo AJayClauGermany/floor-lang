@@ -143,7 +143,9 @@ export function lex(src: string, o: SyntaxOptions, lo: LexOptions): Lexed {
         j++;
         while (j < src.length && /[0-9]/.test(src[j])) j++;
       }
+      j += /^[eE][+-]?[0-9]+/.exec(src.slice(j, j + 24))?.[0].length ?? 0; // 1.5e-3
       const text = src.slice(i, j);
+      if (!Number.isFinite(Number(text))) throw new FloorError(`${text} is too large a number`, { ...start, end: off0 + j }, "syntax");
       advance(j - i);
       toks.push(mk("number", text, { num: Number(text) }));
       continue;
@@ -179,7 +181,17 @@ export function lex(src: string, o: SyntaxOptions, lo: LexOptions): Lexed {
         if (d === '"') { advance(1); break; }
         if (d === "\\") {
           const e = src[i + 1];
-          const map: Record<string, string> = { n: "\n", t: "\t", '"': '"', "\\": "\\", "{": "{", "}": "}", $: "$", "#": "#" };
+          if (e === "u") {
+            // \u{1F44D}: a character by its Unicode number
+            const m = /^\\u\{([0-9a-fA-F]{1,6})\}/.exec(src.slice(i, i + 10));
+            const n = m ? parseInt(m[1], 16) : NaN;
+            if (!m) throw new FloorError("Write a character by its Unicode number as \\u{1F44D}", { ...here(), end: off0 + i + 2 }, "syntax");
+            if (n > 0x10ffff || (n >= 0xd800 && n < 0xe000)) throw new FloorError(`There is no character ${m[0]}`, { ...here(), end: off0 + i + m[0].length }, "syntax");
+            buf += String.fromCodePoint(n);
+            advance(m[0].length);
+            continue;
+          }
+          const map: Record<string, string> = { n: "\n", t: "\t", r: "\r", '"': '"', "\\": "\\", "{": "{", "}": "}", $: "$", "#": "#" };
           if (!(e in map)) throw new FloorError(`Unknown escape '\\${e}'`, { ...here(), end: off0 + i + 2 }, "syntax");
           buf += map[e];
           advance(2);

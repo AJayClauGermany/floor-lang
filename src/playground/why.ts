@@ -3,7 +3,7 @@ import { FloorError } from "../lang/index.ts";
 import type { Loc, CompiledProgram, Runtime, Value, Why, WhyNot, Premise, Pattern, Origin, TickRecord } from "../lang/index.ts";
 
 /** What the Why tab explains: facts matching a pattern, or a whole query. */
-export type WhyTarget = { rel: string; pattern: Pattern } | { src: string };
+export type WhyTarget = { rel: string; pattern: Pattern; /** a question that is asked where this fact is, if it isn't at the selected tick */ there?: string } | { src: string };
 
 export interface WhyHelpers {
   lisp?: boolean;
@@ -14,6 +14,15 @@ export interface WhyHelpers {
   line: (loc: Loc) => string;
   /** Register a target and get the index its link carries in data-why. */
   link: (t: WhyTarget) => number;
+  /** The question that says which tick or world is looked at, if it isn't the selected tick. */
+  there?: string;
+}
+
+/** The last answer to where a question is asked, since the tab is drawn often and another world has to run. */
+let last: { rt: Runtime; tick: number; src: string; at: ReturnType<Runtime["elsewhere"]> } | null = null;
+function elsewhere(rt: Runtime, src: string) {
+  if (last?.rt !== rt || last.tick !== rt.tick || last.src !== src) last = { rt, tick: rt.tick, src, at: rt.elsewhere(src) };
+  return last.at;
 }
 
 export function renderWhy(rt: Runtime, prog: CompiledProgram, tick: number, target: WhyTarget | null, canBack: boolean, h: WhyHelpers): string {
@@ -23,18 +32,27 @@ export function renderWhy(rt: Runtime, prog: CompiledProgram, tick: number, targ
     `<input id="whyq" spellcheck="false" placeholder="${examples}   ·   any query" value="${target && "src" in target ? esc(target.src) : ""}">` +
     `<button type="submit">Why?</button></form>`;
   if (!target) {
-    return out + `<p class="muted">Click a row in the State, Watches or Tick tab, or type a fact above, to see why it holds at tick ${tick}: ` +
+    return out + `<p class="muted">Click a row in the State, Shown or Tick tab, or type a fact above, to see why it holds at tick ${tick}: ` +
       `the rule and facts that give it, down to the facts the program started with and the messages that changed them. ` +
       `If it doesn't hold, you see the first part of each rule that ruled it out.</p>`;
   }
   if (canBack) out += `<button class="whyback" data-whyback>← Back</button>`;
-  out += `<p class="muted small">At tick ${tick}. Pick another tick on the timeline to ask again there.</p>`;
   try {
+    let src = "src" in target ? target.src : "";
+    const asked = "src" in target ? src : target.there;
+    const at = asked === undefined ? null : elsewhere(rt, asked);
+    if (at) {
+      out += `<p class="muted small">At tick ${at.tick}${at.rt === rt ? "" : ` of another world, the one of <code>${esc(asked!)}</code>`}.</p>`;
+      ({ rt, tick, src } = at);
+      ({ prog } = rt);
+      const { link } = h;
+      h = { ...h, there: asked, link: (t) => link("src" in t ? t : { ...t, there: asked }) };
+    } else out += `<p class="muted small">At tick ${tick}. Pick another tick on the timeline to ask again there.</p>`;
     if ("src" in target) {
-      const w = rt.whyNot(target.src, tick);
+      const w = rt.whyNot(src, tick);
       if (w.rel) return out + renderFacts(rt, prog, tick, { rel: w.rel, pattern: w.pattern }, h);
       if (w.present.length) {
-        return out + `<p><code>${esc(target.src)}</code> has ${w.present.length}${w.present.length >= 20 ? "+" : ""} answer${w.present.length === 1 ? "" : "s"} at tick ${tick}. Click a fact to see why it holds.</p>`;
+        return out + `<p><code>${esc(src)}</code> has ${w.present.length}${w.present.length >= 20 ? "+" : ""} answer${w.present.length === 1 ? "" : "s"} at tick ${tick}. Click a fact to see why it holds.</p>`;
       }
       return out + renderWhyNot(rt, w, tick, h);
     }
@@ -59,20 +77,22 @@ function origin(rt: Runtime, tick: number, o: Origin | undefined, h: WhyHelpers)
   return m ? ` by <span class="mono">${h.sendHtml(m.to.id, m.name, m.args)}</span>` : ` by ${h.esc(o.from)}`;
 }
 
-const tickLink = (t: number) => `<a href="#" data-t="${t}">tick ${t}</a>`;
+/** A tick, as a link to it on the timeline, if it is one of this run. */
+const tickLink = (t: number, h: WhyHelpers) => (h.there === undefined ? `<a href="#" data-t="${t}">tick ${t}</a>` : `tick ${t}`);
 
 function how(rt: Runtime, w: Why, h: WhyHelpers): string {
   const x = w.how;
   switch (x.k) {
     case "fact": return `a fact, ${h.line(x.loc)}`;
     case "clock": return "the clock";
-    case "prev": return `it held at the end of ${tickLink(x.tick)}`;
-    case "spawned": return x.since === 0 ? "set when the actor was spawned" : `set when the actor was spawned at ${tickLink(x.since)}`;
-    case "input": return x.since === 0 ? "there from the start" : `inserted at ${tickLink(x.since)}${origin(rt, x.since, x.by, h)}`;
+    case "event": return x.rel === "received" ? "a message handled this tick" : x.rel === "emitted" ? "emitted this tick" : "why this tick was rejected";
+    case "prev": return `it held at the end of ${tickLink(x.tick, h)}`;
+    case "spawned": return x.since === 0 ? "set when the actor was spawned" : `set when the actor was spawned at ${tickLink(x.since, h)}`;
+    case "input": return x.since === 0 ? "there from the start" : `inserted at ${tickLink(x.since, h)}${origin(rt, x.since, x.by, h)}`;
     case "state": {
       const r: TickRecord = rt.history[x.since];
       const ms = x.messages.map((i) => `<span class="mono">${h.sendHtml(r.messages[i].to.id, r.messages[i].name, r.messages[i].args)}</span>`);
-      return `actor state since ${tickLink(x.since)}${ms.length ? `, handling ${ms.join(", ")}` : ""}`;
+      return `actor state since ${tickLink(x.since, h)}${ms.length ? `, handling ${ms.join(", ")}` : ""}`;
     }
     case "unknown": return h.esc(x.reason);
     case "rule": {
@@ -128,19 +148,20 @@ function renderWhyNot(rt: Runtime, w: WhyNot, tick: number, h: WhyHelpers): stri
   let out = `<div class="why"><p><span class="mono">${esc(w.text)}</span> does not hold at tick ${tick}.</p>`;
   if (w.input) {
     const r = w.removed;
-    if (r?.kind === "clock") out += `<p>The clock moved on at ${tickLink(r.tick)}.</p>`;
+    if (r?.kind === "event") out += `<p>It was at ${tickLink(r.tick - 1, h)}, and an event holds for one tick.</p>`;
+    else if (r?.kind === "clock") out += `<p>The clock moved on at ${tickLink(r.tick, h)}.</p>`;
     else if (r?.kind === "state") {
       const ms = (r.messages ?? []).map((i) => rt.history[r.tick].messages[i]).map((m) => `<span class="mono">${h.sendHtml(m.to.id, m.name, m.args)}</span>`);
-      out += `<p>The actor's state changed at ${tickLink(r.tick)}${ms.length ? `, handling ${ms.join(", ")}` : ""}.</p>`;
+      out += `<p>The actor's state changed at ${tickLink(r.tick, h)}${ms.length ? `, handling ${ms.join(", ")}` : ""}.</p>`;
     } else if (r?.kind === "replaced") {
-      out += `<p><span class="mono">${factHtml(w.rel, r.with!, h)}</span> replaced it at ${tickLink(r.tick)}${origin(rt, r.tick, r.by, h)}: <code>${esc(w.rel)}</code> has one row per key.</p>`;
-    } else if (r) out += `<p>It was deleted at ${tickLink(r.tick)}${origin(rt, r.tick, r.by, h)}.</p>`;
+      out += `<p><span class="mono">${factHtml(w.rel, r.with!, h)}</span> replaced it at ${tickLink(r.tick, h)}${origin(rt, r.tick, r.by, h)}: <code>${esc(w.rel)}</code> has one row per key.</p>`;
+    } else if (r) out += `<p>It was deleted at ${tickLink(r.tick, h)}${origin(rt, r.tick, r.by, h)}.</p>`;
     else out += `<p>It is not a fact of the program, and nothing has inserted it.</p>`;
     return out + `</div>`;
   }
   if (w.undef?.length) {
     out += `<p><strong>Undefined</strong>: neither true nor false. ${w.undef.slice(0, 3).map((t) => `<span class="mono">${factHtml(w.rel, t, h)}</span>`).join(", ")} depends on itself through <code>not</code>, and nothing founds an answer either way (the well-founded semantics). ` +
-      `Checks, reactions and watches don't count it as holding; a rule that reads it is undefined too.</p>`;
+      `Checks, reactions and <code>show</code> don't count it as holding; a rule that reads it is undefined too.</p>`;
     if (!w.rules.length) return out + `</div>`;
     out += `<p class="muted">What each rule needs that is not certain:</p>`;
   }

@@ -17,6 +17,7 @@
 // What a parameter can't be: a value chosen at run time (a variable bound by a query, or
 // a string), a relation written to (rules derive only their own head), or a private field.
 
+import { givenRelations } from "./events.ts";
 import { isRelationType, type Atom, type Decl, type Expr, type Program, type TypeExpr } from "../core/model.ts";
 import { FloorError, lineOf, type Loc } from "../core/errors.ts";
 
@@ -295,7 +296,8 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
   for (const r of rules) {
     r.head.args.forEach((a, i) => {
       if (a.k !== "var" || has(params, r.head.rel, i) || defined.has(a.name) || mixed.has(`${r.head.rel}/${i}`)) return;
-      if (!uses(r.body, a.name, params, heads).rel) return;
+      const { rel, value } = uses(r.body, a.name, params, heads);
+      if (!rel || value) return; // `op(f), y = f(2)`: a function out of a row, which is a value
       const other = rules.find((o) => o.head.rel === r.head.rel && (() => { const v = headVar(o, i); return v !== null && uses([o.body, o.head.args.filter((_, j) => j !== i)], v, params, heads).value; })());
       if (!other) return;
       mixed.add(`${r.head.rel}/${i}`);
@@ -339,8 +341,9 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
   }
 
   // 3. what a relation argument may name
-  const known = new Set<string>(["now"]);
-  const arity = new Map<string, number>([["now", 1]]);
+  const given = givenRelations(ast);
+  const known = new Set<string>(given.keys());
+  const arity = new Map<string, number>([...given].map(([n, cols]) => [n, cols.length]));
   const aliases = new Map<string, AliasDecl>();
   /** A function given only its inputs is a test: `big(x)` holds when big returns true. */
   const tests = new Map<string, number>();
@@ -597,10 +600,9 @@ export function expandGenerics(ast: Program, report: (e: FloorError) => void, li
         const body = subst(r.body, env, false);
         const head = { ...r.head, rel: inst.name, args: r.head.args.filter((_, k) => !g.params.includes(k)) };
         delete (head as { dot?: true }).dot;
-        return { ...r, head, body, asRelation: undefined, types: undefined };
+        return { ...r, head, body, types: undefined };
       }, null);
       if (!rule) continue;
-      if (!rule.asRelation) delete rule.asRelation;
       delete rule.types;
       const shownHead = { ...r.head, args: withParams(g, inst.shown.map((t) => ({ k: "var", name: t, loc: r.loc }) as Expr), r.head.args.filter((_, k) => !g.params.includes(k))) };
       written.set(rule, { ...r, head: shownHead, body: attempt(() => subst(r.body, env, true), r.body) });

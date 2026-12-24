@@ -78,7 +78,7 @@ describe("law: each tick's derived facts are the unique model of its rules", () 
 describe("law: messages to different actors commute", () => {
   // Within a tick, delivering messages to different actors in another order gives the
   // same tick, as long as each actor gets its own messages in the order they were sent
-  // (actors). The exceptions are writes that don't commute: below.
+  // (actors). Each writes only its own state and tables, so there are no exceptions.
   for (const [f, src] of examples) {
     it(f, () => {
       const last = Floor.run(src).tick;
@@ -97,26 +97,20 @@ describe("law: messages to different actors commute", () => {
   }
 
   const twoWriters = (body: string) => `
-    relation p(x)
-    relation slot(k key, v)
-    actor W() { pub on go(n) { ${body} } }
+    actor W() { pub relation p(x)  pub relation slot(k key, v)  pub on go(n) { ${body} } }
     spawn @a = W()
     spawn @b = W()
     at 1 { @a <- go(1)  @b <- go(2) }
   `;
   const final = (src: string, order?: (ms: readonly Message[]) => Message[]) => tickText(runTo(src, 1, 1, order).history[1], []).base;
 
-  it("holds for inserts and deletes of different facts", () => {
-    const src = twoWriters(`insert p(n)  delete p(n + 10)`);
+  it.each([
+    ["inserts and deletes", "insert p(n)  delete p(n + 10)"],
+    ["a row that one inserts and the other deletes", "if n == 1 { insert p(7) } else { delete p(7) }"],
+    ["the same key", 'insert slot("k", n)'],
+  ])("holds for %s", (_, body) => {
+    const src = twoWriters(body);
     expect(final(src, otherActorsFirst)).toBe(final(src));
-  });
-  it("does not hold when one actor inserts a fact another deletes: the last one wins", () => {
-    const src = twoWriters(`if n == 1 { insert p(7) } else { delete p(7) }`);
-    expect(final(src, otherActorsFirst)).not.toBe(final(src));
-  });
-  it("does not hold when two actors upsert the same key: the last one wins", () => {
-    const src = twoWriters(`insert slot("k", n)`);
-    expect(final(src, otherActorsFirst)).not.toBe(final(src));
   });
 });
 
@@ -144,11 +138,10 @@ describe("law: a tick is atomic", () => {
 
 describe("law: reads see the start of the tick", () => {
   const src = `
-    relation p(x)
-    actor Writer() { pub on go() { insert p(1) } }
+    actor Writer() { pub relation p(x)  pub on go() { insert p(1) } }
     actor Reader() {
       state n = 0
-      pub on look() { emit saw(len([x for p(x)])) }
+      pub on look() { emit saw(len([x for Writer.p(_, x)])) }
       pub on twice() { n := n + 1  n := n + 1 }
     }
     spawn @w = Writer()
@@ -170,13 +163,13 @@ describe("law: feedback is delayed", () => {
   // Nothing done in a tick reaches the same tick's handlers: a message sent by a
   // handler or a reaction arrives next tick (Lustre's rule that cycles pass through pre).
   const src = `
-    relation lit(x)
     actor Lamp() {
-      pub on on() { insert lit(self) }
+      pub relation lit()
+      pub on on() { insert lit() }
       pub on ping(n) { if n < 3 { self <- ping(n + 1) } }
     }
     spawn @l = Lamp()
-    when lit(x) { x <- ping(0) }
+    when Lamp.lit(x) { x <- ping(0) }
     at 1 { @l <- on() }
   `;
   it("a reaction's message arrives the tick after, and so does each send", () => {
@@ -194,19 +187,18 @@ describe("law: rule evaluation terminates, or the tick fails", () => {
   const src = `
     fn forever(x) = forever(x + 1)
     fn down(n) = if n == 0 then 0 else 1 + down(n - 1)
-    relation n(x)
-    actor A() { pub on go(x) { insert n(x) } }
+    actor A() { pub relation n(x)  pub on go(x) { insert n(x) } }
     spawn @a = A()
-    rule m(y) if n(x), x > 1, y = forever(x)
-    rule ok(y) if n(x), y = down(x * 100)
+    rule m(y) if A.n(_, x), x > 1, y = forever(x)
+    rule ok(y) if A.n(_, x), y = down(x * 100)
     at 1 { @a <- go(1) }
     at 2 { @a <- go(2) }
     at 3 { @a <- go(1) }
   `;
   it("a looping function in a rule rolls back its tick instead of crashing", () => {
-    const rt = Floor.run(src);
+    const rt = Floor.run(src, { stepLimit: 100_000 });
     expect(rt.history.map((r) => r.rejected)).toEqual([false, false, true, false]);
-    expect(rt.history[2].errors[0].message).toMatch(/Recursion too deep in forever/);
+    expect(rt.history[2].errors[0].message).toMatch(/forever was stopped after 100,000 calls/);
     expect(rows(rt.history[3].derived.get("ok"))).toBe("100");
   });
   it("a looping function in a handler fails that handler only", () => {
@@ -216,13 +208,13 @@ describe("law: rule evaluation terminates, or the tick fails", () => {
       spawn @a = A()
       spawn @b = A()
       at 1 { @a <- go()  @b <- inc() }
-    `);
+    `, { stepLimit: 100_000 });
     expect(rt.history[1].messages.map((m) => m.status)).toEqual(["error", "handled"]);
     expect(show(rt.history[1].actors.get("b")!.fields.get("n")!)).toBe("1");
   });
   it("the depth counter recovers after a failure", () => {
     const rt = Floor.run(`
-      fn forever(x) = forever(x + 1)
+      fn forever(x) = 1 + forever(x + 1)
       fn down(n) = if n == 0 then 0 else 1 + down(n - 1)
       show forever(0)
       show down(300)
@@ -263,10 +255,9 @@ describe("law: reactions are edge-triggered", () => {
   // stopped being true (FRP's changes; the additions to a view's delta).
   it("fires on rising edges only", () => {
     const rt = Floor.run(`
-      relation on_(x)
-      actor S() { pub on set(b) { if b { insert on_(1) } else { delete on_(1) } } }
+      actor S() { pub relation on_(x)  pub on set(b) { if b { insert on_(1) } else { delete on_(1) } } }
       spawn @s = S()
-      when on_(x) { emit rose(x) }
+      when S.on_(_, x) { emit rose(x) }
       at 1 { @s <- set(true) }
       at 2 { @s <- set(true) }
       at 3 { @s <- set(false) }

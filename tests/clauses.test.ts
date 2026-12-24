@@ -38,8 +38,8 @@ describe("function clauses", () => {
 
   it("falls through on a false guard, not on a failed body", () => {
     const rt = Floor.run(`
-      relation choose(n) if n = 0 => 1 / n
-      relation choose(_) => 42
+      fn choose(n) if n = 0 is 1 / n
+      fn choose(_) is 42
       show choose(1)
       show choose(0)
     `);
@@ -49,11 +49,11 @@ describe("function clauses", () => {
 
   it("computes one ordered answer but derives all ordinary rule answers", () => {
     const rt = Floor.run(`
-      relation label(0) => "zero"
-      relation label(n) => "number"
+      fn label(0) is "zero"
+      fn label(n) is "number"
       fact input(0)
-      relation labels(x, y) if input(x), x = 0, y = "zero"
-      relation labels(x, y) if input(x), y = "number"
+      rule labels(x, y) if input(x), x = 0, y = "zero"
+      rule labels(x, y) if input(x), y = "number"
       show label(0)
     `);
     expect(rt.shows[0].text).toBe('"zero"');

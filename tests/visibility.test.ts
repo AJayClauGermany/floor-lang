@@ -21,13 +21,13 @@ describe("the prelude and the environment", () => {
     const placed = [...PRELUDE, ...Object.values(STD).flatMap((m) => m.builtins ?? [])];
     expect([...placed].sort()).toEqual([...BUILTIN_NAMES].sort());
     expect(new Set(placed).size).toBe(placed.length);
-    expect([...PRELUDE].sort()).toEqual(["all", "any", "contains", "count", "empty", "filter", "fold", "getOr", "len", "map", "max", "min", "range", "show", "str", "sum"]);
+    expect([...PRELUDE].sort()).toEqual(["all", "and_then", "any", "contains", "count", "empty", "filter", "fold", "getOr", "len", "map", "max", "min", "or_error", "range", "show", "str", "sum"]);
   });
 
   it("gives a bare program only the prelude, and says where the rest is", () => {
     expect(shows("show [1, 2].map(x => x + 1).sum()", {}, [])).toEqual(["5"]);
-    expect(shows("show sqrt(4)", {}, [])[0]).toContain("It is in unstable_math. To import it: from unstable_math use sqrt");
-    expect(problems(`${ROADS}watch closure(road, a, b)`, {}, [])).toContain("from unstable_relations use closure");
+    expect(problems("show sqrt(4)", {}, [])).toContain("It is in unstable_math. To import it: from unstable_math use sqrt");
+    expect(problems(`${ROADS}show closure(road, a, b)`, {}, [])).toContain("from unstable_relations use closure");
     expect(shows("fn sqrt(x) is x\nshow sqrt(4)", {}, [])).toEqual(["4"]);
   });
 
@@ -43,24 +43,24 @@ describe("the prelude and the environment", () => {
   });
 
   it("imports relations, which bring what they need and no more names", () => {
-    const src = `from unstable_relations use closure, transitive as chained\n${ROADS}fact road(1, 3)\nrule ok(1) if chained(road)\nwatch closure(road, a, b)`;
+    const src = `from unstable_relations use closure, transitive as chained\n${ROADS}fact road(1, 3)\nrule ok(1) if chained(road)\nshow closure(road, a, b)`;
     expect(rows(src, "closure(road, a, b)", {}, [])).toEqual(["1 2", "1 3", "2 3"]);
     expect(rows(src, "ok(x)", {}, [])).toEqual(["1"]);
-    expect(problems(`${src}\nwatch transitivity_gap(road, a, b, c)`, {}, [])).toContain("Unknown relation 'transitivity_gap'. It is in unstable_relations");
+    expect(problems(`${src}\nshow transitivity_gap(road, a, b, c)`, {}, [])).toContain("Unknown relation 'transitivity_gap'. It is in unstable_relations");
     expect(() => rows(src, "chained(road)", {}, [])).not.toThrow();
     expect(() => rows(src, "closure(ok, a, b)", {}, [])).toThrow("The program never uses closure(ok)");
-    expect(problems(`${src}\nwatch transitive(road)`, {}, [])).toContain("It is in unstable_relations");
+    expect(problems(`${src}\nshow transitive(road)`, {}, [])).toContain("It is in unstable_relations");
   });
 
   it("says where a missing relation is when it takes, or is, another's argument", () => {
-    const reach = `${ROADS}relation reach(r, x, y) if r(x, y)\n`;
+    const reach = `${ROADS}rule reach(r, x, y) if r(x, y)\n`;
     expect(problems(`${reach}rule q(a, b) if closure(reach(road), a, b)`, {}, [])).toBe("4:17: Unknown relation 'closure'. It is in unstable_relations. To import it: from unstable_relations use closure");
     expect(problems(`${reach}rule q(a, b) if reach(inverse(road), a, b)`, {}, [])).toContain("there is no relation 'inverse'. It is in unstable_relations");
     expect(problems(`${reach}rule q(a, b) if reach(inverse, a, b)`, {}, [])).toContain("there is no relation 'inverse'. It is in unstable_relations");
   });
 
   it("changes nothing when a program imports what it already has, or imports it twice", () => {
-    const body = `${ROADS}show [sqrt(4), first([1])]\nwatch closure(road, a, b)`;
+    const body = `${ROADS}show [sqrt(4), first([1])]\nshow closure(road, a, b)`;
     const imports = "from unstable_math use sqrt\nfrom unstable_lists use first, first\nfrom unstable_relations use closure\nfrom unstable_relations use closure\n";
     expect(shows(imports + body)).toEqual(shows(body));
     expect(rows(imports + body, "closure(road, a, b)")).toEqual(rows(body, "closure(road, a, b)"));
@@ -86,7 +86,14 @@ describe("the prelude and the environment", () => {
   });
 
   it("is the same when a test runs the program again without a scene", () => {
-    const src = `from unstable_math use sqrt as root\nrelation p(x)\nactor A() { pub on go(x) { insert p(root(x)) } }\nspawn @a is A()\nat 1 { @a <- go(4) }\nat 2 { @a <- go(9) }\ntest "t" { expect p(2)\n without at 1 { expect not p(2)\n expect p(3) } }`;
+    const src = `from unstable_math use sqrt as root
+actor A() { pub relation p(x)  pub on go(x) { insert p(root(x)) } }
+spawn @a is A()
+at 1 { @a <- go(4) }
+at 2 { @a <- go(9) }
+test "t" { expect A.p(_, 2)
+ expect not A.p(_, 2) given { without at 1 }
+ expect A.p(_, 3) given { without at 1 } }`;
     expect(Floor.test(src, opts({}, [])).map((t) => t.passed)).toEqual([true]);
   });
 
@@ -109,7 +116,7 @@ describe("what a file makes public", () => {
   });
 
   it("can be no particular actor, tick or check", () => {
-    for (const d of ["spawn @a is A()", `at 1 { emit x() }`, `never "no" if p(1)`, "show 1", "watch p(x)"]) expect(problems(`pub ${d}`)).toContain("There is nothing here to import");
+    for (const d of ["spawn @a is A()", `at 1 { emit x() }`, `never "no" if p(1)`, "show 1", "show p(x)"]) expect(problems(`pub ${d}`)).toContain("There is nothing here to import");
   });
 
   it("is what a library's stdNames lists", () => {
@@ -183,7 +190,7 @@ spawn @b is Box(4, "B")
 describe("pub in every syntax", () => {
   const SRC = `pub fn pub(pub) is pub + 1
 pub relation r(x)
-pub relation q(x, y) if r(x), r(y)
+pub rule q(x, y) if r(x), r(y)
 pub relation again = r
 pub fact r(1)
 pub rule r(x) if x = 2
@@ -196,7 +203,7 @@ pub actor C(pub a: Number, b, pub) : I {
   state public is 1
   pub on go(n) { emit x(n) }
   on stop() { n := 1 }
-  pub on step() => { n: n + 1 }
+  pub on step() { n := n + 1 }
 }
 `.replace("fact pub(1)\n", "");
   it.each(PRESETS.map((p) => [p.id, p] as const))("is written and read back in %s", (_, p) => {

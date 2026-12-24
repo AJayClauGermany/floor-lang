@@ -2,7 +2,7 @@
 
 fn at(garden, row, column) if row < 0 or column < 0 is " "
 fn at(garden, row, column) is
-  garden.nth(row).getOr("").split("").nth(column).getOr(" ")
+  garden.nth(row).getOr("").chars().nth(column).getOr(" ")
 
 fn flowers_near(garden, row, column) is
   len([1 for r in range(row - 1, row + 2), c in range(column - 1, column + 2), garden.at(r, c) = "*"])

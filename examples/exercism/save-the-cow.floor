@@ -6,13 +6,13 @@ actor Game(pub word) {
   pub state guessed is []
   pub state mistakes is 0
 
-  pub on guess(_) if outcome(word, guessed, mistakes) != Ongoing { emit too_late() }
-  pub on guess(letter) if word.contains(letter) and not guessed.contains(letter) => {guessed: guessed ++ [letter]}
-  pub on guess(_) => {mistakes: mistakes + 1}
+  pub on guess(_) if outcome(word, guessed, mistakes) != Ongoing { emit print("The game is over") }
+  pub on guess(letter) if word.contains(letter) and not guessed.contains(letter) { guessed := guessed ++ [letter] }
+  pub on guess(_) { mistakes := mistakes + 1 }
 }
 
 fn masked(word, guessed) is
-  word.split("").map(c => if guessed.contains(c) then c else "_").join()
+  word.chars().map(c => if guessed.contains(c) then c else "_").join()
 
 fn outcome(word, guessed, mistakes) is
   if masked(word, guessed) = word then Win else if mistakes = 10 then Lose else Ongoing
@@ -21,12 +21,18 @@ rule board(g, masked(word, guessed), max(0, 9 - mistakes), outcome(word, guessed
   Game.word(g, word), Game.guessed(g, guessed), Game.mistakes(g, mistakes)
 
 spawn @game is Game("hello")
-scene "A good start" { @game <- guess("l") }
-scene "A bad guess" { @game <- guess("x") }
-scene "The rest" { @game <- guess("h"), @game <- guess("e"), @game <- guess("o") }
 
-test "save the cow" {
-  expect board(@game, "__ll_", 9, Ongoing) at "A good start"
-  expect board(@game, "__ll_", 8, Ongoing) at "A bad guess"
+test "guesses the word, with one mistake" {
+  at 1 { @game <- guess("l") }
+  at 2 { @game <- guess("x") }
+  at 3 { @game <- guess("h"), @game <- guess("e"), @game <- guess("o") }
+  expect board(@game, "__ll_", 9, Ongoing) at 1
+  expect board(@game, "__ll_", 8, Ongoing) at 2
   expect board(@game, "hello", 8, Win)
+}
+test "loses at the tenth mistake" {
+  at 1 { for _ in range(0, 9) { @game <- guess("x") } }
+  at 2 { @game <- guess("y") }
+  expect board(@game, "_____", 0, Ongoing) at 1
+  expect board(@game, "_____", 0, Lose)
 }

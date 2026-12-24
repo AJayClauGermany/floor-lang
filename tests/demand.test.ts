@@ -56,10 +56,10 @@ describe("conditions narrow a search in another rule", () => {
     const rt = start(`${PAIR}relation n(x)\nfact n(7)
       warn "{x} and {y}" if n(k), pair(x, y), x + y = k, x > y + 4
       when n(k), pair(x, y), x * y = k { emit product(x, y) }
-      watch n(k), pair(x, y), x + y = k, x = 2
-      actor A() { pub on go(k) { insert n(k) for pair(x, y), x + y = k, x < 2 { emit sum(x, y) } if pair(k, 3) { emit yes(k) } } }
+      show n(k), pair(x, y), x + y = k, x = 2
+      actor A() { pub relation more(k)  pub on go(k) { insert more(k) for pair(x, y), x + y = k, x < 2 { emit sum(x, y) } if pair(k, 3) { emit yes(k) } } }
       spawn @a is A()
-      at 1 { @a <- go(6) @a <- go(6007) }
+      at 1 { @a <- go(6) @a <- go(6007) insert n(6) insert n(6007) }
       test "t" { expect pair(3, 4)  expect not pair(3, 4000) }`);
     rt.step();
     const said = (t: number) => [rt.history[t].violations.map((v) => v.message), rt.history[t].effects.map((e) => `${e.name} ${e.args.map(show).join(" ")}`)];
@@ -113,8 +113,8 @@ describe("a relation is listed as before", () => {
 });
 
 it("reports a watch or a reaction that asks for all of them", () => {
-  const rt = start(`${PAIR}watch pair(x, y)\nwhen pair(x, y) { emit a(x) }`);
-  expect(rt.history[0].errors.map((e) => e.from).sort()).toEqual(["watch #1", "when #1"]);
+  const rt = start(`${PAIR}show pair(x, y)\nwhen pair(x, y) { emit a(x) }`);
+  expect(rt.history[0].errors.map((e) => e.from).sort()).toEqual(["show #1", "when #1"]);
   expect(errors(rt)[0]).toContain("has more than 200,000 facts, so they can't be listed. Give its query fewer values to try");
 });
 

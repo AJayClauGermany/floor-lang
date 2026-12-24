@@ -9,17 +9,17 @@
 
 As in design-next.md, each proposal says where the idea comes from, how it fits Floor's model (immutable facts that change between ticks), what it would cost, and what it would do for learners. Code uses Floor's default syntax; new notation would go through the syntax layer like everything else.
 
-**Progress.** Items 1–5, 9, 16 and the first half of 15 of the [suggested order](#suggested-order) are done. Items 6, 7, 8, 10 to 14 and hypothetical queries need a yes first, and are listed with the other [open questions](questions.md#4-what-comes-next). The first five:
+**Progress.** Items 1–6, 9, 16 and the first half of 15 of the [suggested order](#suggested-order) are done. Hypothetical queries came with [`given`](language.md#questions). Items 7, 8 and 10 to 14 need a yes first, and are listed with the other [open questions](questions.md#later). The first five:
 
-- **Runaway recursion** (`semantics/interp.ts`). A function that recurses until the host's stack runs out now fails with "Recursion too deep in f", at the outermost call, so the rule's tick rolls back or the handler fails, and the program carries on. The depth counter, which went negative after its limit tripped, unwinds correctly. In Node the stack runs out at about 850 nested calls of a simple function, below the 3,000 limit; raising that would need an interpreter that uses less stack per call, which is not part of this step.
+- **Runaway recursion** (`semantics/interp.ts`). A function that recurses until the host's stack runs out now fails with "Recursion too deep in f", at the outermost call, so the rule's tick rolls back or the handler fails, and the program carries on. The depth counter, which went negative after its limit tripped, unwinds correctly. A call in tail position has since become free, and a budget of calls stops a loop that never ends. Other calls still nest on the host's stack, which in Node holds about 850 of a simple function, below the 3,000 limit.
 - **Laws** (`tests/laws.test.ts`). Each law in [Part 5](#part-5-laws) has its own test group. Message-order independence is checked on every example by reordering each tick's messages to different actors (a `deliveryOrder` runtime option for tests), with two tests showing the exceptions: an insert and a delete of the same fact, and two upserts of one key.
-- **Past-time operators** (`semantics/temporal.ts`, described in [language.md](language.md#queries) and [design.md](design.md#the-reactive-core)). `once rel(...)`, `historically rel(...)` and `q since r` work in every syntax preset, in rules, checks, reactions, watches, comprehensions and tests, and `once`/`historically` in the console. Each is a hidden relation computed by two rules over `prev`. 1,000 random programs that use them match evaluation from scratch at every tick, and the story example remembers a grudge with `once`. `within N` is not done: it needs a counter per row, and `once` with a tick column covers most of its uses.
+- **Past-time operators** (`semantics/temporal.ts`, described in [language.md](language.md#queries) and [design.md](design.md#the-reactive-core)). `once rel(...)` works in every syntax preset, in rules, checks, reactions, comprehensions, tests and the console. It is a hidden relation computed by two rules over `prev`. `historically` and `since` were built too, and [cut](core.md#what-floor-has-too-much-of): the same two rules written out are as short, and need no word. 1,000 random programs that use them match evaluation from scratch at every tick, and the story example remembers a grudge with `once`. `within N` is not done: it needs a counter per row, and `once` with a tick column covers most of its uses.
 - **First-order queries** (`semantics/formulas.ts`, described in [language.md](language.md#queries)). `and`, `or` and `not` combine relations in any query, and `forall q { r }` says "every". `or` at the top of a rule body splits the rule, so recursion through it works; elsewhere, and for `forall` and `not (…)`, the formula becomes a comprehension under `empty` or `in`, which the engine already stratifies and maintains incrementally. No `exists` keyword was needed: a query's variables are already existential, and `not (a and b)` is `not exists`. Explanations print each formula as written, and "why not" names a counterexample to a `forall`.
 - **Handler clauses and `sender`** (`semantics/clauses.ts`, described in [language.md](language.md#objects)). Several `on go(...)` handlers are clauses with patterns and guards, tried in order, merged by the checker into one handler with a `match`; the type checker warns about messages no clause handles, and such a message fails with an error, as in Erlang. `sender` is `Some(@actor)` or `None`, and `sender <- reply()` sends to it. The objects example now replies to a transfer with a receipt.
 
 **Notes for later.** Limits of items 1–5, and what they leave open:
 
-- **Recursion depth.** In Node a simple function runs out of stack at about 850 nested calls, below the interpreter's 3,000 limit. It fails cleanly, but deep recursion (a long list walked by hand) needs an interpreter that uses less stack per call, or a trampoline for tail calls.
+- **Recursion depth.** A loop written with tail calls has no limit but the budget of calls. In Node a simple function that isn't one runs out of stack at about 850 nested calls, below the interpreter's 3,000 limit. It fails cleanly, but deep recursion (a long list walked by hand) needs an interpreter that uses less stack per call, or a trampoline for tail calls.
 - **`within N`** (3.1) is not done: it needs a counter per row. `once` with a tick column covers most uses.
 - **`forall` is a query item**, not an expression: it can't follow `if` in a handler (use `for`, or a comprehension), and `not (forall …)` doesn't parse. Write the counterexample instead: `not (forall q { r })` is `q, not r` under `not (…)`.
 - **A rule split at its `or`** is two rules inside the engine. Explanations and effects show one rule, but "why not" lists each side's miss separately (deliberately).
@@ -97,7 +97,7 @@ rule m(y) if n(x), y = f(x)
 
 **From:** System F and Hindley–Milner let-polymorphism (ML, Haskell, Elm, Gleam).
 
-Annotations can name `Option(T)` but a user can't write their own `type Tree(a)`, and every function type is `Fn`. Two small additions would let annotations say what learners already mean:
+[A second name](language.md#a-second-name-for-a-type) can have parameters (`type Load(T) is Result(T, LoadFault)`), but a new type can't yet, like `type Tree(a)`. And every function type is `Fn`. Two small additions would let annotations say what learners already mean:
 
 ```floor sketch
 type Tree(a) = Leaf | Node(left: Tree(a), value: a, right: Tree(a))
@@ -216,7 +216,7 @@ relation reachable = closure(road)
 
 Each use (`closure(parent)`) becomes an ordinary relation (`closure[parent]`) before anything else runs, like Soufflé's components or C++ templates. Because the relation argument is known at compile time, stratification, types and incremental maintenance are unaffected. **For learners:** "transitive closure" becomes a thing you define once and name, which is how mathematicians think about it. **Cost:** M (an expansion pass before the checker, and a printer that keeps the generic form).
 
-**Done** (`semantics/generics.ts`), without the curried syntax. A column is a relation parameter when the body uses it as a relation and no rule uses it as a value, so the definition is an ordinary rule, `relation closure(r, a, b) if r(a, b)`, and a use is an ordinary atom, `closure(parent, a, b)`. Instances are named with the alias form: `relation ancestor = closure(parent)`. Nothing printed needed to change except that alias form and the sigil profiles, which leave relation names unmarked. Floor's library of relations is written this way ([language.md](language.md#relations-that-take-relations)).
+**Done** (`semantics/generics.ts`), without the curried syntax. A column is a relation parameter when the body uses it as a relation and no rule uses it as a value, so the definition is an ordinary rule, `rule closure(r, a, b) if r(a, b)`, and a use is an ordinary atom, `closure(parent, a, b)`. Instances are named with the alias form: `relation ancestor = closure(parent)`. Nothing printed needed to change except that alias form and the sigil profiles, which leave relation names unmarked. Floor's library of relations is written this way ([language.md](language.md#relations-that-take-relations)).
 
 **λProlog: hypothetical and universal goals** (Miller and Nadathur, hereditary Harrop formulas). Bodies may contain `D => G` ("assuming D, prove G") and `∀x. G`. Floor already has the counterfactual version in tests: `without at 3 { expect ... }` re-runs the program without scene 3. A query-level form would let the Why tab and the console answer "what if?":
 
@@ -226,13 +226,15 @@ why not knows(@dov, s) assuming went(@ben, "lighthouse", 3)
 
 Persistent relations make the assumed database cheap: it shares structure with the real one. Keeping it to the console, tests and explanations (not rules) keeps the engine first-order. **Cost:** M.
 
+**Done**, as [`why knows(@dov, s) given { … }`](language.md#questions): the form that tests have. The program runs again from the start, so an assumption can be about any tick.
+
 **Datafun: relations as first-class values in the functional layer** (Arntzenius and Krishnaswami 2016, 2019). Sets are values, set comprehensions are the query language, and a fixed point is allowed when the type system proves the function monotone. This is the principled version of Floor's comprehensions-meet-rules design, and it would let a function take and return relations. It is the long-term direction if Floor's functional and logic halves are ever merged, but it needs a type system with monotonicity, which Floor doesn't have. **Not now**; it is the theory to check proposals against.
 
 ### 2.4 Linear logic as a lens on change
 
 **From:** Girard's linear logic (1987), and Ceptre (Martens 2015), a linear-logic language designed for interactive stories and games.
 
-In linear logic a fact is a resource: a rule *consumes* its premises and produces its conclusion. Ceptre writes a story beat as `at C L * has C key -o at C L' * has C key`. Floor's handlers already do this: a handler that deletes one fact and inserts another is a linear rewrite, and a keyed relation's upsert is a linear rule that consumes the old row. The tick makes it safe: all rewrites in one tick read the same snapshot and commit together.
+In linear logic a fact is a resource: a rule *consumes* its premises and produces its conclusion. Ceptre writes a story beat as `at C L * has C key -o at C L' * has C key`. Floor's handlers already do this: a handler that deletes one fact and inserts another is a linear rewrite, and a keyed relation's upsert is a linear rule that consumes the old row. The tick makes it safe: an actor's rewrites follow one another, and all of a tick's commit together.
 
 Floor shouldn't adopt linear-logic rules as syntax, because "only actors change facts" is one of its clearest teaching points. But linear logic is the right theory to *explain* actor state and keys, and Ceptre's stories are a good source of examples for Floor's story world. **Cost:** none (documentation).
 
@@ -269,6 +271,7 @@ Past-time LTL has four operators: *yesterday* (`Y`, Floor's `prev`), *once* (`O`
 <!--
 ```floor
 actor Bell() {
+  pub relation alarm(name)
   pub on start() { insert alarm("bell") }
   pub on stop() { delete alarm("bell") }
 }
@@ -279,6 +282,7 @@ at 3 { @bell <- stop() }
 -->
 
 ```floor more
+rule alarm(x) if Bell.alarm(_, x)
 rule ever_alarm(x) if alarm(x)                       // once alarm(x)
 rule ever_alarm(x) if prev ever_alarm(x)
 rule ringing_since_start(x) if alarm(x), not prev alarm(x)   // alarm(x) since it started
@@ -303,7 +307,7 @@ rule has_been_afraid(c) if once Character.mood(c, Afraid)
 rule loyal(a, b) if historically friends(a, b)
 rule home_since(c, t) if home(c) since arrived(c, t)
 never "{c} came back without the key" if Character.place(c, "village"), once went(c, "cave", _), not has(c, "key")
-watch knows(c, s) within 3          // true now or in one of the last 3 ticks (not built)
+show knows(c, s) within 3          // true now or in one of the last 3 ticks (not built)
 ```
 
 - `once q`, `historically q`, `q since r` and `q within N` are each one or two hidden rules over `prev`. Stratification is unchanged because `prev` relations are inputs.
@@ -311,6 +315,8 @@ watch knows(c, s) within 3          // true now or in one of the last 3 ticks (n
 - `q since r` restarts whenever `r` holds, so `r` should be something that holds briefly (an arrival that is deleted when the actor settles in), not a fact that stays, such as a log entry.
 - Why explanations follow `prev`, so "why `has_been_afraid(@ana)`?" walks back to the tick she became afraid.
 - This covers [design.md's](design.md#open-questions-and-next-steps) time-travel question ("what did Ana know in scene 3?") for every question that can be phrased relative to now; `was q at 3` (an absolute tick) remains separate, and `once q` covers most of its uses.
+
+**Since then:** `once` stays. `historically` and `since` are [two rules](language.md#queries) in the program itself, as in the first sketch above.
 
 **For learners:** temporal logic is usually taught with model checkers; here every operator is two rules they can read in the Why tab. **Cost:** S. It is the cheapest proposal in this note, and the most natural for a language whose state is a timeline.
 
@@ -336,7 +342,9 @@ test "nobody learns the secret before the storm" {
 
 **Cost:** S–M in `testing.ts`. These would also make the `--test` output a small introduction to specification.
 
-**Done** (`testing.ts`), as `expect always q`, `expect eventually q`, `expect p leads to q within N` and `expect q only after p`, without the parentheses of the sketch: `leads to` already holds at every tick, so `always (…)` around it says nothing. One change from the response pattern as usually stated: `p leads to q` is triggered when an answer of `p` *becomes* true, as `when` is, not at every tick it holds, because Floor's facts persist. See [logics.md](logics.md#future-time-in-tests).
+**Done** (`testing.ts`), as `expect always q`, `expect eventually q`, `expect p leads to q within N` and `expect q only after p`, without the parentheses of the sketch: `leads to` already holds at every tick, so `always (…)` around it says nothing. One change from the response pattern as usually stated: `p leads to q` is triggered when an answer of `p` *becomes* true, as `when` is, not at every tick it holds, because Floor's facts persist.
+
+**Since then** the last two are gone, with `by N`. A tick is a value, `q at t`, and a query over ticks says both patterns and more. See [logics.md](logics.md#future-time-in-tests).
 
 ### 3.3 Events as facts
 
@@ -362,6 +370,8 @@ test "Ben is told" { expect received(@ben, learn("map", _)) by 6 }
 ```
 
 This needs a value for a message: a built-in constructor per message name, or a `Msg(name, args)` value. It is also what a catch-all handler (4.1) receives and what `expect emitted print(_)` (effects.md step 4) checks, so it is one feature that three proposals need. The log stays out of tick-0 rules and is read like `prev`, so it can't create a cycle with the handlers that produced it. **Cost:** S–M.
+
+**Done** (`semantics/events.ts`), the second part: [`received` and `emitted`](language.md#events). A message is a value named after itself. A tick's messages are handled before its rules are worked out, so `received` reads this tick and makes no cycle. `emitted` is only for tests and questions, since reactions add to it. No relation has needed the `event` mark.
 
 ### 3.4 Effects and coeffects
 
@@ -547,8 +557,8 @@ All of these are now tested in `tests/laws.test.ts`, one group per law; the last
 | Unique model | Each tick's derived facts are the perfect model of the rules over that tick's base facts | Stratified Datalog | Yes: incremental is compared with from-scratch at every tick |
 | Incremental = from scratch | For every program and every tick, the incremental engine gives the same relations as evaluating from nothing | DBSP, differential dataflow | Yes (`tests/incremental.test.ts`, random programs) |
 | Atomic ticks | A tick commits all of its writes, state changes, spawns, messages and effects, or none | Transactions | Partly (rollback tests) |
-| Snapshot reads | Every handler and reaction in a tick reads the facts of the start of the tick; an actor sees only its own earlier updates | Snapshot isolation | Partly |
-| Message order independence | Permuting a tick's messages to *different* actors gives the same next tick, unless two of them insert and delete the same fact, or upsert the same key | Actor model; confluence | **No.** Now checked on every example by reordering each tick's messages |
+| Snapshot reads | Every handler and reaction in a tick reads the facts of the start of the tick; an actor sees only its own earlier updates, to its state and its tables | Snapshot isolation | Partly |
+| Message order independence | Permuting a tick's messages to *different* actors gives the same next tick, since two actors never write the same thing | Actor model; confluence | **No.** Now checked on every example by reordering each tick's messages |
 | Delayed feedback | Nothing computed in a tick can change that tick's inputs; every cycle between actors crosses a tick | Lustre's `pre` rule; Esterel causality | By construction (effects table) |
 | Termination | Rule evaluation in a tick terminates if no head computes a new value and every function it calls is total | Datalog | **No**, and it didn't hold: a looping function crashed the runtime (1.1). Now a looping function fails its tick |
 | Purity | A pure function's call can be replaced by its value; calls can be cached | λ-calculus, referential transparency | By construction (effects table) |
@@ -563,19 +573,19 @@ Stating each law in a test's title, and checking it on every example, is the mos
 |---|---|---|---|---|
 | 1 ✓ | Catch runaway recursion as a Floor error | 1.1 | No more runtime crash from a looping function | S |
 | 2 ✓ | Laws, with a test for each (including message-order independence) | 5 | The foundation, written down and checked | S |
-| 3 ✓ | Past-time operators: `once`, `historically`, `since` (`within` not done) | 3.1 | Rules over history; most of "what did Ana know in scene 3?" | S |
+| 3 ✓ | Past-time operators: `once` stays, `historically` and `since` are rules (`within` not done) | 3.1 | Rules over history; most of "what did Ana know in scene 3?" | S |
 | 4 ✓ | `forall`, `or` in queries (Lloyd–Topor; `exists` not needed) | 2.1 | First-order logic as learners know it | S–M |
 | 5 ✓ | Handler clauses with patterns and guards; `sender` | 4.1, 4.3 | Erlang-style objects; simpler request–reply | S |
-| 6 | Event relations and the message log as facts | 3.3 | Logic sees events; `expect received`/`emitted` in tests | S–M |
+| 6 ✓ | The message log as facts: [`received` and `emitted`](language.md#events) (`event` as a mark for other relations: not done) | 3.3 | Logic sees events; `expect received`/`emitted` in tests | S–M |
 | 7 | Failure as facts: `failed`, `stop`, `restart` | 4.4 | Supervision written as rules | M |
 | 8 | `--coordination` report | 4.7 | CALM made visible; groundwork for distribution | S |
-| 9 ✓ | Future-time patterns in tests: `always`, `leads to … within`, `only after` | 3.2 | Specifications learners can write | S–M |
+| 9 ✓ | Future-time patterns in tests: `always`, `eventually`, and `at t` for the rest | 3.2 | Specifications learners can write | S–M |
 | 10 | Totality checking and a `div` effect | 1.1 | Termination stated, not assumed | M |
 | 11 | Type parameters and function types | 1.2 | Annotations say what learners mean | M |
 | 12 | Catch-all handlers and forwarding | 4.2 | Proxies and delegation without inheritance | S–M (needs 6) |
 | 13 | Capability warnings | 4.5 | Who can affect whom, from the source | S |
 | 14 | Protocols in interfaces | 4.6 | Session types, checked at delivery with blame | M |
-| 15 | ✓ Generic rules (HiLog, [relations that take relations](language.md#relations-that-take-relations)), and, not done, hypothetical queries (λProlog) | 2.3 | Abstraction over relations; "what if?" in the console | M each |
+| 15 | ✓ Generic rules (HiLog, [relations that take relations](language.md#relations-that-take-relations)), ✓ [hypothetical queries](language.md#questions) (λProlog) | 2.3 | Abstraction over relations; "what if?" in the console | M each |
 | 16 ✓ | Well-founded semantics | 2.2 | Games and other non-stratified programs | M–L |
 
 Items 1–5 are independent of each other and can be done in any order. 6 is needed by 12 and makes 7 and 9 simpler. Datafun-style first-class relations and real distribution are directions to check designs against, not steps.

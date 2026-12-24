@@ -6,25 +6,26 @@
 // --effects prints what each declaration can do besides compute a value, from pure to changes.
 // --env none runs with only the prelude in scope, so all else has to be imported; --env a,b names
 // the libraries to have in scope instead (default: what the JavaScript runtime has).
-// --actor-only restricts mutation to actors and their own rows.
 // --why explains, at the last tick, why a fact holds or why nothing matches it.
+// --ask answers a query at the last tick, or an expression. It can say when, and in which world: 'q given { without at 3 }'.
 // --until stops at the first tick where a query has an answer, and says so.
 // --search-limit <n> is how many candidates each tick may try before it is rejected (default 10 million).
 // --convert prints the program in another notation instead of running it, starting with front
 // matter that names that notation (--pin names the default syntax by its version; --bare leaves
 // the front matter out). A file's own front matter says what it is written in, over --syntax.
 // --test runs the program's test blocks instead, and exits with 1 if any fails.
+// --world-limit <n> is how many worlds each test may ask about, with `given` (default 1,000).
 // --host prints what the program needs from its host and offers it; --wit prints that as a WIT world.
 // --wasm compiles the functions it can to WebAssembly, says which and what they import, and runs with them;
 // --wasm-out <file> also writes the module.
 import { TIERS, tierOf } from "./lang/semantics/effects.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
-import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, convert, FloorError, columnTypes, relLabel, formatWhy, formatWhyNot, runTests, formatTests, hostContract, formatContract, toWit, useWasm } from "./lang/index.ts";
+import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, convert, FloorError, columnTypes, relLabel, formatWhy, formatWhyNot, runTests, formatTests, hostContract, formatContract, toWit, useWasm, whereAsked } from "./lang/index.ts";
 
 const args = process.argv.slice(2);
 const opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--sigils", "--env", "--why", "--wasm-out", "--search-limit", "--until"].includes(args[i - 1]));
+const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--sigils", "--env", "--why", "--ask", "--wasm-out", "--search-limit", "--step-limit", "--world-limit", "--until"].includes(args[i - 1]));
 const verbose = args.includes("--ticks");
 const presetSyntax = (id: string | undefined) => {
   if (id === undefined) return new Syntax();
@@ -36,11 +37,15 @@ const presetSyntax = (id: string | undefined) => {
   return new Syntax(p.options);
 };
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--env none|<library,...>] [--actor-only] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--until <query>] [--search-limit <n>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
+  console.error("usage: npm run floor -- <file.floor> [--env none|<library,...>] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--ask <query>] [--why <fact or query>] [--until <query>] [--search-limit <n>] [--step-limit <n>] [--world-limit <n>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
   process.exit(2);
 }
 const searchLimit = opt("--search-limit") === undefined ? undefined : Number(opt("--search-limit"));
 if (searchLimit !== undefined && !(searchLimit > 0)) { console.error("--search-limit needs a number of candidates"); process.exit(2); }
+const stepLimit = opt("--step-limit") === undefined ? undefined : Number(opt("--step-limit"));
+if (stepLimit !== undefined && !(stepLimit > 0)) { console.error("--step-limit needs a number of calls"); process.exit(2); }
+const worldLimit = opt("--world-limit") === undefined ? undefined : Number(opt("--world-limit"));
+if (worldLimit !== undefined && !(worldLimit > 0)) { console.error("--world-limit needs a number of worlds"); process.exit(2); }
 const src = readFileSync(file, "utf8");
 /** An imported file, or null if there is none. */
 const read = (path: string) => { try { return readFileSync(path, "utf8"); } catch { return null; } };
@@ -69,7 +74,7 @@ if (opt("--convert")) {
 }
 let prog;
 try {
-  prog = compile(src, { syntax, actorOnly: args.includes("--actor-only"), file, read, ...(args.includes("--env") ? { env: (opt("--env") ?? "").split(",").filter((x) => x && x !== "none") } : {}) });
+  prog = compile(src, { syntax, effects: "listed", file, read, ...(args.includes("--env") ? { env: (opt("--env") ?? "").split(",").filter((x) => x && x !== "none") } : {}) });
 } catch (e) {
   if (e instanceof CompileErrors) {
     for (const err of e.errors) console.error(place(err));
@@ -80,7 +85,7 @@ try {
 for (const w of prog.warnings) console.error(`${place(w)} (warning)`);
 for (const h of prog.hints) console.error(`${place(h)} (hint)`);
 if (args.includes("--test")) {
-  const results = runTests(prog, { searchLimit });
+  const results = runTests(prog, { searchLimit, stepLimit, worldLimit });
   console.log(formatTests(results));
   process.exit(results.every((r) => r.passed) ? 0 : 1);
 }
@@ -125,9 +130,9 @@ if (args.includes("--wasm") || opt("--wasm-out")) {
 }
 const rt = new Runtime(prog, {
   searchLimit,
+  stepLimit,
   onEffect: (e) => console.log(`  [t${e.tick}] ${e.name}: ${e.args.map(display).join(" ")}`),
 });
-for (const s of prog.shows) void s;
 rt.init();
 for (const s of rt.shows) console.log(`show ${s.loc.line}: ${s.text}`);
 const until = opt("--until");
@@ -158,19 +163,30 @@ if (ended) {
 if (wasm) console.log(`WebAssembly ran ${wasm.stats.calls} call${wasm.stats.calls === 1 ? "" : "s"}; ${wasm.stats.fallbacks} went back to the interpreter`);
 for (const w of prog.watches) {
   const r = rt.watchRows(w);
-  console.log(`${prog.frontend?.word("watch") ?? syntax.word("watch")} ${w.src}`);
+  console.log(`${prog.frontend?.word("show") ?? syntax.word("show")} ${w.src}`);
   for (const row of r.rows) console.log("  " + r.cols.map((c, i) => `${c}=${show(row[i])}`).join(" "));
   for (const row of r.undef ?? []) console.log("  " + r.cols.map((c, i) => `${c}=${show(row[i])}`).join(" ") + "  (undefined)");
   if (!r.rows.length && !r.undef?.length) console.log("  (no results)");
 }
-const ask = opt("--why");
-if (ask) {
-  try {
-    const w = rt.whyNot(ask);
-    console.log(`why ${ask}, at tick ${rt.tick}:`);
-    console.log(w.present.length && w.rel ? rt.why(ask).map((x) => formatWhy(x, "  ")).join("\n") : formatWhyNot(w));
-  } catch (e) {
+/** Answer a question from the command line, or say what is wrong with it. */
+const answer = (f: () => void) => {
+  try { f(); } catch (e) {
     if (e instanceof FloorError) { console.error(e.message); process.exit(1); }
     throw e;
   }
-}
+};
+const ask = opt("--ask");
+if (ask) answer(() => {
+  const a = rt.ask(ask, { worldLimit });
+  console.log(`ask ${ask}, ${whereAsked(a)}:`);
+  if (a.value !== undefined) console.log(`  ${show(a.value)}`);
+  else if (!a.cols.length) console.log(`  ${a.rows.length > 0}`);
+  else for (const line of a.rows.length ? a.rows.map((r) => a.cols.map((c, i) => `${c}=${show(r[i])}`).join(" ")) : ["(no results)"]) console.log(`  ${line}`);
+});
+const why = opt("--why");
+if (why) answer(() => {
+  const there = rt.elsewhere(why), at = there ?? { rt, tick: rt.tick, src: why };
+  const w = at.rt.whyNot(at.src, at.tick);
+  console.log(`why ${why}, at tick ${at.tick}${at.rt === rt ? "" : " of that world"}:`);
+  console.log(w.present.length && w.rel ? at.rt.why(at.src, at.tick).map((x) => formatWhy(x, "  ")).join("\n") : formatWhyNot(w));
+});

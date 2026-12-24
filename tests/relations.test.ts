@@ -6,9 +6,9 @@ describe("one relation interface", () => {
     const rt = Floor.run(`
       relation stored(n key, y)
       fact stored(4, 16), stored(-4, 16)
-      relation square(n: Number): Number => n * n
+      fn square(n: Number): Number is n * n
       relation derived(n key, y)
-      relation derived(n, y) if stored(n, _), square(n, y)
+      rule derived(n, y) if stored(n, _), square(n, y)
       fn pure(n: Number) = square[n]
     `);
     for (const name of ["stored", "derived", "square"]) {
@@ -27,8 +27,8 @@ describe("one relation interface", () => {
     const src = `
       actor Meter() { pub state n = 0  pub on set(x) { n := x } }
       spawn @m = Meter()
-      relation level(m) ! reads => getOr(Meter.n[m], 0)
-      relation current(n) if Some(n) = level[@m]
+      fn level(m) ! reads is getOr(Meter.n[m], 0)
+      rule current(n) if Some(n) = level[@m]
       at 1 { @m <- set(9) }
     `;
     const rt = Floor.run(src);
@@ -41,21 +41,21 @@ describe("one relation interface", () => {
 describe("records, actors and scenes", () => {
   const src = `
     record Pair(left: Number, right: Number)
-    relation flip(p: Pair): Pair => Pair(p.right, p.left)
+    fn flip(p: Pair): Pair is Pair(p.right, p.left)
     actor Switch() {
       pub state a = 1
       pub state b = 2
-      pub on swap() => { a: b, b: a }
+      pub on swap() { let was = a, a := b, b := was }
     }
     spawn @s = Switch()
-    relation setting(p) if Switch.a(@s, x), Switch.b(@s, y), p = Pair(x, y)
-    scene "Before" {}
-    scene "Swap" { @s <- swap() }
-    scene "After" {}
+    rule setting(p) if Switch.a(@s, x), Switch.b(@s, y), p = Pair(x, y)
+    at "Before" {}
+    at "Swap" { @s <- swap() }
+    at "After" {}
     test "simultaneous" {
       expect setting(Pair(2, 1)) at "Swap"
-      without "Swap" { expect setting(Pair(1, 2)) at "After" }
-      without "After" { expect now(3) at "After" }
+      expect setting(Pair(1, 2)) at "After" given { without "Swap" }
+      expect now(3) at "After" given { without "After" }
     }
   `;
 
@@ -70,21 +70,19 @@ describe("records, actors and scenes", () => {
 
   it("changes only the receiving actor's next fields", () => {
     const rt = Floor.run(src);
-    expect(rt.prog.actorOnly).toBe(true);
     expect(rt.actors.size).toBe(1);
     expect(show(rt.evalExpr("flip(Pair(1, 2))"))).toBe("Pair(2, 1)");
     expect(rt.history.map(t => t.labels[0])).toEqual(["initial state", "Before", "Swap", "After"]);
     expect(Floor.test(src)[0].passed).toBe(true);
-    expect(() => Floor.compile(src.replace("a: b, b: a", "a: b, a: a"))).toThrow(/twice/);
-    expect(() => Floor.compile(src.replace("a: b, b: a", "other: b"))).toThrow(/no state field/);
+    expect(() => Floor.compile("---\nsyntax: 3\n---\n" + src.replace("swap() { let was = a, a := b, b := was }", "swap() => { a: b, a: a }"))).toThrow(/twice/);
+    expect(() => Floor.compile(src.replace("a := b", "other := b"))).toThrow(/no state field/);
   });
 
   it("guards scene ownership and scheduling", () => {
-    expect(() => Floor.compile(src + 'scene "Test" { insert p(1) }')).toThrow(/through actors/);
-    expect(() => Floor.compile(src + 'actor X() { pub on steal() { delete p(@s) } }')).toThrow(/Only the owner/);
-    expect(() => Floor.compile(src + 'scene "Before" {}')).toThrow(/Duplicate scene/);
+    expect(() => Floor.compile(src + 'actor X() { pub on steal() { delete Switch.a(@s, _) } }')).toThrow(/only Switch's handlers can change it/);
+    expect(() => Floor.compile(src + 'at "Before" {}')).toThrow(/two 'at' blocks called "Before"/);
     expect(() => Floor.compile(src + 'at 4 {}')).toThrow(/not both/);
-    expect(() => Floor.compile(src.replace('without "Swap"', 'without "Missing"'))).toThrow(/Unknown scene/);
+    expect(() => Floor.compile(src.replace('without "Swap"', 'without "Missing"'))).toThrow(/no 'at' block called "Missing"/);
   });
 
   it("round trips the same model in every preset", () => {

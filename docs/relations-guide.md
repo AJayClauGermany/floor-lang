@@ -50,8 +50,8 @@ npm run floor -- examples/11-relations.floor --ticks
 fact trusts("Ana", "Ben"), trusts("Ben", "Cara")
 fact road("village", "harbour"), road("harbour", "lighthouse")
 
-relation reach(edge, x, y) if edge(x, y)
-relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
+rule reach(edge, x, y) if edge(x, y)
+rule reach(edge, x, z) if reach(edge, x, y), edge(y, z)
 
 rule trusted(a, b) if reach(trusts, a, b)
 rule connected(a, b) if reach(road, a, b)
@@ -65,7 +65,7 @@ test "one definition, two relations" {
 
 What to notice:
 
-- **Nothing has to mark `edge` as a relation.** Floor sees that the body uses `edge(x, y)` as a relation, and that no rule uses it as a value. You may mark it, `relation reach(edge: Relation, x, y) if edge(x, y)`, and the program means the same; using a marked `edge` as a value is then an error. `edge: Relation(String, String)` also checks the columns of what it's given ([decision 1](relation-roadmap.md#1-relation-parameter-annotations)).
+- **Nothing has to mark `edge` as a relation.** Floor sees that the body uses `edge(x, y)` as a relation, and that no rule uses it as a value. You may mark it, `rule reach(edge: Relation, x, y) if edge(x, y)`, and the program means the same; using a marked `edge` as a value is then an error. `edge: Relation(String, String)` also checks the columns of what it's given ([decision 1](relation-roadmap.md#1-relation-parameter-annotations)).
 - **The two uses don't share rows.** `reach(trusts, …)` never sees a road. Each use is its own relation, `reach(trusts)` and `reach(road)`.
 - **Explanations read the way you wrote them.** `--why 'trusted("Ana", "Cara")'` prints:
 
@@ -86,8 +86,8 @@ why trusted("Ana", "Cara"), at tick 0:
 fact trusts("Ana", "Ben"), trusts("Ben", "Cara")
 fact road("village", "harbour"), road("harbour", "lighthouse")
 
-relation reach(edge, x, y) if edge(x, y)
-relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
+rule reach(edge, x, y) if edge(x, y)
+rule reach(edge, x, z) if reach(edge, x, y), edge(y, z)
 
 relation route = reach(road)
 relation back_to(to, from) = reach(road, from, to)
@@ -122,7 +122,7 @@ test "properties and their gaps" {
 }
 ```
 
-- Each property comes with a `_gap` relation listing what breaks it. `transitive(trusts)` says no. `transitivity_gap(trusts, a, b, c)` says who: Ana trusts Ben, Ben trusts Cara, Ana doesn't trust Cara. A gap works anywhere a relation does: in a `warn`, a `watch` or a `never`.
+- Each property comes with a `_gap` relation listing what breaks it. `transitive(trusts)` says no. `transitivity_gap(trusts, a, b, c)` says who: Ana trusts Ben, Ben trusts Cara, Ana doesn't trust Cara. A gap works anywhere a relation does: in a `warn`, a `show` or a `never`.
 - A property never repairs anything. Adding the missing pairs is what `closure` does.
 - You declared none of these. They come from the library `unstable_relations`, which is in scope here without an import (`from unstable_relations use closure` also works, and is needed where the [environment](language.md#the-standard-library) leaves it out). The program borrows only the definitions it names, plus what those use. Your own definition of the same name (say, your own `closure`) wins, and Floor shows a hint, not an error: `'closure' is also the name of a library definition, closure(r, x, y). Here 'closure' means this program's own; rename it to use the library's.`
 - `--why` through a library rule names it: `by the library's rule closure(r, x, z) if closure(r, x, y), r(y, z), used at line 6`.
@@ -133,7 +133,7 @@ The whole library:
 |---|---|
 | Transformations | `inverse(r)`, `compose(r, s)`, `union(r, s)`, `intersection(r, s)`, `difference(r, s)`, `closure(r)`, `symmetric_closure(r)` |
 | Properties, with gaps | `transitive` / `transitivity_gap`, `symmetric` / `symmetry_gap`, `antisymmetric` / `antisymmetry_gap`, `functional` / `functional_gap`, `subset(r, s)` / `subset_gap`, `equal(r, s)` |
-| Relative to a domain `d` | `identity(d)`, `restrict(r, d)`, `domain_gap(r, d)`, `reflexive(r, d)` / `reflexivity_gap`, `irreflexive` / `irreflexivity_gap`, `connex(r, d)` / `connexity_gap` (any two are related, one way or the other), `complement(r, d)`, `reflexive_closure(r, d)`, `preorder(r, d)`, `partial_order(r, d)`, `equivalence(r, d)` |
+| Relative to a domain `d` | `identity(d)`, `restrict(r, d)`, `domain_gap(r, d)`, `reflexive(r, d)` / `reflexivity_gap`, `irreflexive` / `irreflexivity_gap`, `comparable(r, d)` / `comparable_gap` (any two are related, one way or the other), `complement(r, d)`, `reflexive_closure(r, d)`, `preorder(r, d)`, `partial_order(r, d)`, `equivalence(r, d)` |
 | Sets (one column) | `set_union(a, b)`, `set_intersection`, `set_difference`, `set_complement(a, d)`, `set_product(a, b)`, `set_image(r, a)`, `set_subset` / `set_subset_gap`, `set_equal`, `set_disjoint` |
 | Spans of integers `s(lo, hi)` | `span_values(s)`, `span_restrict(s, c)`, `span_gap(s, c)`, `span_union(a, b)`, `span_intersection`, `span_difference`, `span_normal(s)`, `span_size(s)` |
 | Worlds | `possibly(valid, holds)`, `necessarily(valid, holds)`, `satisfiable(valid)` |
@@ -143,24 +143,24 @@ They're ordinary Floor, in [src/lang/std/relations.ts](../src/lang/std/relations
 
 ## 4. Domains: properties that depend on who exists
 
-Reflexivity, connexity and complement depend on *which* individuals there are, so they take a domain. A domain can be an actor class:
+Reflexivity, comparability and complement depend on *which* individuals there are, so they take a domain. A domain can be an actor class:
 
 ```floor
 actor Person(name) {
   pub state likes = None
-  pub on like(other) => { likes: Some(other) }
+  pub on like(other) { likes := Some(other) }
 }
 spawn @ana = Person("Ana")
 spawn @ben = Person("Ben")
 
-relation likes(a, b) if Person.likes(a, Some(b))
-relation knows(a, b) if likes(a, b)
-relation knows(a, a) if Person(a)
+rule likes(a, b) if Person.likes(a, Some(b))
+rule knows(a, b) if likes(a, b)
+rule knows(a, a) if Person(a)
 
 rule everyone_knows_themselves() if reflexive(knows, Person)
 rule stranger(p) if Person(p), reflexivity_gap(likes, Person, p)
 
-scene "Ana likes herself" { @ana <- like(@ana) }
+at "Ana likes herself" { @ana <- like(@ana) }
 
 test "a domain is who exists" {
   expect everyone_knows_themselves()
@@ -178,7 +178,7 @@ test "a domain is who exists" {
 
 ```floor
 fact score(1, 2), score(3, 4), score(-1, 7)
-relation allowed(x) => x >= 0 and x <= 1000000
+fn allowed(x) is x >= 0 and x <= 1000000
 
 rule kept(x, y) if restrict(score, allowed, x, y)
 
@@ -299,8 +299,8 @@ Parallel values (stage 3a) and relations as values (question 7) are research, wi
 Notes on any of these help decide the roadmap's open questions:
 
 1. Did you mark relation parameters with `: Relation`? Did it help a reader, or was it noise?
-2. Did the shadowing hint appear where you meant your own name? Would you rather the library's name were different? `total` became `connex` for that reason ([decision 11](relation-roadmap.md#11-connex-not-total)), and there may be a better word.
+2. Did the shadowing hint appear where you meant your own name? Would you rather the library's name were different? `total` became `comparable` for that reason ([decision 11](relation-roadmap.md#11-comparable-not-total)).
 3. Did the `_` hint catch a real mistake, or warn about a merge you wanted?
 4. Did you want an open-ended span, or one over real numbers ([deferred](relation-roadmap.md#12-defaults-that-now-stand))?
 5. Did you want to write `let x where …` in the console or a function body ([answered no](relation-roadmap.md#12-defaults-that-now-stand), so far)?
-6. Did you want to store a function in a fact, or pick a relation by a value in a row ([deferred](relation-roadmap.md#12-defaults-that-now-stand))?
+6. Did you want to pick a relation by a value in a row, as [a function can be](language.md#functions-in-rows) ([deferred](relation-roadmap.md#12-defaults-that-now-stand))?

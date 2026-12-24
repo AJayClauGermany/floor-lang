@@ -19,7 +19,7 @@ at 2 { @ana <- turn(), @ben <- turn(), @cy <- turn() }
 // An imported relation is the same relation here. A fact or a rule can add to it.
 fact bonus("Cy", 2)
 
-watch standing(name, n)
-watch leader(name)
+show standing(name, n)
+show leader(name)
 
 at 3 { emit print(match pick(["Good game!", "Again?"], now) { Some(line) => line, None => "" }) }

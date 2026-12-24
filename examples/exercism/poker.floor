@@ -2,15 +2,18 @@
 
 record Card(rank, suit)
 
+// From the worst to the best, which is the order they compare in.
+type Kind is HighCard | OnePair | TwoPair | Three | Straight | Flush | FullHouse | Four | StraightFlush
+
 fn rank("J") is 11
 fn rank("Q") is 12
 fn rank("K") is 13
 fn rank("A") is 14
-fn rank(n) is number(n)
+fn rank(n) is number(n).getOr(0)
 
 // "10H" is Card(10, "H").
 fn card(text) is
-  let [suit, ...digits] is text.split("").reverse() in
+  let [suit, ...digits] is text.chars().reverse() in
   Card(rank(digits.reverse().join()), suit)
 
 // The ranks of a hand, those there are most of first: a full house is [3, 3, 3, 9, 9].
@@ -24,17 +27,16 @@ fn ranks(cards) is
 fn is_straight([a, b, c, d, e]) is a = b + 1 and b = c + 1 and c = d + 1 and d = e + 1
 fn is_flush(cards) is cards.map(c => c.suit).unique().len() = 1
 
-// Better kinds of hand get higher numbers, from a high card to a straight flush.
 fn kind(cards) is match ranks(cards) {
-  rs if is_straight(rs) and is_flush(cards) => 8,
-  [a, a, a, a, _] => 7,
-  [a, a, a, b, b] => 6,
-  _ if is_flush(cards) => 5,
-  rs if is_straight(rs) => 4,
-  [a, a, a, _, _] => 3,
-  [a, a, b, b, _] => 2,
-  [a, a, _, _, _] => 1,
-  _ => 0,
+  rs if is_straight(rs) and is_flush(cards) => StraightFlush,
+  [a, a, a, a, _] => Four,
+  [a, a, a, b, b] => FullHouse,
+  _ if is_flush(cards) => Flush,
+  rs if is_straight(rs) => Straight,
+  [a, a, a, _, _] => Three,
+  [a, a, b, b, _] => TwoPair,
+  [a, a, _, _, _] => OnePair,
+  _ => HighCard,
 }
 
 // Lists compare from the left: first the kind of hand, then its ranks.

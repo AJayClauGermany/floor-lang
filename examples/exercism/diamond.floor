@@ -1,16 +1,16 @@
 // Diamond: from A at the top, out to a letter, and back to A.
 
-fn alphabet() is "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("")
+let alphabet is "ABCDEFGHIJKLMNOPQRSTUVWXYZ".chars()
 
-fn spaces(n) is range(0, n).map(i => " ").join()
+fn spaces(n) is " ".repeat(n)
 
 fn row(letter, i, size) if i = 0 is spaces(size) ++ letter ++ spaces(size)
 fn row(letter, i, size) is spaces(size - i) ++ letter ++ spaces(2 * i - 1) ++ letter ++ spaces(size - i)
 
 fn diamond(widest) is
-  let letters is alphabet().filter(c => c <= widest) in
+  let letters is alphabet.filter(c => c <= widest) in
   let size is len(letters) - 1 in
-  let top is [row(letter, i, size) for [i, letter] in zip(range(0, 26), letters)] in
+  let top is [row(letter, i, size) for [i, letter] in letters.numbered(0)] in
   top ++ top.reverse().rest()
 
 test "diamond" {

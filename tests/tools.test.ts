@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { convert, DEFAULT_SYNTAX, PRESETS, Syntax } from "../src/lang/index.ts";
+import { convert, DEFAULT_SYNTAX, PRESETS, Syntax, readSource } from "../src/lang/index.ts";
 import { FloorDocument } from "../src/lsp/document.ts";
 import { checkFile, type Problem } from "../src/tools/check.ts";
 import { sourcesIn } from "../src/tools/literate.ts";
@@ -37,7 +37,7 @@ describe("Floor in Markdown", () => {
     expect(check(page(["floor", "fact a(1)"], ["floor sketch", "a(1) …"], ["floor error", "a("], ["floor more", 'rule b(x) if a(x)\ntest "t" { expect b(2) }']))).toEqual([expect.stringMatching(/^21:12: Test failed: expect b\(2\)/)]);
   });
   it("wants an error where one is promised", () => {
-    expect(check(page(["floor", "fact a(1)"], ["floor more error", "rule b(x) if a(x, 1)"], ["floor more", "watch b(x)\nrule b(x) if a(x)"]))).toEqual([]);
+    expect(check(page(["floor", "fact a(1)"], ["floor more error", "rule b(x) if a(x, 1)"], ["floor more", "show b(x)\nrule b(x) if a(x)"]))).toEqual([]);
     expect(check(page(["floor error", "fact a(1)"]))).toEqual(["1:1: This block is marked 'error', but nothing is wrong with it"]);
     // a failed test isn't what `error` promises
     expect(check(page(["floor error", 'fact a(1)\ntest "t" { expect a(2) }']))).toHaveLength(1);
@@ -83,7 +83,7 @@ describe("checking a file", () => {
     expect(ast.decls.map((d) => d.loc.line)).toEqual([1, 3, 8]);
   });
   it("says nothing of a test about a scene that has the error", () => {
-    const { errors } = parseAll('scene "one" { @x <- }\ntest "t" { expect a(1) at "one" }\nfact a(1)\n', DEFAULT_SYNTAX);
+    const { errors } = parseAll('at "one" { @x <- }\ntest "t" { expect a(1) at "one" }\nfact a(1)\n', DEFAULT_SYNTAX);
     expect(errors.map((e) => e.loc!.line)).toEqual([1]);
   });
   it("never calls a file fine that the compiler rejects", () => {
@@ -112,14 +112,14 @@ describe("the index of names", () => {
     [...indexProgram(syntax.parse(src), src, syntax).symbols.values()].map((s) => `${s.id.replace(/#.*/, "#")} ${s.kind} ${s.uses.length} ${s.defs.length}`).sort();
 
   it.each(files)("is the same for %s in every syntax", (path) => {
-    const src = text(path), want = gist(src, DEFAULT_SYNTAX);
+    const src = readSource(text(path)).body, want = gist(src, DEFAULT_SYNTAX);
     for (const p of PRESETS) {
       const syntax = new Syntax(p.options, p.id);
       expect(gist(convert(src, DEFAULT_SYNTAX, syntax), syntax), p.id).toEqual(want);
     }
   });
   it.each(files)("knows every name in %s, and exactly where it is", (path) => {
-    const src = text(path);
+    const src = readSource(text(path)).body;
     for (const s of indexProgram(DEFAULT_SYNTAX.parse(src), src, DEFAULT_SYNTAX).symbols.values()) {
       expect(s.id).not.toMatch(/^\?/);
       if (s.from) continue; // written as the file, the name there, and the name here
@@ -131,7 +131,7 @@ describe("the index of names", () => {
 describe("questions about a file", () => {
   const src = `// How many there are.
 fn total(xs) is xs.fold(0, (a, x) => a + x)
-relation reach(edge, x, y) if edge(x, y)
+rule reach(edge, x, y) if edge(x, y)
 fact road("a", "b")
 rule far(x, n) if reach(road, x, _), n = total([1 for road(x, _)])
 actor P(name) {
@@ -151,7 +151,7 @@ at 1 { @p <- go(1) }
     const to = (offset: number) => doc.definition(offset, none).map((t) => `${t.place.loc.line}:${t.place.loc.col}`);
     expect(to(at(src, "total([1"))).toEqual(["2:4"]);
     expect(to(at(src, "road, x"))).toEqual(["4:6"]); // a relation passed to another
-    expect(to(at(src, "edge(x, y)"))).toEqual(["3:16"]); // one that is a parameter
+    expect(to(at(src, "edge(x, y)"))).toEqual(["3:12"]); // one that is a parameter
     expect(to(at(src, "P.n(@p, v)", 1, 2))).toEqual(["7:13"]);
     expect(to(at(src, "@p <- go", 1, 6))).toEqual(["9:10"]);
     expect(to(at(src, "@p <- go"))).toEqual(["11:7"]);
@@ -190,6 +190,10 @@ at 1 { @p <- go(1) }
       ["actor", "@p", []], ["relation", "moved", []], ["scene", "1", []],
     ]);
   });
+  it("reads a file that ends inside a string's braces", () => {
+    for (const s of ['show "a {', 'show "a {n', 'let a is 1\nshow "a {b} {', '"{'])
+      expect(new FloorDocument(s, undefined, false).colours(), s).toBeInstanceOf(Array);
+  });
   it("never fails, however little of a program there is", () => {
     const whole = text("examples/05-story.floor");
     for (const p of [DEFAULT_SYNTAX, new Syntax(PRESETS.find((x) => x.id === "python")!.options), new Syntax(PRESETS.find((x) => x.id === "lisp")!.options)]) {
@@ -200,5 +204,29 @@ at 1 { @p <- go(1) }
         expect(sourcesIn(s.slice(0, n), false).sources).toHaveLength(1);
       }
     }
+  });
+});
+
+describe("what is written as a message or an effect", () => {
+  it("is found from received and emitted", () => {
+    const src = `actor P() { pub on go(x) { emit print(x) } }
+spawn @p is P()
+rule went(who, x) if received(who, go(x))
+at 1 { @p <- go(1) }
+test "t" { expect received(@p, go(_)) at 1  expect emitted(print(1)) at t, t <= 1 }`;
+    const { symbols } = indexProgram(DEFAULT_SYNTAX.parse(src), src, DEFAULT_SYNTAX);
+    const at = (id: string) => symbols.get(id)!.uses.map((l) => src.slice(l.offset, l.end));
+    expect(at("<-go")).toEqual(["go", "go", "go", "go"]); // handled, asked about, sent, expected
+    expect(at("!print").length).toBeGreaterThanOrEqual(2);
+    expect([...symbols.keys()].filter((k) => k.startsWith("?") || k === "go" || k === "print" || k === "received")).toEqual([]);
+  });
+});
+
+describe("a definition that a file passes on", () => {
+  it("is found where it was written", () => {
+    const files: Record<string, string> = { "dice.floor": "pub fn roll(n) is n\n", "games.floor": 'pub from "dice.floor" use roll\n' };
+    const src = 'from "games.floor" use roll\nshow roll(6)\n';
+    const [t] = new FloorDocument(src, "main.floor", false).definition(src.lastIndexOf("roll"), (p) => files[p] ?? null);
+    expect([t.path, t.place.loc.line, t.place.loc.col]).toEqual(["dice.floor", 1, 8]);
   });
 });

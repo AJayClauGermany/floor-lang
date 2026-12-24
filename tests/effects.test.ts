@@ -40,10 +40,10 @@ describe("one rule for every context", () => {
     expect(compileError(`at 1 { x := 3 }`)).toMatch(/An at block can't change state/);
   });
 
-  it("reports now in a rule before the program runs", () => {
-    expect(compileError(`fact p(1)\nrule q(t) if p(x), t = now`)).toMatch(/A rule can't use 'now': it may only read facts. Rules read the clock as a relation: now\(t\)/);
+  it("reads the clock in a rule as now, or as the relation now(t)", () => {
+    expect(rows(Floor.run(`fact p(1)\nrule q(t) if p(x), t = now`), "q(t)")).toEqual(["0"]);
     expect(() => compile(`fact p(1)\nrule q(t) if p(x), now(t)`)).not.toThrow();
-    expect(() => compile(`fact p(1)\nwatch p(x), x < now`)).not.toThrow();
+    expect(() => compile(`fact p(1)\nshow p(x), x < now`)).not.toThrow();
   });
 
   it("allows list comprehensions in initial values, but not reads", () => {
@@ -53,26 +53,26 @@ describe("one rule for every context", () => {
   });
 
   it("keeps values computed at load pure", () => {
-    expect(compileError(`fact p(1)\nshow len([x for p(x)])`)).toMatch(/reads 'p', but it must be pure/);
     expect(compileError(`fact p(1)\nfact q(len([x for p(x)]))`)).toMatch(/reads 'p', but it must be pure/);
   });
 
   it("checks input from outside before running it", () => {
-    const rt = Floor.start(`relation p(x)\nactor A() { pub on f() { insert p(1) } }\nspawn @a = A()`);
-    expect(() => rt.perform(`insert p(2)`)).toThrow(/Input from outside can't insert into 'p'.*Facts change through actors/);
+    const rt = Floor.start(`actor A() { pub relation p(x)  pub on f() { insert p(1) } }
+spawn @a = A()`);
+    expect(() => rt.perform(`insert A.p(@a, 2)`)).toThrow(/Input from outside can't insert into 'A.p'.*Facts change through actors/);
     expect(() => rt.perform(`spawn @b = A()`)).toThrow();
-    expect(rows(rt, "p(x)")).toEqual([]);
+    expect(rows(rt, "A.p(_, x)")).toEqual([]);
     rt.perform(`@a <- f()`);
     rt.step();
-    expect(rows(rt, "p(x)")).toEqual(["1"]);
+    expect(rows(rt, "A.p(_, x)")).toEqual(["1"]);
   });
 });
 
 describe("declared effects", () => {
   it("checks a handler against what it declares", () => {
-    expect(compileError(`relation p(x)\nactor A() { pub on f() ! sends { insert p(2) } }`))
-      .toMatch(/Handler 'A.f' is declared ! sends, but it inserts into 'p' \(writes\). Declare ! writes, sends, or take this out/);
-    expect(() => compile(`relation p(x)\nactor A() { state n = 0  pub on f() ! state, writes { n := n + 1  insert p(n) } }`)).not.toThrow();
+    expect(compileError(`actor A() { pub relation p(x)  pub on f() ! sends { insert p(2) } }`))
+      .toMatch(/Handler 'A.f' is declared ! sends, but it inserts into 'A.p' \(writes\). Declare ! writes, sends, or take this out/);
+    expect(() => compile(`actor A() { state n = 0  pub relation p(x)  pub on f() ! state, writes { n := n + 1  insert p(n) } }`)).not.toThrow();
   });
 
   it("only knows the seven effects, and functions only declare reads and time", () => {
@@ -103,7 +103,7 @@ rule counts(xs) if xs = ["Ada", "Ben"].map(kids)
     expect(compileError(base + `fn bad() = [1].map(n)`)).toMatch(/Function 'bad' calls 'n'/);
     expect(compileError(base + `rule r(x) if x = t()`)).toMatch(/A rule can't call 't', which uses 'now'/);
     expect(compileError(base + `actor A() { state s = n() }`)).toMatch(/initial value calls 'n'/);
-    expect(() => compile(base + `fn ok() ! reads = n() * 2\nrule r(x) if x = ok()\nwatch r(x), t() > 0`)).not.toThrow();
+    expect(() => compile(base + `fn ok() ! reads = n() * 2\nrule r(x) if x = ok()\nshow r(x), t() > 0`)).not.toThrow();
   });
 
   it("puts a reading function's relations in the rule's dependencies", () => {
@@ -178,9 +178,9 @@ rule c_rel(n) if n = sum([v for node(a), worth(a, v)])
 rule c_bind(n) if n = sum([v for node(a), v = worth(a)])
 rule c_head(a, n) if node(a), n = max([worth(b) for e(a, b)] ++ [0])
 rule c_guard(a, n) if node(a), n = len([b for node(b), worth(b) > worth(a)])
-rule named(a, worth) if w(a, worth), worth > 1
-rule named_late(a, n) if n = worth + 1, w(a, worth)
-rule named_in(n) if n = sum([worth for w(_, worth)])
+rule named(a, abs) if w(a, abs), abs > 1
+rule named_late(a, n) if n = abs + 1, w(a, abs)
+rule named_in(n) if n = sum([abs for w(_, abs)])
 rule not_rel(a) if node(a), not worth(a, 0)
 rule every(a) if node(a), forall e(a, b) { worth(b) > 0 }
 rule lifted(a, n) if node(a), n = [a].map(out).sum()
@@ -220,15 +220,13 @@ rule over(a) if r_out(a, n), n > 1
     expect(reason("lifted")).toMatch(/read without a key/); // map calls it
   });
 
-  it("takes a variable with a function's name for the variable", () => {
-    const rt = Floor.run(`
+  it("takes a function's name for the function, also where a variable could be", () => {
+    // so one that was meant as a variable is an error that says so
+    expect(compileError(`
 relation worth(letter key, value)
 fn points(letter) ! reads is worth[letter].getOr(0)
 fact tile("A", 1)
-rule worth(letter, points) if tile(letter, points)
-rule late(letter) if points > 0, tile(letter, points)`);
-    expect(rows(rt, "worth(l, v)")).toEqual(['"A" 1']);
-    expect(rows(rt, "late(l)")).toEqual(['"A"']);
+rule late(letter) if tile(letter, points)`)).toContain("column 2 of tile holds numbers, never functions. 'points' is a function here, so give the variable another name");
     // but calling the function is still a cycle
     expect(compileError(`relation worth(letter key, value)\nfn points(letter) ! reads is worth[letter].getOr(0)\nfact tile("A")\nrule worth(letter, n) if tile(letter), n = points(letter)`)).toMatch(/This cycle has no stable answer/);
   });
@@ -243,9 +241,9 @@ describe("function values read the caller's tick", () => {
 
   it("a lambda kept in state reads the facts and clock of the tick it is called in", () => {
     expect(printed(`
-relation p(x)
 actor A() {
   state f = 0
+  pub relation p(x)
   pub on make() { f := (y => "{len([x for p(x)])} at {now}") }
   pub on add(v) { insert p(v) }
   pub on use() { emit print(f(0)) }
@@ -260,8 +258,8 @@ at 4 { @a <- use() }
 
   it("a lambda sent in a message reads the receiver's tick, and keeps its own self", () => {
     expect(printed(`
-relation p(x)
 actor A() {
+  pub relation p(x)
   pub on start(b) { b <- take(y => [self, len([x for p(x)])]) }
   pub on add(v) { insert p(v) }
 }
@@ -307,17 +305,17 @@ describe("inferred rows", () => {
 
   it("lists what each declaration does", () => {
     const m = effectsOf(`
-relation p(x)
 fn f(x) = x + 1
 actor A() {
   state n = 0
+  pub relation p(x)
   pub on go() { n := n + 1  insert p(n)  self <- go()  emit log(n) }
   pub on look() { for p(x) { emit log(x) } }
 }
 spawn @a = A()
-rule q(x) if p(x)
+rule q(x) if A.p(_, x)
 when q(x) { @a <- look() }
-at 1 { insert p(0)  @a <- go() }
+at 1 { insert A.p(@a, 0)  @a <- go() }
 `);
     expect(m.get("fn f")).toBe("");
     expect(m.get("on A.go")).toBe("state, writes, sends, emits");

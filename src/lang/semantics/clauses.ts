@@ -63,7 +63,7 @@ export function mergeClauses(ast: Program, report: (e: FloorError) => void): { a
         ret ??= c.ret;
       }
       arms.push({ pat: { k: "wild", loc: d.loc }, body: fail });
-      const out: Fn = { k: "fn", ...signature, ret, asRelation: d.asRelation, body: { k: "match", e: subject, arms, loc: d.loc } };
+      const out: Fn = { k: "fn", ...signature, ret, body: { k: "match", e: subject, arms, loc: d.loc } };
       written.set(out, d);
       return out;
     }
@@ -91,11 +91,11 @@ export function mergeClauses(ast: Program, report: (e: FloorError) => void): { a
 }
 
 /** The member order without the later clauses, which merged into the first. */
-function dropRepeats(order: ("s" | "h")[], handlers: Handler[]): ("s" | "h")[] {
+function dropRepeats(order: ("s" | "t" | "h")[], handlers: Handler[]): ("s" | "t" | "h")[] {
   const seen = new Set<string>();
   let hi = 0;
   return order.filter((k) => {
-    if (k === "s") return true;
+    if (k !== "h") return true;
     const h = handlers[hi++];
     if (!h || seen.has(h.name)) return false;
     seen.add(h.name);

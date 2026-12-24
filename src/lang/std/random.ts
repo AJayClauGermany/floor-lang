@@ -12,7 +12,7 @@
 // given the same seed don't move together.
 
 export const RANDOM = `---
-syntax: 2
+syntax: 4
 ---
 // A number from 0 up to, but not including, 1.
 pub fn uniform(seed) = draw(["uniform", seed])

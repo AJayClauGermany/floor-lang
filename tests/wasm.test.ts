@@ -31,7 +31,6 @@ function bothWays(src: string, ticks = 30) {
 }
 
 const numeric = `
-relation reading(sensor: String key, value: Number)
 relation limit(sensor: String key, high: Number)
 fact limit("a", 30), limit("b", 50)
 
@@ -40,19 +39,20 @@ fn ratio(a, b) = a / b
 fn band(v) = match round(v / 10) { 0 => "cold", 1 => "mild", n if n > 3 => "hot", _ => "warm" }
 fn hot(s, v) ! reads = (limit(s, 30) and v > 30) or (limit(s, 50) and v > 50)
 fn too_hot(s, v) ! reads = match limit[s] { _ => v > 40 }
-fn over(v) ! reads = len([s for reading(s, v)])
-fn readings() ! reads = len([s for reading(s, _)])
+fn over(v) ! reads = len([s for Sensor.reading(_, s, v)])
+fn readings() ! reads = len([s for Sensor.reading(_, s, _)])
 fn known(s) ! reads = limit[s] != None
 fn fib(n) = if n < 2 then n else fib(n - 1) + fib(n - 2)
 fn late(t) ! time = now > t
 
-rule alarm(s, v, f) if reading(s, v), hot(s, v), f = c_to_f(v)
-rule label(s, b) if reading(s, v), b = band(v)
+rule alarm(s, v, f) if Sensor.reading(_, s, v), hot(s, v), f = c_to_f(v)
+rule label(s, b) if Sensor.reading(_, s, v), b = band(v)
 rule stats(n, k, o) if now(_), n = readings(), k = known("a"), o = over(35)
-rule fibs(n, fib(n)) if reading(_, v), n = clamp(round(v / 5), 0, 15)
+rule fibs(n, fib(n)) if Sensor.reading(_, _, v), n = clamp(round(v / 5), 0, 15)
 
 actor Sensor(name) {
   state last = 0
+  pub relation reading(sensor: String key, value: Number)
   pub on read(v: Number) {
     last := v
     insert reading(name, v)
@@ -104,7 +104,7 @@ at 4 { @ana <- hear(Kindness(@ben)) }
 `;
 
 const structures = `
-type Item = Item(name, qty)
+record Item(name, qty)
 fn total(xs) = match xs { [] => 0, [Item(_, q), ...rest] => q + total(rest) }
 fn names(xs) = match xs { [] => [], [x, ...rest] => [x.name, ...names(rest)] }
 fn push(xs, x) = xs ++ [x]
@@ -612,7 +612,7 @@ fn shown(f) = "{f} {[abs, f]}"`);
       ];
       for (const [fn, args] of calls) {
         let want: string;
-        try { want = show(prog.interp.call(g.get(fn) as Closure, args)); } catch { want = "error"; }
+        try { want = show(prog.interp.call(g.get(fn) as Closure, args.map((a) => prog.interp.adopt(a)))); } catch { want = "error"; }
         const got = w.call(fn, args, {});
         compared++;
         if (got === undefined && want !== "error") {
@@ -695,6 +695,8 @@ fn who(x) = match x { One(@ana) => "ana", One(@ben) => "ben", One(a) => "{a}", _
     const numbers = (v: Value): number[] =>
       typeof v === "number" ? [v] : Array.isArray(v) ? v.flatMap(numbers) : v instanceof Ctor ? v.args.flatMap(numbers) : v instanceof Rec ? Object.values(v.fields).flatMap(numbers) : [];
     const exact = (n: number) => !Number.isFinite(n) || (Number.isInteger(n) ? Math.abs(n) < 2 ** 53 : Math.abs(Math.round(n * 1e6)) < 1e15);
+    // what makes one character from U+0300 on is data that the module doesn't have
+    const joins = (s: string) => /[^\0-\u02ff]/.test(s);
     const kinds = new Map(w.build.fns.map((f) => [f.name, f.params]));
     expect(Object.fromEntries(kinds)).toEqual({
       say: ["any"], pair: ["any", "any"], plus: ["any", "any"], cat: ["str", "str"], size: ["str"], order: ["str", "str"], same: ["str", "str"], kind: ["str"], who: ["ctor"],
@@ -713,6 +715,7 @@ fn who(x) = match x { One(@ana) => "ana", One(@ben) => "ben", One(a) => "{a}", _
         const what = `${fn}(${args.map(show)})`;
         compared++;
         if (fn === "who" && !(args[0] instanceof Ctor)) { expect(got, what).toBeUndefined(); continue; } // not the kind it was compiled for
+        if (fn === "size" && joins(args[0] as string)) { expect(got, what).toBeUndefined(); traps++; continue; }
         if (want !== "error" && !args.flatMap(numbers).every(exact)) { inexact++; if (got === undefined) { traps++; continue; } }
         else if (want === "error") traps++;
         expect(got === undefined ? "error" : show(got), what).toBe(want);
@@ -769,7 +772,7 @@ describe("limits and errors", () => {
   });
 
   it("calls through lambdas count toward the depth limit, as in the interpreter", () => {
-    const src = "fn down(n) = if n == 0 then 0 else ((x) => 1 + down(x))(n - 1)\nrule d(down(100)) if now(0)\nrule e(down(1510)) if now(0)";
+    const src = "fn down(n) = if n == 0 then 0 else 0 + ((x) => 1 + down(x))(n - 1)\nrule d(down(100)) if now(0)\nrule e(down(1510)) if now(0)";
     const prog = compile(src);
     const wasm = useWasm(prog);
     const fast = new Runtime(prog);
@@ -787,6 +790,33 @@ describe("limits and errors", () => {
     const w = new WasmFunctions(compileFunctions(prog), { fuel: 1000 });
     expect(w.call("fib", [10], {})).toBe(55);
     expect(() => w.call("fib", [25], {})).toThrow(/ran out of fuel/);
+  });
+
+  it("a call at the end of a function takes its place, and calls are counted alike", () => {
+    const src = `fn loop(n, sum) = if n == 0 then sum else let m = n - 1 in loop(m, sum + n)
+fn even(n) = n == 0 or odd(n - 1)
+fn odd(n) = not (n == 0) and even(n - 1)
+fn steps(n) = match n { 1 => 0, _ => 1 + steps(if n % 2 == 0 then n / 2 else 3 * n + 1) }
+let squares = map([1, 2, 3], x => x * x)
+fn third(n) = if n == 0 then squares else third(n - 1)
+fn work(n) = loop(n, 0) + fold(map(squares, x => x + loop(n, 0)), 0, (a, b) => a + b)`;
+    const plain = compile(src), fast = compile(src), wasm = useWasm(fast);
+    expect(Object.fromEntries(wasm.build.skipped)).toEqual({});
+    const at = (p: typeof plain, limit: number, f: string, ...args: Value[]) => {
+      p.interp.stepLimit = limit;
+      try { return show(p.interp.call(p.interp.globals.get(f)!, args)); } catch (e) { return (e as Error).message; }
+    };
+    const both = (limit: number, f: string, ...args: Value[]) => { const want = at(plain, limit, f, ...args); expect(at(fast, limit, f, ...args)).toBe(want); return want; };
+    expect(both(1e7, "loop", 200_000, 0)).toBe("20000100000");
+    expect([both(1e7, "even", 50_001), both(1e7, "odd", 50_001)]).toEqual(["false", "true"]);
+    expect(wasm.stats).toEqual({ calls: 3, fallbacks: 0 });
+    // each stops at the same call: the limit is reached exactly, then passed by one
+    for (const [f, args] of [["loop", [99, 0]], ["even", [99]], ["steps", [27]], ["third", [99]], ["work", [30]]] as [string, Value[]][]) {
+      let lo = 1, hi = 10_000;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (/was stopped after/.test(at(plain, mid, f, ...args))) lo = mid + 1; else hi = mid; }
+      expect(both(lo, f, ...args)).not.toMatch(/stopped/);
+      expect(both(lo - 1, f, ...args)).toMatch(new RegExp(`${f} was stopped after ${lo - 1} calls`));
+    }
   });
 
   it("time and reads need a context that has them, as in the interpreter", () => {

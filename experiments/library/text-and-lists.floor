@@ -1,5 +1,5 @@
-// EXPERIMENTAL. What the Exercism solutions kept writing for themselves, as a library would
-// have it. Floor can say all of it already, so none of this needs a language change.
+// ADOPTED: all of this is built in now, where text is taken apart by the characters a reader
+// sees. Kept as the draft it was: what the Exercism solutions kept writing for themselves.
 // See docs/list-comprehensions.md.
 
 // ---------- text ----------
@@ -8,7 +8,7 @@
 pub fn chars(text) is text.split("")
 
 // The number a character stands for, if it is a digit.
-pub fn digit(c) if len(c) = 1 and "0123456789".contains(c) is Some(number(c))
+pub fn digit(c) if len(c) = 1 and "0123456789".contains(c) is number(c)
 pub fn digit(_) is None
 
 pub fn replace(text, old, by) is text.split(old).join(by)

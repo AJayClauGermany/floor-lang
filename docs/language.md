@@ -1,38 +1,38 @@
 # Floor language reference
 
-This reference uses Floor's default syntax (the **Recommended** preset). Floor's meaning is separate from its notation, so the same programs can also be written in other syntaxes: classic Floor (the original, with Prolog-style `:-` rules, `[x | query]` comprehensions and `|>` pipes), Python-like, JavaScript-like, Ruby/Elixir-like, Haskell/ML-like, a two-letter-keyword syntax, or any mix of options. Try them in the playground's Syntax tab, run a file written in another syntax with `npm run floor -- file.floor --syntax <preset>`, convert one with `--convert <preset>`, or see [syntax-survey.md](syntax-survey.md) for the options and where they come from.
+A file is in the latest version of Floor unless it starts with [front matter](learn.md#front-matter) that says otherwise: `syntax: 4` pins this version, and `syntax: 3` is the last one with [the older forms](#older-forms). Front matter can also [name its runtime's effects](#what-a-runtime-offers) and [raise the limit on steps](#loops). [Learn X in Y minutes](learn.md) has the whole language at a glance, as one program.
 
-A file can start with front matter that names its syntax, such as `---`, `syntax: python`, `---` on three lines. Without it a file is in the latest default syntax. `syntax: 3` pins the current default; `syntax: 2` keeps the previous one. See [learn.md](learn.md#front-matter), which also has the whole language at a glance as one program.
+What a program means doesn't depend on how it is written, so Floor can show one in [other looks](learn.md#other-looks) too. This reference has only its own.
 
 A Floor program is a list of top-level declarations, in any order. Comments are `// line` and `/* block */`. Statements and declarations need no separators; `;` is allowed.
 
 ## Definitions, equality and updates
 
-| Recommended | Example | Meaning |
+| Written | Example | Meaning |
 |---|---|---|
 | `is` | `fn square(x) is x * x` | Define a name in terms of the right-hand side. |
 | `=` | `square(4) = 16` | Compare two values in an expression. The result is `true` or `false`. |
 | `=` | `square(x) = 16` | Find bindings that satisfy an equation in a query. Here `x` can be `-4` or `4`. |
 | `:=` | `n := n + 1` | Update the actor's own field in a handler. The right-hand side reads the old value. |
 
-`is` is contextual: it marks definitions in `fn`, `let`, `type`, relation aliases, initial `state` and named `spawn` declarations. Computed relations still use `=>` and rules use `if`.
+`is` is contextual: it marks definitions in `fn`, `let`, `type`, relation aliases, initial `state` and named `spawn` declarations. Rules use `if`.
 
-Recommended still accepts `=` in definitions and `==` as an alias for `=` in expressions and queries. The front matter option `definition: is` or `definition: equals` selects the definition spelling independently of `equality: single` or `equality: double`. Other presets keep their existing defaults.
+Floor also accepts `=` in definitions and `==` as an alias for `=` in expressions and queries.
 
-When migrating queries from version 2, parenthesize a comparison or Boolean expression being bound as a value: `p = (x > 0)` or `p = (a and b)`. In version 3, `=` has comparison precedence just like `==`, so `p = x > 0` is a chained comparison and `p = a and b` means `(p = a) and b`.
+When migrating queries from version 2, parenthesize a comparison or Boolean expression being bound as a value: `p = (x > 0)` or `p = (a and b)`. Since version 3, `=` has comparison precedence just like `==`, so `p = x > 0` is a chained comparison and `p = a and b` means `(p = a) and b`.
 
 ## Values
 
 | Value | Examples | Notes |
 |---|---|---|
-| Number | `3`, `2.5` | 64-bit floats |
-| String | `"hi"`, `"total: {a + b}"` | `{expr}` interpolates; `\{` for a literal brace |
+| Number | `3`, `2.5`, `1e3` | 64-bit floats |
+| String | `"hi"`, `"total: {a + b}"` | `{expr}` interpolates; `\{` for a literal brace, `\n`, `\r`, `\t`, `\u{e9}` for other characters. [Made of characters](#text) as a reader sees them |
 | Boolean | `true`, `false` | Conditions must be booleans: there is no truthiness |
 | List | `[1, 2, 3]`, `[x, ...rest]` | |
 | Record | `{name: "Ana", age: 3}`, `{...r, age: 4}`, `{name}` | Copy-with-changes via `...` |
-| Constructor | `Calm`, `Angry(@ben)`, `Some(3)`, `None` | Declared with `type`; `Some`/`None` are built in |
+| Constructor | `Calm`, `Angry(@ben)`, `Some(3)`, `None` | Declared with `type`; `Some`/`None` and `Ok`/`Error` are [built in](#a-value-or-what-went-wrong) |
 | Actor reference | `@ana`, `self` | Identity of an actor |
-| Function | `fn` declarations, `x => x + 1`, `(a, b) => a * b` | Can't be stored in relations |
+| Function | `fn` declarations, `x => x + 1`, `(a, b) => a * b` | One with a name [can be stored in a row](#functions-in-rows); a lambda can't |
 
 All values are immutable. Equality (`=`) is structural.
 
@@ -48,10 +48,11 @@ fn area(s) is match s {
 show area(Rect(2, 3))
 ```
 
-- `fn name(params) is expr` declares a pure function. Functions may be recursive and mutually recursive, up to 3,000 nested calls (in practice several hundred to a thousand when they run in the interpreter).
+- `fn name(params) is expr` declares a pure function. Functions may be recursive and mutually recursive: [recursion is the loop](#loops).
+- `let name is expr` at the top level defines a **constant**: `let vowels is "aeiou"`. Its value is worked out once, and like a function it can't read facts.
 - Expressions: `if c then a else b`, `let pat is e in body`, `match e { pat [if guard] => e, ... }`, lambdas, calls, field access (`r.name`, or a constructor's field `Rect(2, 3).h`).
 - Method-style calls: `x.f(a)` is the call `f(x, a)`, so calls chain left to right: `xs.filter(odd).map(square).sum()`. Nothing is looked up on `x`; any function works this way, and so does any relation (see [Subject first](#subject-first)).
-- Operators, loosest first: `or`, `and`, `not`, comparisons `= != < <= > >=` (not chained), `++` (join strings or lists), `+ -` (`+` joins a string with anything), `* / %`, unary `-`.
+- Operators, loosest first: `or`, `and`, `not`, comparisons `= != < <= > >=` (not chained), `++` (join strings or lists), `+ -` (`+` joins a string with anything), `* / %`, unary `-`. `%` goes with [`div`](#whole-numbers).
 - Comprehensions: `[expr for query]` builds a list from the solutions of a query ([see below](#queries)). Over a list it gives every element, in order: `[x * 2 for x in [3, 1, 3] if x > 1]` is `[6, 6]`. The query's items can be separated by `for`, `,` or `if`, so the Python form reads as you'd expect.
 - `show expr` prints a value when the program loads.
 - Functions are **pure**: the checker rejects a function that reads a relation, uses `now` or uses `self`, unless it declares `! reads` or `! time` (see [Effects](#effects)).
@@ -77,28 +78,111 @@ Repeated names in a pattern require equal values. The clauses form one function,
 Computed relations (`relation ... => ...`) use the same ordered clauses. Ordinary relation rules (`relation ... if ...` without `=>`) still contribute **all** their answers, regardless of order.
 
 ```floor
-relation safe_div(_, 0) => None
-relation safe_div(a, b) => Some(a / b)
+fn safe_div(_, 0) is None
+fn safe_div(a, b) is Some(a / b)
 ```
 
 ### Patterns
 
-Used by `match`, `let`, `in`, `=` in queries, and the arguments of relation atoms: `_`, a name (binds it, or compares if already bound), a literal, `@ref`, `Ctor(p, ...)`, `[p, ...]`, `[p, ...rest]`.
+Used by `match`, `let`, `in`, `=` in queries, the parameters of functions, lambdas and handlers, and the arguments of relation atoms: `_`, a name (binds it, or compares if already bound; in a query, also if it is one of the program's constants or functions), a literal, `@ref`, `Ctor(p, ...)`, `[p, ...]`, `[p, ...rest]`. In a `match`, a function clause or a handler, `p | q` is **either** pattern, if both bind the same names.
+
+```floor
+fn protein(codon) is match codon {
+  "UUU" | "UUC" => "Phenylalanine",
+  "UAA" | "UAG" | "UGA" => "STOP",
+  _ => "?",
+}
+fn weekend("Sat" | "Sun") is true
+fn weekend(_) is false
+test "patterns" {
+  expect weekend("Sun"), not weekend("Mon")
+  expect protein("UUC") = "Phenylalanine"
+  expect [[1, 2], [3, 4]].map(([x, y]) => x * y) = [2, 12]
+  expect forall [i, x] in ["a", "b"].numbered(0) { i < 2 }
+}
+```
+
+### Loops
+
+Recursion is the only loop. A **tail call**, one whose result is the caller's result, costs no space, so a loop can go round as often as it needs:
+
+```floor
+fn count_up(n, total) is if n = 0 then total else count_up(n - 1, total + 1)
+show count_up(100000, 0)
+```
+
+A call that still has work to do afterwards, as in `1 + length(rest)`, has to be remembered. Several hundred to 3,000 can wait at once, depending on the host. Past that the error says to pass the result so far along, as above.
+
+**A runaway loop is stopped, not waited for.** That is up to whoever runs the program: 10 million calls for one evaluation, unless the host says otherwise (`stepLimit`, or `--step-limit` on the command line). A program that needs more can say so in its front matter, `steps: 50000000`, where the host's own limit still goes first.
+
+### A value, or what went wrong
+
+`Option(T)` is `Some(x)` or `None`, for what may be missing. `Result(T, E)` is `Ok(x)` or `Error(e)`, for what may fail and should say why. Both have two functions: `map` changes the value inside, and `and_then` goes on to a step that may fail too. Without a value they change nothing. `or_error` makes a `Result` of an `Option`, by saying what it means that nothing is there.
+
+```floor
+type Fault is NotANumber(text: String) | Negative(n: Number)
+fn read(text: String): Result(Number, Fault) is
+  number(text).or_error(NotANumber(text))
+fn root(n: Number): Result(Number, Fault) is if n < 0 then Error(Negative(n)) else Ok(sqrt(n))
+
+test "one failure stops the rest" {
+  expect read("16").and_then(root).map(n => n + 1) = Ok(5)
+  expect read("0").map(n => n - 1).and_then(root) = Error(Negative(-1))
+  expect read("x").and_then(root) = Error(NotANumber("x"))
+  expect Some(3).map(n => n + 1) = Some(4)
+}
+
+relation price(item: String key, cents: Number)
+fact price("tea", 300)
+fn cost(item, qty) ! reads is price[item].or_error("no price for {item}").map(c => c * qty)
+
+test "a lookup that says what was missing" {
+  expect cost("tea", 2) = Ok(600), cost("jam", 1) = Error("no price for jam")
+}
+```
+
+### Text
+
+Text is made of **characters as a reader sees them**. An accented letter, a flag or a family emoji is one, however many codes it is stored as. `len`, `chars`, `reverse`, `take`, `drop`, padding and `split("")` all count this way.
+
+```floor
+test "text" {
+  expect len("né 👨‍👩‍👧") = 4
+  expect "añb".chars() = ["a", "ñ", "b"]
+  expect "7".digit() = Some(7), "x".digit() = None
+  expect number("-2.5") = Some(-2.5), number("2 or 3") = None
+  expect [d for c in "1-2".chars(), c.digit() = Some(d)] = [1, 2]
+  expect "a-b-c".replace("-", " ") = "a b c", "ab".repeat(2) = "abab"
+  expect "7".pad_left(3) = "  7", "7".pad_left(3, "0") = "007"
+}
+```
+
+`number` reads what a program could write as a number, with or without a `-` in front, and nothing else: not `""`, `" 7"` or `"0x10"`.
+
+Which codes make one character is Unicode's to say, and it adds to them. So two hosts with different versions of Unicode can disagree about a new emoji.
+
+### Whole numbers
+
+`div(a, b)` divides and rounds down, and `a % b` is what is left, so `a` is always `div(a, b) * b + a % b`. With a positive `b` the rest is never negative: `-7 % 3` is `2`, and `div(-7, 3)` is `-3`.
+
+### Order
+
+Numbers, texts, booleans and lists can be compared with `<` and sorted. So can the constructors of a type without fields, in the order it declares them: with `type Level is Low | Medium | High`, `Low < High`.
 
 ### Built-in functions
 
-Every program has the **prelude**: `len empty contains map filter fold range count sum min max any all str show getOr`. `str` gives a value's display form and `show` its source form.
+Every program has the **prelude**: `len empty contains map filter fold range count sum min max any all str show getOr and_then or_error`. `str` gives a value's display form and `show` its source form.
 
 The others are in [libraries](#the-standard-library). The command line and the playground bring these into scope, so there they need no import:
 
 | Library | Functions |
 |---|---|
-| `unstable_math` | `abs floor ceil round sqrt pow clamp avg` |
-| `unstable_strings` | `upper lower trim split join startsWith number` |
-| `unstable_lists` | `find first last nth rest take drop reverse sort sortBy unique flatten zip` |
+| `unstable_math` | `abs floor ceil round sqrt pow div clamp avg` |
+| `unstable_strings` | `upper lower trim split join startsWith number chars digit replace repeat pad_left pad_right` |
+| `unstable_lists` | `find first last nth rest take drop reverse sort sortBy unique flatten zip numbered windows` |
 | `unstable_values` | `keys get has` (records), `typeOf` |
 
-`min` and `max` take a list or several arguments. `first`, `last`, `nth` and `find` return `Some(x)` or `None`.
+`min` and `max` take a list or several arguments. `first`, `last`, `nth` and `find` return `Some(x)` or `None`. `["a", "b"].numbered(1)` is `[[1, "a"], [2, "b"]]`, and `[1, 2, 3].windows(2)` is `[[1, 2], [2, 3]]`.
 
 ## Imports and libraries
 
@@ -121,24 +205,26 @@ pub actor Tosser(name) { }
 
 **An import lists names, and only those come in.** A definition brings whatever it needs with it, but the program can't name those helpers. In the State tab, `--types` and explanations, a private name shows the file it belongs to, like `dice/side`. `as` gives a definition another name, which must keep its capital or lack of one.
 
+A file can pass on what it imports: `pub from "dice.floor" use roll`. So a library can be split into files and still be imported from one.
+
 A path is relative to the file that writes it. An imported file can import too, from libraries or from other files, circles included. It can have its own front matter; without it, it is read in the program's syntax.
 
 | Can be imported, if `pub` | Stays in its file |
 |---|---|
 | Functions | Particular actors (`spawn @ana`), and definitions that mention one |
-| Relations, with their facts and rules, and aliases | `at` and scenes |
+| Relations, with their facts and rules, and aliases | `at` blocks |
 | Types and records, with their constructors | `when`, `never`, `warn` |
-| Interfaces and actor classes | `watch`, `show`, `test` |
+| Interfaces and actor classes | `show`, `test` |
 
 So importing from a file never runs it, and a file can have its own actors and tests for when it is the program. **Checks aren't imported either**: a `never` has no name to list, so a program that wants a file's invariant has to state it. Importing the relation of its counterexamples helps.
 
-An imported relation is one relation, shared by every file that imports it. A fact, a rule or an `insert` for it in any of the program's files adds to it. Anything else of the same name, such as a function or a second signature, is an error that suggests `as`.
+An imported relation is one relation, shared by every file that imports it. A fact or a rule for it in any of the program's files adds to it. An actor class brings its tables, but not the rows of particular actors. Anything else of the same name, such as a function or a second signature, is an error that suggests `as`.
 
 **Importing the same thing twice is fine**, and so is importing what is in scope already. The second import changes nothing.
 
 Names inside an imported file keep their meaning. If the program has its own `first` or `closure`, the file still gets the built-in one.
 
-These are errors, each saying what to do: a missing file or name, a private definition, one name for two different things, a constructor without its type, a name that the other file itself imports (import it from where it is defined), and `@ana` in a list. A file's definitions that nothing asks for are read but not checked. Run or test the file by itself to check all of it.
+These are errors, each saying what to do: a missing file or name, a private definition, one name for two different things, a constructor without its type, a name that the other file itself imports without passing it on (import it from where it is defined), and `@ana` in a list. A file's definitions that nothing asks for are read but not checked. Run or test the file by itself to check all of it.
 
 ### The standard library
 
@@ -188,7 +274,7 @@ actor Fighter() {
 }
 ```
 
-Two calls with the same function and seed are the same draw: an actor that rolls twice in one tick needs something else in the seed, such as a counter. Different functions given one seed don't move together. `now` can't be used in a rule's expression; bind it with `now(t)`.
+Two calls with the same function and seed are the same draw: an actor that rolls twice in one tick needs something else in the seed, such as a counter. Different functions given one seed don't move together. 
 
 Every run of the program is the same until a seed changes. For a different run each time, the host sends one: see [embedding.md](embedding.md#the-boundary-language-and-host). These draws are for games and simulations, not for secrets.
 
@@ -201,10 +287,10 @@ relation parent(p, child)                    // optional declaration: names the 
 fact parent("Ada", "Ben"), parent("Ben", "Cy")
 rule ancestor(a, d) if parent(a, d)
 rule ancestor(a, d) if parent(a, m), ancestor(m, d)
-watch ancestor(who, "Cy")
+show ancestor(who, "Cy")
 ```
 
-- A **relation** is a set of tuples. Base relations hold facts (from `fact`, `insert` and `delete`). Derived relations are defined by rules. One relation can't be both: write a base relation and a rule that reads it.
+- A **relation** is a set of tuples. Base relations hold facts (from `fact`, `insert` and `delete`). At the top of a file they are the world, which no actor changes; inside an actor, [they are its own](#who-may-change-what). Derived relations are defined by rules. One relation can't be both: write a base relation and a rule that reads it.
 - Relations are declared by `relation`, or implicitly by their first `fact`, rule head or `insert`. A relation used in a query that is never declared or produced is an error ("Did you mean ...?").
 - `rule head(args) if body` derives `head` for every solution of `body`. Head arguments may be expressions (`rule gen(c, g + 1) if ...`), comprehensions included (`rule total(g, sum([x for item(g, x)])) if group(g)`): variables only a comprehension uses are its own.
 
@@ -213,22 +299,45 @@ watch ancestor(who, "Cy")
 ```floor
 relation price(item key, cents)                       // stored
 fact price("bread", 300)
-relation double(n: Number): Number => n * 2           // computed on demand
+fn double(n: Number): Number is n * 2           // computed on demand
 relation offer(item key, cost)
-relation offer(item, cost) if price(item, p), double(p, cost)  // derived
-watch offer(item, cost)
+rule offer(item, cost) if price(item, p), double(p, cost)  // derived
+show offer(item, cost)
 ```
 
 `double(300, cost)` queries the graph of the function, `double(300)` evaluates it, and `double[300]` returns `Some(600)`. The last form also works for `price["bread"]` and `offer["bread"]`. Switching between a keyed table and a formula need not change a query. A computed definition is a function (`fn` works too); all its inputs make up the key. Its result is the last column. Use `! reads` or `! time` for the same effects as a function. A derived definition with `if` is a rule. Use a separate signature for keys or types and `rule` for head expressions or patterns.
 
 Hosts can inspect `rt.prog.catalog.values()` or `rt.relInfo(name)` and call `rt.select(name, pattern, tick?)` with one Floor value per column or `null` to leave a column open. `rt.select("double", [null, 600])` returns `[[300, 600]]`. The planner can solve [some equations](equations.md) backwards. It rejects requests to list an unbounded graph rather than materializing an infinite table. `rt.relation(name, tick?)` lists a finite snapshot table.
 
+### Functions in rows
+
+```floor
+fn copy(seen) is seen.last().getOr("C")
+fn sly(seen) is if len(seen) = 2 then "D" else copy(seen)
+let mean is _ => "D"
+
+fact strategy(copy), strategy(sly), strategy(mean)
+rule opens(s, s([])) if strategy(s)
+
+test "each strategy's first move" {
+  expect opens(copy, "C"), opens(mean, "D")
+  expect [s for strategy(s), s(["C", "C"]) = "D"].sort() = [mean, sly]
+}
+```
+
+A row can hold a function that has a name: one from `fn`, a constant like `mean`, or a built-in one. The name is what it is compared, sorted and printed by, so two functions that do the same are still two.
+
+- **What a name in a row holds can be called**, for a value or as a condition: `test(ok), ok(x)`.
+- **In a query, the name of one of the program's functions is that function**, as a constant's name is its value: `strategy(copy)` asks for that row. So a variable can't have the same name as a function of the file, or one it imports from another file. Where the column holds something else, the error says so. A parameter, `let` or `match` hides it as usual.
+- **A name of the library's stays free**, so that nobody has to know them all: `rule r(first, rest) if p(first, rest)` has two variables. To ask for a built-in function, write `op(f), f = abs`. For `op(abs)` there is a warning.
+- **A lambda can't be in a row**, alone or inside a list, a record or a constructor: it has no name to ask for or to print. Nor can a function that reads facts or the clock, as a rule that reads the row wouldn't see what it reads. This is also so for an actor's public state and parameters, which are rows. Private state can hold any function.
+- **Two lambdas are equal** if they are written the same and hold the same values: `(x => x + n)` for the same `n`.
+
 ### Keys
 
 ```floor
-relation in_cart(item: String key, qty: Number)
-
 actor Cart() {
+  pub relation in_cart(item: String key, qty: Number)
   pub on add(item: String, qty: Number) {
     insert in_cart(item, in_cart[item].getOr(0) + qty)   // replaces the item's row
   }
@@ -266,7 +375,7 @@ rule trip(b, d + km) if trip(a, d), road(a, b, km)
 
 ### Queries
 
-The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`, `for` and comprehensions. A query is a comma-separated list of items:
+The same query language is used in rule bodies, `never`/`warn`, `when`, `show`, `for` and comprehensions. A query is a comma-separated list of items:
 
 | Item | Meaning |
 |---|---|
@@ -277,10 +386,10 @@ The same query language is used in rule bodies, `never`/`warn`, `when`, `watch`,
 | any boolean expression | A condition, e.g. `a != b`, `age(y) >= 18` |
 | `Class(x)`, `Interface(x)` | `x` is an actor of that class, or implementing that interface |
 | `Class.field(x, v)` | Actor `x` has public state `field` equal to `v` |
-| `now(t)` | The current tick |
+| `now(t)`, or `now` in an expression | The current tick |
+| `received(who, msg(args))` | Actor `who` handled this message this tick ([events](#events)) |
 | `prev rel(a, b)`, `not prev rel(…)` | Match `rel` as it was at the end of the last tick (empty at tick 0) |
-| `once rel(a, b)`, `historically rel(a, b)` | `rel` matched at some tick so far, or at every tick so far (this one included) |
-| `q(x) since r(x, y)` | `r` matched at some tick so far, and `q` at every tick after it |
+| `once rel(a, b)`, `not once rel(…)` | `rel` matched at some tick so far, this one included |
 | `p(x) or q(x)`, `not (p(x) and q(x))` | Either query, or no solution of both: `and`, `or` and `not` combine relations like conditions |
 | `forall q(x) { r(x) }` | Every solution of `q` is also a solution of `r` |
 
@@ -341,12 +450,12 @@ test "lists and facts" {
 ```floor
 fact move("a", "b"), move("b", "a"), move("b", "c"), move("d", "e"), move("e", "d")
 rule win(x) if move(x, y), not win(y)
-watch win(x)       // win("b"); win("d") and win("e") are undefined
+show win(x)       // win("b"); win("d") and win("e") are undefined
 ```
 
 - Such a group has no stratified answer, so Floor gives it the *well-founded* one (Van Gelder, Ross and Schlipf 1991): each fact is true, false, or **undefined** when it depends on itself through `not` and nothing settles it either way (here, a drawn position). Where a program is stratified, the answer is the same as before.
 - It is computed by the alternating fixpoint: an underestimate of what holds and an overestimate, each computed from the other, until they stop changing. It always terminates.
-- The relation holds its true facts. Undefined facts are kept apart: `--why` and the Why tab say a fact is undefined, the State and Watches tabs show them hatched, the CLI marks watch rows `(undefined)`, and hosts read them with `rt.undefinedFacts(rel)` and `watchRows(w).undef`.
+- The relation holds its true facts. Undefined facts are kept apart: `--why` and the Why tab say a fact is undefined, the State and Shown tabs show them hatched, the CLI marks their rows `(undefined)`, and hosts read them with `rt.undefinedFacts(rel)` and `watchRows(w).undef`.
 - A rule that reads an undefined fact gives an undefined fact, through `not` as well: if `pacifist("nixon")` is undefined, so are `pacifist(x) or hawk(x)` and `not pacifist(x)`. Checks, reactions, watches and tests count only what is true, so `never`, `when` and `expect` treat an undefined fact as not holding. Handlers read only the true facts.
 - Only a plain `not rel(...)` may go through the cycle. `forall` and `not (...)` there must name a relation of their own (`rule contested(x) if attacks(y, x), not falls(y)` and then `not contested(x)`): inline, their double negation would read as positive, and a positive loop is false rather than undefined. Aggregates, lookups and functions that read can't go through a cycle, and neither can a min or max column.
 - Such groups, and everything that reads them, are evaluated from scratch when an input changes (or has undefined facts), not incrementally. Aggregates over undefined facts are approximate: they count the true facts for what is certain and the possibly-true ones for what is possible.
@@ -366,7 +475,7 @@ actor Character(pub name) {
 }
 relation friends(a, b)
 relation home(c)
-relation arrived(c, t)
+relation arrived(c)
 relation went(c, place)
 relation has(c, thing)
 ```
@@ -374,16 +483,23 @@ relation has(c, thing)
 
 ```floor more
 rule grudge(name, against) if once Character.mood(c, Angry(a)), Character.name(c, name), Character.name(a, against)
-rule loyal(a, b) if historically friends(a, b)
-rule home_since(c, t) if home(c) since arrived(c, t)
 never "{c} came back without the key" if Character.place(c, "village"), once went(c, "cave"), not has(c, "key")
 ```
 
 - `once rel(...)` matches every row `rel` has had at any tick so far, this one included. `not once rel(...)`: it never has.
-- `historically rel(...)` matches the rows `rel` has had at *every* tick so far, from tick 0.
-- `q since r` holds when `r` holds now, or when `q` holds now and `q since r` held at the last tick: `r` happened, and `q` has held at every tick after it. `r` must name every variable `q` does, and both sides take names, values and `_` as arguments. Because `r` holding restarts it, the right side is usually something that holds briefly, such as an arrival that is deleted when the actor settles in.
-- Each is compiled to a hidden relation and two rules over `prev` (`semantics/temporal.ts`), so it is kept up to date incrementally, and "why" walks back to the tick it started. They are only keywords in these positions.
-- The console can ask `once rel(...)` and `historically rel(...)` of relations the program reads that way, since their history is kept from tick 0. `since` is only for the program.
+- It is compiled to a hidden relation and two rules over `prev` (`semantics/temporal.ts`), so it is kept up to date incrementally, and "why" walks back to the tick it started. It is only a keyword in this position.
+- The console can ask `once rel(...)` of relations the program reads that way, since their history is kept from tick 0.
+
+**Rules that remember.** A rule that reads itself through `prev` carries what it found from one tick to the next. One rule says how it starts, another what keeps it going:
+
+```floor more
+// c has been home since tick t
+rule home_since(c, t) if arrived(c), now(t)
+rule home_since(c, t) if prev home_since(c, t), home(c)
+// friends at every tick so far
+rule loyal(a, b) if friends(a, b), now(0)
+rule loyal(a, b) if prev loyal(a, b), friends(a, b)
+```
 
 **First-order queries.** `and`, `or` and `not` combine relations as they combine conditions, and `forall` says "every":
 
@@ -453,8 +569,8 @@ actor Villager(pub trusts) { }
 -->
 
 ```floor more
-relation reach(edge, x, y) if edge(x, y)
-relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
+rule reach(edge, x, y) if edge(x, y)
+rule reach(edge, x, z) if reach(edge, x, y), edge(y, z)
 
 rule trusted(a, b) if reach(trusts, a, b)        // stored rows
 rule relies_on(a, b) if reach(leans_on, a, b)    // a derived relation
@@ -464,7 +580,7 @@ relation back(to, from) is reach(road, from, to)  // and its columns in another 
 ```
 
 - A head column is a **relation parameter** when the rule's body uses it as a relation (`edge(x, y)`, `not edge(…)`, `edge[k]`, or passing it on, `reach(edge, …)`) and no rule for that relation uses it as a value. Nothing has to mark it. A column used as a relation in one rule and as a value in another is an error.
-- A parameter may be marked, `relation reach(edge: Relation, x, y) if edge(x, y)`: the column then takes relations whatever the body does, and using it as a value is an error. A mark on one rule marks the column for the whole definition. `edge: Relation(String, String)` also says what columns the relations it takes have, checked at each use. A definition can have a signature like any relation, and each use gets its value types, key and `min`/`max` column:
+- A parameter may be marked, `rule reach(edge: Relation, x, y) if edge(x, y)`: the column then takes relations whatever the body does, and using it as a value is an error. A mark on one rule marks the column for the whole definition. `edge: Relation(String, String)` also says what columns the relations it takes have, checked at each use. A definition can have a signature like any relation, and each use gets its value types, key and `min`/`max` column:
 
   <!--
   ```floor
@@ -474,16 +590,16 @@ relation back(to, from) is reach(road, from, to)  // and its columns in another 
 
   ```floor more
   relation shortest(edge: Relation(Any, Any, Number), x, y, d: min)
-  relation shortest(edge, x, y, d) if edge(x, y, d)
-  relation shortest(edge, x, z, n) if shortest(edge, x, y, d), edge(y, z, e), n = d + e
+  rule shortest(edge, x, y, d) if edge(x, y, d)
+  rule shortest(edge, x, z, n) if shortest(edge, x, y, d), edge(y, z, e), n = d + e
   rule by_road(x, y, d) if shortest(road, x, y, d)   // the shortest distance per pair
   ```
 
   `Relation` is not the type of a value: `fn f(x: Relation)` is an error.
-- A relation argument is anything a query can name: a table, a derived relation, an alias, an actor class (`Villager`), a public field (`Villager.trusts`), a computed relation (`square`), or a definition given its relations (`reach(inverse(trusts), a, b)`). A Boolean function can be given where a relation is only tested, not listed: `restrict(r, allowed, x, y)` with `relation allowed(x) => x >= 0 and x != 3`.
+- A relation argument is anything a query can name: a table, a derived relation, an alias, an actor class (`Villager`), a public field (`Villager.trusts`), a computed relation (`square`), or a definition given its relations (`reach(inverse(trusts), a, b)`). A Boolean function can be given where a relation is only tested, not listed: `restrict(r, allowed, x, y)` with `fn allowed(x) is x >= 0 and x != 3`.
 - Each use is made into an ordinary relation before the program runs. `reach(trusts, a, b)` is the relation `reach[trusts](a, b)`, with its own copy of reach's rules. So two uses never share rows, stratification, types, effects, incremental updates and explanations treat it like rules written out by hand, and the same use twice is one relation. This is HiLog's reading (higher-order syntax, first-order meaning), Soufflé's component expansion without the copying of inputs.
 - A relation is chosen when the program is written. A variable bound by a query, or a string, can't be passed: `pick(r), reach(r, a, b)` is an error. The host and the console can query the instances the program uses, by the name you'd write (`reach(trusts, x, y)`, or `rt.select("reach(trusts)", …)`; the internal name `reach[trusts]` works too), but can't make new ones, because that would add rules to a running program.
-- A definition only derives: it can't have facts, and `insert` and `delete` can't name it. Private fields can't be passed.
+- A definition only derives: it can't have facts, and `insert` and `delete` can't name it. What is private to an actor can't be passed.
 - A definition is checked as each use makes it, and an error in it says which: `… (in reach(sq), used on line 4)`, or `(in the library's closure(sq), used on line 2)`. Expansion that would never end (a definition passing itself ever larger relations) is an error.
 - Explanations, the State tab and test reports show instances as written, `reach(trusts, "Ana", "Cara")`.
 
@@ -493,13 +609,13 @@ relation back(to, from) is reach(road, from, to)  // and its columns in another 
 |---|---|
 | Transformations | `inverse(r)`, `compose(r, s)`, `union(r, s)`, `intersection(r, s)`, `difference(r, s)`, `closure(r)`, `symmetric_closure(r)` |
 | Properties, and their counterexamples | `transitive(r)` / `transitivity_gap(r, x, y, z)`, `symmetric` / `symmetry_gap`, `antisymmetric` / `antisymmetry_gap`, `functional` / `functional_gap`, `subset(r, s)` / `subset_gap`, `equal(r, s)` |
-| Relative to a domain `d` | `identity(d)`, `restrict(r, d)`, `domain_gap(r, d)`, `reflexive(r, d)` / `reflexivity_gap`, `irreflexive` / `irreflexivity_gap`, `connex(r, d)` / `connexity_gap`, `complement(r, d)`, `reflexive_closure(r, d)`, `preorder(r, d)`, `partial_order(r, d)`, `equivalence(r, d)` |
+| Relative to a domain `d` | `identity(d)`, `restrict(r, d)`, `domain_gap(r, d)`, `reflexive(r, d)` / `reflexivity_gap`, `irreflexive` / `irreflexivity_gap`, `comparable(r, d)` / `comparable_gap`, `complement(r, d)`, `reflexive_closure(r, d)`, `preorder(r, d)`, `partial_order(r, d)`, `equivalence(r, d)` |
 | Sets (one column) | `set_union(a, b, x)`, `set_intersection`, `set_difference`, `set_complement(a, d, x)`, `set_product(a, b, x, y)`, `set_image(r, a, y)`, `set_subset(a, b)` / `set_subset_gap(a, b, x)`, `set_equal`, `set_disjoint` |
 | Spans of integers: `s(lo, hi)` holds `lo` to `hi` inclusive | `span_values(s, x)`, `span_restrict(s, c, x)` / `span_gap(s, c, x)`, `span_union(a, b, lo, hi)`, `span_intersection`, `span_difference`, `span_normal(s, lo, hi)`, `span_size(s, n)` |
 | Worlds, given `valid(w)` and `holds(w, a)` | `possibly(valid, holds, a)`, `necessarily(valid, holds, a)` (false when no world is valid), `satisfiable(valid)` |
 | Evidence and weights | `noisy_or(cause, p)` over `cause(source, q)`; `normalize(weight, h, p)` over `weight(h, w)`; `normalize_by(weight, g, h, p)` over `weight(g, h, w)`; `weight_gap(weight, h, w)` (negative or repeated weights); `no_support(weight)`, `no_support_by(weight, g)` (total weight zero) |
 
-A property says yes or no; its gap says why not. `transitivity_gap(trusts, a, b, c)` lists each `a` trusting `b` trusting `c` without `a` trusting `c`, so a query can show them, a `watch` follow them and `never` forbid them. Nothing adds the missing pair: that is `closure`. Reflexivity, totality and complement need a domain, because they depend on which individuals exist: spawning an actor with no edges makes `reflexive(knows, Person)` false.
+A property says yes or no; its gap says why not. `transitivity_gap(trusts, a, b, c)` lists each `a` trusting `b` trusting `c` without `a` trusting `c`, so a query can show them, a `show` follow them and `never` forbid them. Nothing adds the missing pair: that is `closure`. Reflexivity, totality and complement need a domain, because they depend on which individuals exist: spawning an actor with no edges makes `reflexive(knows, Person)` false.
 
 Set operations take one-column relations, so `union` keeps meaning the union of binary relations. Span operations work from the ends: `span_difference` of `[0, 1000000]` and the single days 3 and 5 is three spans, with nothing listed; only `span_values` lists a span's integers. Weights are summed per hypothesis, so two hypotheses of equal weight both count, and a hypothesis derived twice is still one row. `normalize` keeps a zero weight, with probability 0, and gives nothing when every weight is zero, which `no_support` reports.
 
@@ -568,20 +684,16 @@ spawn @cara is Person()
 -->
 
 ```floor more
-relation friends_with(a, b)
 fact @ana.friends_with(@cara)
 rule a.knows_of(c) if a.friends_with(b), b.friends_with(c), not a.friends_with(c)
 when a.knows_of(c), not prev a.knows_of(c) { a <- introduce(c) }
-actor Host() {
-  pub on befriend(other) { insert self.friends_with(other) }
-}
+at 1 { insert @cara.friends_with(@ana) }
 ```
 
-- It works wherever an atom goes: facts, rule heads and bodies, `not`, `prev`, `insert`, `delete`, checks, `when`, `watch`, `for`, comprehensions, tests, and the console (`why @ana.friends_with(x)`).
-- It's notation only. Both forms are the same atom, and they can be mixed freely, even in one rule. Converting a program keeps the form each atom was written in; a syntax without method-style calls (classic Floor uses `|>` pipes instead) prints the prefix form.
+- It works wherever an atom goes: facts, rule heads and bodies, `not`, `prev`, `insert`, `delete`, checks, `when`, `show`, `for`, comprehensions, tests, and the console (`why @ana.friends_with(x)`).
+- It's notation only. Both forms are the same atom, and they can be mixed freely, even in one rule. Converting a program keeps the form each atom was written in.
 - As with functions, nothing is looked up on the subject. A name that is a function stays a call, so `xs.contains(x)` in a query is still a condition.
-- Actor state keeps its own form, `Character.place(c, p)`. A subject that would read as something else is bracketed: `(3).rel(x)`, `(Calm).rel(x)`.
-- In syntaxes where facts and rules start without a keyword (the Haskell/ML-like preset), their heads are written prefix.
+- What an actor has keeps its own form, `Character.place(c, p)`. For its tables, `relation knows is Character.knows` allows `c.knows(s)`. A subject that would read as something else is bracketed: `(3).rel(x)`, `(Calm).rel(x)`.
 
 ### Checks
 
@@ -657,8 +769,8 @@ Used in handlers, `at` blocks and `when` blocks.
 |---|---|---|
 | `field := expr` | Update the actor's own state | handlers |
 | `let pat is expr` | Local name | all |
-| `insert rel(args)` | Add a fact at the end of the tick; in a keyed relation it replaces the row with its key | handlers, `at` |
-| `delete rel(args)` | Remove matching facts (`_` allowed) at the end of the tick | handlers, `at` |
+| `insert rel(args)` | Add a fact at the end of the tick; in a keyed relation it replaces the row with its key | handlers, for [the actor's own tables](#who-may-change-what); `at` |
+| `delete rel(args)` | Remove matching facts (`_` allowed) at the end of the tick | handlers, likewise; `at` |
 | `target <- msg(args)` | Send a message (to an actor, a list of actors, or an `Option` such as `sender`), delivered next tick | all |
 | `emit name(args)` | Send an effect to the host after the tick commits | all |
 | `let x is spawn Class(args)` | Create an actor | handlers, `at` |
@@ -671,7 +783,7 @@ Used in handlers, `at` blocks and `when` blocks.
 
 <!--
 ```floor
-type Event is Storm
+type Event is Storm | Calm
 fn budget() is 100
 fact spent("rope", 120)
 rule total(sum([c for spent(_, c)])) if spent(_, _)
@@ -683,69 +795,116 @@ rule together(a, b) if Character(a), Character(b), a != b
 -->
 
 ```floor more
-when total(t), t > budget() { emit alert("Over budget: {t}") }
+when total(t), t > budget() { emit print("Over budget: {t}") }
 at 3 "The storm" { for Character(c) { c <- experience(Storm) } }
-watch together(a, b)
+show together(a, b)
 ```
 
 - `when query { statements }` runs once for each solution that **became** true this tick (edge-triggered). Messages it sends arrive next tick.
 - `at N ["label"] { statements }` runs at the start of tick N (N ≥ 1), as input from the outside world. Its messages are delivered in the same tick.
-- `watch query` names a live query, shown in the playground and available to hosts through `Runtime.watch`.
-- `now` is the current tick number in statements; rules read it through the `now(t)` relation.
+- `show query` follows a query: its answers at each tick are shown in the playground's Shown tab and printed by the command line. A host can follow any query with `Runtime.watch`. `show expression` prints a value: once, or as `value` at each tick if it reads facts or the clock.
+- `now` is the current tick number, in statements and in rules. `now(t)` is the same as a relation, for a query that is about nothing else.
 
-### Records and Transitions
+### Records and transitions
 
 ```floor
 record Pair(left: Number, right: Number)
 actor Switch() {
   pub state a is 1
   state b is 2
-  pub on swap() => { a: b, b: a }
+  pub on swap() { let was is a, a := b, b := was }
 }
 spawn @s is Switch()
-scene "Swap" { @s <- swap() }
-scene "Observe" {}
+at "Swap" { @s <- swap() }
+at "Observe" {}
 test "state follows inputs" {
   expect Switch.a(@s, 2) at "Swap"
-  without "Swap" { expect Switch.a(@s, 1) at "Observe" }
+  expect Switch.a(@s, 1) at "Observe" given { without "Swap" }
 }
 ```
 
-`record Pair(left: Number, right: Number)` is shorthand for `type Pair is Pair(left: Number, right: Number)`. `Pair(1, 2)` is a named record, distinct from the anonymous record `{left: 1, right: 2}`. Both support field access and structural equality. Records can be stored in relation rows but cannot be spawned or messaged.
+`record Pair(left: Number, right: Number)` is a type with one constructor, which has the same name. `Pair(1, 2)` is a named record, distinct from the anonymous record `{left: 1, right: 2}`. Both support field access and structural equality. Records can be stored in relation rows but cannot be spawned or messaged.
 
-An actor's `=>` handler computes the whole next-state record against the current local draft before replacing any fields. Omitted fields stay unchanged. Use a block handler to also send messages, record facts or emit effects.
+A handler's assignments happen in order, and each sees the ones before it. So a swap keeps the old value in a `let`.
 
-Each `scene "name"` supplies input for one tick in source order, starting at tick 1. An empty scene lets time pass and queued messages arrive. Names must be unique. Use `at "name"` in expectations and `without "name"` to suppress that input without renumbering the timeline. Use numbered `at N` blocks instead for sparse schedules; the two forms cannot be mixed.
+Each `at "name"` supplies input for one tick in source order, starting at tick 1. An empty block lets time pass and queued messages arrive. Names must be unique. Use `at "name"` in expectations, and `without "name"` in [a test's setup](#a-setup-of-its-own) to leave that input out without renumbering the timeline. Use numbered `at N` blocks instead for sparse schedules; a program uses names or numbers, not both.
 
-### Actor-only checking
+### Who may change what
 
-Named scenes enforce ownership throughout the program. Without scenes, use `--actor-only` on the CLI or `{ actorOnly: true }` with `Floor.compile`, `Floor.start`, `Floor.run` or `Floor.test` to enforce it. Otherwise numbered `at` blocks and handlers can still write shared tables in delivery order.
+**An actor changes what is its own. Everything outside it is fixed, unless it asks with a message.** So where something is written shows how far a change to it can reach.
+
+| | Holds | Who changes it |
+|---|---|---|
+| **The world** | Facts and relations at the top of a file | The program's author, with facts and `at` blocks. No actor |
+| **An actor** | Its `state`, and the relations inside it | That actor, in its handlers |
+
+A `relation` inside an actor is a table of its own, as `state` is a value of its own:
 
 ```floor
-relation note(who key, topic key, text)
-actor Reader() {
-  pub state edits is 0
-  pub on remember(topic, text) ! state, writes, emits {
-    edits := edits + 1
-    insert note(self, topic, text)
-    emit saved(topic)
+fact closing_time(18)                            // the world's
+
+actor Bakery() {
+  pub relation product(name key, price, left)    // this bakery's
+  relation regret(name)
+  pub on bake(name, price, n) { insert product(name, price, n) }
+  pub on order(name, qty) {
+    for product(name, price, left), left >= qty { insert product(name, price, left - qty) }
+    if product[name] = None { insert regret(name) }
   }
-  pub on forget() { delete note(self, _, _) }
 }
-spawn @ana is Reader()
-at 1 { @ana <- remember("light", "out") }
+spawn @corner is Bakery()
+spawn @mill is Bakery()
+fact Bakery.product(@mill, "cake", 9, 2)
+at 1 { @corner <- bake("bread", 3, 5), @mill <- bake("bread", 4, 1) }
+at 2 { @corner <- order("bread", 2) }
+
+rule in_town(name, sum([n for Bakery.product(b, name, _, n)])) if Bakery.product(_, name, _, _)
+test "each has its own" {
+  expect Bakery.product(@corner, "bread", 3, 3) and Bakery.product(@mill, "bread", 4, 1)
+  expect in_town("bread", 4)
+}
 ```
 
-Top-level facts and spawns seed tick 0. After that, `at` has the same permissions as console input: read, use time, send and emit. Only handlers can create actors or change data. A write must use `self` literally in the first column of the underlying relation (after resolving aliases). Any key must include that column. Thus neither `delete note(_, _, _)` nor an upsert on `topic` alone can erase another reader's notes.
+- **Inside, its name means the actor's own rows**: `product(…)`, `product[name]`, `insert`, `delete`, all without saying whose. It comes before a relation of the world with the same name.
+- **Outside, it is `Bakery.product(b, …)`**, with whose it is in front, as in [`Class.field(actor, value)`](#objects). With a key, `Bakery.product[@mill, "cake"]` looks a row up. Without `pub`, it can't be read outside at all.
+- **Each actor has its own rows.** Two bakeries can both sell bread, though `name` is a key: the owner is part of it.
+- **An actor can only write its own.** An `insert` into the world, or into another actor's table, is an error that says so. Send a message to the one it belongs to.
+- **The author can set anything up**, in facts, in `at` blocks and in [a test's setup](#a-setup-of-its-own), private tables too.
+- A long name can be given a short one: `relation product is Bakery.product`, or a rule that leaves the actor out.
+- Its columns can have types and keys. A `min` or `max` column is for rules to work out, so it stays outside, and a rule can't add rows to an actor's table.
 
-Local `state` and owned `writes` are inferred even when a handler lists only its other effects, as in `! emits` above. Both still appear in `--effects`. Functions remain pure unless they explicitly declare reads or time.
+**An actor sees its own changes at once.** Its messages are handled one after the other, and each finds the actor's tables and `state` as the last one left them. So of two orders for the last loaf in one tick, the second finds none:
 
-Inside `remember`, `edits` sees the draft, but `Reader.edits[self]` and `note[self, topic]` read the previous snapshot. At commit, rules and watches see the new rows together. In [The Lighthouse](../examples/05-story.floor), `evidence` stores immutable reports. `fade(p, age)` computes `p / (1 + age / 64)`, halving the weight after 64 ticks. `confidence` takes the strongest current account, and `knows` applies a threshold. `invalid_report` is an ordinary query; `never` specifies what to do if it has answers. This is a deterministic confidence model, not random sampling or an assumption that repeated accounts are independent.
+```floor
+actor Bakery() {
+  pub relation product(name key, left)
+  pub relation sold(name, to)
+  pub on order(name, to) {
+    for product(name, left), left > 0 { insert product(name, left - 1), insert sold(name, to) }
+  }
+}
+spawn @corner is Bakery()
+fact Bakery.product(@corner, "bread", 1)
+at 1 { @corner <- order("bread", "Ana"), @corner <- order("bread", "Ben") }
+test "one loaf, one buyer" { expect Bakery.sold(_, "bread", who), who = "Ana"  expect not Bakery.sold(_, _, "Ben") }
+```
+
+Everyone else sees them when the tick ends, and so do rules. Which one is read shows in the name:
+
+| In a handler of `Bakery` | |
+|---|---|
+| `product["bread"]`, `open` | The actor's own, as it is now |
+| `Bakery.product[self, "bread"]`, `Bakery.open[self]` | What everyone sees: as it was when the tick began |
+| A rule, or a function that reads facts | The same, since they name it in full |
+
+So a check that has to hold for each message, such as "is there any left?", belongs in the handler, by the actor's own name. A function can still help, if it is given the row: `if can_sell(product[name])`.
+
+In [The Lighthouse](../examples/05-story.floor), each character's `evidence` holds immutable reports. `fade(p, age)` computes `p / (1 + age / 64)`, halving the weight after 64 ticks. `confidence` takes the strongest current account, and `knows` applies a threshold. `invalid_report` is an ordinary query; `never` specifies what to do if it has answers. This is a deterministic confidence model, not random sampling or an assumption that repeated accounts are independent.
 
 ### One tick
 
 1. `at` blocks for this tick run.
-2. Messages are delivered in order: those sent last tick, then those from `at` blocks. Each handler reads the database as it was at the start of the tick. An actor's own state is the exception: messages to the same actor are handled one at a time, and each sees the updates of the last. A handler that fails is skipped as a whole and logged.
+2. Messages are delivered in order: those sent last tick, then those from `at` blocks. Each handler reads the database as it was at the start of the tick. What is [the actor's own](#who-may-change-what) is the exception, its state and its tables: messages to the same actor are handled one at a time, and each sees the updates of the last. A handler that fails is skipped as a whole and logged.
 3. All buffered changes are applied together: inserts and deletes in order, actor state, spawns, the clock.
 4. The reactive core re-derives rules (see [design.md](design.md)).
 5. `never` and `warn` checks run. A `never` violation discards the proposed changes, including allocated actor IDs. Time still advances and temporal views are updated.
@@ -761,7 +920,7 @@ Tick 0 is the initial state: facts, top-level spawns, and their consequences. A 
 | A handler | That message is skipped as a whole and logged. |
 | A rule, or the query of a `never` check | The tick is rejected: nothing in it happens, and time moves on. The error names the row: `Division by zero, where x = 4`. |
 | The initial state, or time passing by itself | The program stops there, because it has no good state to go back to. |
-| The query of a `warn`, `when` or `watch` | It is reported. The tick stands. |
+| The query of a `warn`, `when` or `show` | It is reported. The tick stands. |
 
 One thing always rejects the tick, wherever it happens before the tick is accepted: running out of the candidates it [may try](#queries).
 
@@ -771,10 +930,10 @@ A missing row would be worse than a rejected tick: `not q(x)` would become true 
 
 <!--
 ```floor
-relation knows(who, secret)
 actor Character() {
+  pub relation knows(secret)
   pub on hear(s) { self <- learn(s) }
-  on learn(s) { insert knows(self, s) }
+  on learn(s) { insert knows(s) }
 }
 spawn @dov is Character()
 at 3 { @dov <- hear("the map") }
@@ -783,48 +942,146 @@ at 3 { @dov <- hear("the map") }
 
 ```floor more
 test "Dov learns the secret only because Ben came to help" {
-  expect knows(@dov, _) by 6
-  expect not knows(@dov, _) at 3
-  without at 3 {
-    expect not knows(@dov, _)
-  }
+  expect Character.knows(@dov, _) at t, t <= 6
+  expect not Character.knows(@dov, _) at 3
+  expect not Character.knows(@dov, _) given { without at 3 }
 }
 ```
 
 - A `test` block makes claims about the program's timeline. It doesn't change how the program runs.
-- `expect query` holds if the query has an answer at the last tick; `expect not query` if it has none. `at N` checks tick N instead, and `by N` passes if it holds at any tick up to N.
-- `without at N { ... }` checks its expectations against a run of the program with its `at N` blocks left out: "what if this scene never happened?", written down. They nest.
-- Four expectations look at the whole run, from future-time temporal logic (on a finite run, so what is still owed when it stops counts as not done):
-
-  <!--
-  ```floor
-  relation ordered(who, item)
-  relation sold(item, to, price)
-  actor Bakery() {
-    pub on order(who, item) { insert ordered(who, item)  self <- sell(who, item) }
-    on sell(who, item) { insert sold(item, who, 3) }
-  }
-  spawn @bakery is Bakery()
-  at 1 { @bakery <- order("Ana", "cake") }
-  ```
-  -->
-
-  ```floor more
-  test "orders" {
-    expect always Bakery(@bakery)                       // at every tick
-    expect eventually sold("cake", _, _)                // at some tick
-    expect ordered(c, item) leads to sold(item, _, _) within 2
-    expect sold(item, _, _) only after ordered(_, item)
-  }
-  ```
-
-  - `expect always q` and `expect eventually q`, also with `not` (`expect always not q`).
-  - `expect p leads to q within N` (the response pattern): whenever an answer of `p` *becomes* true, as a `when` would see it, `q` has an answer, with `p`'s variables, at that tick or within N ticks after. Without `within N`, by the end of the run. It passes if `p` never holds, and says so.
-  - `expect q only after p` (the precedence pattern): `q` never has an answer before `p`, with `q`'s variables, has had one.
-  - The second query can use the first one's variables. A failure names the tick and the answer that broke it.
-  - `always`, `eventually`, `leads to`, `within` and `only after` are words only in that position, so `always(x)` can still be a relation. Like other keywords they can be respelled per syntax (`leads_to` and `only_after` may be phrases of up to three words): the two-letter syntax writes `ex al q`, `ex p to q wi 2` and `ex q af p`, and front matter can say `leads_to: followed by`.
+- `expect query` holds if the query has an answer at the last tick (or, for [an event](#events), use `at` or `eventually`); `expect not query` if it has none. `at 3` checks tick 3 instead, and `at "name"` the tick of that block. A name in its place [finds a tick](#queries-that-say-when).
+- `q given { without at 3 }` asks `q` of another run of the program, one without its `at 3` blocks: "what if this scene never happened?", written down. A world can differ in other ways, and a test can try many: see [other worlds](#other-worlds).
+- `expect always q` holds if `q` does at every tick, and `expect eventually q` if it does at some tick. Both take `not`: `expect always not q`.
 - Run them with `npm run floor -- file.floor --test` (exits 1 if one fails), in the playground's Tests tab, or with `Floor.test(src)`. A failure says why: for a missing answer, the "why not" of the query; for an unwanted one, where it holds.
-- `test`, `expect` and `without` are only keywords in that position.
+- `test`, `expect`, `without`, `given`, `always` and `eventually` are only keywords in that position, so `always(x)` can still be a relation.
+
+#### Queries that say when
+
+In a test, `q at t` holds for each tick `t` at which `q` does. The tick is a value like any other, so a query can compare two:
+
+
+<!--
+```floor
+actor Bakery() {
+  pub relation ordered(who, item)
+  pub relation sold(item, to, price)
+  pub on order(who, item) { insert ordered(who, item)  self <- sell(who, item) }
+  on sell(who, item) { insert sold(item, who, 3) }
+}
+spawn @bakery is Bakery()
+at 1 { @bakery <- order("Ana", "cake") }
+```
+-->
+
+```floor more
+test "orders" {
+  // at some tick up to 5
+  expect Bakery.sold(_, "cake", _, _) at t, t <= 5
+  // Ana ordered before anything was sold to her
+  expect Bakery.ordered(b, "Ana", item) at t, not Bakery.sold(b, item, "Ana", _) at t
+  // whatever is ordered is sold within 2 ticks
+  expect forall Bakery.ordered(b, who, item) at t, not Bakery.ordered(b, who, item) at t - 1 {
+    Bakery.sold(b, item, who, _) at u, u >= t, u <= t + 2
+  }
+  // nothing is sold that wasn't ordered first
+  expect forall Bakery.sold(b, item, who, _) at t { Bakery.ordered(b, who, item) at u, u < t }
+}
+```
+
+- `at` covers what is written before it, back to the last `at`: `asked(c), not answered(c) at t` is about one tick. What has no `at` after it is about the last tick.
+- After `at`, a name that nothing else gives a value ranges over every tick of the run, from 0 to the last. Anything else is worked out: `at t + 1`.
+- At a tick that the run doesn't have, nothing holds. So `not p(x) at t - 1` is true at tick 0, and what is still owed when a program stops counts as not done.
+- `expect not` is about the whole query: `expect not q at t, t <= 6` says that no tick up to 6 fits.
+- Facts stay true. "Whenever `p` *becomes* true", as a `when` would see it, is `p(x) at t, not p(x) at t - 1`.
+- A failure of a `forall` names what it isn't true of: `it isn't so for b = @bakery, who = "Ana", item = "cake", t = 1`.
+- It is only for tests. A rule sees the past, through `prev` and `once`, and never the future.
+
+#### A setup of its own
+
+What a test adds, or leaves out, is so for that test only. The program is run again from the start with it.
+
+<!--
+```floor
+fact clue(0, 0, 5), clue(1, 1, 3)
+rule clues(n) if n = len([v for clue(_, _, v)])
+actor Buffer(size) {
+  pub state items is []
+  pub on write(x) if len(items) < size { items := items ++ [x] }
+  pub on write(x) { emit print("No room for {x}") }
+}
+spawn @log is Buffer(9)
+at "Morning" { @log <- write("tea") }
+at "Evening" { @log <- write("soup") }
+```
+-->
+
+```floor more
+test "a full buffer refuses" {
+  spawn @b is Buffer(1)
+  at "Morning" { @b <- write("a"), @b <- write("b") }
+  expect Buffer.items(@b, ["a"])
+  expect Buffer.items(@log, ["soup"])
+}
+test "without the clue in the corner" {
+  without clue(0, 0, _)
+  fact clue(2, 2, 8), clue(2, 3, 9)
+  expect clues(3)
+}
+test "nothing in the morning" {
+  without "Morning"
+  expect Buffer.items(@log, ["soup"])
+}
+```
+
+- **It can add** `fact`, `spawn` and `at` blocks. They may be anywhere in the block, and count for all of it.
+- **`without` leaves out** an `at` block, or the program's facts that match. 
+- **An `at` block with a name of the program's stands in for it**, at the same tick. One with a new name comes after the program's last. A numbered one adds to that tick.
+- Leaving out a fact and adding another replaces it.
+- A setup is checked before anything runs, like the rest of the program. Tests that change the same share a run.
+
+#### Other worlds
+
+`q given { … }` is `q`, asked of another run of the program: with that setup, on top of the test's own. It is one part of a query like any other, so *all of them*, *which* and *how many* are said as always, with `forall`, a comprehension and `len`:
+
+<!--
+```floor
+fact price("cake", 3), price("bread", 2)
+actor Shop(name) {
+  pub state till is 0
+  pub on buy(item) { for price(item, p) { till := till + p } }
+}
+spawn @corner is Shop("corner")
+at "Ana comes in" { @corner <- buy("cake") }
+at "Ben comes in" { @corner <- buy("bread") }
+never "nobody carries that much" if Shop.till(_, n), n > 50
+```
+-->
+
+```floor more
+test "what if" {
+  expect Shop.till(@corner, 2) given { without "Ana comes in" }
+  // whatever Ben buys, there is something in the till before
+  expect forall price(item, _) { Shop.till(@corner, 3) at "Ana comes in" given { at "Ben comes in" { @corner <- buy(item) } } }
+  // which prices matter, and what the till would be without each
+  expect [[item, n] for price(item, _), Shop.till(@corner, n) given { without price(item, _) }] = [["bread", 3], ["cake", 2]]
+  // two worlds next to each other
+  expect Shop.till(@corner, now_in), Shop.till(@corner, then_in) given { without price("cake", _)  fact price("cake", 9) }, then_in = now_in + 6
+  expect rejected("nobody carries that much") at "Ana comes in" given { without price("cake", _)  fact price("cake", 99) }
+}
+```
+
+- **The braces hold [a setup](#a-setup-of-its-own)**: `fact`, `spawn`, `at` and `without`. There is no `given` inside another.
+- **It belongs to the one part before it.** In `price(item, _), Shop.till(@corner, n) given { … }` the price is from here and the till from there. For more, use brackets: `(p(x) and q(x)) given { … }`.
+- **One world for each value.** A name in the setup gets its values from the rest of the query, like the names in a condition. One that nothing gives a value is an error. What `q` finds comes out, as `n` does here.
+- **It looks at the end of that run.** `q at 3 given { … }` is at tick 3 of it, and `expect always q given { … }` at all of its ticks.
+- **In a test, a comprehension can say `at` and `given` too.** Such a list is worked out before what is around it.
+- **A world that breaks isn't a "no".** If its run stops with an error or at a limit, the `expect` fails and says for which case.
+- **A failure can be replayed.** It gives the part with its values filled in, to paste into a test: `it isn't so for item = "cake": Shop.till(@corner, 3) given { without price("cake", _) }`.
+- **A test can ask about 1,000 worlds.** They are counted before any of them runs, and a test that asks about more fails without trying some. A host can change the number (`worldLimit`, or `--world-limit`).
+- **[Questions from outside](#questions) can say it too**, in the console for one. A rule can't: it would start another run at every tick.
+- **A misspelled fact is an error.** One of a relation that neither the program nor the test reads would change nothing.
+
+[Trying many](try-many.md) has larger examples: a puzzle's needless clue, a story's missing scene, an election and a tournament.
 
 ## Types and warnings
 
@@ -834,7 +1091,7 @@ Floor infers what every relation column, actor field and function result can hol
 relation born(who, year)
 fact born("Ada", 1950)
 rule adult(p) if born(p, y), y >= "18"   // error: Can't compare number with string
-watch born(p, "1950")                     // error: column 'year' of born holds numbers, never "1950"
+show born(p, "1950")                     // error: column 'year' of born holds numbers, never "1950"
 ```
 
 A join that can never match is an error too, such as joining a name with a column that holds actors. Values sent in from outside could be anything, so nothing that depends on them is reported.
@@ -875,15 +1132,18 @@ actor Savings(owner: String) : Account {
 | `Any` | anything (the same as no annotation) |
 | `Fn` | functions |
 | `Option(T)` | `Some(x)` with `x: T`, or `None` |
+| `Result(T, E)` | `Ok(x)` with `x: T`, or `Error(e)` with `e: E` |
 | `[T]` | lists of `T` |
+| `[T, U]` | lists of exactly two, a `T` and a `U`. Any number from two up |
 | `{x: T, y: U}` | records with these fields |
 | `A \| B` | either |
 | a `type`, actor class or interface name | its constructors, its actors |
+| [a second name](#a-second-name-for-a-type) | what the type it stands for has |
 | `Relation`, `Relation(T, …)` | only on a relation's column: it takes relations (with these column types) — see [Relations that take relations](#relations-that-take-relations) |
 
 An annotated place is checked strictly: what flows into it must be known to fit, not just possibly fit. So a value that could be anything, like an unannotated message argument, is an error there, and the message names where it came from:
 
-> Column 'qty' of in_cart is declared Number, but the message argument 'n' could be anything: annotate it, like n: Number
+> Column 'qty' of Cart.in_cart is declared Number, but the message argument 'n' could be anything: annotate it, like n: Number
 
 A handler without annotations takes its parameter types from the interface it implements; one that has its own must agree with the interface. Unannotated code is inferred as before, so a program can be annotated a piece at a time.
 
@@ -893,16 +1153,40 @@ Where the checker can't see what a value will be, the runtime checks it: every m
 
 Values are checked all the way in: list elements, record fields (a record must have exactly the declared fields), `Some`'s value, constructor fields with declared types, and the class of an actor reference (an interface accepts any class that implements it).
 
+### A second name for a type
+
+`type Name is` followed by one type gives that type another name. Use it for a shape that comes back, and to fix part of one:
+
+```floor
+type LoadFault is Missing(name: String) | Broken(line: Number)
+type Load(T) is Result(T, LoadFault)
+type Row is [Number]
+type Cell is (Number | String)
+
+fn row(name: String): Load(Row) is if name = "" then Error(Missing("row")) else Ok([len(name), 1])
+
+test "Load is a Result" {
+  expect row("ab").map(r => r.sum()) = Ok(3)
+  expect row("") = Error(Missing("row"))
+}
+```
+
+- **It is only a name.** `Load(Row)` and `Result([Number], LoadFault)` are the same type, and messages from the checker show the second. For a type that can't be mixed with another of the same shape, declare a record: `record Celsius(value: Number)`.
+- `T` stands for a type that each use gives. Only second names have such parameters.
+- With `|` between them, names after `is` are constructors. One of several types is written in brackets, as `Cell` is. A type with one constructor is a [record](#records-and-transitions), or has a `|` in front: `type Event is | Storm`.
+- It can't stand for itself. A type that contains itself has a constructor in between: `type Tree is Leaf | Node(all: [Tree])`.
+- It can be `pub`, and imported like any type. Only annotations can use it: values are made with the constructors of the type it stands for.
+
 ## Effects
 
 An *effect* is anything code does besides compute a value. Code never changes the world while it runs: it asks, and the tick decides when the change happens. Each place you write code allows some effects and not others:
 
 | Effect | Means | Comes from |
 |---|---|---|
-| `reads` | reads facts as of the start of the tick | queries, comprehensions over relations, `rel[k]`, `Class.field(a, v)` |
+| `reads` | reads facts as of the start of the tick, and an actor's own as they are now | queries, comprehensions over relations, `rel[k]`, `Class.field(a, v)` |
 | `time` | reads the clock | `now` |
 | `state` | is an actor: its identity and own state | `self`, `:=` |
-| `writes` | inserts or deletes facts at the end of the tick | `insert`, `delete` |
+| `writes` | inserts or deletes facts at the end of the tick; for an actor, [in its own tables](#who-may-change-what) | `insert`, `delete` |
 | `spawns` | creates actors at the end of the tick | `spawn` |
 | `sends` | sends messages, delivered next tick | `<-` |
 | `emits` | sends effects to the host after the tick commits | `emit` |
@@ -910,10 +1194,10 @@ An *effect* is anything code does besides compute a value. Code never changes th
 | Where | Allows | Tier |
 |---|---|---|
 | functions, state initial values, facts, `show` | nothing | pure |
-| rules | `reads` (the clock only as the relation `now(t)`) | reads |
-| `never`, `warn`, `watch`, `expect` | `reads`, `time` | reads |
+| rules | `reads`, and the clock in the rule itself | reads |
+| `never`, `warn`, `show`, `expect` | `reads`, `time` | reads |
 | `when` reactions, live input from outside (console, host) | `reads`, `time`, `sends`, `emits` | requests |
-| `at` blocks (scene setup, written by the program's author) | everything but `state` | changes |
+| `at` blocks (input, written by the program's author) | everything but `state` | changes |
 | handlers | everything | changes |
 
 Using an effect where it isn't allowed is an error that names the place, the effect and what to do instead:
@@ -922,34 +1206,103 @@ Using an effect where it isn't allowed is an error that names the place, the eff
 
 **Declaring effects.** A function or handler may list its effects after its signature with `!`:
 
-<!--
 ```floor
-relation loan(title: String key, who: String, due: Number)
-```
--->
-
-```floor more
-fn loans_of(who) ! reads is len([t for loan(t, who, _)])
+fn loans_of(who) ! reads is len([t for Desk.loan(_, t, who, _)])
 fn due_date() ! time is now + 3
 
 actor Desk() {
+  pub relation loan(title: String key, who: String, due: Number)
   pub on lend(title: String, who: String) ! reads, time, writes, emits {
     if loans_of(who) < 3 {
       insert loan(title, who, due_date())
-      emit lent(title)
+      emit print("{who} borrows {title}")
     }
   }
 }
 ```
 
-- A function may declare `reads` and `time`. It can then be used only where those are allowed: a rule can call `loans_of` but not `due_date`, and a pure function can call neither. Naming it counts as using it, so `["Ana", "Ben"].map(loans_of)` reads too.
+- A function may declare `reads` and `time`. It can then be used only where those are allowed: a rule can call `loans_of` but not `due_date` (it can write `now` itself, and give a function the tick), and a pure function can call neither. Naming it counts as using it, so `["Ana", "Ben"].map(loans_of)` reads too.
 - A handler that declares its effects may only do those. Without a declaration it may do anything.
-- A function value reads the facts and clock of the code that calls it, not of the tick it was made in, so a lambda kept in private state or sent in a message never reads an old tick. One that reads facts or the clock can't be kept in public state, because rules read public state and couldn't see what it reads.
+- A function value reads the facts and clock of the code that calls it, not of the tick it was made in, so a lambda kept in private state or sent in a message never reads an old tick. One that reads facts or the clock can't be kept in public state or in a row, because rules read those and couldn't see what it reads.
 - Declarations are optional and never change what a program does. `npm run floor -- file.floor --effects` lists each declaration's effects, declared or inferred. See [effects.md](effects.md) for the design and how other languages do it.
+
+### What a runtime offers
+
+`emit` asks for something to happen outside the program, and the runtime it runs in decides what that means. So **the runtime says which effects there are**, and an `emit` of any other is an error before the program runs:
+
+> This runtime has no effect 'prnt'. Did you mean print?
+
+A host's handlers are its list: `Floor.start(source, { effects: { print, heater } })`. It can also say what each is given, `compile(source, { effects: ["print(text)", "heater(room: String, power)"] })`, and then the arguments are checked. A host with one handler for everything (`onEffect`) can't miss one, so nothing is checked.
+
+The command line, the editor and the playground only show effects. They have `print`, and whatever the file's front matter says its real runtime has:
+
+```floor
+---
+effects: heater(room: String, power: Number), notify(text)
+---
+when cold(room) { emit heater(room, 50) }
+rule cold(room) if reading(room, c), c < 18
+fact reading("hall", 16)
+```
+
+This describes the runtime a program is for. It doesn't give a runtime effects it hasn't got.
+
+### Events
+
+What went on in a tick can be asked about like any other relation. `received(who, message)` has a row for each message an actor handled, written as it is sent. `emitted(effect)` has one for each effect. `rejected(message)` says why a tick was rejected:
+
+```floor
+actor Character(pub name) {
+  pub relation knows(secret)
+  pub relation dead()
+  pub on learn(secret) { insert knows(secret)  emit print("{name} learns {secret}") }
+  pub on die() { insert dead() }
+}
+spawn @ben is Character("Ben")
+at 1 { @ben <- learn("the map") }
+at 2 { @ben <- die() }
+at 3 { @ben <- learn("the key") }
+
+never "{who} acted while dead" if received(who, _), prev Character.dead(who)
+when received(who, learn(s)) { emit print("Someone told {who}") }
+
+test "what was said and done" {
+  expect received(@ben, learn("the map")) at 1
+  expect forall Character.dead(who) at t { received(who, die()) at u, u <= t }
+  expect emitted(print("Ben learns the map")) at 1
+  expect always not received(_, learn("the key"))
+  expect rejected("@ben acted while dead") at 3
+}
+```
+
+- **They hold for one tick**, so `once received(…)` asks about all of them so far.
+- **`received` can be read anywhere a rule can.** `emitted` is only for tests and questions from outside, since what a tick emits isn't complete until its reactions have run.
+- Only messages that were *handled* count. One that was refused, not understood or failed isn't there, and a tick that is rejected received nothing.
+- **`rejected` is all that is left of a rejected tick**: a row for what each `never` said, or the error that stopped it. It is for tests and questions from outside too, since for the program that tick never happened. `expect always not rejected(_)` says that nothing goes wrong.
+- A name that no actor handles, or that nothing emits, is an error with a suggestion. So is the wrong number of arguments.
+- Two equal messages to one actor in one tick are one row. To count them, give each something of its own.
+- A program that has a relation of its own called `received`, `emitted` or `rejected` keeps it.
+
+## Questions
+
+A finished run can be asked anything a test can expect, and what an expression is: in the playground's console, with `npm run floor -- file.floor --ask 'q'`, or with [`rt.ask(q)`](embedding.md#asking-what-if). So a question can be tried there and then pasted into a test:
+
+```floor sketch
+knows(@dov, s)                                    // at the tick you look at
+knows(@dov, s) at t                               // when?
+knows(@dov, s) given { without at 3 }             // in another world?
+price(item, _), Shop.till(@corner, n) given { without price(item, _) }     // which price matters?
+total() given { fact price("tea", 4) }            // what would the total be?
+why knows(@dov, s) given { without at 3 }         // why there, or why not?
+```
+
+- **[`given`](#other-worlds) means what it does in a test**: another run of the program from the start, asked at the end of it, or `at` a tick of it. Nothing in the run you look at changes, and the other one has no effects outside.
+- **The other world gets the same input.** Messages you sent from the console, or a host did, arrive there at the same ticks. So the question is what would have happened to *this* run.
+- **`why` and `why not` are about one tick of one world**, so the setup after them has values in it, no names from the rest of the question. In the Why tab, what you click on from there is explained in that world too.
 
 ## Why and why not
 
-Any fact can be explained at any tick: in the playground's Why tab, with `why fact` in the console, with `npm run floor -- file.floor --why 'fact'`, or with `rt.why(src, tick)` and `rt.whyNot(src, tick)`.
+Any fact can be explained at any tick: in the playground's Why tab, with `why fact` in the console, with `npm run floor -- file.floor --why 'fact'`, or with `rt.why(src, tick)` and `rt.whyNot(src, tick)`. With `given { … }` after it, it is explained [in another world](#questions).
 
 - **Why** a fact holds: the rule that gives it, the values of the rule's variables, and each fact, absence (`not`) and condition the rule used. Facts used are explained in turn, down to facts the program declared, facts an actor inserted (and the message it was handling), actor state, and the clock.
 - **Why not**: for each rule that could give the fact, the first item of its body that leaves no candidates, and why. A row is missing (and, if a value is nowhere in that column, which value), a `not` is blocked by a fact that holds, a condition is false, a computed value is different. For a `forall` or a `not (…)`, it names a counterexample: a row that should have passed and didn't, or one that shouldn't be there. For a fact that only comes from outside, when it was last deleted, and by whom.
@@ -958,6 +1311,23 @@ Any fact can be explained at any tick: in the playground's Why tab, with `why fa
 
 ## Reserved words
 
-`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at`, `show`, `watch` are only keywords at the start of a declaration; `state` and `on` only inside an actor; `pub` only before a definition, or in an actor before a parameter, `state` or `on`; `key` only after a relation column; `prev`, `once` and `historically` only before a relation in a query, `since` only between two, and `forall` only before a query; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test, and `always`, `eventually`, `leads to`, `within` and `only after` only inside an expectation. `from` and `use` are keywords only at the start of an import and between its parts, and `as` only after a name in its list. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`) can't be used for your own types.
+`type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at` and `show` are only keywords at the start of a declaration (and `at` in a test); `state` and `on` only inside an actor; `pub` only before a definition, or in an actor before a parameter, `state`, `relation` or `on`; `key` only after a relation column; `prev` and `once` only before a relation in a query, and `forall` only before a query; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test, and `always` and `eventually` only inside an expectation. `from` and `use` are keywords only at the start of an import and between its parts, and `as` only after a name in its list. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`, `Result`) can't be used for your own types.
 
-These are the default syntax's reserved words. Other syntaxes reserve their own spellings (`rel` and `retract` in classic Floor, `def` and `class` in the Python-like preset), and converting a program into a syntax where one of its names is a keyword is refused with a message naming it.
+Converting a program into [another look](learn.md#other-looks) where one of its names is a keyword is refused, with a message naming it.
+
+## Older forms
+
+Version 4 has fewer ways to say the same thing. In a new file, an older form is an error that says what to write. A file that starts with `syntax: 3`, `2` or `1` in its front matter can still use them, and `npm run floor -- file.floor --convert recommended` rewrites one.
+
+| Older | Now |
+|---|---|
+| `relation r(x) if q(x)` | `rule r(x) if q(x)` |
+| `relation f(x) => x * 2` | `fn f(x) is x * 2` |
+| `type Pair is Pair(left, right)` | `record Pair(left, right)` |
+| `watch q(x)` | `show q(x)` |
+| `scene "Dawn" { … }` | `at "Dawn" { … }` |
+| `on add(x) => { n: n + x }` | `on add(x) { n := n + x }` |
+| `expect q by 6` | `expect q at t, t <= 6` |
+| `expect p(x) leads to q(x) within 2` | `expect forall p(x) at t, not p(x) at t - 1 { q(x) at u, u >= t, u <= t + 2 }` |
+| `expect q(x) only after p(x)` | `expect forall q(x) at t { p(x) at u, u <= t }` |
+| `historically p(x)`, `q(x) since r(x)` | Two rules: see [Rules that remember](#queries) |

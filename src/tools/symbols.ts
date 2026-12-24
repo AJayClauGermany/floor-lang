@@ -8,8 +8,9 @@
 //
 // It needs only a parsed program, not one that passes the checker, and never runs any of it.
 
-import { BUILTIN_NAMES, stdNames, STD, type Atom, type BodyItem, type Decl, type Expr, type Handler, type Loc, type Program, type SourceToken, type Stmt, type Syntax, type TestItem, type Trivia, type TypeExpr } from "../lang/index.ts";
+import { BUILTIN_NAMES, stdNames, STD, type Atom, type BodyItem, type Decl, type Expr, type Given, type Handler, type Loc, type Program, type SourceToken, type Stmt, type Syntax, type TestItem, type TestQuery, type Trivia, type TypeExpr } from "../lang/index.ts";
 import { declaredParams, relationParams, relationRefs } from "../lang/semantics/generics.ts";
+import { EVENT_NAMES } from "../lang/semantics/events.ts";
 import { isPattern, patVars } from "../lang/semantics/interp.ts";
 
 export type SymbolKind =
@@ -95,7 +96,8 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
   };
   const use = (id: string, name: string, kind: SymbolKind, loc: Loc | undefined) => {
     const s = symbol(id, name, kind);
-    if (loc) s.uses.push(loc);
+    // `{ n }` is a field and a variable in one word: once is enough
+    if (loc && s.uses.at(-1)?.offset !== loc.offset) s.uses.push(loc);
     return s;
   };
   const define = (id: string, name: string, kind: SymbolKind, loc: Loc | undefined, whole: Loc, c?: Trivia) => {
@@ -121,6 +123,7 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
       case "rule": claim(d.head.rel, "relation"); break;
       case "fact": for (const a of d.atoms) claim(a.rel, "relation"); break;
       case "type": for (const c of d.ctors) claim(c.name, "constructor"); claim(d.name, "type"); break;
+      case "typealias": claim(d.name, "type"); break;
       case "interface": claim(d.name, "interface"); break;
       case "actor": claim(d.name, "class"); break;
       case "import": for (const i of d.items) if (!globals.has(i.as ?? i.name)) {
@@ -128,11 +131,13 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
         globals.set(i.as ?? i.name, k);
       } break;
     }
-    walk(d, (o) => { if (o.k === "insert" || o.k === "retract") { const n = (o.atom as Atom).rel; if (!globals.has(n)) claim(n, "relation"); } });
+    const own = new Set(d.k === "actor" ? d.tables?.map((t) => t.name) : []);
+    walk(d, (o) => { if (o.k === "insert" || o.k === "retract") { const n = (o.atom as Atom).rel; if (!globals.has(n) && !own.has(n)) claim(n, "relation"); } });
   }
   const rules = ast.decls.filter((d): d is Extract<Decl, { k: "rule" }> => d.k === "rule");
   const { params: relational } = relationParams(rules, declaredParams(ast.decls));
-  const known = new Set(["now", ...globals.keys()]);
+  const events = EVENT_NAMES.filter((n) => !globals.has(n));
+  const known = new Set(["now", ...events, ...globals.keys()]);
   const isFn = (n: string) => (globals.has(n) ? globals.get(n) === "function" : BUILTIN_NAMES.includes(n));
   /** Expressions that name a relation rather than a value: what a definition over relations is given. */
   let relNames: ReadonlySet<Expr> = new Set();
@@ -167,6 +172,18 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
       case "var": local(scope, p.name, find(p.name, p.loc), kind); break;
       case "ctor": upper(p.name, find(p.name, p.loc), "constructor"); p.args.forEach((a) => bindPattern(a, scope, kind)); break;
       case "list": p.items.forEach((a) => bindPattern(a, scope, kind)); if (p.rest) bindPattern(p.rest, scope, kind); break;
+      // every alternative binds the same names: one of each, wherever it is written
+      case "alt":
+        p.alts.forEach((a, i) => {
+          if (!i) { bindPattern(a, scope, kind); return; }
+          const again = new Scope(scope);
+          bindPattern(a, again, kind);
+          for (const [n, id] of again.names) {
+            const s = symbols.get(id), first = symbols.get(scope.names.get(n) ?? "");
+            if (s && first) { first.uses.push(...s.uses); symbols.delete(id); }
+          }
+        });
+        break;
       default: expr(p, scope);
     }
   };
@@ -180,9 +197,9 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
     const loc = find(name, node, from);
     if (isUpper(name)) upper(name, loc);
     else {
-      const id = scope.find(name); // a relation this definition is given
-      if (id && !globals.has(name)) { const s = symbols.get(id); if (s) { if (loc) s.uses.push(loc); } else if (loc) define(id, name, "parameter", loc, loc); }
-      else if (name !== "now") lower(name, loc, isFn(name) ? undefined : "relation");
+      const id = scope.find(name); // a relation this definition is given, or a table of this actor
+      if (id && (id.includes(".") || !globals.has(name))) { const s = symbols.get(id); if (s) { if (loc) s.uses.push(loc); } else if (loc) define(id, name, "parameter", loc, loc); }
+      else if (name !== "now" && !events.includes(name)) lower(name, loc, isFn(name) ? undefined : "relation");
     }
     return loc;
   };
@@ -190,9 +207,19 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
     const loc = relation(a.rel, scope, a.loc, a.dot && a.args[0] ? a.args[0].loc.end : undefined);
     let from = loc?.end;
     for (const x of a.args) {
+      if (event(a.rel, x, a.args, scope)) continue;
       if (x.k === "var") varAt(x, scope, a.loc, from); else expr(x, scope);
       if (x.k === "var" && from !== undefined) from = find(x.name, a.loc, from)?.end ?? from;
     }
+  };
+
+  /** `received(@ben, learn(_))`: its last argument names a message or an effect, not a function. */
+  const event = (rel: string, x: Expr, args: Expr[], scope: Scope): boolean => {
+    if (!events.includes(rel) || x !== args.at(-1) || x.k !== "call" || x.fn.k !== "var") return false;
+    const name = x.fn.name, loc = find(name, x.fn.loc) ?? find(name, x.loc);
+    if (rel === "received") use(`<-${name}`, name, "message", loc); else use(`!${name}`, name, "effect", loc);
+    x.args.forEach((y) => expr(y, scope));
+    return true;
   };
 
   function expr(e: Expr, scope: Scope): void {
@@ -205,7 +232,12 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
       case "list": e.items.forEach(go); if (e.rest) go(e.rest); break;
       case "record": if (e.spread) go(e.spread); e.fields.forEach((f) => go(f.value)); break;
       case "field": go(e.obj); break;
-      case "call": go(e.fn); e.args.forEach(go); break;
+      case "call": {
+        const rel = e.fn.k === "var" ? e.fn.name : "";
+        if (!events.includes(rel)) go(e.fn);
+        for (const a of e.args) if (!event(rel, a, e.args, scope)) go(a);
+        break;
+      }
       case "qcall": ownField(e.cls, e.name, e.loc); e.args.forEach(go); break;
       case "unary": go(e.e); break;
       case "binary": go(e.l); go(e.r); break;
@@ -228,34 +260,44 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
         break;
       case "lambda": {
         const inner = new Scope(scope);
-        names(e.params, e.loc, e.loc.offset, inner);
+        if (e.pats) e.pats.forEach((p) => bindPattern(p, inner, "parameter"));
+        else names(e.params, e.loc, e.loc.offset, inner);
         expr(e.body, inner);
         break;
       }
       case "comp": { const inner = query(e.body, scope); expr(e.head, inner); break; }
       case "lookup": relation(e.rel, scope, e.loc); e.keys.forEach(go); break;
+      case "alt": e.alts.forEach(go); break;
     }
   }
 
   // ---- queries ----
-  /** Names a query binds. They are its own even if a function has the same one. */
-  const bound = (body: readonly BodyItem[], out = new Set<string>()): Set<string> => {
+  /** What a query's names can't stand for, as they mean something in the file: its constants and functions, and those it imports from other files. */
+  const fixed = new Set(ast.decls.flatMap((d) => (d.k === "fn" ? [d.name] : d.k === "import" && !d.lib ? d.items.map((i) => i.as ?? i.name) : [])));
+  /** Names a query binds. They are its own even if a function of the library's has the same one. */
+  const bound = (body: readonly TestQuery[], out = new Set<string>()): Set<string> => {
     const pats = (args: Expr[]) => args.forEach((a) => { if (isPattern(a) && !relNames.has(a)) patVars(a, out); });
     for (const it of body) {
       if (it.k === "atom") {
         if (!isFn(it.atom.rel)) pats(it.atom.args);
-        if (it.since) pats(it.since.args);
       } else if (it.k === "bind" || it.k === "in") {
         if (isPattern(it.pat)) patVars(it.pat, out);
         else if (it.k === "bind" && isPattern(it.e)) patVars(it.e, out);
+      } else if (it.k === "given") {
+        bound(it.items, out);
+      } else if (it.k === "at") {
+        bound(it.items, out);
+        if (it.tick.k === "var" && !relNames.has(it.tick)) out.add(it.tick.name);
       }
     }
     return out;
   };
-  const items = (body: readonly BodyItem[], scope: Scope) => {
+  const items = (body: readonly TestQuery[], scope: Scope) => {
     for (const it of body) {
       switch (it.k) {
-        case "atom": atom(it.atom, scope); if (it.since) atom(it.since, scope); break;
+        case "atom": atom(it.atom, scope); break;
+        case "at": items(it.items, scope); expr(it.tick, scope); break;
+        case "given": items(it.items, scope); testItems(it.setup, scope); break;
         case "not": atom(it.atom, scope); break;
         case "bind": case "in": expr(it.pat, scope); expr(it.e, scope); break;
         case "guard": expr(it.e, scope); break;
@@ -263,12 +305,12 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
       }
     }
   };
-  const open = (body: readonly BodyItem[], parent: Scope | undefined, more: Iterable<string> = []): Scope => {
+  const open = (body: readonly TestQuery[], parent: Scope | undefined, more: Iterable<string> = []): Scope => {
     const scope = new Scope(parent, true);
-    for (const n of [...bound(body), ...more]) if (!parent?.find(n) && n !== "_") scope.names.set(n, `${n}#${++locals}`);
+    for (const n of [...[...bound(body)].filter((n) => !fixed.has(n)), ...more]) if (!parent?.find(n) && n !== "_") scope.names.set(n, `${n}#${++locals}`);
     return scope;
   };
-  function query(body: readonly BodyItem[], parent?: Scope): Scope {
+  function query(body: readonly TestQuery[], parent?: Scope): Scope {
     const scope = open(body, parent);
     items(body, scope);
     return scope;
@@ -286,12 +328,20 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
     });
     return from;
   }
-  function type(t: TypeExpr): void {
+  /** `params`: the types that a second name takes, as in `type Load(T) is Result(T, Fault)`. */
+  function type(t: TypeExpr, params?: Scope): void {
+    const go = (x: TypeExpr) => type(x, params);
     switch (t.k) {
-      case "tname": upper(t.name, find(t.name, t.loc)); t.args.forEach(type); break;
-      case "tlist": type(t.elem); break;
-      case "trec": t.fields.forEach((f) => type(f.ty)); break;
-      case "tunion": t.alts.forEach(type); break;
+      case "tname": {
+        const at = find(t.name, t.loc), id = params?.find(t.name);
+        if (id) use(id, t.name, "parameter", at); else upper(t.name, at);
+        t.args.forEach(go);
+        break;
+      }
+      case "tlist": go(t.elem); break;
+      case "tfixed": t.items.forEach(go); break;
+      case "trec": t.fields.forEach((f) => go(f.ty)); break;
+      case "tunion": t.alts.forEach(go); break;
     }
   }
   const clause = (d: Pick<Handler, "params" | "pats" | "types" | "guard">, whole: Loc, from: number, scope: Scope) => {
@@ -343,15 +393,31 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
 
   // ---- declarations ----
   const sceneUse = (name: string, within: Loc) => use(`scene ${name}`, name, "scene", find(JSON.stringify(name), within));
-  const testItems = (list: readonly TestItem[]) => {
-    for (const it of list) {
-      if (it.sceneName !== undefined) sceneUse(it.sceneName, it.loc);
-      if (it.k === "without") { testItems(it.items); continue; }
-      const scope = query(it.body);
-      if (it.leadsTo) query(it.leadsTo.body, scope);
-      if (it.after) query(it.after, scope);
+  /** What a test adds. It is found where it is used, and isn't part of the outline. */
+  const given = (d: Given, scope?: Scope) => {
+    const top = new Scope(scope);
+    if (d.k === "fact") for (const a of d.atoms) atom(a, top);
+    else if (d.k === "at") block(d.block, top);
+    else {
+      define(`@${d.name}`, d.name, "actor", find(`@${d.name}`, d.loc), d.loc, d.c);
+      upper(d.cls, find(d.cls, d.loc), "class");
+      d.args.forEach((a) => expr(a, top));
     }
   };
+  /** `scope`: the names of the query that this is the setup of another world for. */
+  function testItems(list: readonly TestItem[], scope?: Scope) {
+    for (const it of list) {
+      if (it.k === "given") {
+        // a test's own block with a name of the program's stands in for it
+        if (it.decl.k === "at" && it.decl.scene) sceneUse(it.decl.label!, it.loc);
+        given(it.decl, scope);
+        continue;
+      }
+      if (it.sceneName !== undefined) sceneUse(it.sceneName, it.loc);
+      if (it.k === "expect") query(it.body);
+      else it.facts?.forEach((a) => query([{ k: "atom", atom: a, loc: a.loc }], scope));
+    }
+  }
   const entry = (name: string, kind: SymbolKind, loc: Loc | undefined, whole: Loc, into = outline): OutlineItem => {
     const o: OutlineItem = { name, kind, loc: loc ?? { ...whole, end: whole.offset }, whole, children: [] };
     into.push(o);
@@ -396,6 +462,7 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
       }
       case "fact":
         for (const a of d.atoms) {
+          if (a.rel.includes(".")) { atom(a, top); continue; } // a row of an actor's table, which its class declares
           const loc = find(a.rel, a.loc, a.dot && a.args[0] ? a.args[0].loc.end : undefined);
           if (!symbols.get(a.rel)?.defs.length) entry(a.rel, "relation", loc, d.loc);
           symbol(a.rel, a.rel, globals.get(a.rel) ?? "relation").defs.push(...(loc ? [{ loc, whole: d.loc, ...docIf(d.c) }] : []));
@@ -424,6 +491,15 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
           if (!d.asRecord) { define(c.name, c.name, c.name === d.name ? "type" : "constructor", at, at ?? d.loc); entry(c.name, "constructor", at, at ?? d.loc, o.children); }
           from = names(c.fields, d.loc, at?.end ?? from, new Scope(), c.types);
         }
+        break;
+      }
+      case "typealias": {
+        const loc = find(d.name, d.loc);
+        define(d.name, d.name, "type", loc, d.loc, d.c);
+        entry(d.name, "type", loc, d.loc);
+        const scope = new Scope();
+        names(d.params, d.loc, loc?.end ?? d.loc.offset, scope);
+        type(d.of, scope);
         break;
       }
       case "interface": {
@@ -459,6 +535,13 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
         });
         for (const i of d.implements) { const at = find(i, d.loc, from); upper(i, at, "interface"); from = at?.end ?? from; }
         for (const s of d.state) { const at = find(s.name, s.loc); field(s.name, at, s.loc, s.c); entry(s.name, "field", at, s.loc, o.children); }
+        for (const t of d.tables ?? []) {
+          const at = find(t.name, t.loc), id = `${d.name}.${t.name}`;
+          define(id, t.name, "relation", at, t.loc, t.c);
+          entry(t.name, "relation", at, t.loc, o.children);
+          fields.names.set(t.name, id);
+          names(t.cols, t.loc, at?.end ?? t.loc.offset, new Scope(), t.types);
+        }
         for (const s of d.state) { if (s.ty) type(s.ty); expr(s.init, fields); }
         for (const h of d.handlers) {
           const at = find(h.name, h.loc);
@@ -467,17 +550,7 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
           const scope = new Scope(fields);
           scope.names.set("sender", "sender");
           clause(h, h.loc, at?.end ?? h.loc.offset, scope);
-          const next = h.patch && h.body[0]?.k === "let" ? h.body[0].e : null;
-          if (next?.k === "record") {
-            // the fields of a next-state record, before each value
-            let from = next.loc.offset;
-            for (const f of next.fields) {
-              use(`${d.name}.${f.name}`, f.name, "field", find(f.name, next.loc, from));
-              // `{ n }` is a field and a variable in one word: once is enough
-              if (find(f.name, f.value.loc)?.offset !== find(f.name, next.loc, from)?.offset) expr(f.value, scope);
-              from = f.value.loc.end;
-            }
-          } else block(h.body, scope);
+          block(h.body, scope);
         }
         break;
       }
@@ -498,8 +571,7 @@ export function indexProgram(ast: Program, text: string, syntax: Syntax): Symbol
       }
       case "when": block(d.block, query(d.body)); break;
       case "check": { const scope = query(d.body); expr(d.message, scope); break; }
-      case "watch": query(d.body); break;
-      case "show": expr(d.e, top); break;
+      case "show": query(d.body); break;
       case "test": entry(d.name, "test", find(JSON.stringify(d.name), d.loc), d.loc); testItems(d.items); break;
       case "import": {
         const id = `from ${d.from}`;

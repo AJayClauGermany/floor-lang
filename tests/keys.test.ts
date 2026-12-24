@@ -21,15 +21,15 @@ fn area(s: Shape): Number = match s { Circle(r) => 3 * r * r, Rect(w, h) => w * 
 fn label(n: Number, unit: String | Number): String = "{n} {unit}"
 fn total(xs: [Number], p: {x: Number, y: Number}): Number = sum(xs) + p.x
 relation price(item: String key, cost: Number)
-relation in_cart(item: String key, qty: Number)
 relation tags(item key, tag: [String])
 fact price("apple", 2), price("pear", 3)
-rule line(item, cost) if in_cart(item, q), price(item, p), cost = q * p
-rule priced(item, c) if in_cart(item, _), c = price[item].getOr(0)
+rule line(item, cost) if Cart.in_cart(_, item, q), price(item, p), cost = q * p
+rule priced(item, c) if Cart.in_cart(_, item, _), c = price[item].getOr(0)
 interface Shop { add(item: String, qty: Number) }
 actor Cart(owner: String) : Shop {
   state count: Number = 0
   pub state last: Option(String) = None
+  pub relation in_cart(item: String key, qty: Number)
   pub on add(item, qty) {
     insert in_cart(item, in_cart[item].getOr(0) + qty)
     count := count + 1
@@ -63,7 +63,7 @@ describe("annotations in every syntax", () => {
 
   it("shows declared types as column types", () => {
     const prog = compile(annotated);
-    expect(columnTypes(prog, "in_cart")).toEqual(["String", "Number"]);
+    expect(columnTypes(prog, "Cart.in_cart")).toEqual(["Cart", "String", "Number"]);
     expect(columnTypes(prog, "tags")[1]).toBe("[String]");
     expect(columnTypes(prog, "Cart.last")[1]).toBe("Option(String)");
   });
@@ -74,7 +74,7 @@ describe("annotations are checked strictly", () => {
     expect(errors(`fn f(x: Number): String = x + 1`)).toEqual(["The result of f is declared String, but this is Number"]);
     expect(errors(`fn f(x: Number) = x * 2\nfn g() = f("a")`)).toEqual([`Argument 'x' of f is declared Number, but "a" is String`]);
     expect(errors(`relation r(a: String, b: Number)\nfact r("x", "y")`)).toEqual([`Column 'b' of r is declared Number, but "y" is String`]);
-    expect(errors(`type T = P(x: Number)\nfn f() = P("a")`)).toEqual([`Field 'x' of P is declared Number, but "a" is String`]);
+    expect(errors(`record P(x: Number)\nfn f() = P("a")`)).toEqual([`Field 'x' of P is declared Number, but "a" is String`]);
     expect(errors(`actor A { state c: Number = 0\n pub on go() { c := "x" } }`)).toEqual([`A.c is declared Number, but "x" is String`]);
     expect(errors(`actor A(n: Number) { }\nspawn @a = A("x")`)).toEqual([`A.n is declared Number, but "x" is String`]);
     expect(errors(`actor A { pub on go(n: Number) { } }\nspawn @a = A()\nat 1 { @a <- go("x") }`)).toEqual([
@@ -89,17 +89,18 @@ describe("annotations are checked strictly", () => {
   });
 
   it("doesn't let 'could be anything' in, and blames the parameter it came from", () => {
-    expect(errors(`relation r(a: String, b: Number)\nactor A { pub on go(n) { insert r("x", n) } }`)).toEqual([
-      "Column 'b' of r is declared Number, but the message argument 'n' could be anything: annotate it, like n: Number",
+    expect(errors(`actor A { pub relation r(a: String, b: Number)  pub on go(n) { insert r("x", n) } }`)).toEqual([
+      "Column 'b' of A.r is declared Number, but the message argument 'n' could be anything: annotate it, like n: Number",
     ]);
-    expect(errors(`relation r(a: String, b: Number)\nactor A { pub on go(n: Number) { insert r("x", n) } }`)).toEqual([]);
+    expect(errors(`actor A { pub relation r(a: String, b: Number)  pub on go(n: Number) { insert r("x", n) } }`)).toEqual([]);
     expect(errors(`fn f(x): Number = x`)).toEqual([
       "The result of f is declared Number, but the argument 'x' could be anything: annotate it, like x: Number",
     ]);
   });
 
   it("uses an interface's parameter types for handlers that leave them out", () => {
-    expect(errors(`relation r(b: Number)\ninterface I { go(n: Number) }\nactor A : I { pub on go(n) { insert r(n) } }`)).toEqual([]);
+    expect(errors(`interface I { go(n: Number) }
+actor A : I { pub relation r(b: Number)  pub on go(n) { insert r(n) } }`)).toEqual([]);
     expect(errors(`interface I { go(n: Number) }\nactor A : I { pub on go(n: String) { } }`)).toEqual(["A.go says n is String, but I says Number"]);
   });
 
@@ -107,11 +108,12 @@ describe("annotations are checked strictly", () => {
     expect(errors(`fn f(x: Nmber) = x`)[0]).toMatch(/^Unknown type 'Nmber'\. Types are Number, String/);
     expect(errors(`fn f(x: Option) = x`)).toEqual(["Option needs 1 type argument, like Option(Number)"]);
     expect(errors(`fn f(x: Number(String)) = x`)).toEqual(["'Number' takes no type arguments"]);
-    expect(errors(`type Number = N`)).toEqual(["'Number' is a built-in type; give your type another name"]);
+    expect(errors(`type Number = N | M`)).toEqual(["'Number' is a built-in type; give your type another name"]);
   });
 
   it("leaves unannotated code gradual", () => {
-    expect(errors(`relation r(a, b)\nactor A { pub on go(n) { insert r("x", n) } }\nfn f(x) = x`)).toEqual([]);
+    expect(errors(`actor A { pub relation r(a, b)  pub on go(n) { insert r("x", n) } }
+fn f(x) = x`)).toEqual([]);
     expect(compile(annotated).warnings).toEqual([]);
   });
 });
@@ -131,24 +133,23 @@ describe("keys", () => {
 
   it("replaces the row with the same key on insert", () => {
     const rt = Floor.run(annotated);
-    expect(rows(rt, "in_cart")).toEqual([`"apple", 3`, `"pear", 1`]);
+    expect(rows(rt, "Cart.in_cart")).toEqual([`@c, "apple", 3`, `@c, "pear", 1`]);
     expect(rows(rt, "line")).toEqual([`"apple", 6`, `"pear", 3`]);
-    expect(rt.history[2].changes.get("in_cart")).toMatchObject({ added: [["apple", 3]], removed: [["apple", 2]] });
-    const w = rt.whyNot(`in_cart("apple", 2)`);
-    expect(w.removed).toMatchObject({ kind: "replaced", tick: 2, with: ["apple", 3], by: { from: "@c" } });
-    expect(formatWhyNot(w)).toBe(`in_cart("apple", 2) is not there: in_cart("apple", 3) replaced it at tick 2, inserted by @c`);
+    expect(rt.history[2].changes.get("Cart.in_cart")).toMatchObject({ added: [[{ id: "c" }, "apple", 3]], removed: [[{ id: "c" }, "apple", 2]] });
+    const w = rt.whyNot(`Cart.in_cart(@c, "apple", 2)`);
+    expect(w.removed).toMatchObject({ kind: "replaced", tick: 2, with: [{ id: "c" }, "apple", 3], by: { from: "@c" } });
+    expect(formatWhyNot(w)).toBe(`Cart.in_cart(@c, "apple", 2) is not there: Cart.in_cart(@c, "apple", 3) replaced it at tick 2, inserted by @c`);
   });
 
   it("the last insert of a key in a tick wins; a delete still deletes", () => {
     const rt = Floor.run(`
-      relation r(k key, v)
-      actor A { pub on go() { insert r(1, "a")  insert r(1, "b")  insert r(2, "c") } pub on drop() { delete r(1, _) } }
+      actor A { pub relation r(k key, v)  pub on go() { insert r(1, "a")  insert r(1, "b")  insert r(2, "c") } pub on drop() { delete r(1, _) } }
       spawn @a = A()
       at 1 { @a <- go() }
       at 2 { @a <- drop() }
     `);
-    expect(rows(rt, "r", 1)).toEqual([`1, "b"`, `2, "c"`]);
-    expect(rows(rt, "r")).toEqual([`2, "c"`]);
+    expect(rows(rt, "A.r", 1)).toEqual([`@a, 1, "b"`, `@a, 2, "c"`]);
+    expect(rows(rt, "A.r")).toEqual([`@a, 2, "c"`]);
   });
 
   it("looks rows up by key", () => {
@@ -177,11 +178,10 @@ describe("keys", () => {
 
   it("rejects a tick that gives a keyed derived relation two rows for one key", () => {
     const rt = Floor.run(`
-      relation score(name: String, pts: Number)
       relation best(name key, pts)
-      fact score("a", 1), score("b", 2)
-      rule best(n, p) if score(n, p)
-      actor A { pub on go() { insert score("a", 5) } }
+      fact A.score(@a, "a", 1), A.score(@a, "b", 2)
+      rule best(n, p) if A.score(_, n, p)
+      actor A { pub relation score(name: String, pts: Number)  pub on go() { insert score("a", 5) } }
       spawn @a = A()
       at 1 { @a <- go() }
     `);

@@ -45,9 +45,9 @@ rule s(len([x + e for p(x)])) if p(_)`)).toEqual([
 
   it("is found in what actors, reactions and scenes do", () => {
     expect(errors(`
-relation p(x)
 actor A(size) {
   state n = size + a
+  pub relation p(x)
   pub on go(k) {
     n := n + k + b
     insert p(c)
@@ -58,9 +58,9 @@ actor A(size) {
   }
 }
 spawn @a is A(1)
-when p(x) { emit print(x, h) }
+when A.p(_, x) { emit print(x, h) }
 at 1 { @a <- go(i) }`)).toEqual([
-      "4: Unknown name 'a'", "6: Unknown name 'b'", "7: Unknown name 'c'", "9: Unknown name 'd'", "9: Unknown name 'e'",
+      "3: Unknown name 'a'", "6: Unknown name 'b'", "7: Unknown name 'c'", "9: Unknown name 'd'", "9: Unknown name 'e'",
       "10: Unknown name 'f'", "11: Unknown name 'g'", "15: Unknown name 'h'", "16: Unknown name 'i'",
     ]);
   });
@@ -75,13 +75,12 @@ describe("a constructor that nothing defines, or with other fields", () => {
   it("is found where a value is made", () => {
     expect(errors(`
 type Shape is Circle(r) | Dot
-relation p(x)
 fn f() is Sqare(1)
 fn g() is Circle(1, 2)
-rule q(Dott) if p(_)
-rule r(Circle) if p(_)
-actor A() { pub on go() { insert p(Dot(1)) } }`)).toEqual([
-      "4: Unknown constructor 'Sqare'", "5: Circle takes 1 argument but got 2", "6: Unknown constructor 'Dott'", "7: Circle takes 1 argument but got 0", "8: Dot takes 0 arguments but got 1",
+rule q(Dott) if A.p(_, _)
+rule r(Circle) if A.p(_, _)
+actor A() { pub relation p(x)  pub on go() { insert p(Dot(1)) } }`)).toEqual([
+      "3: Unknown constructor 'Sqare'", "4: Circle takes 1 argument but got 2", "5: Unknown constructor 'Dott'", "6: Circle takes 1 argument but got 0", "7: Dot takes 0 arguments but got 1",
     ]);
   });
 });
@@ -89,15 +88,15 @@ actor A() { pub on go() { insert p(Dot(1)) } }`)).toEqual([
 describe("a name that something does define", () => {
   it("isn't mistaken for one that nothing does", () => {
     const rt = Floor.run(`
-relation p(x)
-fact p(3), p(4)
+fact A.p(@a, 3), A.p(@a, 4)
 fn square(x) is x * x
 fn roots(n) is [x for square(x) = n]
 fn pairs(xs) is [[a, b] for [a, b] in zip(xs, xs), a = b]
-fn both(xs) ! reads is [x for x in xs, p(x), not p(_)] ++ [x for p(x), square(x, y), y > 9]
+fn both(xs) ! reads is [x for x in xs, A.p(_, x), not A.p(_, _)] ++ [x for A.p(_, x), square(x, y), y > 9]
 fn later(xs) is [n for n = m + 1, m in xs]
 actor A(size) {
   pub state n = 0
+  pub relation p(x)
   pub on go(k) {
     let b = spawn A(size)
     let [x, ...rest] = [k, 2]
@@ -110,13 +109,13 @@ actor A(size) {
 }
 spawn @a is A(1)
 at 1 { let who = @a  who <- go(5) }
-rule t(n) if n = sum([a * k for p(a), k in [1, 2]])
-when p(x), y = x + 1 { emit seen([z for z in [x, y], z > x]) }
+rule t(n) if n = sum([a * k for A.p(_, a), k in [1, 2]])
+when A.p(_, x), y = x + 1 { emit seen([z for z in [x, y], z > x]) }
 show roots(16)
 show pairs([1, 2])
 show later([1])`);
     expect(rt.history.flatMap((r) => r.errors)).toEqual([]);
     expect(rt.shows.map((s) => s.text)).toEqual(["[-4, 4]", "[[1, 1], [2, 2]]", "[2]"]);
-    expect(rt.relation("p").map((r) => show(r[0]))).toEqual(["-3", "3", "4"]);
+    expect(rt.relation("A.p").map((r) => show(r[1]))).toEqual(["-3", "3", "4"]);
   });
 });

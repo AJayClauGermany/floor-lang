@@ -113,8 +113,8 @@ describe("renaming", () => {
   });
 
   it("refuses a field that something reads with a dot", () => {
-    expect(refused("type S is R(w, h)\nfn wide(s: S) is s.w\n", "w,", "width")).toMatch(/'s\.w' may read this field, on line 2/);
-    expect(refused("type S is R(w, h)\nshow R(1, 2).h\n", "h)", "height")).toMatch(/may read this field/);
+    expect(refused("record R(w, h)\nfn wide(s: R) is s.w\n", "w,", "width")).toMatch(/'s\.w' may read this field, on line 2/);
+    expect(refused("record R(w, h)\nshow R(1, 2).h\n", "h)", "height")).toMatch(/may read this field/);
   });
 
   it.each(readdirSync(`${root}examples`).filter((f) => f.endsWith(".floor")))("every name in %s can have another, and the program is as right as it was", (f) => {

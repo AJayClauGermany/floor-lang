@@ -1,19 +1,17 @@
 // Protein Translation: read a strand of RNA three letters at a time, until a codon says stop.
 
-type Translated is Ok(proteins) | Error(why)
-
 fn protein("AUG") is Some("Methionine")
-fn protein(codon) if ["UUU", "UUC"].contains(codon) is Some("Phenylalanine")
-fn protein(codon) if ["UUA", "UUG"].contains(codon) is Some("Leucine")
-fn protein(codon) if ["UCU", "UCC", "UCA", "UCG"].contains(codon) is Some("Serine")
-fn protein(codon) if ["UAU", "UAC"].contains(codon) is Some("Tyrosine")
-fn protein(codon) if ["UGU", "UGC"].contains(codon) is Some("Cysteine")
+fn protein("UUU" | "UUC") is Some("Phenylalanine")
+fn protein("UUA" | "UUG") is Some("Leucine")
+fn protein("UCU" | "UCC" | "UCA" | "UCG") is Some("Serine")
+fn protein("UAU" | "UAC") is Some("Tyrosine")
+fn protein("UGU" | "UGC") is Some("Cysteine")
 fn protein("UGG") is Some("Tryptophan")
 fn protein(_) is None
 
 fn stops(codon) is ["UAA", "UAG", "UGA"].contains(codon)
 
-fn proteins(strand) is translate(strand.split(""), [])
+fn proteins(strand) is translate(strand.chars(), [])
 
 fn translate([], found) is Ok(found)
 fn translate([a, b, c, ..._], found) if stops(a ++ b ++ c) is Ok(found)

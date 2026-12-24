@@ -1,6 +1,6 @@
 # Relations, functions, expressions and constraints as values
 
-Question 7 of the [relation roadmap](relation-roadmap.md#decisions). **Status: research. No language change.** Relations are still resolved when the program is compiled, and stay live definitions read at the snapshot a query asks for.
+Question 7 of the [relation roadmap](relation-roadmap.md#decisions). **Status: research, but for functions with a name, which [a row can now hold](language.md#functions-in-rows).** Relations are still resolved when the program is compiled, and stay live definitions read at the snapshot a query asks for.
 
 The long-term direction is to treat as many constructs as reasonably possible as values. This note separates the cases that are easy to conflate, says what Floor does for each today, and lists what each would need.
 
@@ -13,8 +13,8 @@ Probed on this branch:
 | A relation named in a definition: `reach(trusts, a, b)` | **yes**, compile-time specialization | stage 1 |
 | A function passed as a value: `xs.map(square)`, a lambda | **yes** | closures are values |
 | A function in private actor state | **yes** | |
-| A function in public actor state | only if it reads no facts or clock | rules would call it without the engine knowing what it reads |
-| A function in a fact or a derived row: `fact operation("square", x => x * x)` | **no**: "Facts can't store functions" | a row needs equality, ordering, a key and a printed form; a closure has none of them reliably |
+| A function with a name in a fact, a derived row or public actor state: `fact operation("square", square)` | **yes**, if it reads no facts or clock | its name gives it equality, an order, a key and a printed form. What it read would be hidden from the engine |
+| A lambda in one: `fact operation("square", x => x * x)` | **no** | it has no name to ask for or to print. Two of them are equal by code and captured values |
 | A relation chosen by a query: `pick(r), reach(r, a, b)` | **no**, a compile error | a relation is chosen when the program is written |
 | A relation chosen among a known few | by encoding: a tag column (experiment A) | |
 | A relation returned from a function, or stored | **no** | |
@@ -51,7 +51,7 @@ Every case above is a relation with some columns as inputs, described by what it
 |---|---|---|
 | A table | all columns stored | listed, any direction |
 | A derived relation | all columns derived | listed, any direction |
-| A computed relation `relation f(x) => …` | `f(x, y)` | called forwards; backwards when solvable |
+| A computed relation `fn f(x) is …` | `f(x, y)` | called forwards; backwards when solvable |
 | A function | `f(x, y)` with `y` determined by `x` | called |
 | A test | `p(x)` | tested, not listed |
 | An expression with free variables `v` | `e(v, result)` | called once `v` is given |
@@ -83,21 +83,21 @@ The shared model is the relation; the capabilities are what the planner already 
 ```text
 fact operation("square", x => x * x)
 fact operation("double", x => x * 2)
-relation result(name, input, output) if operation(name, f), output = f(input)
+rule result(name, input, output) if operation(name, f), output = f(input)
 ```
 
-This is illustrative notation from the roadmap discussion, not supported syntax. Three readings, from least to most new:
+This is illustrative notation from the roadmap discussion. The rule works as written, and the facts do once each function has a name: `fn square(x) is x * x` and `fact operation("square", square)`. Three readings, from least to most new:
 
-1. **Functions as data, by name.** `fact operation("square")` with `fn apply(name, x) = match name { "square" => x * x, … }`. Works today; the set of operations is fixed in code.
-2. **Closures in rows.** Allow pure closures in facts, compared by code. Needs equality, ordering and printing of closures, and a rule that a stored closure never reads facts (so it stays pure and replayable). `output = f(input)` then works as a call in a rule, which Floor already supports for variables bound to functions.
+1. **Functions as data, by name.** [Implemented](relation-roadmap.md#25-a-row-can-hold-a-function-with-a-name). The set of operations is fixed in code.
+2. **Closures in rows.** Allow lambdas in facts too, compared by code. They have equality and an order now, by code and captured values. What is missing is a printed form that can be read back, and a reason to want one without a name.
 3. **Expressions as values.** Store `x * x` as an expression with the free variable `x`, and evaluate it when `x` is given. This can also run backwards (`f(x) = 16`) when the expression is solvable, which a closure can't. It is the same object as a constraint with one free variable.
 
-Reading 2 is the smallest step that gives the example its meaning. Reading 3 is the one that connects functions, expressions and constraints, and needs an expression value type and a planner for it.
+Reading 1 gives the example its meaning. Reading 3 is the one that connects functions, expressions and constraints, and needs an expression value type and a planner for it.
 
 ## Recommendation
 
 1. **Keep compile-time resolution.** Nothing in the current examples needs a relation chosen at run time.
 2. **When modules come, import relations by name**, resolved at compile time. Don't introduce runtime relation values for imports.
 3. **First experiment, if wanted:** compiled dispatch over a finite set of known relations (reading a tag from a row and joining with one instance per candidate). It keeps incremental maintenance and gives "choose a relation by data" without an interpreter.
-4. **Second experiment:** pure closures in facts, with equality by code (reading 2), behind a test suite for equality, ordering, printing, replay and rollback.
+4. **Functions with a name in facts** (reading 1) are done. Lambdas (reading 2) wait for an example where a name is in the way.
 5. **Defer** relations built at run time and expression values until parallel values or constraints need them. They share one design: a relation-valued value.

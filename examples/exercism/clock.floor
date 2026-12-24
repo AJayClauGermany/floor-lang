@@ -2,13 +2,13 @@
 
 record Clock(minutes)
 
-fn wrap(minutes) is Clock((minutes % 1440 + 1440) % 1440)
+fn wrap(minutes) is Clock(minutes % 1440)
 fn clock(hour, minute) is wrap(hour * 60 + minute)
 fn plus(c, minutes) is wrap(c.minutes + minutes)
 fn minus(c, minutes) is wrap(c.minutes - minutes)
 
-fn two_digits(n) is if n < 10 then "0{n}" else str(n)
-fn face(c) is "{two_digits(floor(c.minutes / 60))}:{two_digits(c.minutes % 60)}"
+fn two_digits(n) is str(n).pad_left(2, "0")
+fn face(c) is "{two_digits(div(c.minutes, 60))}:{two_digits(c.minutes % 60)}"
 
 test "clock" {
   expect clock(8, 0).face() = "08:00"

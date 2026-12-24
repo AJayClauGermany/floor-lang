@@ -1,38 +1,32 @@
-// Past-time temporal operators: `once q`, `historically q` and `q since r`.
+// The past-time operator `once q`: q held at some tick so far, this one included.
 //
-// These are the operators of past-time linear temporal logic (Lichtenstein, Pnueli and
-// Zuck 1985), next to `prev`, which is its "yesterday". Each can be computed from this
-// tick and its own value at the last tick, so each is compiled away before anything
-// else reads the program: an item that uses one reads a hidden derived relation instead,
-// computed by two rules over `prev`. This is how runtime monitors for past-time logic
-// work (Havelund and Roşu 2002): one relation of memory per operator, updated once a tick.
+// It is one of the operators of past-time linear temporal logic (Lichtenstein, Pnueli and
+// Zuck 1985), next to `prev`, which is its "yesterday". It can be computed from this tick
+// and its own value at the last tick, so it is compiled away before anything else reads the
+// program: an item that uses it reads a hidden derived relation instead, computed by two
+// rules over `prev`. This is how runtime monitors for past-time logic work (Havelund and
+// Roşu 2002): one relation of memory per operator, updated once a tick.
 //
 //   once p(x̄)          %once.p(x̄) if p(x̄)
 //                       %once.p(x̄) if prev %once.p(x̄)
 //
-//   historically p(x̄)  %historically.p(x̄) if p(x̄), now(0)
-//                       %historically.p(x̄) if p(x̄), prev %historically.p(x̄)
-//
-//   q since r           %since1(v̄) if r                        (v̄: the variables of r)
-//                       %since1(v̄) if q, prev %since1(v̄)
+// The logic's other two, "at every tick so far" and "since", are written as such rules in the
+// program itself (docs/language.md, "Rules that remember").
 //
 // Because the hidden relations are ordinary rules, the engine maintains them
 // incrementally, stratification and types need nothing new, and "why" walks back
 // through `prev` to the tick where the fact started.
 
-import type { Atom, BodyItem, Decl, Expr, Past, Program } from "../core/model.ts";
-import { FloorError, type Loc } from "../core/errors.ts";
-import { isPattern, patVars } from "./interp.ts";
+import type { BodyItem, Decl, Expr, Program } from "../core/model.ts";
+import { FloorError } from "../core/errors.ts";
 
-/** The hidden relation that holds `op rel`. */
-export const pastRel = (op: Past, rel: string) => `%${op}.${rel}`;
+/** The hidden relation that holds `once rel`. */
+export const onceRel = (rel: string) => `%once.${rel}`;
 
-/** What a hidden relation stands for, for display. */
-export type Hidden =
-  | { op: Past; of: string }
-  | { op: "since"; hold: Atom; from: Atom; vars: string[] };
+/** What a hidden relation stands for, for display: `once` this relation. */
+export interface Hidden { once: string }
 
-/** Which of its operator's two rules a generated rule is: where the fact starts, or how it carries over a tick. */
+/** Which of the two rules a generated rule is: where the fact starts, or how it carries over a tick. */
 export interface Generated { rel: string; step: "start" | "carry" }
 
 export interface Desugared {
@@ -45,87 +39,39 @@ export interface Desugared {
   written: Map<Decl, Decl>;
 }
 
-const v = (name: string, loc: Loc): Expr => ({ k: "var", name, loc });
+type Item = Extract<BodyItem, { k: "atom" | "not" }>;
+const isOnce = (o: Record<string, unknown>) => (o.k === "atom" || o.k === "not") && "atom" in o && !!o.once;
+const reading = (it: Item, rel: string): BodyItem => { const { once: _, ...rest } = it; return { ...rest, atom: { ...it.atom, rel } } as BodyItem; };
 
 /**
- * Compile `once`, `historically` and `since` away (see the top of this file). `fns`
- * names the program's functions, which these operators can't be applied to. Problems
- * are reported, and the item is left as it is.
+ * Compile `once` away (see the top of this file). `fns` names the program's functions,
+ * which it can't be applied to. Problems are reported, and the item is left as it is.
  */
-export function desugarPast(ast: Program, fns: ReadonlySet<string>, report: (e: FloorError) => void, words: (w: Past | "since") => string = (w) => w): Desugared {
+export function desugarPast(ast: Program, fns: ReadonlySet<string>, report: (e: FloorError) => void, word = "once"): Desugared {
   const hidden = new Map<string, Hidden>();
   const generated = new Map<Decl, Generated>();
   const written = new Map<Decl, Decl>();
   const rules: Decl[] = [];
-  let sinces = 0;
 
-  const rule = (rel: string, step: Generated["step"], head: Expr[], body: BodyItem[], loc: Loc) => {
-    const d: Decl = { k: "rule", head: { rel, args: head, loc }, body, loc };
-    generated.set(d, { rel, step });
-    rules.push(d);
-  };
-  const notFn = (a: Atom, word: string) => {
-    if (fns.has(a.rel)) throw new FloorError(`'${word}' reads a relation, but '${a.rel}' is a function`, a.loc);
-  };
-
-  const past = (it: Extract<BodyItem, { k: "atom" | "not" }>): BodyItem => {
-    const op = it.past!;
-    notFn(it.atom, words(op));
-    const rel = pastRel(op, it.atom.rel);
+  const item = (it: Item): BodyItem => {
+    const of = it.atom.rel, loc = it.atom.loc;
+    if (fns.has(of)) {
+      report(new FloorError(`'${word}' reads a relation, but '${of}' is a function`, loc));
+      return reading(it, of);
+    }
+    const rel = onceRel(of);
     if (!hidden.has(rel)) {
-      hidden.set(rel, { op, of: it.atom.rel });
-      const loc = it.atom.loc;
-      const xs = it.atom.args.map((_, i) => v(`_${i + 1}`, loc));
-      const self = (prev: boolean): BodyItem => ({ k: "atom", atom: { rel, args: xs, loc }, ...(prev ? { prev: true as const } : {}), loc });
-      const now: BodyItem = { k: "atom", atom: { rel: it.atom.rel, args: xs, loc }, loc };
-      if (op === "once") {
-        rule(rel, "start", xs, [now], loc);
-        rule(rel, "carry", xs, [self(true)], loc);
-      } else {
-        rule(rel, "start", xs, [now, { k: "atom", atom: { rel: "now", args: [{ k: "num", v: 0, loc }], loc }, loc }], loc);
-        rule(rel, "carry", xs, [now, self(true)], loc);
-      }
+      hidden.set(rel, { once: of });
+      const xs = it.atom.args.map((_, i): Expr => ({ k: "var", name: `_${i + 1}`, loc }));
+      const rule = (step: Generated["step"], body: BodyItem) => {
+        const d: Decl = { k: "rule", head: { rel, args: xs, loc }, body: [body], loc };
+        generated.set(d, { rel, step });
+        rules.push(d);
+      };
+      rule("start", { k: "atom", atom: { rel: of, args: xs, loc }, loc });
+      rule("carry", { k: "atom", atom: { rel, args: xs, loc }, prev: true, loc });
     }
-    const { past: _, ...rest } = it;
-    return { ...rest, atom: { ...it.atom, rel } } as BodyItem;
-  };
-
-  const since = (it: Extract<BodyItem, { k: "atom" }>): BodyItem => {
-    const hold = it.atom, from = it.since!;
-    const word = words("since");
-    notFn(hold, word);
-    notFn(from, word);
-    for (const a of [...hold.args, ...from.args]) {
-      if (!isPattern(a)) throw new FloorError(`Both sides of '${word}' must use names, values and _ as arguments, not expressions: bind the expression elsewhere in the query`, a.loc);
-    }
-    const vars: string[] = [];
-    for (const a of from.args) for (const n of patVars(a)) if (!vars.includes(n)) vars.push(n);
-    const holdVars = new Set<string>();
-    hold.args.forEach((a) => patVars(a, holdVars));
-    const missing = [...holdVars].find((n) => !vars.includes(n));
-    if (missing) {
-      throw new FloorError(`In 'q ${word} r', r must name every variable q does, because the answer starts when r holds. '${missing}' is in ${hold.rel} but not in ${from.rel}.`, hold.loc);
-    }
-    const rel = `%since${++sinces}`;
-    const loc = it.loc;
-    hidden.set(rel, { op: "since", hold, from, vars });
-    const head = vars.map((n) => v(n, loc));
-    rule(rel, "start", head, [{ k: "atom", atom: from, loc: from.loc }], loc);
-    rule(rel, "carry", head, [{ k: "atom", atom: hold, loc: hold.loc }, { k: "atom", atom: { rel, args: head, loc }, prev: true, loc }], loc);
-    return { k: "atom", atom: { rel, args: head, loc }, loc };
-  };
-
-  const item = (it: Extract<BodyItem, { k: "atom" | "not" }>): BodyItem => {
-    try {
-      if (it.k === "atom" && it.since) return since(it);
-      return past(it);
-    } catch (e) {
-      if (!(e instanceof FloorError)) throw e;
-      report(e);
-      const { past: _p, ...rest } = it as Extract<BodyItem, { k: "atom" }>;
-      delete (rest as { since?: Atom }).since;
-      return rest as BodyItem;
-    }
+    return reading(it, rel);
   };
 
   const go = (x: unknown): unknown => {
@@ -136,7 +82,7 @@ export function desugarPast(ast: Program, fns: ReadonlySet<string>, report: (e: 
       return changed ? out : x;
     }
     const o = x as Record<string, unknown>;
-    if ((o.k === "atom" || o.k === "not") && "atom" in o && (o.past || o.since)) return item(o as Extract<BodyItem, { k: "atom" | "not" }>);
+    if (isOnce(o)) return item(o as Item);
     let out: Record<string, unknown> | null = null;
     for (const [k, val] of Object.entries(o)) {
       if (k === "loc" || k === "c") continue;
@@ -156,26 +102,21 @@ export function desugarPast(ast: Program, fns: ReadonlySet<string>, report: (e: 
 }
 
 /**
- * The same for a query or statements from outside the program (the console, a host). Its operators
- * must read relations the program keeps for them already: a hidden relation's history
+ * The same for a query or statements from outside the program (the console, a host). `once`
+ * must read a relation the program keeps for it already: a hidden relation's history
  * starts when the program does, so it can't be made after the fact.
  */
-export function resolvePast<T>(x: T, hidden: ReadonlyMap<string, Hidden>, words: (w: Past | "since") => string = (w) => w): T {
+export function resolvePast<T>(x: T, hidden: ReadonlyMap<string, Hidden>, word = "once"): T {
   const go = (x: unknown): unknown => {
     if (!x || typeof x !== "object") return x;
     if (Array.isArray(x)) return x.map(go);
     const o = x as Record<string, unknown>;
-    if ((o.k === "atom" || o.k === "not") && "atom" in o && (o.past || o.since)) {
-      const it = o as Extract<BodyItem, { k: "atom" | "not" }>;
-      if (it.k === "atom" && it.since) {
-        throw new FloorError(`'${words("since")}' can only be used in the program, where it is kept from the first tick: add a rule that uses it`, it.loc);
-      }
-      const rel = pastRel(it.past!, it.atom.rel);
+    if (isOnce(o)) {
+      const it = o as Item, rel = onceRel(it.atom.rel);
       if (!hidden.has(rel)) {
-        throw new FloorError(`The program doesn't keep '${words(it.past!)} ${it.atom.rel}': use it in a rule, check or watch, so it is kept from the first tick`, it.loc);
+        throw new FloorError(`The program doesn't keep '${word} ${it.atom.rel}': use it in a rule or a check, or show it, so it is kept from the first tick`, it.loc);
       }
-      const { past: _, ...rest } = it;
-      return { ...rest, atom: { ...it.atom, rel } };
+      return reading(it, rel);
     }
     const out: Record<string, unknown> = {};
     for (const [k, val] of Object.entries(o)) out[k] = k === "loc" || k === "c" ? val : go(val);

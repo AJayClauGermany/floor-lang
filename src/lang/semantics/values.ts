@@ -1,13 +1,17 @@
 // Runtime values. All values are immutable.
 
+import { isEvent } from "../core/rewrite.ts";
 import type { Expr } from "../core/model.ts";
 
 /** A name without the file it is private to: `dice/Face` is `Face` in dice.floor (lang/modules.ts). */
 export const ownName = (name: string) => name.slice(name.lastIndexOf("/") + 1);
 
 export class Ctor {
-  constructor(public readonly name: string, public readonly args: readonly Value[]) {}
+  /** `place`: where its declaration puts it, for `compare`. Equal values have equal ones, whatever made them. */
+  constructor(public readonly name: string, public readonly args: readonly Value[], public readonly place?: CtorPlace) {}
 }
+/** A constructor's type, and its position in the declaration of it. */
+export interface CtorPlace { type: string; at: number }
 
 export class Ref {
   constructor(public readonly id: string) {}
@@ -28,7 +32,25 @@ export class Closure {
   ) {}
   /** Reads facts or the clock (a function declared `! reads`/`! time`, or such a lambda). */
   open = false;
+  /** For a lambda: how it is written. One without a source is a function with a name, and is that name (`key`). */
+  source?: LambdaSource;
+  /** For a constant: its value, once it has been worked out, and whether it is being worked out. */
+  constant?: { value?: Value; busy?: true };
 }
+
+/** A lambda as it is written, whatever the place: `text` has everything but where, and `free` the names it uses from around it. */
+export interface LambdaSource { text: string; free: readonly string[]; self: boolean }
+
+/**
+ * What makes two lambdas the same one: they are written the same, and hold the same values.
+ * `text` says how it is written and which names it holds a value for; the rest are the program's.
+ */
+function lambdaParts(f: Closure, source: LambdaSource): { text: string; held: Value[] } {
+  const names = source.free.filter((n) => f.env.has(n)), held = names.map((n) => f.env.get(n)!);
+  const self = source.self ? (f.ctx as { self?: Value } | undefined)?.self : undefined;
+  return { text: lambdaText(source.text, names), held: self === undefined ? held : [...held, self] };
+}
+export const lambdaText = (text: string, held: readonly string[]) => `${text}|${held.join(",")}`;
 
 export class Builtin {
   constructor(
@@ -78,7 +100,11 @@ export function key(v: Value): string {
     const ks = Object.keys(v.fields).sort();
     return "{" + ks.map((k) => k + ":" + key(v.fields[k])).join(",") + "}";
   }
-  if (v instanceof Closure) return "<fn " + v.name + ">";
+  if (v instanceof Closure) {
+    if (!v.source) return "<fn " + v.name + ">";
+    const { text, held } = lambdaParts(v, v.source);
+    return "<lambda " + text + "(" + held.map(key).join(",") + ")>";
+  }
   if (v instanceof Builtin) return "<builtin " + v.name + ">";
   throw new Error("unknown value");
 }
@@ -122,12 +148,37 @@ export function compare(a: Value, b: Value): number {
   if (a instanceof Ref) return a.id < (b as Ref).id ? -1 : a.id > (b as Ref).id ? 1 : 0;
   if (a instanceof Ctor) {
     const B = b as Ctor;
-    if (a.name !== B.name) return a.name < B.name ? -1 : 1;
-    return compareLists(a.args, B.args);
+    if (a.name === B.name) return compareLists(a.args, B.args);
+    // in the order the type declares them, and one type's before another's
+    const p = a.place, q = B.place;
+    if (p && q && p.type === q.type) return p.at - q.at;
+    const s = p?.type ?? a.name, t = q?.type ?? B.name;
+    return s !== t ? (s < t ? -1 : 1) : a.name < B.name ? -1 : 1;
   }
   if (Array.isArray(a)) return compareLists(a, b as Value[]);
+  if (isFn(a)) return compareFns(a, b as Closure | Builtin);
   const ka = key(a), kb = key(b);
   return ka < kb ? -1 : ka > kb ? 1 : 0;
+}
+
+/** Functions in order: the built-in ones, then the program's, both by name, then lambdas, by how they are written and what they hold. */
+function compareFns(a: Closure | Builtin, b: Closure | Builtin): number {
+  const parts = (f: Closure | Builtin) => (f instanceof Builtin ? { rank: 0, text: f.name, held: [] } : f.source ? { rank: 2, ...lambdaParts(f, f.source) } : { rank: 1, text: f.name, held: [] });
+  const x = parts(a), y = parts(b);
+  return x.rank !== y.rank ? x.rank - y.rank : x.text !== y.text ? (x.text < y.text ? -1 : 1) : compareLists(x.held, y.held);
+}
+
+/**
+ * The function that keeps a value out of a row, if there is one. A row holds functions that
+ * have a name, as a name is something to compare, sort and print. It can't hold a lambda, nor
+ * a function that reads facts or the clock: rules read rows, and wouldn't see what it reads.
+ */
+export function unstorable(v: Value): Closure | null {
+  if (typeof v !== "object" || v instanceof Ref || v instanceof Builtin) return null;
+  if (v instanceof Closure) return v.source || v.open ? v : null;
+  const parts: readonly Value[] = v instanceof Ctor ? v.args : v instanceof Rec ? Object.values(v.fields) : v;
+  for (const x of parts) { const f = unstorable(x); if (f) return f; }
+  return null;
 }
 
 export function compareLists(a: readonly Value[], b: readonly Value[]): number {
@@ -138,24 +189,31 @@ export function compareLists(a: readonly Value[], b: readonly Value[]): number {
   return a.length - b.length;
 }
 
+/** Text in quotes, with escapes as Floor writes them. */
+const showText = (s: string) => JSON.stringify(s).replace(/\\(\\|"|b|f|u[0-9a-f]{4})/g, (m, e: string) =>
+  e === "b" ? "\\u{8}" : e === "f" ? "\\u{c}" : e[0] === "u" ? `\\u{${parseInt(e.slice(1), 16).toString(16)}}` : m);
+
 /** Human-readable rendering, in Floor syntax. */
 export function show(v: Value): string {
   switch (typeof v) {
     case "number": return Number.isInteger(v) ? String(v) : String(Math.round(v * 1e6) / 1e6);
-    case "string": return JSON.stringify(v);
+    case "string": return showText(v);
     case "boolean": return String(v);
   }
   if (Array.isArray(v)) return "[" + v.map(show).join(", ") + "]";
-  if (v instanceof Ctor) return v.args.length ? `${ownName(v.name)}(${v.args.map(show).join(", ")})` : ownName(v.name);
+  // a message or an effect always has its brackets: received(@ben, wait())
+  if (v instanceof Ctor) return v.args.length || isEvent(v.name) ? `${ownName(v.name)}(${v.args.map(show).join(", ")})` : ownName(v.name);
   if (v instanceof Ref) return "@" + v.id;
   if (v instanceof Rec) {
     const ks = Object.keys(v.fields);
     return ks.length ? "{" + ks.map((k) => `${k}: ${show(v.fields[k])}`).join(", ") + "}" : "{}";
   }
-  if (v instanceof Closure) return `<fn ${v.name}>`;
-  if (v instanceof Builtin) return `<fn ${v.name}>`;
+  if (isFn(v)) return showFn(v.name, v instanceof Closure && !!v.source);
   return String(v);
 }
+
+/** A function with a name is written as it; a lambda has no short way to write it. */
+export const showFn = (name: string, lambda: boolean) => (lambda ? "<fn lambda>" : ownName(name));
 
 /** Rendering used inside string interpolation: strings appear without quotes. */
 export function display(v: Value): string {
@@ -189,7 +247,7 @@ export function toJS(v: Value): unknown {
 export function fromJS(x: unknown): Value {
   if (typeof x === "number" || typeof x === "string" || typeof x === "boolean") return x;
   if (Array.isArray(x)) return x.map(fromJS);
-  if (x instanceof Ctor || x instanceof Ref || x instanceof Rec) return x;
+  if (x instanceof Ctor || x instanceof Ref || x instanceof Rec || x instanceof Closure || x instanceof Builtin) return x;
   if (x && typeof x === "object") {
     const o = x as Record<string, unknown>;
     if (typeof o.ref === "string" && Object.keys(o).length === 1) return new Ref(o.ref);

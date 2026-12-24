@@ -52,9 +52,11 @@ rule nearby(a) if near(a, d), d < 3
 rule tagged(a) if node(a), len([t for tag(a, t)]) > 1
 rule anytag(a) if node(a), tag(a, _), not w(a, _)
 rule seen(a, b) if once e(a, b)
-rule steady(a) if node(a), historically tag(a, 0)
+rule steady(a) if node(a), tag(a, 0), now(0)
+rule steady(a) if prev steady(a), tag(a, 0)
 rule untouched(a) if node(a), not once w(a, _)
-rule held(a) if tag(a, 0) since tag(a, 1)
+rule held(a) if tag(a, 1)
+rule held(a) if prev held(a), tag(a, 0)
 rule linked(a, b) if e(a, b) or e(b, a)
 rule linked(a, c) if linked(a, b), (e(b, c) or w(c, _)), a != c
 rule allout(a) if node(a), forall e(a, b) { tag(b, _) }
@@ -68,9 +70,9 @@ rule wins(n) if n = len([a for win(a)])
 warn "{a} has {n} edges" if deg(a, n), n > 2
 never "never fires {a}" if node(a), a > 100
 when sink(a), not tag(a, _) { emit quiet(a) }
-watch top(x), not tag(x, _)
-watch node(a), (tag(a, 1) or w(a, 1))
-watch win(a), not tag(a, _)
+show top(x), not tag(x, _)
+show node(a), (tag(a, 1) or w(a, 1))
+show win(a), not tag(a, _)
 when node(a), forall tag(a, t) { t > 0 } { emit allpos(a) }
 `;
 
@@ -194,11 +196,10 @@ describe("incremental evaluation", () => {
 
   it("keeps an element while another solution still gives it", () => {
     const rt = Floor.start(`
-      relation w(x, v)
-      fact w(1, 100), w(2, 100), w(3, 50)
-      rule top(x) if w(x, v), v == max([u for w(_, u)])
-      rule n(c) if c = len([u for w(_, u)])
-      actor A() { pub on drop(x) { delete w(x, _) } }
+      fact A.w(@a, 1, 100), A.w(@a, 2, 100), A.w(@a, 3, 50)
+      rule top(x) if A.w(_, x, v), v == max([u for A.w(_, _, u)])
+      rule n(c) if c = len([u for A.w(_, _, u)])
+      actor A() { pub relation w(x, v)  pub on drop(x) { delete w(x, _) } }
       spawn @a = A()
     `);
     rt.send("@a", "drop", [1]);
@@ -209,10 +210,9 @@ describe("incremental evaluation", () => {
 
   it("falls back to ordinary evaluation where a running total would not be exact", () => {
     const rt = Floor.start(`
-      relation w(x, v)
-      fact w(1, 0.1), w(2, 0.2), w(3, 0.3)
-      rule tot(t) if t = sum([v for w(_, v)])
-      actor A() { pub on add(x, v) { insert w(x, v) } }
+      fact A.w(@a, 1, 0.1), A.w(@a, 2, 0.2), A.w(@a, 3, 0.3)
+      rule tot(t) if t = sum([v for A.w(_, _, v)])
+      actor A() { pub relation w(x, v)  pub on add(x, v) { insert w(x, v) } }
       spawn @a = A()
     `);
     rt.send("@a", "add", [4, 0.4]);
@@ -223,20 +223,19 @@ describe("incremental evaluation", () => {
 
 describe("checks, reactions and watches as views", () => {
   const src = `
-    relation light(room, on)
-    fact light("hall", false), light("den", false)
-    rule lit(r) if light(r, true)
+    fact Switch.light(@s, "hall", false), Switch.light(@s, "den", false)
+    rule lit(r) if Switch.light(_, r, true)
     warn "{r} is lit" if lit(r)
     when lit(r) { emit turned_on(r) }
-    watch lit(r)
-    actor Switch() { pub on set(r, v) { delete light(r, _)  insert light(r, v) } }
+    show lit(r)
+    actor Switch() { pub relation light(room, on)  pub on set(r, v) { delete light(r, _)  insert light(r, v) } }
     spawn @s = Switch()
   `;
 
   it("are hidden relations the engine maintains", () => {
     const rt = Floor.start(src);
     const views = [...rt.prog.rels.values()].filter((r) => r.view).map((r) => r.view!.of);
-    expect(views).toEqual(["check", "when", "watch"]);
+    expect(views).toEqual(["check", "when", "show"]);
   });
 
   it("fire a reaction once for each answer that becomes true, again if it comes back", () => {
@@ -282,16 +281,15 @@ describe("checks, reactions and watches as views", () => {
 
   it("report a query that fails like a failed check, without rolling the tick back", () => {
     const rt = Floor.start(`
-      relation v(x)
-      warn "odd {x}" if v(x), x % 2 == 1
-      actor A() { pub on put(x) { insert v(x) } pub on drop(x) { delete v(x) } }
+      warn "odd {x}" if A.v(_, x), x % 2 == 1
+      actor A() { pub relation v(x)  pub on put(x) { insert v(x) } pub on drop(x) { delete v(x) } }
       spawn @a = A()
     `);
     rt.send("@a", "put", ["s"]); // "s" % 2 fails
     let rec = rt.step();
     expect(rec.rejected).toBe(false);
     expect(rec.errors.map((e) => e.from)).toEqual(["warn"]);
-    expect(rt.relation("v").map((t) => show(t[0]))).toEqual([`"s"`]);
+    expect(rt.relation("A.v").map((t) => show(t[1]))).toEqual([`"s"`]);
     rt.send("@a", "drop", ["s"]);
     rt.send("@a", "put", [3]);
     rec = rt.step();

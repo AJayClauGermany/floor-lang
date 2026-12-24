@@ -9,7 +9,7 @@ import { LazySet } from "../lang/semantics/tuples.ts";
 interface Node {
   id: string;
   label: string;
-  kind: "base" | "state" | "kind" | "clock" | "prev" | "derived" | "never" | "warn" | "when" | "watch";
+  kind: "base" | "state" | "kind" | "clock" | "event" | "prev" | "derived" | "never" | "warn" | "when" | "show";
   col: number;
   row: number;
   sub: string;
@@ -20,7 +20,7 @@ interface Node {
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 export function watchLabel(prog: CompiledProgram, query: string): string {
-  const label = `${prog.frontend?.word("watch") ?? "watch"} ${query}`;
+  const label = `${prog.frontend?.word("show") ?? "show"} ${query}`;
   return prog.frontend?.name === "lisp" ? `(${label})` : label;
 }
 
@@ -54,7 +54,7 @@ export function renderFlow(prog: CompiledProgram, rec: TickRecord): string {
   prog.checks.forEach((c, i) => addSink(`check#${i}`, `${prog.frontend?.word(c.level) ?? c.level} ${c.text}`, c.level, c.body,
     rec.violations.some((v) => v.loc === c.loc)));
   prog.whens.forEach((w, i) => addSink(`when#${i}`, `${prog.frontend?.word("when") ?? "when"} #${i + 1}`, "when", w.body, rec.reactions.some((r) => r.when === w.id)));
-  prog.watches.forEach((w, i) => addSink(`watch#${i}`, watchLabel(prog, w.src), "watch", w.body, false));
+  prog.watches.forEach((w, i) => addSink(`show#${i}`, watchLabel(prog, w.src), "show", w.body, false));
 
   // dedupe edges
   const seen = new Set<string>();
@@ -101,7 +101,7 @@ export function renderFlow(prog: CompiledProgram, rec: TickRecord): string {
   for (const s of sinks) {
     nodes.set(s.id, {
       id: s.id, label: s.label, kind: s.kind, col: maxD + 1, row: 0,
-      sub: s.kind === "when" ? (s.active ? "fired" : "quiet") : s.kind === "watch" ? "signal" : s.active ? "violated" : "holds",
+      sub: s.kind === "when" ? (s.active ? "fired" : "quiet") : s.kind === "show" ? "signal" : s.active ? "violated" : "holds",
       stroke: s.active ? (s.kind === "never" ? "var(--err)" : s.kind === "warn" ? "var(--warn)" : "var(--react)") : "var(--line)",
       fill: s.kind === "never" || s.kind === "warn" ? "var(--panel)" : s.kind === "when" ? "var(--panel)" : "var(--bg)",
     });

@@ -1,6 +1,6 @@
 // Luhn: could this be a credit card number? Double every second digit from the right and add them up.
 
-fn is_digit(c) is "0123456789".contains(c)
+fn is_digit(c) is c.digit() != None
 
 fn doubled(d) is if d > 4 then d * 2 - 9 else d * 2
 
@@ -9,8 +9,8 @@ fn luhn_sum([a]) is a
 fn luhn_sum([a, b, ...rest]) is a + doubled(b) + luhn_sum(rest)
 
 fn valid(code) is
-  let cs is code.split("").filter(c => c != " ") in
-  len(cs) > 1 and all(cs, is_digit) and luhn_sum(cs.map(number).reverse()) % 10 = 0
+  let cs is code.chars().filter(c => c != " ") in
+  len(cs) > 1 and all(cs, is_digit) and luhn_sum([d for c in cs.reverse(), c.digit() = Some(d)]) % 10 = 0
 
 test "luhn" {
   expect valid("4539 3195 0343 6467")

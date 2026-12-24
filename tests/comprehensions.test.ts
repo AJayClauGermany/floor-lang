@@ -51,23 +51,22 @@ describe("a comprehension", () => {
 });
 
 it("a for block runs once for each element, in order", () => {
-  const rt = Floor.run('actor Robot() { pub on go(moves) { for m in moves { emit step(m) } } }\nspawn @r is Robot()\nscene "go" { @r <- go(["R", "A", "A", "L"]) }');
+  const rt = Floor.run('actor Robot() { pub on go(moves) { for m in moves { emit step(m) } } }\nspawn @r is Robot()\nat "go" { @r <- go(["R", "A", "A", "L"]) }');
   expect(rt.history.flatMap((t) => t.effects.map((e) => e.args[0]))).toEqual(["R", "A", "A", "L"]);
 });
 
 it("aggregates over facts and a list stay right as the facts change", () => {
   const rt = Floor.run(`
-    relation box(s, name, items)
-    actor S() { pub on put(n, xs) { insert box(self, n, xs) }  pub on drop(n) { delete box(self, n, _) } }
+    actor S() { pub relation box(name, items)  pub on put(n, xs) { insert box(n, xs) }  pub on drop(n) { delete box(n, _) } }
     spawn @s is S()
-    fact box(@s, "a", [2, 1, 2])
-    rule total(sum([x for box(_, n, xs), x in xs])) if S(_)
-    rule size(n, len([1 for x in xs])) if box(_, n, xs)
-    rule each(n, k) if box(_, n, _), k = len([1 for box(_, n, xs), _ in xs])
-    rule biggest(max([x for box(_, n, xs), x in xs])) if S(_)
-    scene "more" { @s <- put("b", [2, 2]) }
-    scene "less" { @s <- drop("a") }
-    scene "three" { @s <- put("c", [5, 5, 5]) }`);
+    fact S.box(@s, "a", [2, 1, 2])
+    rule total(sum([x for S.box(_, n, xs), x in xs])) if S(_)
+    rule size(n, len([1 for x in xs])) if S.box(_, n, xs)
+    rule each(n, k) if S.box(_, n, _), k = len([1 for S.box(_, n, xs), _ in xs])
+    rule biggest(max([x for S.box(_, n, xs), x in xs])) if S(_)
+    at "more" { @s <- put("b", [2, 2]) }
+    at "less" { @s <- drop("a") }
+    at "three" { @s <- put("c", [5, 5, 5]) }`);
   expect([0, 1, 2, 3].map((t) => ["total", "each", "biggest"].map((r) => rt.relation(r, t).map((x) => x.map(show).join(" ")).join(", ")))).toEqual([
     ["5", '"a" 3', "2"], ["9", '"a" 3, "b" 2', "2"], ["4", '"b" 2', "2"], ["19", '"b" 2, "c" 3', "5"]]);
   for (const rec of rt.history) {
@@ -75,14 +74,6 @@ it("aggregates over facts and a list stay right as the facts change", () => {
     for (const [r, set] of scratch.derived) expect(rec.derived.get(r)!.sorted(), r).toEqual(set.sorted());
     expect(rec.stats.filter((s) => s.rels.includes("total")).every((s) => rec.tick === 0 || s.mode === "incremental")).toBe(true);
   }
-});
-
-it("a hint marks sums and counts that may have changed", () => {
-  const hints = (src: string) => compile(src).hints.map((h) => h.message);
-  expect(hints("fn f(xs) is sum([x for x in xs])")).toEqual([
-    "In [x for x in xs], equal elements of xs each count, where they used to count once. If once is meant, go through xs.unique()."]);
-  expect(hints("fn f(xs) is len([1 for [a, b] in xs, a < b])")).toHaveLength(1);
-  expect(hints(`${owns}\nfn f(xs) is [[x for x in xs], sum([x for x in xs.unique()]), sum([x for x in range(0, 3)]), sum([x for x in [1, 2]])]\nrule n(len([1 for owns(w, _), w in ["al", "al"]])) if owns(_, _)`)).toEqual([]);
 });
 
 it("the text and list library passes its own tests", () => {

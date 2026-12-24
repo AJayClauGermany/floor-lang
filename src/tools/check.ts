@@ -52,6 +52,8 @@ export interface CheckFileOptions {
   syntax?: Syntax;
   /** Libraries in scope without an import (default: what the JavaScript runtime has). */
   env?: readonly string[];
+  /** What the runtime it is for offers (default: `print`, and what its front matter names). */
+  effects?: readonly string[];
   /** The tick limit of each test run (default 200). */
   maxTicks?: number;
 }
@@ -92,7 +94,7 @@ function compileAndTest(source: FloorSource, path: string | undefined, opts: Che
   if (parsed.errors.length) { for (const e of parsed.errors) add("error", e); return done(); }
   let prog: CompiledProgram;
   try {
-    prog = compileModel(ast, { syntax: source.syntax, file: path, read: opts.read, env: opts.env });
+    prog = compileModel(ast, { syntax: source.syntax, file: path, read: opts.read, env: opts.env, effects: opts.effects ?? "listed", needs: source.needs });
   } catch (e) {
     if (e instanceof CompileErrors) { for (const x of e.errors) add("error", x); return done(); }
     if (e instanceof FloorError) { add("error", e); return done(); }
@@ -103,7 +105,7 @@ function compileAndTest(source: FloorSource, path: string | undefined, opts: Che
   const tests = runTests(prog, { maxTicks: opts.maxTicks }).map((t): TestReport => {
     for (const x of t.expects) {
       if (x.passed) continue;
-      const without = x.without.length ? ` (without at ${x.without.join(", at ")})` : "";
+      const without = x.without.length ? ` (without ${x.without.join(", ")})` : "";
       problems.push({ severity: "error", message: `${TEST}${x.src}${without}: ${x.detail}`, loc: x.loc });
     }
     return { name: t.name, passed: t.passed, expects: t.expects.length, failed: t.expects.filter((x) => !x.passed).length, loc: t.loc };

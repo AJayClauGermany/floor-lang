@@ -1,6 +1,8 @@
 # How should Floor look? A survey of other languages
 
-Floor's meaning and its notation are separate (see [design.md](design.md#three-layers)). The parser turns text into a semantic model, and the printer turns the model back into text, so the same program can be written in more than one way. This document looks at how other languages write the ideas Floor has. The goal is to find notations that people coming from those languages already know, so they can spend their effort on the concepts rather than the syntax.
+Floor's meaning and its notation are separate (see [design.md](design.md#three-layers)). The parser turns text into a semantic model, and the printer turns the model back into text, so the same program can be written in more than one way. **What came of it:** Floor has [one notation](relation-roadmap.md#23-one-notation), chosen with this survey. The others described here still work, and are no longer extended.
+
+This document looks at how other languages write the ideas Floor has. The goal is to find notations that people coming from those languages already know, so they can spend their effort on the concepts rather than the syntax.
 
 Every finding below became an option you can switch in the playground's **Syntax** tab, or with `--syntax` / `--convert` on the command line. The [last sections](#what-changed-the-recommended-preset-the-default) say which options we recommend, and describe a separate challenge: a syntax where every keyword is two letters and every operator is one character.
 
@@ -12,7 +14,7 @@ Every finding below became an option you can switch in the playground's **Syntax
 - [What changed: the Recommended preset](#what-changed-the-recommended-preset-the-default)
 - [The other presets](#the-other-presets)
 - [The two-letter challenge](#the-two-letter-challenge)
-- [Adding an option](#adding-an-option)
+- [Adding a form](#adding-a-form)
 
 ## The concepts
 
@@ -22,7 +24,7 @@ Floor has about twenty ideas that need a notation. Some are found in most langua
 |---|---|
 | General | blocks, comments, string interpolation |
 | Functional | functions, lambdas, conditional expressions, pattern matching, chained calls, operators, algebraic data types, record spread |
-| Logic | relations, facts, rules, negation, comprehensions and aggregates, constraints (`never`, `warn`), live queries (`watch`) |
+| Logic | relations, facts, rules, negation, comprehensions and aggregates, constraints (`never`, `warn`), live queries (`show`) |
 | Objects | actors, state, updating state, message handlers, sending messages, creating actors, interfaces, `self` |
 | Reactive | reactions (`when`), the clock (`now`), scheduled input (`at`), adding and removing facts |
 
@@ -218,11 +220,11 @@ The most important finding: **for an OO programmer, `self.balance = self.balance
 | next tick / time | `@next` (Dedalus), `<+` (Bloom), `pre` / `->` (Lustre), `fby` (Lucid), `after` (Lingua Franca) |
 | effects | `emit` (Esterel), `output` (Lingua Franca), `Cmd` (Elm) |
 | add / remove facts | `insert` / `retract` (Drools, Prolog `assert`/`retract`), `INSERT` / `DELETE` (SQL), `+p(x)` / `-p(x)` (LogiQL deltas), `<+` / `<-` (Bloom) |
-| live queries | `watch` (Floor), `$derived` (Svelte), property bindings (QML), cells (Excel), materialised views (SQL) |
+| live queries | `show` (Floor), `$derived` (Svelte), property bindings (QML), cells (Excel), materialised views (SQL) |
 
 Dedalus and Bloom confirm Floor's model: updates take effect at the next tick, and sends are asynchronous. Their notations (`<+`, `@next`) are compact but unfamiliar. Of all of them, only `insert` and `delete` are widely known.
 
-**Options** `updates`: words, signs (`+fact`, `-fact`). **Vocabulary**: insert (`insert`, `assert`), retract (`retract`, `delete`), emit (`emit`, `effect`, `output`), when (`when`, `whenever`, `upon`), watch (`watch`, `signal`, `observe`). Relations can be `rel`, `relation` or `table`, and types `type`, `data` or `enum`.
+**Options** `updates`: words, signs (`+fact`, `-fact`). **Vocabulary**: insert (`insert`, `assert`), retract (`retract`, `delete`), emit (`emit`, `effect`, `output`), when (`when`, `whenever`, `upon`). Relations can be `rel`, `relation` or `table`, and types `type`, `data` or `enum`.
 
 ### Imports
 
@@ -258,7 +260,7 @@ What we kept, and why:
 - **`:=` for state updates**: `n := n + 1` relates two states, not two equal values in one state. Smalltalk, Eiffel and Pascal also use `:=` for assignment.
 - **`<-` for sends**: like Go's channel send, it shows the message going somewhere, and it looks different from a call, because it is not one (it arrives next tick).
 - **`and`/`or`/`not`**: Python's words for Boolean operations.
-- **`fact`, `rule`, `never`, `warn`, `when`, `watch`, `actor`**: these name Floor's concepts. Respelling them as `class` or `def` helps people with recognition, but hides that an actor is not a class and a handler is not a method. The Python-like and JavaScript-like presets do that respelling for people who want it.
+- **`fact`, `rule`, `never`, `warn`, `when`, `actor`**: these name Floor's concepts. Respelling them as `class` or `def` helps people with recognition, but hides that an actor is not a class and a handler is not a method. The Python-like and JavaScript-like presets do that respelling for people who want it.
 
 Recommended is Floor's default syntax: the examples, the reference, the guide, the command line and the playground all use it. Classic Floor remains available as a preset, and `npm run floor -- file.floor --syntax classic` runs older programs.
 
@@ -266,7 +268,7 @@ Recommended is Floor's default syntax: the examples, the reference, the guide, t
 
 | Preset | For people who know | It reads like |
 |---|---|---|
-| Recommended (the default) | most languages | `rule ancestor(a, d) if parent(a, d)`, `[x for x in xs if x > 2]` |
+| Recommended (Floor itself) | most languages | `rule ancestor(a, d) if parent(a, d)`, `[x for x in xs if x > 2]` |
 | Subject-first | mathematical definitions and Datalog | `square(x) is x * x`, `parent("Ada", "Ben")`, `ancestor(a, d) if parent(a, d)` |
 | Classic Floor (the original) | Prolog, ML | `rule ancestor(a, d) :- parent(a, d)`, `@ana <- go("cave")` |
 | Python-like | Python | indentation, `#`, `def`, `class Savings(owner) implements Account:`, `self.balance = ...`, `@bank.audit(self)`, `lambda x: ...`, `match/case` |
@@ -277,13 +279,29 @@ Recommended is Floor's default syntax: the examples, the reference, the guide, t
 
 All presets produce the same semantic model for every example, keep comments in order, print stably, and run with identical histories. `tests/syntax.test.ts` checks this, plus 40 random combinations of options.
 
-A file names its syntax in front matter: a preset, then any of these options and spellings (`syntax: python`, `lambda: arrow`, …). Without front matter a file uses the latest default. A number pins a version: `syntax: 1` is classic Floor, `syntax: 2` is the earlier Recommended preset with `=` definitions and `==` comparisons, and `syntax: 3` is today's Recommended preset. See [learn.md](learn.md#front-matter), which also shows one program in every preset.
+A file names its syntax in front matter: a preset, then any of these options and spellings (`syntax: python`, `lambda: arrow`, …). Without front matter a file uses the latest default. A number pins a version: `syntax: 1` is classic Floor, `syntax: 2` is the earlier Recommended preset with `=` definitions and `==` comparisons, `syntax: 3` is today's notation with [the older forms](language.md#older-forms), and `syntax: 4` is today's Recommended preset. See [learn.md](learn.md#front-matter).
 
 ### Subject-first
 
-Choose **Subject-first** in the playground or put `syntax: subject-first` in front matter. The [full example](learn/subject-first.floor) combines `clauseKeywords: false` and an empty `fn` keyword with `subjectFirst: true`. This last option shortens types (`Color is Red | Blue`), computed relations (`square(x) => x * x`), aliases (`friends is knows`), specializations (`route is reach(road)`) and named spawns (`@ana is Player()`).
+Choose **Subject-first** in the playground or put `syntax: subject-first` in front matter. It combines `clauseKeywords: false` and an empty `fn` keyword with `subjectFirst: true`. This last option shortens types (`Color is Red | Blue`), functions (`square(x) is x * x`), aliases (`friends is knows`), specializations (`route is reach(road)`) and named spawns (`@ana is Player()`).
 
-The parser uses the declaration's shape, not the names in scope. `ready()` asserts a fact; `relation ready()` declares a schema. `child(c, p) is parent(p, c)` defines a function; use `relation child(c, p) is parent(p, c)` for a writable alias. `child(c, p) if parent(p, c)` derives rows instead. A rule written with `relation` retains that spelling on conversion, including any relation parameter annotations.
+The parser uses the declaration's shape, not the names in scope. `ready()` asserts a fact; `relation ready()` declares a schema. `child(c, p) is parent(p, c)` defines a function; use `relation child(c, p) is parent(p, c)` for a writable alias. `child(c, p) if parent(p, c)` derives rows instead.
+
+### Marks on names
+
+Try **Syntax > Binding sigils** in the playground to rewrite a program without changing its meaning. This option is independent of the two-letter `minimal` syntax preset. Set `sigils: minimal` or `sigils: explicit` in front matter, or preview a conversion without changing the source file:
+
+```bash
+npm run floor -- examples/10-roundtrip.floor --convert recommended --sigils explicit
+```
+
+| `sigils` | Query | Passing a function | Actor state |
+|---|---|---|---|
+| `current` (default) | `point(x)` | `xs.map(square)` | `n := n + 1` |
+| `minimal` | `point(?x)` | `xs.map(&square)` | `n := n + 1` |
+| `explicit` | `point(?x)` | `xs.map(&square)` | `$n := $n + 1` |
+
+The two opt-in profiles still accept unmarked names. The printer marks query variables throughout their scope, not parameters or local bindings. `&` marks a named function used as a value, including a computed relation, not a direct call or a stored table. `$` marks actor-owned state, including transition fields, not public queries such as `Counter.n(@ana, ?value)`. Concrete actor identities always use `@`. Use `--sigils` without `--convert` to run a file without front matter in that profile.
 
 ## The two-letter challenge
 
@@ -302,7 +320,6 @@ The challenge: every keyword must be exactly two ASCII letters, and every operat
 | show | `sh` | |
 | rel, fact, rule | `rl`, `ft`, `ru` | (with clause keywords off, facts and rules are bare: `parent("Ada", "Ben")`, `ancestor(a, d) if parent(a, d)`) |
 | never, warn | `no`, `nb` | "no!" and *nota bene* |
-| watch | `lo` | "lo and behold" |
 | for | `ea` | **ea**ch |
 | actor, interface, implements | `ac`, `tr`, `is` | **tr**ait |
 | state, pub | `st`, `pb` | everything is private until `pb` |
@@ -360,7 +377,17 @@ It works: every example converts and runs identically, and a test lexes the prin
 
 The challenge is useful as a stress test. It proves that the semantic model has no hidden dependency on any particular token, and it pushed several of the design's fixes: total comparison, statement separators, and position-based parsing of `=` and `|`.
 
-## Adding an option
+## Adding a form
+
+A new part of the language is designed in Floor's own notation and nowhere else:
+
+1. Read it in the parser and write it in the printer. The other presets share both, so they write it the same way. A new keyword goes into `CLASSIC_WORDS`, where every preset finds it, and into the list in `tests/syntax.test.ts` of words that Two-letter leaves alone.
+2. Lisp has a parser and printer of its own (`lisp-*.ts`). Give it the form if that takes a few lines. If not, `fail` with a message that Lisp can't write it, and leave Lisp out where the tests go through the presets.
+3. Put the form in [examples/00-learn.floor](../examples/00-learn.floor). `tests/learn.test.ts` tries that program in every preset, so a feature's own tests don't have to.
+
+### Adding an option
+
+There should be no need for more. If there is:
 
 1. Add the field to `SyntaxOptions` in `src/lang/syntax/options.ts`, with its value in `CLASSIC` (which `RECOMMENDED` builds on), and describe it in `FEATURES` (title, help, and the languages each choice comes from).
 2. Teach the lexer its tokens (`punctuation()`), the parser to read it, and the printer to write it. Desugar to the existing model: if you need a new kind of node in `core/model.ts`, it is probably a new concept rather than a new notation.

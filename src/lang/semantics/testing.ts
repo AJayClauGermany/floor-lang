@@ -1,49 +1,52 @@
 // The test runner: `test` blocks are assertions about a program's timeline.
 //
 //   test "Dov learns the secret only because Ben came to the lighthouse" {
-//     expect knows(@dov, _) by 6
-//     without at 3 { expect not knows(@dov, _) }
+//     expect knows(@dov, _) at t, t <= 6
+//     expect not knows(@dov, _) given { without at 3 }
 //   }
 //
 // The program runs as usual (to quiet, or the tick limit), and each `expect` is checked
-// against the ticks it names.
+// against the ticks it names: the last one, `at 3`, or any that fits, `at t` (moments.ts).
 //
-// Four operators from future-time temporal logic look at the whole run. A run is finite,
+// Two operators from future-time temporal logic look at the whole run. A run is finite,
 // so they have the finite-trace semantics (LTLf, De Giacomo and Vardi 2013): what is
-// still owed when the program stops counts as not done. The last two are the response
-// and precedence patterns of Dwyer, Avrunin and Corbett (1999).
+// still owed when the program stops counts as not done. With `at`, a query can say the
+// rest, such as the response and precedence patterns of Dwyer, Avrunin and Corbett (1999).
 //
 //   expect always q                      q holds at every tick (G q)
 //   expect eventually q                  q holds at some tick (F q)
-//   expect asked(c, x) leads to answered(c, x) within 2
-//                                        each answer of the first query, when it becomes
-//                                        true (as `when` sees it), is followed, at that tick
-//                                        or within 2 after, by an answer of the second with
-//                                        the same c and x (G(p -> F q), p an event)
-//   expect knows(_, s) only after told(s)
-//                                        no answer of the first query before the second
-//                                        (with the first one's s) has had one (q precedes p) `without at N` runs the program again without its `at N`
-// blocks: the playground's "what if this scene never happened?" experiment, written
-// down. Runs are shared between tests that leave out the same blocks.
+//   expect forall asked(c) at t { answered(c) at u, u >= t, u <= t + 2 }
+//   expect forall knows(s) at t { told(s) at u, u <= t }
+//
+// A test can have its own facts, actors and `at` blocks, and leave out some of the program's.
+// The program is then run again from the start (worlds.ts): the playground's "what if this
+// scene never happened?", written down. So can one query, `q given { … }`, also for each of
+// many cases. Runs are shared between expectations that change the same.
 
-import type { BodyItem, TestItem } from "../core/model.ts";
+import type { BodyItem, TestQuery } from "../core/model.ts";
 import type { Loc } from "../core/errors.ts";
 import { REFERENCE_WORDS, type Concept } from "../core/frontend.ts";
 import { showInstances } from "./generics.ts";
 import { FloorError } from "../core/errors.ts";
-import { CompileErrors, compileProgram, type CompiledProgram } from "./checker.ts";
+import { CompileErrors, type CompiledProgram } from "./checker.ts";
 import { Runtime } from "./runtime.ts";
+import { hasGiven } from "../core/rewrite.ts";
+import { answers, asksOf, compiledExpect, counterexamples, plan, showKnown, shownNames, step, timed, timelinesOf, type Ask, type Part, type Runs, type Timelines } from "./moments.ts";
 import { formatWhyNot } from "./explain.ts";
-import { show, type Value } from "./values.ts";
+import { givenAs, otherRuns } from "./questions.ts";
+import { show, tupleKey } from "./values.ts";
+import { leftOut, worldKey, worldsOf, type Expect, type World } from "./worlds.ts";
 
 export interface ExpectResult {
-  /** the expectation as written, e.g. `expect knows(@dov, _) by 6` */
+  /** the expectation as written, e.g. `expect knows(@dov, _) at 6` */
   src: string;
   passed: boolean;
   /** why it failed, or where it held */
   detail: string;
-  /** the `at` blocks left out of the run it was checked against */
-  without: number[];
+  /** what its test left out of the run it was checked against, as written: `at 3`, `clue(0, 0, _)` */
+  without: string[];
+  /** some of it is asked in other worlds, `q given { … }` */
+  elsewhere?: true;
   loc: Loc;
 }
 
@@ -59,161 +62,140 @@ export interface TestOptions {
   maxTicks?: number;
   /** how many candidates each tick may try (see RuntimeOptions.searchLimit) */
   searchLimit?: number;
+  /** how many calls one call may make (see RuntimeOptions.stepLimit) */
+  stepLimit?: number;
+  /** how many worlds the queries of one test may ask about, in all (default 1,000). They are counted before any of them runs. */
+  worldLimit?: number;
 }
+
+type Verdict = [passed: boolean, detail: string];
 
 export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestResult[] {
   const runs = new Map<string, Runtime>();
-  const runWithout = (ticks: number[]): Runtime => {
-    const k = [...ticks].sort((a, b) => a - b).join(",");
-    let rt = runs.get(k);
-    if (!rt) {
-      let p = prog;
-      if (ticks.length) {
-        // A named scene keeps its time slot even when it is the last input.
-        const decls = prog.source.decls.flatMap(d => {
-          if (d.k === "test") return [];
-          if (d.k !== "at" || !ticks.includes(d.tick)) return [d];
-          return d.scene ? [{ ...d, block: [] }] : [];
-        });
-        p = compileProgram({ ...prog.source, decls }, prog.frontend, { actorOnly: prog.actorOnly, library: prog.library, builtins: prog.builtins, offer: prog.interp.offer });
-      }
-      rt = new Runtime(p, { maxTicks: opts.maxTicks, searchLimit: opts.searchLimit });
-      rt.run(opts.maxTicks);
-      runs.set(k, rt);
-    }
+  const start = (p: CompiledProgram) => {
+    const rt = new Runtime(p, { maxTicks: opts.maxTicks, searchLimit: opts.searchLimit, stepLimit: opts.stepLimit });
+    rt.run(opts.maxTicks);
     return rt;
   };
+  const run = (w: World): Runtime => {
+    const k = worldKey(w);
+    let rt = runs.get(k);
+    if (!rt) runs.set(k, rt = start(prog.world(w)));
+    return rt;
+  };
+  const there = timelinesOf(prog);
   const fe = prog.frontend;
+  /** The worlds that the queries of one test ask about. */
+  let others: Runs;
   const word = (c: Concept) => fe?.word(c) ?? REFERENCE_WORDS[c];
   const notText = () => { const n = word("not"); return /^[a-z]/i.test(n) ? `${n} ` : n; };
-  const query = (body: BodyItem[]) => (fe ? fe.printQuery(showInstances(body, prog.generics)) : "…");
+  const query = (p: CompiledProgram, body: TestQuery[]) => (fe ? fe.printQuery(showInstances(body, p.generics)) : "…");
 
-  const check = (it: Extract<TestItem, { k: "expect" }>, without: number[]): ExpectResult => {
-    const when = it.sceneName ? ` at ${JSON.stringify(it.sceneName)}` : it.at !== undefined ? ` at ${it.at}` : it.by !== undefined ? ` by ${it.by}` : "";
-    const q = query(it.body);
-    const src = it.leadsTo
-      ? `${word("expect")} ${q} ${word("leads_to")} ${query(it.leadsTo.body)}${it.leadsTo.within !== undefined ? ` ${word("within")} ${it.leadsTo.within}` : ""}`
-      : it.after ? `${word("expect")} ${q} ${word("only_after")} ${query(it.after)}`
-      : `${word("expect")} ${it.over ? `${word(it.over)} ` : ""}${it.neg ? notText() : ""}${q}${when}`;
-    const res = (passed: boolean, detail: string): ExpectResult => ({ src, passed, detail, without, loc: it.loc });
+  /** `written`: the expectation as the source has it. The world's own program has it compiled, at the same place. */
+  const check = (it0: Expect, written: Expect, w: World): ExpectResult => {
+    const when = written.sceneName !== undefined ? ` at ${JSON.stringify(written.sceneName)}` : written.at !== undefined ? ` at ${written.at}` : "";
+    // a query with other worlds in it is shown as it is written
+    const own = asksOf(it0.body).length > 0 || written.body[0]?.k === "given" || it0.body.some((x) => x.k === "gather");
+    const src = (p: CompiledProgram, compiled: Expect, it = own ? written : compiled) => `${word("expect")} ${it.over ? `${word(it.over)} ` : ""}${it.neg ? notText() : ""}${query(p, it.body)}${when}`;
+    const without = [...new Set(w.left.map((x) => leftOut(x, fe)))];
     let rt: Runtime;
     try {
-      rt = runWithout(without);
+      rt = run(w);
     } catch (e) {
       const errs = e instanceof CompileErrors ? e.errors : e instanceof FloorError ? [e] : null;
       if (!errs) throw e;
-      return res(false, `without 'at ${without.join("' and 'at ")}', the program doesn't compile: ${errs.map((x) => x.message).join("; ")}`);
+      return { src: src(prog, written), passed: false, detail: `without ${w.without.map((x) => leftOut(x, fe)).join(" and ")}, the program doesn't compile: ${errs.map((x) => x.message).join("; ")}`, without, loc: written.loc };
     }
+    const it = compiledExpect(rt.prog, it0);
+    const text = src(rt.prog, it);
+    const res = ([passed, detail]: Verdict): ExpectResult => ({ src: text, passed, detail, without, ...(hasGiven(written.body) ? { elsewhere: true as const } : {}), loc: written.loc });
     const last = rt.tick;
     // a program that stopped has no state to test from there on
-    if (rt.stopped !== undefined && !(it.at !== undefined && it.at < last)) return res(false, rt.stopped);
-    const rows = (t: number) => rt.queryItems(it.body, t);
-    const holds = (t: number) => (rows(t).rows.length > 0) !== it.neg;
-    const answers = (t: number) => {
-      const r = rows(t);
-      const first = r.rows[0];
-      return first && r.cols.length ? ` (${r.cols.map((c, i) => `${c} = ${show(first[i])}`).join(", ")}${r.rows.length > 1 ? `, and ${r.rows.length - 1} more` : ""})` : "";
-    };
-    const whyNot = (t: number) => {
-      try { return `: ${formatWhyNot(rt.whyNotItems(it.body, q, t)).replace(/\n\s*/g, " ")}`; } catch { return ""; }
-    };
+    if (rt.stopped !== undefined && !(it.at !== undefined && it.at < last)) return res([false, rt.stopped]);
     try {
-      if (it.leadsTo) return res(...leadsTo(rt, it.body, it.leadsTo.body, it.leadsTo.within, q, query(it.leadsTo.body)));
-      if (it.after) return res(...onlyAfter(rt, it.body, it.after, q, query(it.after)));
-      if (it.over === "always") {
-        for (let t = 0; t <= last; t++) {
-          if (!holds(t)) return res(false, it.neg ? `it holds at tick ${t}${answers(t)}` : `it doesn't hold at tick ${t}${whyNot(t)}`);
-        }
-        return res(true, `at every tick, 0 to ${last}`);
-      }
-      if (it.over === "eventually") {
-        for (let t = 0; t <= last; t++) if (holds(t)) return res(true, `at tick ${t}`);
-        return res(false, it.neg ? `it holds at every tick, 0 to ${last}` : `it doesn't hold at any tick, 0 to ${last}${whyNot(last)}`);
-      }
-      if (it.by !== undefined) {
-        const upTo = Math.min(it.by, last);
-        for (let t = 0; t <= upTo; t++) if (holds(t)) return res(true, `at tick ${t}`);
-        return res(false, it.neg
-          ? `it holds at every tick up to ${upTo}${it.by > last ? ` (the program stopped at tick ${last})` : ""}`
-          : `it doesn't hold at any tick up to ${upTo}${it.by > last ? ` (the program stopped at tick ${last})` : ""}`);
-      }
-      const t = it.at ?? last;
-      if (t > last) return res(false, `the program stopped at tick ${last}`);
-      if (holds(t)) return res(true, `at tick ${t}`);
-      return res(false, it.neg ? `it holds at tick ${t}${answers(t)}` : `it doesn't hold at tick ${t}${whyNot(t)}`);
+      return res(timed(it.body) ? timedVerdict(rt, it, it.at ?? last, there, others, fe) : verdict(rt, it, query(rt.prog, it.body)));
     } catch (e) {
       if (!(e instanceof FloorError)) throw e;
-      return res(false, e.message);
+      return res([false, e.message]);
     }
   };
 
-  type Verdict = [passed: boolean, detail: string];
-  const bindings = (cols: string[], row: Value[]) => cols.map((c, i) => `${c} = ${show(row[i])}`).join(", ");
-  const asMap = (cols: string[], row: Value[]) => new Map(cols.map((c, i) => [c, row[i]] as [string, Value]));
-
-  /** G(p -> F q), F bounded by `within`: each answer of p is followed by one of q, with p's bindings. */
-  const leadsTo = (rt: Runtime, p: BodyItem[], q: BodyItem[], within: number | undefined, pText: string, qText: string): Verdict => {
-    const last = rt.tick;
-    const answered = new Set<string>();
-    let longest = 0;
-    let before = new Set<string>();
-    for (let t = 0; t <= last; t++) {
-      const ps = rt.queryItems(p, t);
-      const now = new Set(ps.rows.map((row) => row.map(show).join("\u0001")));
-      // like `when`, an answer is owed a response when it becomes true, not at every
-      // tick it stays true: facts persist, and the response may be brief
-      const fresh = ps.rows.filter((row) => !before.has(row.map(show).join("\u0001")));
-      before = now;
-      for (const row of fresh) {
-        const env = asMap(ps.cols, row);
-        const deadline = within === undefined ? last : Math.min(t + within, last);
-        let found = -1;
-        for (let u = t; u <= deadline && found < 0; u++) if (rt.queryItems(q, u, env).rows.length) found = u;
-        const at = `${pText} became true at tick ${t}${ps.cols.length ? ` (${bindings(ps.cols, row)})` : ""}`;
-        if (found < 0) {
-          const late = within !== undefined && t + within > last;
-          return [false, within === undefined
-            ? `${at}, and ${qText} never held after it (the program stopped at tick ${last})`
-            : `${at}, and ${qText} didn't hold by tick ${t + within}${late ? ` (the program stopped at tick ${last})` : ""}`];
-        }
-        answered.add(row.map(show).join("\u0001"));
-        longest = Math.max(longest, found - t);
-      }
-    }
-    if (!answered.size) return [true, `${pText} never held, so nothing was owed`];
-    const n = answered.size;
-    return [true, `${n} answer${n === 1 ? "" : "s"} of ${pText}, each followed; the longest wait was ${longest} tick${longest === 1 ? "" : "s"}`];
-  };
-
-  /** q precedes p: no answer of p before q, with p's bindings, has had one. */
-  const onlyAfter = (rt: Runtime, p: BodyItem[], q: BodyItem[], pText: string, qText: string): Verdict => {
-    const last = rt.tick;
-    let first = -1;
-    for (let t = 0; t <= last; t++) {
-      const ps = rt.queryItems(p, t);
-      for (const row of ps.rows) {
-        const env = asMap(ps.cols, row);
-        let before = -1;
-        for (let u = 0; u <= t && before < 0; u++) if (rt.queryItems(q, u, env).rows.length) before = u;
-        if (before < 0) return [false, `${pText} held at tick ${t}${ps.cols.length ? ` (${bindings(ps.cols, row)})` : ""}, but ${qText} hadn't held yet`];
-        if (first < 0) first = t;
-      }
-    }
-    return [true, first < 0 ? `${pText} never held` : `${pText} first held at tick ${first}`];
-  };
-
-  const walk = (items: TestItem[], without: number[], out: ExpectResult[]) => {
-    for (const it of items) {
-      if (it.k === "expect") out.push(check(it, without));
-      else walk(it.items, [...without, it.tick], out);
-    }
-  };
-
-  return prog.tests.map((d) => {
-    const expects: ExpectResult[] = [];
-    walk(d.items, [], expects);
-    return { name: d.name, passed: expects.every((e) => e.passed), expects, loc: d.loc };
+  const worlds = worldsOf(prog.source).filter((w) => !w.asks);
+  return prog.source.decls.flatMap((test) => {
+    if (test.k !== "test") return [];
+    others = otherRuns({ asker: "test", most: opts.worldLimit, start, frontend: fe }).runs;
+    const expects = worlds.flatMap((w) => (w.test === test ? w.expects.map((it, i) => check(it, w.written[i], w)) : []));
+    return [{ name: test.name, passed: expects.every((e) => e.passed), expects, loc: test.loc }];
   });
+}
+
+/** Whether an expectation holds at the ticks it is about. */
+function verdict(rt: Runtime, it: Expect, q: string): Verdict {
+  const body = it.body as BodyItem[], last = rt.tick;
+  const rows = (t: number) => rt.queryItems(body, t);
+  const holds = (t: number) => (rows(t).rows.length > 0) !== it.neg;
+  const which = (t: number) => {
+    const r = rows(t);
+    const first = r.rows[0];
+    return first && r.cols.length ? ` (${r.cols.map((c, i) => `${c} = ${show(first[i])}`).join(", ")}${r.rows.length > 1 ? `, and ${r.rows.length - 1} more` : ""})` : "";
+  };
+  const whyNot = (t: number) => {
+    try { return `: ${formatWhyNot(rt.whyNotItems(body, q, t)).replace(/\n\s*/g, " ")}`; } catch { return ""; }
+  };
+  if (it.over === "always") {
+    for (let t = 0; t <= last; t++) {
+      if (!holds(t)) return [false, it.neg ? `it holds at tick ${t}${which(t)}` : `it doesn't hold at tick ${t}${whyNot(t)}`];
+    }
+    return [true, `at every tick, 0 to ${last}`];
+  }
+  if (it.over === "eventually") {
+    for (let t = 0; t <= last; t++) if (holds(t)) return [true, `at tick ${t}`];
+    return [false, it.neg ? `it holds at every tick, 0 to ${last}` : `it doesn't hold at any tick, 0 to ${last}${whyNot(last)}`];
+  }
+  const t = it.at ?? last;
+  if (t > last) return [false, `the program stopped at tick ${last}`];
+  if (holds(t)) return [true, `at tick ${t}`];
+  return [false, it.neg ? `it holds at tick ${t}${which(t)}` : `it doesn't hold at tick ${t}${whyNot(t)}`];
+}
+
+/** The same for one that says when, or in which world (moments.ts): it has an answer, or none. */
+function timedVerdict(rt: Runtime, it: Expect, tick: number, there: Timelines, others: Runs, fe: CompiledProgram["frontend"]): Verdict {
+  const last = rt.tick;
+  if (tick > last) return [false, `the program stopped at tick ${last}`];
+  const parts = plan(it.body, new Set(), rt.prog.interp, there);
+  const ask: Ask = { known: new Map(), tick, from: 0 };
+  const seen = new Set<string>(); // the worlds it asks about
+  const runs: Runs = (t, cases) => { cases.forEach((c) => seen.add(`${worldKey(t.world)} ${tupleKey(c)}`)); return others(t, cases); };
+  const worlds = () => `${seen.size.toLocaleString("en-US")} other world${seen.size === 1 ? "" : "s"}`;
+  const found = answers(rt, parts, [ask], runs)[Symbol.iterator]().next();
+  if (!found.done) {
+    const which = showKnown(shownNames(it.body), found.value.known);
+    return it.neg ? [false, `it holds${which ? `: ${which}` : ""}`] : [true, `${which || "it holds"}${seen.size ? `, with ${worlds()} tried` : ""}`];
+  }
+  if (it.neg) return [true, seen.size ? `it has no answer in ${worlds()}` : `it has no answer, from tick 0 to ${last}`];
+  // of a `forall`, the first thing it isn't true of
+  const [only] = parts;
+  if (parts.length === 1 && only.it.k === "forall") {
+    const known = counterexamples(rt, only, [ask], runs).get(0)!;
+    const which = showKnown(shownNames(only.it.cond), known);
+    const replay = asksOf(only.it.then).map((x) => givenAs(there(x), known, fe));
+    return [false, `it isn't so${which ? ` for ${which}` : ""}${replay.length ? `: ${replay.join(", ")}` : `, and the program stopped at tick ${last}`}`];
+  }
+  return [false, whereItEnds(rt, parts, ask, runs) ?? (seen.size ? `nothing fits, with ${worlds()} tried` : `no tick from 0 to ${last} fits`)];
+}
+
+/** Why there is no answer, if it is one part that says so: what a list is instead, or that a query holds in none of the worlds. */
+function whereItEnds(rt: Runtime, parts: Part[], ask: Ask, runs: Runs): string | null {
+  if (!parts.some((p) => p.runs || p.it.k === "gather")) return null;
+  let asks = [ask];
+  for (const p of parts) {
+    const next = [...step(rt, p, asks, runs)];
+    if (next.length) { asks = next; continue; }
+    if (p.it.k === "asked") return asks.length === 1 ? "it doesn't hold in that world" : `it holds in none of the ${asks.length.toLocaleString("en-US")} worlds`;
+    const lists = asks.length === 1 ? parts.flatMap((x) => (x.it.k === "gather" && asks[0].known.has(x.it.name) ? [show(asks[0].known.get(x.it.name)!)] : [])) : [];
+    return lists.length && p.items ? `the list${lists.length > 1 ? "s are" : " is"} ${lists.join(" and ")}` : null;
+  }
+  return null;
 }
 
 /** Test results as text, for the command line. */
@@ -222,8 +204,7 @@ export function formatTests(results: TestResult[]): string {
   for (const r of results) {
     lines.push(`${r.passed ? "✓" : "✗"} ${r.name}`);
     for (const e of r.expects) {
-      const where = e.without.length ? ` (without at ${e.without.join(", at ")})` : "";
-      lines.push(`    ${e.passed ? "✓" : "✗"} ${e.src}${where}${e.passed ? "" : ` — ${e.detail}`}`);
+      lines.push(`    ${e.passed ? "✓" : "✗"} ${e.src}${e.without.length ? ` (without ${e.without.join(", ")})` : ""}${e.passed ? "" : ` — ${e.detail}`}`);
     }
   }
   const failed = results.filter((r) => !r.passed).length;

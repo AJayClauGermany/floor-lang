@@ -188,13 +188,12 @@ describe("actors and time", () => {
         pub on clone() { let c = spawn P(name ++ "'")  c <- rename("copy") }
       }
       spawn @a = P("a")
-      rel tag(who, t)
-      fact tag(@a, 1), tag(@a, 2), tag(@a, 3)
-      actor Cleaner() { pub on clean(w) { retract tag(w, _) } }
+      fact Cleaner.tag(@cl, @a, 1), Cleaner.tag(@cl, @a, 2), Cleaner.tag(@cl, @a, 3)
+      actor Cleaner() { pub rel tag(who, t)  pub on clean(w) { retract tag(w, _) } }
       spawn @cl = Cleaner()
       at 1 { @a <- clone()  @cl <- clean(@a) }
     `);
-    expect(rt.relation("tag").length).toBe(0);
+    expect(rt.relation("Cleaner.tag").length).toBe(0);
     expect(rows(rt, `Named(x)`)).toEqual(["@a", "@p1"]);
     expect(rows(rt, `P.name(@p1, n)`)).toEqual([`"a'"`]);
     expect(rt.history[2].messages[0]).toMatchObject({ name: "rename", status: "handled" });
@@ -259,8 +258,13 @@ describe("examples", () => {
     const rt = Floor.run(src);
     expect(rows(rt, `knows(@dov, s)`)).toHaveLength(1);
     expect(rt.history[8].rejected).toBe(true);
-    // the story's own test says so too
-    expect(Floor.test(src).map((r) => [r.name, r.passed])).toEqual([["Dov learns the secret only because Ben came to help", true]]);
+    // the story's own tests say so too, and what would happen in its place
+    expect(Floor.test(src).map((r) => [r.name, r.passed])).toEqual([
+      ["Dov learns the secret only because Ben came to help", true],
+      ["five ways for the secret to reach Dov", true],
+      ["Dov learns nothing if Ben stays at the harbour", true],
+      ["Dov learns it all the sooner if Ana goes herself", true],
+    ]);
     const edited = Floor.run(src.replace('@ben <- go("lighthouse")', ""));
     expect(rows(edited, `knows(@dov, s)`)).toHaveLength(0);
     expect(rows(edited, `knows(@ben, s)`)).toHaveLength(0);

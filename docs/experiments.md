@@ -7,6 +7,7 @@ Every Floor program below is checked with the documentation, and its tests have 
 | Question | Answer |
 |---|---|
 | Can a counterexample be found and replayed with ordinary rules? | Yes, for [a repeated game](#who-defected-first), [a strategy that fails late](#a-strategy-that-fails-late) and [elections](#a-voting-rule-that-passes-over-the-favourite). |
+| How far do rules alone go? | Through [a tournament](#a-tournament), and [every election](#the-smallest-election-that-goes-wrong) of up to five ballots. |
 | Does varying one input need anything new? | [No](#varying-one-input). `runUntil` and one compiled program are enough. |
 | Does counting rows need its own notation, for speed? | [No](#counting-ballots). Rows are quick to change. Counts per kind are quick at any size. |
 | Can a scenario be a row instead of a run? | [Yes](#one-row-for-each-world), and it agrees with replaying the story, also when looking for a missing scene. It has to be written as a model of its own, though. |
@@ -24,18 +25,17 @@ fn payoff(mine, theirs) is
   if mine = "C" then (if theirs = "C" then 3 else 0)
   else (if theirs = "C" then 5 else 1)
 
-// One row for each move that was made: who, against whom, in which round, and what they saw.
-relation turn(player, opponent, round: Number, move: String, seen: String)
-
 actor Player(opening) {
   pub state move is opening
   pub state score is 0
   state played is 0
+  // one row for each move: against whom, in which round, and what they saw
+  pub relation turn(opponent, round: Number, move: String, seen: String)
   pub on play(other, remaining) {
     for Player.move(other, seen), remaining > 0 {
       score := score + payoff(move, seen)
       played := played + 1
-      insert turn(self, other, played, move, seen)
+      insert turn(other, played, move, seen)
       if remaining > 1 {
         move := seen
         self <- play(other, remaining - 1)
@@ -47,9 +47,9 @@ spawn @alice is Player("C")
 spawn @bob is Player("D")
 at 1 { @alice <- play(@bob, 6), @bob <- play(@alice, 6) }
 
-rule provoked(p, q, r) if turn(p, q, r, _, _), turn(p, q, s, _, "D"), s < r
-rule niceness_gap(p, q, r) if turn(p, q, r, "D", _), not provoked(p, q, r)
-watch niceness_gap(p, q, r)
+rule provoked(p, q, r) if Player.turn(p, q, r, _, _), Player.turn(p, q, s, _, "D"), s < r
+rule niceness_gap(p, q, r) if Player.turn(p, q, r, "D", _), not provoked(p, q, r)
+show niceness_gap(p, q, r)
 
 test "the same score, and only Bob defected first" {
   expect Player.score(@alice, 15), Player.score(@bob, 15)
@@ -69,31 +69,59 @@ A match only tests a strategy against one opponent. Keep the choice in a functio
 
 ```floor
 // What each strategy does next, having seen these moves of its opponent, oldest first.
-fn choose(strategy, seen) is match strategy {
-  "copy" => if seen = [] then "C" else getOr(last(seen), "C"),
-  "grudge" => if contains(seen, "D") then "D" else "C",
-  "sly" => if len(seen) = 2 then "D" else getOr(last(seen), "C"),
-  _ => "C",
-}
-fact strategy("copy"), strategy("grudge"), strategy("sly")
+fn copy(seen) is seen.last().getOr("C")
+fn grudge(seen) is if seen.contains("D") then "D" else "C"
+fn sly(seen) is if len(seen) = 2 then "D" else copy(seen)
+fact strategy(copy), strategy(grudge), strategy(sly)
 
 // Everything an opponent can have done in fewer than 6 rounds, including nothing yet.
 rule history([]) if true
 rule history([m, ...h]) if history(h), len(h) < 5, m in ["C", "D"]
 
-rule niceness_gap(s, h) if strategy(s), history(h), choose(s, h) = "D", not contains(h, "D")
+rule niceness_gap(s, h) if strategy(s), history(h), s(h) = "D", not contains(h, "D")
 rule nice(s) if strategy(s), not niceness_gap(s, _)
-watch niceness_gap(s, h)
+show niceness_gap(s, h)
 
 test "sly defects unprovoked in round 3, and only there" {
   expect 63 = len([h for history(h)])
-  expect nice("copy"), nice("grudge"), not nice("sly")
-  expect niceness_gap("sly", ["C", "C"])
-  expect 1 = len([h for niceness_gap("sly", h)])
+  expect nice(copy), nice(grudge), not nice(sly)
+  expect niceness_gap(sly, ["C", "C"])
+  expect 1 = len([h for niceness_gap(sly, h)])
 }
 ```
 
-`niceness_gap("sly", ["C", "C"])` is the failing prefix: two rounds of cooperation, then a defection. That is every opponent of fewer than 6 rounds, and says nothing about round 7. The histories double with each round, so this reaches about 15 rounds (1.4 seconds). A search over lists isn't narrowed; only one over whole numbers is.
+`niceness_gap(sly, ["C", "C"])` is the failing prefix: two rounds of cooperation, then a defection. That is every opponent of fewer than 6 rounds, and says nothing about round 7. The histories double with each round, so this reaches about 15 rounds (1.4 seconds). A search over lists isn't narrowed; only one over whole numbers is.
+
+### A tournament
+
+Every strategy against every other, for ten rounds. There are no actors: a row holds what both have played so far, and a rule adds a round.
+
+```floor
+fn copy(theirs) is theirs.last().getOr("C")
+fn grudge(theirs) is if theirs.contains("D") then "D" else "C"
+fn sly(theirs) is if len(theirs) = 2 then "D" else copy(theirs)
+fn mean(_) is "D"
+fact strategy(copy), strategy(grudge), strategy(sly), strategy(mean)
+
+fn payoff("C", "C") is 3
+fn payoff("C", "D") is 0
+fn payoff("D", "C") is 5
+fn payoff(_, _) is 1
+
+rule game(a, b, [], []) if strategy(a), strategy(b)
+rule game(a, b, mine ++ [a(theirs)], theirs ++ [b(mine)]) if
+  game(a, b, mine, theirs), len(mine) < 10
+rule score(a, b, sum(mine.zip(theirs).map(([x, y]) => payoff(x, y)))) if game(a, b, mine, theirs), len(mine) = 10
+rule total(a, sum([s for score(a, b, s)])) if strategy(a)
+rule winner(a) if total(a, s), s = max([t for total(_, t)])
+
+test "copying wins, though it never beats anyone" {
+  expect winner(copy), total(copy, 95), total(grudge, 86), total(sly, 66), total(mean, 52)
+  expect [a for score(copy, a, s), score(a, copy, t), s > t] = []
+}
+```
+
+This is the shortest form of the game, and it shares nothing with [the match between actors](../examples/12-dilemma.floor) but the payoffs. [A smaller core](core.md#what-the-examples-lack) asks how to write it once.
 
 ### A voting rule that passes over the favourite
 
@@ -118,7 +146,7 @@ rule points(p, c, sum([2 - i for rank(p, v, c, i)])) if candidate(p, c)
 rule borda(p, c) if points(p, c, n), n = max([m for points(p, _, m)])
 
 // The Condorcet criterion, for any way to choose: who should have won, and didn't.
-relation condorcet_gap(winner, p, c) if beats_all(p, c), not winner(p, c)
+rule condorcet_gap(winner, p, c) if beats_all(p, c), not winner(p, c)
 
 test "plurality can pass over a candidate who beats everyone" {
   expect prefer("seven", "B", "A", 4), prefer("seven", "B", "C", 5)
@@ -132,6 +160,37 @@ test "plurality can pass over a candidate who beats everyone" {
 A beats nobody and wins, with three first places out of seven. `condorcet_gap` takes any relation that elects someone, so the same property tests both rules. Finding no gap in Borda here is one profile, not a proof: Borda has gaps on others.
 
 `rank(p, v, c, 0)` names the ballot `v`. With `_` in its place, equal ballots would count once.
+
+### The smallest election that goes wrong
+
+The seven ballots above were made up to fail. Listing every election of up to five ballots finds the smallest that does. A profile is a list of orders by number, sorted, so that the same ballots in another order aren't counted again.
+
+```floor
+let orders is [["A", "B", "C"], ["A", "C", "B"], ["B", "A", "C"], ["B", "C", "A"], ["C", "A", "B"], ["C", "B", "A"]]
+fn order(i) is orders.nth(i).getOr([])
+rule profile([]) if true
+rule profile([i, ...rest]) if profile(rest), len(rest) < 5, i in range(0, 6), i <= rest.first().getOr(5)
+
+fn above([x, ...rest], a, b) is if x = a then true else if x = b then false else above(rest, a, b)
+fn above([], _, _) is false
+fn firsts(p, c) is len(p.filter(i => order(i).first() = Some(c)))
+fn prefer(p, a, b) is len(p.filter(i => order(i).above(a, b)))
+
+fact candidate("A"), candidate("B"), candidate("C")
+rule plurality(p, c) if profile(p), candidate(c), forall candidate(d) { firsts(p, c) >= firsts(p, d) }
+rule beats_all(p, c) if profile(p), candidate(c), forall candidate(d), d != c { prefer(p, c, d) > prefer(p, d, c) }
+rule gap(p, c) if beats_all(p, c), not plurality(p, c)
+
+test "five ballots are enough, and four aren't" {
+  expect 462 = len([p for profile(p)])
+  expect 5 = min([len(p) for gap(p, _)])
+  expect gap([0, 0, 3, 5, 5], "B")     // first places: A 2, B 1, C 2
+}
+```
+
+This covers every election of up to five ballots over three candidates, with a tie electing everyone in it. It says nothing about six.
+
+### More support can lose
 
 A property can also compare two elections. More support should never make a winner lose, but in a runoff it can:
 
@@ -215,7 +274,7 @@ So `len([1 for …])` isn't slow, and a word for counting would be for reading, 
 
 ## One row for each world
 
-`without "Ben comes to help"` replays [The Lighthouse](../examples/05-story.floor) without a scene. The other way to ask what if is a column for the world, with every rule carrying it:
+`given { without "Ben comes to help" }` replays [The Lighthouse](../examples/05-story.floor) without a scene. The other way to ask what if is a column for the world, with every rule carrying it:
 
 ```floor
 // The plot of the story, one row for each thing the author makes happen.
@@ -246,9 +305,9 @@ rule told(w, t, c) if account(w, s, c, _), scene_number(t), s <= t
 rule believes(w, t, c, p) if account(w, s, c, first), scene_number(t), s <= t, p = first / (1 + (t - s) / 64), p >= 0.5
 
 rule learns(w, c) if believes(w, _, c, _)
-watch possibly(world, learns, c)
-watch necessarily(world, learns, c)
-watch learns(w, "Dov")
+show possibly(world, learns, c)
+show necessarily(world, learns, c)
+show learns(w, "Dov")
 
 test "what Dov's knowing hangs on" {
   expect learns("nothing", "Dov")
@@ -267,9 +326,9 @@ The test runs the story itself with each of these inputs taken out, and compares
 | Can touch the real world | No | No: rows have no actors, messages or effects |
 | Can be wrong about the story | No | Yes, wherever the model differs from it |
 
-So replaying is right for "was it this scene?", and worlds are for choosing among many. Having both checked against each other is the safeguard. Doing it automatically, so that a program could be read as a model of itself, is an [open question](questions.md#4-what-comes-next).
+So replaying is right for "was it this scene?", and worlds are for choosing among many. Having both checked against each other is the safeguard. Doing it automatically, so that a program could be read as a model of itself, is an open question.
 
-**Finding a scene** is the same question with other worlds. Suppose the third scene isn't written: one person goes somewhere, and Dov has to learn the secret. That is twelve candidates, and the program above needs four more rules:
+**Finding a scene** is the same question with other worlds. A test can [ask it of the story itself](try-many.md#story-which-scene-gets-the-secret-to-dov). As rows it goes like this. Suppose the third scene isn't written: one person goes somewhere, and Dov has to learn the secret. That is twelve candidates, and the program above needs four more rules:
 
 ```floor more
 rule choice([who, to]) if person(who), to in ["village", "harbour", "lighthouse"]
@@ -306,7 +365,7 @@ rule weight(0, a, sum([w for path(a, b, c, w)])) if berth(a)
 rule weight(1, b, sum([w for path(a, b, c, w)])) if berth(b)
 rule weight(2, c, sum([w for path(a, b, c, w)])) if berth(c)
 rule boat(t, x, p) if normalize_by(weight, t, x, p)
-watch boat(2, x, p)
+show boat(2, x, p)
 
 at 1 { insert sighting(2, 3) }
 at 2 { insert sighting(0, 1) }   // news from before the last one

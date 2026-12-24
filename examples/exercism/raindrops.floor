@@ -1,12 +1,12 @@
 // Raindrops: a number divisible by 3 sounds like "Pling", by 5 "Plang", by 7 "Plong".
 
-fn sounds() is [
+let sounds is [
   {factor: 3, sound: "Pling"},
   {factor: 5, sound: "Plang"},
   {factor: 7, sound: "Plong"},
 ]
 
-fn raindrops(n) is match sounds().filter(s => n % s.factor = 0) {
+fn raindrops(n) is match sounds.filter(s => n % s.factor = 0) {
   [] => str(n),
   heard => heard.map(s => s.sound).join(),
 }

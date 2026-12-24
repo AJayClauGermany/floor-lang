@@ -49,28 +49,29 @@ from "lib/dice.floor" use Throw, Player as Thrower
     expect(shows(`relation route(from, to)
 fact route(1, 2)
 fn use(from) is from + 1
-rule back(from, use) if route(use, from)
+rule back(from, to) if route(to, from)
 show use(1)
-watch back(from, use)`)).toEqual(["2"]);
+show back(from, to)`)).toEqual(["2"]);
     expect(rows(`relation use(x)\nrelation from(x)\nfact use(1)\nrule from(use) if use(use)`, "from(x)")).toEqual(["1"]);
   });
 
   it.each(PRESETS.map((p) => [p.id, p] as const))("reads from and use as names in %s too", (_, p) => {
     const ast = DEFAULT_SYNTAX.parse(`relation route(from, to)
-relation use(x)
 relation from(x)
-fact route(1, 2), use(1), from(2)
+fact route(1, 2), A.use(@a, 1), from(2)
 fn import(from) is from + 1
 fn fr(use) is use + 1
-rule back(from, use) if route(use, from), not use(from), from(from)
-rule us(use) if use(use)
+rule back(from, use) if route(use, from), not A.use(_, from), from(from)
+rule us(use) if A.use(_, use)
 relation also = use
 relation use_of(from, use) = route(use, from)
-actor A(from) { state use is from\n pub on from(use) { self <- use(from), let from is use, insert use(from) } }
-when use(from) { @a <- from(from) }
+actor A(from) { state use is from
+ pub relation use(x)
+ pub on from(use) { self <- use(from), let from is use, insert use(from) } }
+when A.use(_, from) { @a <- from(from) }
 spawn @a is A(1)
-never "{from}" if use(from), from(from)
-watch use(from)`);
+never "{from}" if A.use(_, from), from(from)
+show A.use(_, from)`);
     for (const sigils of p.options.lisp ? ["current"] as const : ["current", "explicit"] as const) {
       const s = new Syntax({ ...p.options, sigils });
       if (s.clashes(ast).length) { expect(s.clashes(ast)).toEqual(["import"]); continue; }
@@ -102,8 +103,7 @@ describe("importing from files", () => {
   });
 
   it("brings nothing else into the program's names, and says where it is", () => {
-    const [r] = shows(`from "dice.floor" use roll\nshow side(1)`, { "dice.floor": DICE });
-    expect(r).toContain(`'side' is private to dice.floor. To let other files import it, write 'pub' before its definition there`);
+    expect(problems(`from "dice.floor" use roll\nshow side(1)`, { "dice.floor": DICE })).toContain(`'side' is private to dice.floor. To let other files import it, write 'pub' before its definition there`);
     const prog = compile(`from "dice.floor" use roll`, from({ "dice.floor": DICE }));
     expect(prog.fns.sort()).toEqual(["dice/side", "roll"]);
   });
@@ -124,15 +124,15 @@ pub relation has(item: Number, n: Number)
 pub fact has(1, 10), has(2, 20)
 pub fn f(n) is [n, n + 1].map(item => item * n)
 pub fn g(x) is let n = x + 1 in match [n] { [item] => item + n, _ => 0 }
-pub rule big(item, n) if has(item, n), n > 10
-pub rule sums(s) if s = sum([n for has(item, n)])
-pub rule either(item) if has(item, 10) or has(item, 20)
+pub rule big(thing, m) if has(thing, m), m > 10
+pub rule sums(s) if s = sum([m for has(thing, m)])
+pub rule either(thing) if has(thing, 10) or has(thing, 20)
 pub fn h(x) is n(x) + item(x)
 pub actor Box(item) {
   state n is 0
   pub on add(x) { n := n + x + item, emit out(n) }
 }`;
-    const main = `from "m.floor" use f, g, h, big, sums, either, Box\nshow [f(2), g(1), h(0)]\nspawn @b is Box(5)\nat 1 { @b <- add(1) }\nat 2 { @b <- add(1) }`;
+    const main = `from "m.floor" use f, g, h, big, sums, either, Box\nfn thing(x) is 5\nlet m is 3\nshow [f(2), g(1), h(0)]\nspawn @b is Box(5)\nat 1 { @b <- add(1) }\nat 2 { @b <- add(1) }`;
     const rt = run(main, { "m.floor": file });
     expect(rt.shows[0].text).toBe("[[4, 6], 4, 2000]");
     const q = (s: string) => rt.query(s).rows.map((r) => r.map(show).join(" ")).sort();
@@ -194,12 +194,12 @@ pub relation edge(a, b)
 pub fact edge(1, 2), edge(2, 3)
 pub relation link = edge
 pub relation back(b, a) = edge(a, b)
-pub relation reach(r: Relation, x, y) if r(x, y)
-pub relation reach(r, x, z) if reach(r, x, y), r(y, z)
+pub rule reach(r: Relation, x, y) if r(x, y)
+pub rule reach(r, x, z) if reach(r, x, y), r(y, z)
 pub rule far(edge, y) if reach(link, edge, y)
 pub rule closed(a, b) if closure(edge, a, b)`;
     const main = `from "g.floor" use price, reach, back, far, closed
-relation closure(x) if own(x)
+rule closure(x) if own(x)
 fact own(1), own(2)
 relation next(a, b)
 fact next(7, 8), next(8, 9)
@@ -238,7 +238,7 @@ rule chain(a, b) if reach(next, a, b)`;
   });
 
   it("runs only the program: an import never brings actors, ticks, reactions, checks or tests", () => {
-    const file = `pub fn f(x) is x\npub actor A() { pub on go() { emit print("no") } }\nspawn @a is A()\nat 1 { @a <- go() }\nshow 1\npub relation p(x)\npub fact p(1)\nnever "no" if p(1)\nwhen p(x) { emit print("no") }\nwatch p(x)\ntest "t" { expect p(2) }`;
+    const file = `pub fn f(x) is x\npub actor A() { pub on go() { emit print("no") } }\nspawn @a is A()\nat 1 { @a <- go() }\nshow 1\npub relation p(x)\npub fact p(1)\nnever "no" if p(1)\nwhen p(x) { emit print("no") }\nshow p(x)\ntest "t" { expect p(2) }`;
     const rt = run(`from "a.floor" use f, A, p`, { "a.floor": file });
     expect(rt.shows).toEqual([]);
     expect(rt.history.flatMap((r) => [...r.effects, ...r.violations])).toEqual([]);
@@ -294,7 +294,7 @@ describe("problems with imports", () => {
   });
 
   it("says where a library's name is when a program uses it without importing it", () => {
-    expect(shows("show roll(6, 1)")[0]).toContain("It is in unstable_random. To import it: from unstable_random use roll");
+    expect(problems("show roll(6, 1)")).toContain("It is in unstable_random. To import it: from unstable_random use roll");
     expect(problems("rule r(x) if x = roll(6, 1), chance(1, y)")).toContain("To import it: from unstable_random use");
   });
 });
@@ -354,7 +354,7 @@ rule mean(m) if m = range(0, 8000).map(i => uniform(i)).avg()`);
   });
 
   it("takes any value as a seed but a function, whatever its file was called", () => {
-    const file = `${R}pub type Coin is Penny\npub fn toss(x) is roll(1000000, Penny)`;
+    const file = `${R}pub type Coin is | Penny\npub fn toss(x) is roll(1000000, Penny)`;
     expect(shows(`from "a.floor" use toss\nshow toss(1)`, { "a.floor": file })).toEqual(shows(`from "b.floor" use toss, Coin\nshow toss(1)`, { "b.floor": file }));
     expect(shows(`${R}show roll(6, [1, x => x])`)[0]).toContain("A seed can't be or hold a function");
   });
@@ -379,7 +379,7 @@ describe("the examples and tools", () => {
   it.each([
     [["examples/14-imports/main.floor", "--env", "none"], 'name="Cy" n=31'],
     [["examples/11-relations.floor", "--env", "none"], "To import it: from unstable_relations use"],
-    [["--env", "unstable_relations,unstable_lists,unstable_math", "examples/11-relations.floor"], "watch "],
+    [["--env", "unstable_relations,unstable_lists,unstable_math", "examples/11-relations.floor"], "show "],
     [["examples/14-imports/main.floor", "--env", "nope"], "which is not a library"],
   ])("runs with the libraries --env names in scope: %j", (args, out) => {
     expect(cli(...args)).toContain(out);

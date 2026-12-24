@@ -12,7 +12,7 @@ import { lowerScope } from "../experiments/scoped.ts";
 // Each behaviour the roadmap asks for is checked in every approach that can express it, and
 // the approaches are checked against each other and against plain enumeration.
 
-const SQUARE = "relation square(x) => x * x\n";
+const SQUARE = "fn square(x) is x * x\n";
 const rows = (rt: Runtime, q: string, tick?: number) => rt.query(q, tick).rows.map((r) => r.map(show).join(" ")).sort();
 const tuples = (vs: Val[][]) => vs.map((v) => v.join(" ")).sort();
 /** Approach 2: lower a scope, run it, and read its observations. */
@@ -30,7 +30,7 @@ const sub = (a: Val, b: Val) => (a as number) - (b as number);
 
 describe("one choice, used again, is the same choice", () => {
   it("x - x is 0 in every approach", () => {
-    const q = Floor.run(SQUARE + "relation root(x) if square(x, 16)\nrelation shared(d) if root(x), d = x - x");
+    const q = Floor.run(SQUARE + "rule root(x) if square(x, 16)\nrule shared(d) if root(x), d = x - x");
     expect(rows(q, "shared(d)")).toEqual(["0"]);
     const s = scoped("let x where square(x, 16)\nlet y = x\nlet d = x - y\nobserve d");
     expect(s.observed(0)).toEqual(["0"]);
@@ -41,7 +41,7 @@ describe("one choice, used again, is the same choice", () => {
   });
 
   it("separately introduced choices vary independently", () => {
-    const q = Floor.run(SQUARE + "relation root(x) if square(x, 16)\nrelation independent(d) if root(x), root(y), d = x - y");
+    const q = Floor.run(SQUARE + "rule root(x) if square(x, 16)\nrule independent(d) if root(x), root(y), d = x - y");
     expect(rows(q, "independent(d)")).toEqual(["-8", "0", "8"]);
     const s = scoped("let x where square(x, 16)\nlet y where square(y, 16)\nlet d = x - y\nobserve d");
     expect(s.observed(0)).toEqual(["-8", "0", "8"]);
@@ -76,7 +76,7 @@ describe("projection waits until something is observed", () => {
     // observing y did not lose x and z: a later question about them still has both
     expect(w.observe([x]).values).toEqual([-4, 4]);
     // the same as the rows of experiment D's paired(x, y)
-    const q = Floor.run(SQUARE + "relation root(x) if square(x, 16)\nrelation paired(x, y) if root(x), y = abs(x)");
+    const q = Floor.run(SQUARE + "rule root(x) if square(x, 16)\nrule paired(x, y) if root(x), y = abs(x)");
     expect(rows(q, "paired(x, y)")).toEqual(tuples(w.assignments([x, y])));
   });
 
@@ -182,7 +182,7 @@ describe("effects need one value", () => {
     expect(single(w.observe([x]))).toBeUndefined();
     expect(whyNotSingle(w.observe([x]))).toBe("2 alternatives: collect, reduce or iterate over them explicitly");
     // today, a reaction is an explicit iteration: one effect per answer, by choice of the programmer
-    const rt = Floor.run(SQUARE + "relation root(x) if square(x, 16)\nwhen root(x) { emit print(\"root {x}\") }");
+    const rt = Floor.run(SQUARE + "rule root(x) if square(x, 16)\nwhen root(x) { emit print(\"root {x}\") }");
     expect(rt.history[0].effects.map((e) => e.args[0])).toEqual(["root -4", "root 4"]);
   });
 });
@@ -194,7 +194,7 @@ describe("ordinary values keep their meaning", () => {
     const fact = (n: number): number => (n <= 1 ? 1 : n * fact(n - 1));
     expect(w.observe([w.lift((a) => fact(a as number), w.choose({ values: [3, 4] }))]).values).toEqual([6, 24]);
     // an explicit collection is a list with one element per binding, as before
-    const rt = Floor.run(SQUARE + "relation root(x) if square(x, 16)");
+    const rt = Floor.run(SQUARE + "rule root(x) if square(x, 16)");
     expect(show(rt.evalExpr("[abs(x) for root(x)]"))).toBe("[4, 4]");
     expect(show(rt.evalExpr("sqrt(16)"))).toBe("4");
   });
@@ -236,7 +236,7 @@ describe("alternatives without listing them", () => {
 describe("the scoped notation", () => {
   it("lowers into one ordinary rule, and refuses to rebind a name", () => {
     const low = lowerScope("let x where square(x, 16)\nlet y = abs(x)\nobserve y");
-    expect(low.source).toBe("relation scope(x, y) if square(x, 16), y = (abs(x))\nrelation scope_observe_1(y) if scope(_, y)");
+    expect(low.source).toBe("rule scope(x, y) if square(x, 16), y = (abs(x))\nrule scope_observe_1(y) if scope(_, y)");
     expect(() => lowerScope("let x where square(x, 16)\nlet x where square(x, 9)")).toThrow(/already bound/);
   });
 

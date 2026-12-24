@@ -13,7 +13,6 @@
 //   npm run floor -- examples/06-effects.floor --effects
 
 relation book(title: String key, author: String)
-relation loan(title: String key, who: String, due: Number)
 fact book("Dune", "Herbert"), book("Emma", "Austen"), book("Ubik", "Dick")
 
 // pure: the same inputs always give the same output. `pub` offers it to a host.
@@ -21,21 +20,24 @@ pub fn fee(days_late: Number): Number is max(0, days_late) * 2
 
 // reads: a function that reads facts says so. Rules, reactions and handlers
 // can call it; a pure function can't.
-fn loans_of(who) ! reads is len([t for loan(t, who, _)])
-pub fn available(title) ! reads is book[title] != None and loan[title] = None
+fn loans_of(who) ! reads is len([t for Desk.loan(_, t, who, _)])
+pub fn available(title) ! reads is book[title] != None and Desk.loan[@desk, title] = None
 
 // time: so does a function that reads the clock. Rules can't call it (they
 // read the clock as a relation, now(t)); handlers and reactions can.
 fn due_date() ! time is now + 3
 
-rule overdue(who, title, days) if loan(title, who, due), now(t), t > due, days = t - due
-rule busy_reader(who) if loan(_, who, _), loans_of(who) >= 2
+rule overdue(who, title, days) if Desk.loan(_, title, who, due), now(t), t > due, days = t - due
+rule busy_reader(who) if Desk.loan(_, _, who, _), loans_of(who) >= 2
 
 // changes: only handlers change facts. These say which effects they use;
 // an `insert` in a handler declared `! reads, emits` would be an error.
 actor Desk() {
+  pub relation loan(title: String key, who: String, due: Number)
   pub on lend(title: String, who: String) ! reads, time, writes, emits {
-    if available(title) {
+    // loan[title], not available(title), which gives what held when the tick
+    // began. This sees what the last message in this tick did.
+    if book[title] != None and loan[title] = None {
       insert loan(title, who, due_date())
       emit print("{who} borrows {title}, due at tick {due_date()}")
     } else {
@@ -57,8 +59,8 @@ when overdue(who, title, 1) {
   emit print("Reminder for {who}: {title} is overdue")
 }
 
-watch loan(title, who, due)
-watch busy_reader(who)
+show Desk.loan(_, title, who, due)
+show busy_reader(who)
 
 at 1 { @desk <- lend("Dune", "Ana") }
 at 2 {
@@ -67,8 +69,13 @@ at 2 {
 }
 at 7 { @desk <- give_back("Dune") }
 
+test "two ask for Dune in one tick, and the first gets it" {
+  at 1 { @desk <- lend("Dune", "Ana"), @desk <- lend("Dune", "Ben") }
+  expect Desk.loan(_, "Dune", "Ana", _) at 1
+  expect not available("Dune") at 1
+}
 test "Dune is lent to one reader at a time" {
-  expect loan("Dune", "Ana", _) at 2
-  expect not loan("Dune", "Ben", _)
+  expect Desk.loan(_, "Dune", "Ana", _) at 2
+  expect not Desk.loan(_, "Dune", "Ben", _)
   expect busy_reader("Ana") at 3
 }

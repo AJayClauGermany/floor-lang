@@ -3,6 +3,7 @@
 actor Account() {
   pub state open is false
   pub state balance is 0
+  pub relation refused(why, tick)
 
   pub on open_up() if open { self <- refuse("account already open") }
   pub on open_up() { open := true, balance := 0 }
@@ -19,19 +20,21 @@ actor Account() {
     else "amount must be greater than 0"
   ) }
 
-  on refuse(why) { insert refused(self, why, now) }
+  on refuse(why) { insert refused(why, now) }
 }
-relation refused(account, why, tick)
 
 spawn @ana is Account()
-spawn @ben is Account()
-scene "Ana saves" { @ana <- open_up(), @ana <- deposit(100), @ana <- withdraw(30) }
-scene "Ana overdraws" { @ana <- withdraw(500) }
-scene "Ben forgets to open his" { @ben <- deposit(50) }
 
-test "accounts" {
-  expect Account.balance(@ana, 70) at "Ana saves"
+test "keeps what is saved" {
+  at 1 { @ana <- open_up(), @ana <- deposit(100), @ana <- withdraw(30) }
   expect Account.balance(@ana, 70)
-  expect refused(@ana, "amount must be less than balance", _)
-  expect refused(@ben, "account not open", _)
+}
+test "refuses to overdraw" {
+  at 1 { @ana <- open_up(), @ana <- deposit(100), @ana <- withdraw(500) }
+  expect Account.balance(@ana, 100)
+  expect Account.refused(@ana, "amount must be less than balance", _)
+}
+test "refuses a deposit before it is open" {
+  at 1 { @ana <- deposit(50) }
+  expect Account.refused(@ana, "account not open", _)
 }

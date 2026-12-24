@@ -41,7 +41,7 @@ export function inSyntax(syntax: Syntax, src: string, kind: "program" | "query" 
   const D = DEFAULT_SYNTAX;
   switch (kind) {
     case "program": return tryConv(() => convert(src, D, syntax).trimEnd(), src);
-    case "query": return tryConv(() => syntax.printQuery(D.parseQuery(src)), src);
+    case "query": return tryConv(() => syntax.printQuery(D.parseQuestion(src)), src);
     case "expr": return tryConv(() => syntax.printExpr(D.parseExpr(src)), src);
     case "stmts": return tryConv(() => syntax.printStmts(D.parseStmts(src)), src);
     case "why": {
@@ -93,8 +93,6 @@ export interface Ctx {
   /** Lines typed into the console. */
   typed: string[];
   lookedUp(rel: string): boolean;
-  /** The id of the chosen syntax preset ("custom" for a mix). */
-  syntaxName: string;
 }
 
 export function makeCtx(prog: CompiledProgram | null, rt: Runtime | null, ok: boolean, typed: string[], syntax: Syntax): Ctx {
@@ -131,7 +129,6 @@ export function makeCtx(prog: CompiledProgram | null, rt: Runtime | null, ok: bo
         return e.k === "lookup" && e.rel === rel;
       } catch { return false; }
     }),
-    syntaxName: syntax.name,
   };
 }
 
@@ -352,14 +349,14 @@ ${f.code(`rule ancestor(a, d) if parent(a, d)
 rule ancestor(a, d) if parent(a, m), ancestor(m, d)`)}
 <p>Floor keeps applying them until nothing new appears, and this always finishes.</p>
 <p>A rule's body is a <em>query</em>, like ${f.q("parent(a, m), ancestor(m, d)")}. It asks for every combination of values that makes it true. Put a constant in any position, and a variable in the others, so one relation answers questions in every direction: ${f.q(`ancestor("Ada", d)`)} or ${f.q(`ancestor(a, "Eve")`)}.</p>
-<p>${f.kw("watch")} keeps a query's answer in the ${f.tab("watches", "Watches")} tab. The <strong>console</strong> under the Output runs a query once.</p>`,
+<p>${f.kw("show")} keeps a query's answer in the ${f.tab("watches", "Shown")} tab. The <strong>console</strong> under the Output runs a query once.</p>`,
     code: `fact parent("Ada", "Ben"), parent("Ada", "Cleo")
 fact parent("Ben", "Dan"), parent("Cleo", "Eve"), parent("Eve", "Finn")
 
 rule ancestor(a, d) if parent(a, d)
 rule ancestor(a, d) if parent(a, m), ancestor(m, d)
 
-watch ancestor("Ada", descendant)
+show ancestor("Ada", descendant)
 `,
     tasks: [
       {
@@ -368,12 +365,12 @@ watch ancestor("Ada", descendant)
         answer: [{ console: `ancestor(who, "Finn")` }],
       },
       {
-        text: (f) => `Add a second ${f.kw("watch")}, for every pair of ancestor and descendant.`,
+        text: (f) => `Add a second ${f.kw("show")}, for every pair of ancestor and descendant.`,
         check: (c) => c.watches >= 2,
-        answer: [{ add: `watch ancestor(a, d)` }],
+        answer: [{ add: `show ancestor(a, d)` }],
       },
       {
-        text: (f) => `Ask <em>why</em> Ada is Finn's ancestor: type ${f.console(`why ancestor("Ada", "Finn")`, "why")}, or click a row in the Watches tab. The ${f.tab("why", "Why")} tab shows the rule, the values of its variables, and the facts it used, all the way down.`,
+        text: (f) => `Ask <em>why</em> Ada is Finn's ancestor: type ${f.console(`why ancestor("Ada", "Finn")`, "why")}, or click a row in the Shown tab. The ${f.tab("why", "Why")} tab shows the rule, the values of its variables, and the facts it used, all the way down.`,
         check: (c) => typedQuery(c, "ancestor", true),
         answer: [{ console: `why ancestor("Ada", "Finn")`, kind: "why" }],
       },
@@ -468,18 +465,19 @@ rule big(c) if Counter.count(c, n), n >= 10
 <p>Everything that happens, happens in a tick. In each one:</p>
 <ol class="steps">
   <li><code>at</code> blocks for this tick run.</li>
-  <li>Messages are delivered. Each handler sees the world as it was at the start of the tick.</li>
+  <li>Messages are delivered. Each handler sees the world as it was at the start of the tick, and what is its actor's own as the last message left it.</li>
   <li>All the changes are applied together: state, ${f.kw("insert")}ed and ${f.kw("retract")}d facts.</li>
   <li>Rules are brought up to date.</li>
   <li>Messages sent during the tick wait for the <em>next</em> one.</li>
 </ol>
-<p>So two players hitting a ball back and forth take one tick per hit. ${f.kw("insert")} adds a fact (here, which player hit the ball, and when: ${f.kw("now")} is the current tick). ${f.kw("emit")} sends something to the outside world; the playground prints it in the Output.</p>
+<p>So two players hitting a ball back and forth take one tick per hit. ${f.kw("insert")} adds a row to a table of the actor's own (here, each player's hits, and when: ${f.kw("now")} is the current tick). Rules read it as ${f.q("Player.hit(p, t)")}, with the player first. ${f.kw("emit")} sends something to the outside world; the playground prints it in the Output.</p>
 <p>Click a tick in the timeline: the ${f.tab("tick", "Tick")} tab lists the messages it delivered and what changed.</p>`,
     code: `actor Player(name) {
   pub state hits is 0
+  pub relation hit(tick)
   pub on ball(from, n) {
     hits := hits + 1
-    insert hit(self, now)
+    insert hit(now)
     emit print("{name} hits the ball ({n})")
     if n < 5 { from <- ball(self, n + 1) }
   }
@@ -493,8 +491,8 @@ at 1 "Serve" { @ben <- ball(@ana, 1) }
     tasks: [
       { text: () => `Step through ticks 1 to 5. Each tick delivers one message, and each message sends the next one.` },
       {
-        text: (f) => `Serve again at tick 10, this time from Ben to Ana. ${f.e("len([t for hit(p, t)])")} becomes 10.`,
-        check: (c) => n(c.value("len([t for hit(p, t)])")) === 10,
+        text: (f) => `Serve again at tick 10, this time from Ben to Ana. ${f.e("len([t for Player.hit(p, t)])")} becomes 10.`,
+        check: (c) => n(c.value("len([t for Player.hit(p, t)])")) === 10,
         answer: [{ add: `at 10 "Second serve" { @ana <- ball(@ben, 1) }` }],
       },
       {
@@ -587,13 +585,14 @@ at 3 { @acct <- withdraw(5) }
     tab: "state",
     body: (f) => `
 <p>A ${f.kw("rel")} declaration names a relation's columns, and can say what each one holds:</p>
-${f.code("relation stock(item: String key, qty: Number)")}
+${f.code("relation price(item: String key, cents: Number)")}
+<p>Inside an actor it is a table of the actor's own, as <code>stock</code> is here. Only the shop can change it, and rules read it as ${f.q("Shop.stock(s, item, qty)")}, with the shop first. Facts outside actors are the <em>world</em>: every actor can read them, and none can change them.</p>
 <p>Types are optional. Floor infers them anyway (the State tab shows them under the column names), but a declared one is checked strictly.</p>
-<p>${f.kw("key")} means one row per item. Inserting a row for an item that is already there replaces it, so the table works like a dictionary. ${f.e(`stock["apple"]`)} looks a row up: ${f.e("Some(3)")}, or ${f.e("None")} if there is none. Use ${f.e(`stock["apple"].getOr(0)`)} to give a default.</p>`,
-    code: `relation stock(item: String key, qty: Number)
-fact stock("apple", 3), stock("pear", 1)
+<p>${f.kw("key")} means one row per item. Inserting a row for an item that is already there replaces it, so the table works like a dictionary. ${f.e(`Shop.stock[@shop, "apple"]`)} looks a row up: ${f.e("Some(3)")}, or ${f.e("None")} if there is none. Use ${f.e(`Shop.stock[@shop, "apple"].getOr(0)`)} to give a default.</p>`,
+    code: `fact Shop.stock(@shop, "apple", 3), Shop.stock(@shop, "pear", 1)
 
 actor Shop() {
+  pub relation stock(item: String key, qty: Number)
   pub on sell(item: String) {
     let q is stock[item].getOr(0)
     if q > 0 { insert stock(item, q - 1) } else { emit print("Out of {item}") }
@@ -606,13 +605,13 @@ at 2 { @shop <- sell("pear") }
 `,
     tasks: [
       {
-        text: (f) => `Look up the apples in the console: ${f.console(`stock["apple"]`, "expr")}.`,
-        check: (c) => c.lookedUp("stock"),
-        answer: [{ console: `stock["apple"]`, kind: "expr" }],
+        text: (f) => `Look up the apples in the console: ${f.console(`Shop.stock[@shop, "apple"]`, "expr")}.`,
+        check: (c) => c.lookedUp("Shop.stock"),
+        answer: [{ console: `Shop.stock[@shop, "apple"]`, kind: "expr" }],
       },
       {
         text: () => `Sell two apples, at ticks 3 and 4. The apple row is replaced each time: <code>3</code>, then <code>2</code>, then <code>1</code>.`,
-        check: (c) => c.has(`stock("apple", 1)`),
+        check: (c) => c.has(`Shop.stock(@shop, "apple", 1)`),
         answer: [{ add: `at 3 { @shop <- sell("apple") }\nat 4 { @shop <- sell("apple") }` }],
       },
       { text: (f) => `Try sending a number instead of a name: ${f.s("@shop <- sell(5)")}. The message is <em>refused</em>, because the handler says <code>item: String</code>.` },
@@ -629,9 +628,9 @@ at 2 { @shop <- sell("pear") }
 <table class="effects">
   <tr><th>Place</th><th>May</th></tr>
   <tr><td>${f.kw("fn")}</td><td>compute a value, nothing else</td></tr>
-  <tr><td>${f.kw("rule")}, ${f.kw("never")}, ${f.kw("watch")}</td><td>+ read facts</td></tr>
+  <tr><td>${f.kw("rule")}, ${f.kw("never")}, ${f.kw("show")}</td><td>+ read facts</td></tr>
   <tr><td>${f.kw("when")}, the console</td><td>+ send messages and emit</td></tr>
-  <tr><td>${f.kw("on")} (handlers), <code>at</code></td><td>+ change facts and state</td></tr>
+  <tr><td>${f.kw("on")} (handlers), <code>at</code></td><td>+ change the actor's own state and tables (<code>at</code>: any facts)</td></tr>
 </table>
 <p>This program doesn't run: <code>loans_of</code> reads a relation, and functions are pure unless they say otherwise. Read the error above the inspector.</p>`,
     code: `relation loan(title, who)
@@ -659,8 +658,9 @@ rule busy(who) if loan(_, who), loans_of(who) >= 2
 <p>A ${f.kw("test")} block makes claims about the program's timeline, and the ${f.tab("tests", "Tests")} tab checks them as you type.</p>
 <ul>
   <li>${f.kw("expect")} checks that a query holds at the last tick. Add ${f.kw("not")} to check that it has no answer there.</li>
-  <li>Add <code>at N</code> to check tick N, or <code>by N</code> for any tick up to N.</li>
-  <li>${f.kw("without")} checks a run of the program <em>without</em> the inputs at a given tick: "what if this never happened?"</li>
+  <li>Add <code>at 3</code> to check tick 3, or <code>at t</code> to ask <em>when</em>: <code>t</code> is a name like any other.</li>
+  <li>${f.kw("given")} after a query asks it in another world: the program runs again, with what is in the braces. <code>given { without at 2 }</code> asks "what if this never happened?" The console under the editor takes such a question too.</li>
+  <li>A test can also have a setup of its own: facts, actors and <code>at</code> blocks inside it are there for that test only.</li>
 </ul>`,
     code: `actor Counter(name) {
   pub state count is 0
@@ -690,44 +690,21 @@ test "the clicks add up" {
         }],
       },
       {
-        text: (f) => `Add a test that uses ${f.kw("without")}: without tick 2, the count ends at 1.`,
-        check: (c) => !!c.tests()?.every((t) => t.passed) && (c.tests() ?? []).some((t) => t.expects.some((e) => e.without.length > 0)),
+        text: (f) => `Add a test that uses ${f.kw("given")}: in a world without tick 2, the count ends at 1.`,
+        check: (c) => !!c.tests()?.every((t) => t.passed) && (c.tests() ?? []).some((t) => t.expects.some((e) => e.without.length > 0 || e.elsewhere)),
         answer: [{ add: `test "tick 2 matters" {
-  without at 2 {
-    expect Counter.count(@clicks, 1)
-  }
+  expect Counter.count(@clicks, 1) given { without at 2 }
 }` }],
       },
-    ],
-  },
-  {
-    id: "syntax",
-    part: "more",
-    title: "Syntax is a choice",
-    tab: "syntax",
-    body: (f) => `
-<p>What a Floor program means is kept apart from how it is written. The ${f.tab("syntax", "Syntax")} tab rewrites your code in another notation: like Lisp, Python, JavaScript, Ruby, Haskell, or the original Floor with Prolog-style rules. Lisp uses fixed notation; the other presets let you change one feature at a time. Floor checks the rewritten program is the same program.</p>
-<p>The tutorial follows your choice: every code sample in it, and every lesson's code, is shown in the syntax you pick. You are reading the <strong>${esc(f.syntax.name === "custom" ? "custom" : f.syntax.name)}</strong> syntax now.</p>`,
-    code: `type Mood is Calm | Angry(at)
-
-actor Person(name) {
-  pub state mood is Calm
-  pub on insult(by) { mood := Angry(by) }
-}
-spawn @ana is Person("Ana")
-spawn @ben is Person("Ben")
-
-rule angry_at(a, b) if Person.mood(a, Angry(b))
-when angry_at(a, b) { emit print("{a} is angry at {b}") }
-
-at 1 { @ana <- insult(@ben) }
-`,
-    tasks: [
       {
-        text: () => `Pick another starting point in the Syntax tab, and see how the code and this lesson change.`,
-        check: (c) => c.syntaxName !== "recommended",
+        text: (f) => `Now one with its own setup: inside a test, ${f.kw("spawn")} a counter called <code>@taps</code>, send it <code>add(3)</code> at tick 1, and expect <code>3</code>. The program itself stays as it was.`,
+        check: (c) => !!c.tests()?.every((t) => t.passed) && (c.tests() ?? []).some((t) => t.expects.some((e) => e.src.includes("@taps"))) && !c.has(`Counter.count(@taps, n)`),
+        answer: [{ add: `test "a counter of its own" {
+  spawn @taps is Counter("taps")
+  at 1 { @taps <- add(3) }
+  expect Counter.count(@taps, 3)
+}` }],
       },
-      { text: () => `Go back to any earlier lesson: it is shown in the new syntax too. Switch back to <strong>Recommended</strong> whenever you like.` },
     ],
   },
   {
@@ -745,9 +722,10 @@ fn hear(mood, news) is if news = "storm" then Worried else mood
 actor Villager(name) {
   pub state place is "{name}'s house"
   pub state mood is Calm
+  pub relation knows(news)
   pub on go(to) { place := to }
   pub on learn(news) {
-    insert knows(self, news)
+    insert knows(news)
     mood := hear(mood, news)
   }
 }
@@ -757,17 +735,17 @@ spawn @cy is Villager("Cy")
 
 rule together(a, b) if Villager.place(a, p), Villager.place(b, p), a != b
 
-when together(a, b), knows(a, news), not knows(b, news) { b <- learn(news) }
+when together(a, b), Villager.knows(a, news), not Villager.knows(b, news) { b <- learn(news) }
 
 at 1 "Ana hears the forecast" { @ana <- learn("storm") }
 at 2 "Market day" { @ana <- go("market")  @ben <- go("market") }
 at 4 "Ben visits Cy" { @ben <- go("Cy's house") }
 
-watch Villager.mood(who, Worried)
+show Villager.mood(who, Worried)
 `,
     tasks: [
       {
-        text: () => `Watch the rumour spread in the Watches tab: Ana at tick 1, Ben at tick 3, Cy at tick 5.`,
+        text: () => `Watch the rumour spread in the Shown tab: Ana at tick 1, Ben at tick 3, Cy at tick 5.`,
       },
       {
         text: () => `Delete the market scene (tick 2). Neither Ben nor Cy ever hears, and the timeline shows which ticks your edit changed.`,
@@ -794,7 +772,7 @@ export function answerText(a: Answer, syntax: Syntax): { kind: "add" | "console"
 export function runSource(src: string, syntax: Syntax, typed: string[] = []): Ctx {
   let prog: CompiledProgram | null = null, rt: Runtime | null = null, ok = true;
   try {
-    prog = compile(src, { syntax });
+    prog = compile(src, { syntax, effects: "listed" });
     rt = new Runtime(prog);
     rt.run(200);
     if (rt.history.some((r) => r.errors.length)) ok = false;

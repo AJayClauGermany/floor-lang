@@ -1,20 +1,18 @@
 // Connect: on a board of hexagons, O joins the top to the bottom and X the left to the right.
 
-fn numbered(xs) is zip(range(1, len(xs) + 1), xs)
-
 relation board(name, rows)
 rule stone(b, row, column, player) if
   board(b, rows),
-  [row, line] in numbered(rows),
-  [column, player] in numbered(line.split(" ").filter(c => c != ""))
+  [row, line] in rows.numbered(1),
+  [column, player] in line.split(" ").filter(c => c != "").numbered(1)
 
-fn touching() is [[0, 1], [0, -1], [1, 0], [-1, 0], [1, -1], [-1, 1]]
+let touching is [[0, 1], [0, -1], [1, 0], [-1, 0], [1, -1], [-1, 1]]
 
 // The stones each player has joined to their first side.
 rule joined(b, "O", 1, column) if stone(b, 1, column, "O")
 rule joined(b, "X", row, 1) if stone(b, row, 1, "X")
 rule joined(b, player, row + r, column + c) if
-  joined(b, player, row, column), [r, c] in touching(), stone(b, row + r, column + c, player)
+  joined(b, player, row, column), [r, c] in touching, stone(b, row + r, column + c, player)
 
 rule winner(b, "O") if joined(b, "O", row, _), not stone(b, row + 1, _, _)
 rule winner(b, "X") if joined(b, "X", _, column), not stone(b, _, column + 1, _)

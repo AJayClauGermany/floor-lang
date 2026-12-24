@@ -92,10 +92,13 @@ export class Elimination {
 
   private total(env: Env, ctx: Ctx): number {
     const { interp } = this, base = ctx.db!;
-    if (!this.follows.every((f) => decides(base.get(f.rel), f)) || !this.numbers.every((n) => numeric(base.get(n.rel), n.col))) throw DECLINE;
+    // in a handler, a table may be read as everyone sees it or as the actor has left it
+    const all = (rel: string, ok: (set: TupleSet | undefined) => boolean) => ok(base.get(rel)) && (!base.own || ok(base.own(rel)));
+    if (!this.follows.every((f) => all(f.rel, (set) => decides(set, f))) || !this.numbers.every((n) => all(n.rel, (set) => numeric(set, n.col)))) throw DECLINE;
     const tables = new Map<string, TupleSet>();
     const db: DbView = {
       get: (rel) => tables.get(rel) ?? base.get(rel),
+      own: base.own && ((rel) => base.own!(rel)),
       negGet: base.negGet && ((rel) => base.negGet!(rel)),
       flipped: base.flipped,
     };

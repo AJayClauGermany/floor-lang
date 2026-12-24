@@ -9,7 +9,7 @@ Floor combines **functional**, **logic**, **object-oriented** and **reactive** p
 | Functional | The maths, and the glue | Immutable values, pure functions, algebraic data types, pattern matching, method-style call chains, closures | Laziness; functions that read state or time |
 | Logic | State and knowledge | Facts in relations, Datalog-style rules, aggregation (stratified), negation (well-founded through cycles), queries in any direction, functions as relations that run backwards ([equations](docs/equations.md)), rules that take relations, and a library of them ([relations](docs/language.md#relations-that-take-relations)) | Prolog's cut, clause order, assert/retract during search |
 | Object-oriented | Boundaries and side effects | Actors with encapsulated state, message passing, interfaces, polymorphism | Shared mutable fields, inheritance, object graphs as the data model |
-| Reactive | Time | Ticks, automatic re-derivation, edge-triggered `when` reactions, watches as signals | Callbacks and observers that run mid-update |
+| Reactive | Time | Ticks, automatic re-derivation, edge-triggered `when` reactions, live queries as signals | Callbacks and observers that run mid-update |
 
 [Floor defines observable behaviour, not a runtime architecture](docs/purpose.md#language-and-runtime). A runtime chooses how to store tables, schedule actors and track dependencies. The prototype uses an incremental reactive core.
 
@@ -28,11 +28,10 @@ Floor combines **functional**, **logic**, **object-oriented** and **reactive** p
 
 Floor has two kinds of objects: **records** are immutable values, and **actors** own state that can change between ticks. In the [story example](examples/05-story.floor), characters are actors and their eyewitness reports are records.
 
-In **Recommended**, the default syntax, `is` introduces a definition, `=` tests equality or asks a query to find matching values, and `:=` updates an actor's state. Older code still works: `=` is accepted in definitions and `==` is an alias for `=` in expressions and queries.
+`is` introduces a definition, `=` tests equality or asks a query to find matching values, and `:=` updates an actor's state. Older code still works: `=` is accepted in definitions and `==` is an alias for `=` in expressions and queries.
 
 <!--
 ```floor
-relation died(c, t)
 spawn @ben is Character("Ben")
 ```
 -->
@@ -41,7 +40,7 @@ spawn @ben is Character("Ben")
 type Mood is Calm | Afraid | Angry(at) | Grieving(whom)
 type Event is Storm | Threat(by) | Kindness(by) | Loss(of)
 record Report(weight: Number, heard: Number)
-relation fade(p: Number, age: Number): Number => p / (1 + age / 64)
+fn fade(p: Number, age: Number): Number is p / (1 + age / 64)
 
 // Functional: a plot event is a pure function from one mood to the next.
 fn feel(mood, event) is match event {
@@ -51,35 +50,38 @@ fn feel(mood, event) is match event {
   Loss(of) => Grieving(of),
 }
 
-// Actors own transitions. Reports are immutable values.
+// Actors own their state and their tables. Reports are immutable values.
 actor Character(pub name) {
   pub state mood is Calm
   pub state place is "village"
-  pub on go(to) { place := to  insert went(self, to, now) }
-  pub on experience(event) => { mood: feel(mood, event) }
-  pub on learn(secret, teller, p: Number) { insert evidence(self, secret, Report(p, now)) }
+  pub relation went(place, tick)
+  pub relation died(tick)
+  pub relation evidence(secret, account)
+  pub on go(to) { place := to  insert went(to, now) }
+  pub on experience(event) { mood := feel(mood, event) }
+  pub on learn(secret, teller, p: Number) { insert evidence(secret, Report(p, now)) }
 }
 
 // Logic: derived facts. Actor state is visible to rules, read-only.
 relation confidence(who, secret, p: max)
-relation confidence(c, s, p) if evidence(c, s, Report(initial, heard)), now(t), fade(initial, t - heard, p)
-relation knows(c, s) if confidence(c, s, p), p >= 0.5
+rule confidence(c, s, p) if Character.evidence(c, s, Report(initial, heard)), now(t), fade(initial, t - heard, p)
+rule knows(c, s) if confidence(c, s, p), p >= 0.5
 rule together(a, b) if Character.place(a, p), Character.place(b, p), a != b
 
 // Logic: the story must not contradict itself (rolls the scene back).
-never "{who} walks after dying" if died(c, t1), went(c, _, t2), t2 > t1, Character.name(c, who)
+never "{who} walks after dying" if Character.died(c, t1), Character.went(c, _, t2), t2 > t1, Character.name(c, who)
 
 // Reactive: secrets spread whenever people meet, scene after scene.
-when together(a, b), knows(a, s), not evidence(b, s, _), confidence(a, s, p), Some(teller) = Character.name[a] {
+when together(a, b), knows(a, s), not Character.evidence(b, s, _), confidence(a, s, p), Some(teller) = Character.name[a] {
   b <- learn(s, teller, p * 0.75)
 }
 
-scene "Ben comes to help" { @ben <- go("lighthouse") }
+at "Ben comes to help" { @ben <- go("lighthouse") }
 ```
 
 Cara witnesses the event with confidence 1. Ben hears it from Ana (0.5625) and Cara (about 0.7385). The strongest report wins. As time passes, confidence falls even though neither report changes. Remove Ben's message in "Ben comes to help" and Dov never learns the secret or threatens him.
 
-Named scenes run in order and enforce **actor-only checking**. The story tests refer to scenes by name, including a second run `without "Ben comes to help"`:
+Named `at` blocks run in order. The story tests refer to scenes by name, and ask what would happen in another world, `not knows(@dov, _) given { without "Ben comes to help" }`:
 
 ```bash
 npm run floor -- examples/05-story.floor --test
@@ -87,7 +89,7 @@ npm run floor -- examples/05-story.floor --test
 
 The [round-trip side story](examples/10-roundtrip.floor) uses `sender <- acknowledged(...)` to reply without passing a return address. Ana changes how she tells the story after Ben replies. Ben counts Dov's retelling as the same evidence, but Cara's independent account raises his confidence. Run `npm run floor -- examples/10-roundtrip.floor --ticks` to follow the messages.
 
-For host-driven programs without scenes, `Floor.start(source, { actorOnly: true })` enforces the same rule. A handler can change its own fields and rows starting with `self`. Other actors see only the published snapshot. See [actor-only checking](docs/language.md#actor-only-checking).
+**An actor changes only what is its own**: its `state`, and the relations inside it. Facts outside actors are the world, which no actor changes. Anything else it asks for, with a message. It sees its own changes at once, and everyone else when the tick ends. So you can tell how far a change can reach by looking at where it is written ([who may change what](docs/language.md#who-may-change-what)).
 
 Definitions can come [from other files, and from a standard library](docs/language.md#imports-and-libraries) [Every program has a small prelude; the host decides which libraries are in scope without an import.](docs/language.md#the-standard-library) A definition is private to its file, and an actor's state and messages to the actor, until `pub` makes them public. `unstable_` marks a library that may still change:
 
@@ -108,7 +110,7 @@ Run a program with nothing in scope but the prelude, so that it must import the 
 npm run floor -- examples/14-imports/main.floor --env none
 ```
 
-To see the whole language at a glance, read **[Learn X in Y minutes, where X = Floor](docs/learn.md)**: every part of Floor in one commented program that runs, and the same program in every other syntax.
+To see the whole language at a glance, read **[Learn X in Y minutes, where X = Floor](docs/learn.md)**: every part of Floor in one commented program that runs.
 
 ## Playground
 
@@ -120,7 +122,7 @@ npm install
 npm run dev
 ```
 
-New to Floor? Click **Tutorial** at the top of the playground. It's a walkthrough of fifteen short lessons, from values and functions through facts and rules, actors and ticks, reactions and checks, to keys, effects, tests and syntax. Each lesson puts runnable code in the editor and gives you tasks that tick themselves off as your program starts doing the right thing, with a hint and an answer for each. Lessons are shown in whichever syntax you choose. It opens on your first visit, and `#learn-<lesson>` links to a lesson (e.g. `#learn-facts`).
+New to Floor? Click **Tutorial** at the top of the playground. It's a walkthrough of fourteen short lessons, from values and functions through facts and rules, actors and ticks, reactions and checks, to keys, effects and tests. Each lesson puts runnable code in the editor and gives you tasks that tick themselves off as your program starts doing the right thing, with a hint and an answer for each. It opens on your first visit, and `#learn-<lesson>` links to a lesson (e.g. `#learn-facts`).
 
 You can resize the panels by dragging the bars between them, or with the arrow keys once a bar has focus. Double-click a bar to put it back. **Write** gives you a big editor, **Run** a big inspector and output, and **Balanced** splits them evenly. The playground remembers your sizes.
 
@@ -130,14 +132,14 @@ The playground has an editor coloured by paradigm, a timeline of ticks you can s
 
 - **Tick**: messages delivered, effects emitted, checks, reactions that fired, what changed, and how much of the reactive core ran.
 - **State**: every actor and relation at that tick, with additions and removals highlighted.
-- **Watches**: live queries (signals), with rows that became true or stopped being true.
+- **Shown**: the queries the program shows (signals), with rows that became true or stopped being true.
 - **Why**: why a fact holds at the selected tick, as a tree: the rule, its bindings, and the facts it used, down to the facts the program declared and the messages that inserted or changed them. If the fact doesn't hold, each rule that could give it shows the first part of its body that ruled it out, and why. Click any row in State, Watches or Tick to open it here, or type a fact or a query.
 - **Dataflow**: relations as a graph, coloured by which rule groups were skipped, extended incrementally or recomputed.
 - **Tests**: the program's `test` blocks, passed or failed, with the reason for each failed `expect` and a link to its line.
-- **Syntax**: how the language looks. Pick a preset (Recommended, which is the default, [Subject-first](docs/learn/subject-first.floor), Classic, Python-like, JavaScript-like, Ruby/Elixir-like, Haskell/ML-like, Two-letter, [Lisp](docs/learn/lisp.floor)). Floor rewrites the editor and checks it is still the same program. Lisp uses fixed prefix notation, e.g. `(fn square [x] (* x x))`. The other presets let you customize individual features and keywords.
-- **Guide**: the whole language on one page, in the chosen syntax.
+- **Guide**: the whole language on one page.
+- **Syntax**: the program in [other looks](docs/learn.md#other-looks), such as Python's or Lisp's. Floor rewrites the editor and checks it is still the same program.
 
-The console under the editor runs queries (`knows(who, s)`) and expressions against the selected tick, explains them (`why knows(@ana, s)`), or sends a message (`@ana <- go("cave")`) that runs one more tick. When you edit the code, the program re-runs, your console messages are replayed, and ticks whose outcome changed are marked.
+The console under the editor runs queries (`knows(who, s)`) and expressions against the selected tick, explains them (`why knows(@ana, s)`), asks [what if](docs/language.md#questions) (`knows(who, s) given { without at 3 }`), or sends a message (`@ana <- go("cave")`) that runs one more tick. When you edit the code, the program re-runs, your console messages are replayed, and ticks whose outcome changed are marked.
 
 To build a static site run `npm run build` (output in `dist/`). For one self-contained HTML file run `npm run build:single` (output in `dist-single/index.html`). `.github/workflows/pages.yml` deploys `dist/` to GitHub Pages.
 
@@ -147,39 +149,17 @@ To build a static site run `npm run build` (output in `dist/`). For one self-con
 npm run floor -- examples/05-story.floor --ticks
 ```
 
-A file can say which syntax it is written in with front matter at the top, and Floor reads it in that syntax. Without front matter a file is in the latest default syntax; a number pins a version of the default, so the file reads the same if the default changes (see [Front matter](docs/learn.md#front-matter)):
-
-```floor
----
-syntax: python      # a preset, or a version of the default syntax: syntax: 3
-blocks: braces      # then any single option
----
-```
-
-Print a program in another syntax, with front matter naming it, with `--convert <preset>` (`--pin` names the default syntax by its version, `--bare` leaves the front matter out). `--syntax <preset>` reads a file without front matter in another syntax:
+A file can say what version of Floor it is written in, with `syntax: 4` in [front matter](docs/learn.md#front-matter) at the top. Without it a file is in the latest version. `--convert <preset>` prints a program in one of Floor's [other looks](docs/learn.md#other-looks), and `--syntax <preset>` reads one that has no front matter:
 
 ```bash
 npm run floor -- examples/05-story.floor --convert python
 ```
 
-Try **Syntax > Binding sigils** in the playground to rewrite a program without changing its meaning. This option is independent of the two-letter `minimal` syntax preset. Set `sigils: minimal` or `sigils: explicit` in front matter, or preview a conversion without changing the source file:
-
-```bash
-npm run floor -- examples/10-roundtrip.floor --convert recommended --sigils explicit
-```
-
-| `sigils` | Query | Passing a function | Actor state |
-|---|---|---|---|
-| `current` (default) | `point(x)` | `xs.map(square)` | `n := n + 1` |
-| `minimal` | `point(?x)` | `xs.map(&square)` | `n := n + 1` |
-| `explicit` | `point(?x)` | `xs.map(&square)` | `$n := $n + 1` |
-
-The two opt-in profiles still accept unmarked names. The printer marks query variables throughout their scope, not parameters or local bindings. `&` marks a named function used as a value, including a computed relation, not a direct call or a stored table. `$` marks actor-owned state, including transition fields, not public queries such as `Counter.n(@ana, ?value)`. Concrete actor identities always use `@`. Use `--sigils` without `--convert` to run a file without front matter in that profile.
-
 Ask why a fact holds, or why nothing matches it, at the last tick:
 
 ```bash
 npm run floor -- examples/02-logic.floor --why 'generation("Finn", g)'
+npm run floor -- examples/05-story.floor --ask 'knows(@dov, s) given { without at 3 }'
 ```
 
 List what each declaration can do besides compute a value, from *pure* through *reads* and *requests* to *changes* (see [Effects](docs/effects.md)):
@@ -188,7 +168,7 @@ List what each declaration can do besides compute a value, from *pure* through *
 npm run floor -- examples/05-story.floor --effects
 ```
 
-See what the program needs from the program that embeds it (ticks, effect handlers) and what it offers it (messages, watches, functions), or the same as a WIT world for WebAssembly components (see [Embedding](docs/embedding.md)):
+See what the program needs from the program that embeds it (ticks, effect handlers) and what it offers it (messages, shown queries, functions), or the same as a WIT world for WebAssembly components (see [Embedding](docs/embedding.md)):
 
 ```bash
 npm run floor -- examples/07-embedding.floor --host
@@ -231,6 +211,7 @@ rt.step();                                         // advance one tick
 rt.query("line(item, cost)");                      // query any tick: rt.query(q, tick)
 rt.select("line", ["apple", null]);               // match a row without parsing source; null leaves a column open
 rt.why("line(item, cost)");                        // why each answer holds; rt.whyNot(q) when there is none
+rt.ask("total(t) given { at 1 { @me <- add(\"tea\", 1) } }"); // what a test can ask: at other ticks, in other worlds
 rt.runUntil("total(t), t > 100");                  // run ticks until it has an answer, and say how it ended
 rt.history;                                        // every tick: messages, effects, changes, state
 ```
@@ -240,7 +221,7 @@ Time moves only when the host says so. A host can step by hand, or let a driver 
 ```ts
 import { Floor, onInput, hostContract, formatContract, useWasm } from "./src/lang/index.ts";
 
-const rt = Floor.start(source, { effects: { heater: ([room, pct]) => setHeater(room, pct) } });
+const rt = Floor.start(source, { effects: { heater: ([room, pct]) => setHeater(room, pct) } }); // an emit of anything else is an error
 const host = onInput(rt);
 sensor.on("reading", (room, c) => host.send(`@${room}`, "reading", [c]));  // a tick per burst of input
 console.log(formatContract(hostContract(rt.prog)));  // what this program needs from its host
@@ -249,7 +230,7 @@ useWasm(rt.prog);                                    // run its functions as Web
 
 `npm run component` builds the whole runtime as a WebAssembly component (`component/wit/runtime.wit`) for hosts in other languages. `npm run component -- examples/07-embedding.floor` builds one program as a typed component, whose world is the one `--wit` prints and whose only imports are the program's effects; `component/hosts/thermostat.py` drives it from Python. Add `--check` to either to compare the component with the runtime run directly. [docs/embedding.md](docs/embedding.md) has the research behind all of this.
 
-Programs can be written in any syntax. A program's front matter says which; otherwise pass one to `Floor.start`, `Floor.run` or `compile`. The runtime then reads queries and messages in it too:
+A program can be written in one of Floor's [other looks](docs/learn.md#other-looks). Its front matter says which; otherwise pass one to `Floor.start`, `Floor.run` or `compile`. The runtime then reads queries and messages in it too:
 
 ```ts
 import { Floor, Syntax, preset, convert, readSource, DEFAULT_SYNTAX } from "./src/lang/index.ts";
@@ -284,10 +265,11 @@ npm test
 | `src/lang/semantics/eliminate.ts` | Large sums of products and counts, worked out one variable at a time |
 | `src/lang/semantics/solve.ts` | Running functions backwards in queries: `square(x) = 16` gives x = -4 and x = 4, checked forwards; what can't be solved is a planning error |
 | `src/lang/semantics/checker.ts` | Checker: names, arities, safety, stratification |
-| `src/lang/semantics/temporal.ts`, `formulas.ts`, `clauses.ts` | Compiled away before checking: `once`, `historically` and `since` to rules over `prev`; `forall`, `or` and `not (…)` to ordinary queries; handler clauses to one handler with a `match` |
+| `src/lang/semantics/temporal.ts`, `formulas.ts`, `clauses.ts` | Compiled away before checking: `once` to rules over `prev`; `forall`, `or` and `not (…)` to ordinary queries; handler clauses to one handler with a `match` |
 | `src/lang/semantics/effects.ts` | Effects: what each declaration does, checked against one table of what each context allows |
 | `src/lang/semantics/engine.ts` | Reactive core: semi-naive, incremental Datalog evaluation |
 | `src/lang/semantics/runtime.ts` | Ticks, actors, messages, checks, reactions, effects, history |
+| `src/lang/semantics/testing.ts`, `worlds.ts`, `moments.ts`, `questions.ts` | Tests, the other worlds and ticks they ask about, and the same questions from outside |
 | `src/lang/syntax/` | Notations: options and presets, front matter and the versions of the default syntax (`frontmatter.ts`), lexer, parser (desugars), printer (re-sugars, keeps comments) |
 | `src/lang/modules.ts`, `src/lang/std/` | Imports: definitions from other files and from the standard library, linked into one program before checking; and those libraries, the prelude and the environment (`std/index.ts`) |
 | `src/lang/host/` | Embedding: the host contract (`contract.ts`: what a program needs and offers, as text or a WIT world), its implementation for a typed component (`typed.ts`), and tick drivers (`drive.ts`) |
@@ -298,7 +280,7 @@ npm test
 | `src/playground/` | The web playground (`lessons.ts` is the tutorial's content and checks, `tutorial.ts` its pane, `layout.ts` the resizable panels) |
 | `examples/` | The whole language in one program (`00-learn.floor`), then tutorial programs, one per paradigm, then all four together, then effects, then a program driven by its host, then other logics written in Floor's rules, equations, a round-trip story, and rules that take relations (`11-relations.floor`), replayable randomness (`13-random.floor`), a game in three files (`14-imports/`), and probability models (`15-probability.floor`) |
 | `examples/exercism/`, [docs/exercism.md](docs/exercism.md) | 74 [Exercism](https://github.com/exercism/problem-specifications) exercises solved in Floor, to see how ordinary programs read, and what that showed about the language: what reads well, what gets in the way, and idioms to decide on |
-| `docs/learn.md`, `docs/learn/` | Learn X in Y minutes, where X = Floor: the whole language at a glance, the same program in every syntax, and front matter. `scripts/learn.ts` (`npm run learn`) writes them from `examples/00-learn.floor` |
+| `docs/learn.md` | Learn X in Y minutes, where X = Floor: the whole language at a glance, and front matter. `scripts/learn.ts` (`npm run learn`) writes it from `examples/00-learn.floor` |
 | `docs/language.md` | Language reference |
 | `docs/design.md` | Design notes: semantics, trade-offs, prior art, open questions |
 | `docs/design-next.md` | Second design pass: gradual types, incremental updates, and other ideas, with measurements and a suggested order |
@@ -313,6 +295,9 @@ npm test
 | [Parallel values](docs/parallel-values.md), [Relations as values](docs/first-class.md) | Research for the roadmap: three ways to carry alternatives through expressions, compared on the same behaviours, and what storing a relation, function, expression or constraint as a value would mean. Prototypes in `experiments/`, checked by `tests/alternatives.test.ts`; nothing in `src/` uses them |
 | [List comprehensions](docs/list-comprehensions.md) | A proposal, not in the language: going through a list keeps its order and repeats. What that would change, the alternatives, and what else the Exercism solutions suggest. `npx vite experiments/preview` shows it in the editor |
 | [Open questions](docs/questions.md) | Everything that waits for a decision, with a suggestion for each |
+| [Who owns what](docs/ownership.md) | Why tables belong to actors, so that you can see how far a change can reach, and what could come next |
+| [Trying many](docs/try-many.md) | How a test asks a query in other worlds, `q given { … }`: all five motivating examples, why it is written this way, and what it costs |
+| [A smaller core](docs/core.md) | What the motivating examples still lack, and what could be cut to make room |
 | [What the design examples showed](docs/experiments.md) | Counterexamples, varying one input, counting ballots, scenarios as rows and late news, with programs and measurements |
 | `docs/foundations.md` | The theory under each paradigm (lambda calculus, first-order and higher-order logic, synchronous languages and temporal logic, actors and Erlang), what Floor has of it, and what to bring in |
 

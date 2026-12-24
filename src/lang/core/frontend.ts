@@ -5,7 +5,7 @@
 // asks a Frontend, which the syntax layer provides. Swapping the Frontend changes
 // how Floor looks without touching what it does.
 
-import type { BodyItem, Decl, Expr, Stmt, TypeExpr } from "./model.ts";
+import type { BodyItem, TestQuery, Decl, Expr, Stmt, TypeExpr } from "./model.ts";
 
 /**
  * Concepts that have a spelling in the surface syntax. Error messages refer to
@@ -14,10 +14,10 @@ import type { BodyItem, Decl, Expr, Stmt, TypeExpr } from "./model.ts";
 export type Concept =
   // keywords
   | "type" | "fn" | "let" | "then" | "else" | "match" | "case" | "true" | "false" | "show"
-  | "rel" | "fact" | "rule" | "never" | "warn" | "watch" | "for"
+  | "rel" | "fact" | "rule" | "never" | "warn" | "for"
   | "actor" | "interface" | "implements" | "state" | "pub" | "on" | "spawn" | "self"
-  | "insert" | "retract" | "emit" | "when" | "now" | "key" | "prev" | "test" | "expect" | "without"
-  | "once" | "historically" | "since" | "forall" | "always" | "eventually" | "leads_to" | "within" | "only_after"
+  | "insert" | "retract" | "emit" | "when" | "now" | "key" | "prev" | "test" | "expect" | "without" | "given"
+  | "once" | "forall" | "always" | "eventually"
   | "from" | "use"
   // operators and notation
   | "not" | "and" | "or" | "assign" | "send" | "neck" | "spread" | "concat" | "eq" | "wild";
@@ -28,9 +28,11 @@ export interface Frontend {
   /** How a concept is written, e.g. word("assign") is ":=" in classic Floor. */
   word(c: Concept): string;
   parseQuery(src: string): BodyItem[];
+  /** A query that can say when and in which world, as one in a test can. */
+  parseQuestion(src: string): TestQuery[];
   parseExpr(src: string): Expr;
   parseStmts(src: string): Stmt[];
-  printQuery(q: BodyItem[]): string;
+  printQuery(q: TestQuery[]): string;
   printExpr(e: Expr): string;
   printType(t: TypeExpr): string;
   /** A one-line summary of a declaration's header, e.g. `when total(t), t > 5`. */
@@ -44,11 +46,11 @@ export interface Frontend {
 export const REFERENCE_WORDS: Record<Concept, string> = {
   type: "type", fn: "fn", let: "let", then: "then", else: "else", match: "match", case: "case",
   true: "true", false: "false", show: "show", rel: "rel", fact: "fact", rule: "rule", never: "never",
-  warn: "warn", watch: "watch", for: "for", actor: "actor", interface: "interface", implements: ":",
+  warn: "warn", for: "for", actor: "actor", interface: "interface", implements: ":",
   state: "state", pub: "pub", on: "on", spawn: "spawn", self: "self", insert: "insert",
   retract: "retract", emit: "emit", when: "when", now: "now", key: "key", prev: "prev", test: "test", expect: "expect",
-  without: "without", once: "once", historically: "historically", since: "since", forall: "forall",
-  always: "always", eventually: "eventually", leads_to: "leads to", within: "within", only_after: "only after", from: "from", use: "use", not: "not", and: "and", or: "or",
+  without: "without", given: "given", once: "once", forall: "forall",
+  always: "always", eventually: "eventually", from: "from", use: "use", not: "not", and: "and", or: "or",
   assign: ":=", send: "<-", neck: ":-", spread: "...", concat: "++", eq: "==", wild: "_",
 };
 

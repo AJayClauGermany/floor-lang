@@ -1,19 +1,18 @@
+---
+effects: heater(room: String, power: Power), notify(text: String)
+---
 // Embedding: a program whose time comes from its host.
 //
 // Nothing here says when anything happens: there are no at blocks. The host
 // (a web page, a device, a server, a test) sends readings as they arrive,
-// decides when a tick runs, and handles the effects. In the playground the
+// decides when a tick runs, and handles the effects. Those it has are
+// named at the top, and an emit of any other is an error. In the playground the
 // console is the host: try `@hall <- reading(16)`, then `@study <- set_target(23)`.
 //
 // What this program needs from its host, and what it offers back:
 //   npm run floor -- examples/07-embedding.floor --host
 // Its functions compiled to WebAssembly, where imports are effects:
 //   npm run floor -- examples/07-embedding.floor --wasm
-
-relation reading(room: String key, celsius: Number)
-relation target(room: String key, celsius: Number)
-fact reading("hall", 18), reading("study", 21)
-fact target("hall", 20), target("study", 21)
 
 // Declared types cross to the host as its own types (a WIT enum and variant).
 type Band is Cold | Cool | Comfortable | Warm
@@ -39,30 +38,32 @@ pub fn advice(have: Number, want: Number) is {
 // reads: compiles to WebAssembly that imports one thing, a way to count rows.
 fn heating() ! reads is len([room for heat(room, _)])
 
-rule heat(room, pct) if reading(room, have), target(room, want), pct = demand(have, want), pct > 0
-rule feels(room, band(c)) if reading(room, c)
+rule heat(room, pct) if Room.name(r, room), Room.reading(r, have), Room.target(r, want), pct = demand(have, want), pct > 0
+rule feels(room, band(c)) if Room.name(r, room), Room.reading(r, c)
 rule busy(n) if now(_), n = heating(), n > 1
 
 // A reading no sensor could give rolls its tick back: the host never sees its effects.
-never "{room} reads {c}°C: is the sensor broken?" if reading(room, c), c > 60
+never "{room} reads {c}°C: is the sensor broken?" if Room.name(r, room), Room.reading(r, c), c > 60
 
 // The effects are requests to the host: turn a heater up or off, show a message.
 when heat(room, pct) { emit heater(room, On(pct)) }
-when reading(room, _), not heat(room, _) { emit heater(room, Off) }
+when Room.name(_, room), not heat(room, _) { emit heater(room, Off) }
 when busy(n) { emit notify("{n} rooms are heating") }
 
-actor Room(name) {
-  pub on reading(c: Number) { insert reading(name, c) }
+actor Room(pub name: String, now_at: Number, wanted: Number) {
+  pub state reading is now_at
+  pub state target is wanted
+  pub on reading(c: Number) { reading := c }
   pub on set_target(c: Number) {
-    insert target(name, c)
+    target := c
     emit notify("{name}: {c}°C ({fahrenheit(c)}°F)")
   }
 }
-spawn @hall is Room("hall")
-spawn @study is Room("study")
+spawn @hall is Room("hall", 18, 20)
+spawn @study is Room("study", 21, 21)
 
-watch heat(room, pct)
-watch feels(room, how)
+show heat(room, pct)
+show feels(room, how)
 
 test "the hall heats from the start" {
   expect heat("hall", 50) at 0

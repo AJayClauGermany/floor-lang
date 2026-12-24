@@ -1,6 +1,5 @@
 // A repeated prisoner's dilemma whose host says who plays, how, and for how long
 // (experiments/vary.ts). Each player reads the move the other committed a tick earlier.
-relation turn(player, opponent, round: Number, move: String, seen: String)
 
 fn payoff(mine, theirs) is
   if mine = "C" then (if theirs = "C" then 3 else 0)
@@ -20,13 +19,14 @@ actor Player() {
   pub state score is 0
   state strategy is ""
   state seen is []
+  pub relation turn(opponent, round: Number, move: String, seen: String)
   pub on begin(how: String, opening: String) {
     strategy := how
     move := opening
   }
   pub on play(other, remaining: Number) {
     for Player.move(other, theirs), remaining > 0 {
-      insert turn(self, other, len(seen) + 1, move, theirs)
+      insert turn(other, len(seen) + 1, move, theirs)
       score := score + payoff(move, theirs)
       seen := seen ++ [theirs]
       move := choose(strategy, seen)
@@ -37,5 +37,5 @@ actor Player() {
 spawn @alice is Player()
 spawn @bob is Player()
 
-rule provoked(p, q, r) if turn(p, q, r, _, _), turn(p, q, s, _, "D"), s < r
-rule unprovoked(p, r) if turn(p, q, r, "D", _), not provoked(p, q, r)
+rule provoked(p, q, r) if Player.turn(p, q, r, _, _), Player.turn(p, q, s, _, "D"), s < r
+rule unprovoked(p, r) if Player.turn(p, q, r, "D", _), not provoked(p, q, r)

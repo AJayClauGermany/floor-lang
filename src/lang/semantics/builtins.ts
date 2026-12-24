@@ -1,6 +1,9 @@
 // Built-in pure functions. Every builtin is pure: same inputs, same output.
 
+import { div } from "../core/divide.ts";
+import { exp, log } from "../core/log.ts";
 import { pow } from "../core/pow.ts";
+import * as text from "../core/text.ts";
 import { FloorError } from "../core/errors.ts";
 import { Builtin, Ctor, Rec, compare, display, equals, isFn, key, ownName, show, typeName, type Value } from "./values.ts";
 
@@ -50,6 +53,22 @@ function hash01(s: string): number {
   return ((b & 0x1fffff) * 0x100000000 + (a >>> 0)) / 0x20000000000000;
 }
 
+const whole = (v: Value, fn: string): number =>
+  Number.isInteger(num(v, fn)) ? v as number : fail(`${fn} expects a whole number but got ${show(v)}`);
+
+/** `s`, `n` times. */
+function repeat(s: string, n: number): string {
+  if (n <= 0) return "";
+  if (s.length * n > 10_000_000) fail("repeat: the text would be too long");
+  return s.repeat(n);
+}
+
+/** What brings a text to `width` characters. */
+function padding(fn: string, s: Value, width: Value, c: Value = " "): string {
+  if (text.length(str(c, fn)) !== 1) fail(`${fn} fills up with one character, not ${show(c)}`);
+  return repeat(c as string, whole(width, fn) - text.length(str(s, fn)));
+}
+
 function extremum(name: string, args: Value[], sign: number): Value {
   const xs = args.length === 1 ? list(args[0], name) : args;
   if (xs.length === 0) fail(`${name} of an empty list`);
@@ -66,6 +85,7 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
   ["round", 1, ([x]) => Math.round(num(x, "round"))],
   ["sqrt", 1, ([x]) => Math.sqrt(num(x, "sqrt"))],
   ["pow", 2, ([x, y]) => pow(num(x, "pow"), num(y, "pow"))],
+  ["div", 2, ([x, y]) => { const a = num(x, "div"), b = num(y, "div"); return b === 0 ? fail("Division by zero") : div(a, b); }],
   ["clamp", 3, ([x, lo, hi]) => Math.min(num(hi, "clamp"), Math.max(num(lo, "clamp"), num(x, "clamp")))],
   ["min", [1, 99], (a) => extremum("min", a, -1)],
   ["max", [1, 99], (a) => extremum("max", a, 1)],
@@ -74,9 +94,10 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
     const l = list(xs, "avg");
     return l.length ? l.reduce((s: number, x) => s + num(x, "avg"), 0) / l.length : fail("avg of an empty list");
   }],
+  // a number as a program writes it, and nothing else JavaScript would take for one: "", " 7", "0x10"
   ["number", 1, ([s]) => {
-    const n = Number(str(s, "number"));
-    return Number.isNaN(n) ? fail(`number: "${s}" is not a number`) : n;
+    const n = /^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$/.test(str(s, "number")) ? Number(s) : NaN;
+    return Number.isFinite(n) ? SOME(n) : NONE;
   }],
   // strings
   ["str", 1, ([x]) => display(x)],
@@ -84,11 +105,20 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
   ["upper", 1, ([s]) => str(s, "upper").toUpperCase()],
   ["lower", 1, ([s]) => str(s, "lower").toLowerCase()],
   ["trim", 1, ([s]) => str(s, "trim").trim()],
-  ["split", 2, ([s, sep]) => str(s, "split").split(str(sep, "split"))],
+  ["split", 2, ([s, sep]) => text.split(str(s, "split"), str(sep, "split"))],
+  ["chars", 1, ([s]) => text.characters(str(s, "chars"))],
+  ["digit", 1, ([s]) => (/^[0-9]$/.test(str(s, "digit")) ? SOME(Number(s)) : NONE)],
+  ["replace", 3, ([s, old, by]) => {
+    if (str(old, "replace") === "") fail("replace needs some text to look for, not \"\"");
+    return text.split(str(s, "replace"), str(old, "replace")).join(str(by, "replace"));
+  }],
+  ["repeat", 2, ([s, n]) => repeat(str(s, "repeat"), whole(n, "repeat"))],
+  ["pad_left", [2, 3], ([s, width, c]) => padding("pad_left", s, width, c) + s],
+  ["pad_right", [2, 3], ([s, width, c]) => s + padding("pad_right", s, width, c)],
   ["join", [1, 2], ([xs, sep]) => list(xs, "join").map(display).join(sep === undefined ? "" : str(sep, "join"))],
-  ["startsWith", 2, ([s, p]) => str(s, "startsWith").startsWith(str(p, "startsWith"))],
+  ["startsWith", 2, ([s, p]) => text.startsWith(str(s, "startsWith"), str(p, "startsWith"))],
   // lists
-  ["len", 1, ([xs]) => (typeof xs === "string" ? xs.length : list(xs, "len").length)],
+  ["len", 1, ([xs]) => (typeof xs === "string" ? text.length(xs) : list(xs, "len").length)],
   ["count", [1, 2], ([xs, f], call) =>
     f === undefined ? list(xs, "count").length : list(xs, "count").filter((x) => bool(call(fnv(f, "count"), [x]), "count")).length],
   ["empty", 1, ([xs]) => list(xs, "empty").length === 0],
@@ -96,14 +126,30 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
   ["%empty", 1, ([xs]) => list(xs, "empty").length === 0],
   // what a message no clause of its handler matches runs into (semantics/clauses.ts), as in Erlang
   ["%noclause", 2, ([m, xs]) => fail(`No clause of '${str(m, "noclause")}' handles ${str(m, "noclause")}(${list(xs, "noclause").map(show).join(", ")})`)],
+  // a name whose value comes with each world that a test's query asks about (semantics/worlds.ts)
+  ["%hole", 0, () => fail("This name has no value yet")],
+  // the elements of a list with their places, for a comprehension that moments.ts answers
+  ["%indexed", 1, ([xs]) => list(xs, "in").map((x, i) => [i, x])],
   // what the standard library's random functions are made of (lang/std/random.ts)
   ["%random", 1, ([x]) => hash01(key(seed(x)))],
   // for products of many small numbers (lang/std/probability.ts)
-  ["%log", 1, ([x]) => { const n = num(x, "log"); return n > 0 ? Math.log(n) : fail(`${show(n)} has no logarithm: only numbers above 0 do`); }],
-  ["%exp", 1, ([x]) => Math.exp(num(x, "exp"))],
+  ["%log", 1, ([x]) => { const n = num(x, "log"); return n > 0 ? log(n) : fail(`${show(n)} has no logarithm: only numbers above 0 do`); }],
+  ["%exp", 1, ([x]) => exp(num(x, "exp"))],
   ["contains", 2, ([xs, x]) =>
-    typeof xs === "string" ? xs.includes(str(x, "contains")) : list(xs, "contains").some((y) => equals(x, y))],
-  ["map", 2, ([xs, f], call) => list(xs, "map").map((x) => call(fnv(f, "map"), [x]))],
+    typeof xs === "string" ? text.contains(xs, str(x, "contains")) : list(xs, "contains").some((y) => equals(x, y))],
+  ["map", 2, ([xs, f], call) => {
+    if (xs instanceof Ctor && xs.name in BUILTIN_CTORS) return xs.name === "Some" || xs.name === "Ok" ? new Ctor(xs.name, [call(fnv(f, "map"), xs.args as Value[])]) : xs;
+    if (!Array.isArray(xs)) fail(`map expects a list, an Option or a Result but got ${typeName(xs)} ${show(xs)}`);
+    return (xs as readonly Value[]).map((x) => call(fnv(f, "map"), [x]));
+  }],
+  // go on with a value, if there is one, to a step that may not give one either
+  ["and_then", 2, ([x, f], call) => {
+    if (!(x instanceof Ctor && x.name in BUILTIN_CTORS)) return fail(`and_then expects an Option or a Result but got ${typeName(x)} ${show(x)}`);
+    if (x.name === "None" || x.name === "Error") return x;
+    const y = call(fnv(f, "and_then"), x.args as Value[]), type = BUILTIN_CTORS[x.name].type;
+    if (y instanceof Ctor && BUILTIN_CTORS[y.name]?.type === type) return y;
+    return fail(`and_then on ${show(x)}: the function must return ${type === "Option" ? "Some(x) or None" : "Ok(x) or Error(e)"} too, got ${show(y)}. To change the value inside, use map.`);
+  }],
   ["filter", 2, ([xs, f], call) => list(xs, "filter").filter((x) => bool(call(fnv(f, "filter"), [x]), "filter"))],
   ["fold", 3, ([xs, init, f], call) => list(xs, "fold").reduce((acc: Value, x) => call(fnv(f, "fold"), [acc, x]), init)],
   ["any", [1, 2], ([xs, f], call) =>
@@ -140,6 +186,12 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
     const l = list(a, "zip"), r = list(b, "zip");
     return l.slice(0, Math.min(l.length, r.length)).map((x, i) => [x, r[i]]);
   }],
+  ["numbered", 2, ([xs, start]) => { const n = num(start, "numbered"); return list(xs, "numbered").map((x, i) => [n + i, x]); }],
+  ["windows", 2, ([xs, size]) => {
+    const l = list(xs, "windows"), n = whole(size, "windows");
+    if (n < 1) fail(`windows needs a size of 1 or more, not ${n}`);
+    return Array.from({ length: Math.max(0, l.length - n + 1) }, (_, i) => l.slice(i, i + n));
+  }],
   // records
   ["keys", 1, ([r]) => Object.keys(rec(r, "keys").fields).sort()],
   ["get", [2, 3], ([r, k, d]) => {
@@ -149,8 +201,13 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
     return d === undefined ? fail(`get: record ${show(r)} has no field '${name}'`) : d;
   }],
   ["has", 2, ([r, k]) => str(k, "has") in rec(r, "has").fields],
-  // options
-  ["getOr", 2, ([o, d]) => (o instanceof Ctor && o.name === "Some" ? o.args[0] : o instanceof Ctor && o.name === "None" ? d : fail(`getOr expects Some(x) or None, got ${show(o)}`))],
+  // options and results
+  ["getOr", 2, ([o, d]) => (!(o instanceof Ctor && o.name in BUILTIN_CTORS) ? fail(`getOr expects an Option or a Result, got ${show(o)}`) : o.name === "Some" || o.name === "Ok" ? o.args[0] : d)],
+  ["or_error", 2, ([o, e]) => {
+    if (o instanceof Ctor && o.name === "Some") return new Ctor("Ok", o.args);
+    if (o instanceof Ctor && o.name === "None") return new Ctor("Error", [e]);
+    return fail(`or_error expects an Option but got ${show(o)}${o instanceof Ctor && o.name in BUILTIN_CTORS ? ", which is a Result already" : ""}`);
+  }],
   ["typeOf", 1, ([x]) => typeName(x)],
 ];
 
@@ -163,4 +220,7 @@ for (const [n, b] of [...BUILTINS]) if (!n.startsWith("%") && !BUILTINS.has(`%${
 export const BUILTIN_NAMES: readonly string[] = defs.map(([n]) => n).filter((n) => !n.startsWith("%"));
 
 /** Constructors every program can use without declaring them. */
-export const BUILTIN_CTORS: Record<string, string[]> = { Some: ["value"], None: [] };
+export const BUILTIN_CTORS: Readonly<Record<string, { type: string; fields: string[] }>> = {
+  Some: { type: "Option", fields: ["value"] }, None: { type: "Option", fields: [] },
+  Ok: { type: "Result", fields: ["value"] }, Error: { type: "Result", fields: ["error"] },
+};

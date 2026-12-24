@@ -302,8 +302,9 @@ export function forward(n: Num, b: Box): boolean {
     }
     case "%": {
       if (r!.lo <= 0 && r!.hi >= 0) return false; // might divide by zero, and fail
-      const most = Math.max(Math.abs(r!.lo), Math.abs(r!.hi)) - 1;
-      n.lo = l.lo < 0 ? Math.max(l.lo, -most) : 0; n.hi = l.hi > 0 ? Math.min(l.hi, most) : 0;
+      // between 0 and the divisor, on its side of 0 (core/divide.ts), and no further than what is divided if that is on it too
+      if (r!.lo > 0) { n.lo = 0; n.hi = l.lo >= 0 ? Math.min(l.hi, r!.hi - 1) : r!.hi - 1; }
+      else { n.hi = 0; n.lo = l.hi <= 0 ? Math.max(l.lo, r!.lo + 1) : r!.lo + 1; }
       break;
     }
     case "abs": case "square": {

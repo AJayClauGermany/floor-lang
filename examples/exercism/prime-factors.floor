@@ -11,4 +11,5 @@ test "prime factors" {
   expect factors(1) = []
   expect factors(12) = [2, 2, 3]
   expect factors(901255) = [5, 17, 23, 461]
+  expect factors(93819012551) = [11, 9539, 894119]
 }

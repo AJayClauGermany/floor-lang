@@ -28,13 +28,13 @@ export const PRELUDE: readonly string[] = [
   "len", "empty", "contains", "map", "filter", "fold", "range", // lists
   "count", "sum", "min", "max", "any", "all", // aggregates
   "str", "show", // text
-  "getOr", // options
+  "getOr", "and_then", "or_error", // options and results
 ];
 
 export const STD: Readonly<Record<string, StdModule>> = {
-  unstable_math: { builtins: ["abs", "floor", "ceil", "round", "sqrt", "pow", "clamp", "avg"] },
-  unstable_strings: { builtins: ["upper", "lower", "trim", "split", "join", "startsWith", "number"] },
-  unstable_lists: { builtins: ["find", "first", "last", "nth", "rest", "take", "drop", "reverse", "sort", "sortBy", "unique", "flatten", "zip"] },
+  unstable_math: { builtins: ["abs", "floor", "ceil", "round", "sqrt", "pow", "clamp", "avg", "div"] },
+  unstable_strings: { builtins: ["upper", "lower", "trim", "split", "join", "startsWith", "number", "chars", "digit", "replace", "repeat", "pad_left", "pad_right"] },
+  unstable_lists: { builtins: ["find", "first", "last", "nth", "rest", "take", "drop", "reverse", "sort", "sortBy", "unique", "flatten", "zip", "numbered", "windows"] },
   unstable_values: { builtins: ["keys", "get", "has", "typeOf"] },
   unstable_relations: { source: RELATIONS_LIBRARY },
   unstable_random: { source: RANDOM, natives: { draw: "%random" } },

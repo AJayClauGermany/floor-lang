@@ -7,7 +7,7 @@
 import { FloorError, type Loc } from "../core/errors.ts";
 import { REFERENCE_WORDS } from "../core/frontend.ts";
 import { lex, type Lexed } from "./lexer.ts";
-import { FIXED_WORDS, recordWord, type SyntaxOptions } from "./options.ts";
+import { FIXED_WORDS, OLDER_WORDS, recordWord, type SyntaxOptions } from "./options.ts";
 import { reservedWords } from "./parser.ts";
 
 export type SourceTokenKind =
@@ -36,7 +36,7 @@ export function tokens(src: string, o: SyntaxOptions): SourceToken[] {
 
 /** Words that read as names to the lexer and are keywords where the parser expects them. */
 function contextualWords(o: SyntaxOptions): Set<string> {
-  return new Set([...Object.values(o.words).flatMap((w) => w.split(" ")), ...FIXED_WORDS, recordWord(o), "scene", "as", "by", "is"].filter(Boolean));
+  return new Set([...Object.entries(o.words).flatMap(([k, w]) => (o.older || !(OLDER_WORDS as readonly string[]).includes(k) ? w.split(" ") : [])), ...FIXED_WORDS, recordWord(o), "at", "as", "is", ...(o.older ? ["scene", "by"] : [])].filter(Boolean));
 }
 
 function lexed(src: string, o: SyntaxOptions, reserved: Set<string>, contextual: Set<string>, base?: Loc): SourceToken[] {
@@ -45,10 +45,13 @@ function lexed(src: string, o: SyntaxOptions, reserved: Set<string>, contextual:
     for (;;) {
       try { return lex(src, o, { reserved, layout: false, base }); } catch (e) {
         if (!(e instanceof FloorError) || !e.loc) throw e;
-        // skip the rest of the line from the text that can't be read; it is not blank, so this ends
-        const at = e.loc.offset - off0;
+        // skip the rest of the line from the text that can't be read, or the whole line if that is blank
+        // already (the file ends inside "{…): each time there is less to read, so this ends
+        let at = Math.min(e.loc.offset - off0, src.length);
         const nl = src.indexOf("\n", at);
         const end = nl < 0 ? src.length : nl;
+        if (!src.slice(at, end).trim()) at = src.lastIndexOf("\n", at - 1) + 1;
+        if (!src.slice(at, end).trim()) throw e;
         src = src.slice(0, at) + " ".repeat(end - at) + src.slice(end);
       }
     }
@@ -85,8 +88,8 @@ function lexed(src: string, o: SyntaxOptions, reserved: Set<string>, contextual:
 // Every list head Lisp's readers know that isn't also a name a program could define.
 const LISP_WORDS = new Set([
   ...Object.values(REFERENCE_WORDS).filter((w) => /^[a-z]/.test(w) && !w.includes(" ")), "is",
-  "interpolate", "var", "call", "send", "set!", "patch", "use", "as", "alias", "atom", "query", "guard", "lookup", "comp",
-  "rel-fn", "rel-rule", "leads-to", "only-after", "scene", "at", "by", "record", "if", "in", "do", "relation", "delete",
+  "interpolate", "var", "call", "send", "set!", "use", "as", "alias", "atom", "query", "guard", "lookup", "comp",
+  "at", "record", "if", "in", "do", "relation", "delete",
 ]);
 
 function lispTokens(src: string): SourceToken[] {

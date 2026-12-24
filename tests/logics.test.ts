@@ -22,8 +22,8 @@ describe("logics Floor expresses", () => {
   it("HiLog: rules over relations, with first-order meaning", () => {
     const rt = Floor.run(`
       fact parent("ann", "bob"), parent("bob", "cy"), road(1, 2), road(2, 3)
-      relation closure_of(r, a, b) if r(a, b)
-      relation closure_of(r, a, c) if r(a, b), closure_of(r, b, c)
+      rule closure_of(r, a, b) if r(a, b)
+      rule closure_of(r, a, c) if r(a, b), closure_of(r, b, c)
       relation ancestor = closure_of(parent)
       relation reachable = closure_of(road)`);
     expect(rows(rt, "ancestor(a, b)")).toEqual(['"ann" "bob"', '"ann" "cy"', '"bob" "cy"']);
@@ -39,7 +39,7 @@ describe("logics Floor expresses", () => {
       rule frame("T: reflexive") if reflexive(access, world)
       rule frame("4: transitive") if transitive(access)
       rule frame("D: serial") if world(_), forall world(w) { access(w, _) }
-      watch reflexivity_gap(access, world, w)`);
+      show reflexivity_gap(access, world, w)`);
     expect(rows(rt, "frame(k)")).toEqual(['"4: transitive"']);
     expect(rows(rt, "reflexivity_gap(access, world, w)")).toEqual(['"w1"', '"w3"']);
   });
@@ -136,7 +136,8 @@ describe("logics Floor expresses", () => {
       actor Lamp() { pub state lit = false  pub on switch() { lit := not lit } }
       spawn @lamp = Lamp()
       rule started(t) if Lamp.lit(@lamp, true), not prev Lamp.lit(@lamp, true), now(t)
-      rule lit_since(t) if Lamp.lit(@lamp, true) since started(t)
+      rule lit_since(t) if started(t)
+      rule lit_since(t) if prev lit_since(t), Lamp.lit(@lamp, true)
       at 2 { @lamp <- switch() }
       at 5 { @lamp <- switch() }`);
     expect(rows(rt, `lit_since(t)`)).toEqual([]);
@@ -157,9 +158,9 @@ describe("logics Floor expresses", () => {
       test "door" {
         expect always Door(@door)
         expect eventually Door.open(@door, true)
-        expect knocked(t) leads to Door.open(@door, true) within 0
-        expect knocked(t) leads to Door.open(@door, false) within 1
-        expect Door.open(@door, true) only after knocked(_)
+        expect forall knocked(t) at t { Door.open(@door, true) at t }
+        expect forall knocked(t) at t { Door.open(@door, false) at t + 1 }
+        expect forall Door.open(@door, true) at t { knocked(_) at u, u <= t }
         expect always not Door.open(@door, true)
       }`);
     expect(res[0].expects.map((e) => e.passed)).toEqual([true, true, true, true, true, false]);
@@ -241,7 +242,7 @@ describe("logics Floor expresses", () => {
         rule hawk(x) if republican(x), not pacifist(x)
         warn "{x} is a pacifist" if pacifist(x)
         warn "{x} is not a pacifist" if quaker(x), not pacifist(x)
-        watch pacifist(x)`);
+        show pacifist(x)`);
       expect(rt.history[0].violations).toEqual([]);
       expect(rt.watchRows(rt.prog.watches[0]).undef?.map((r) => r.map(show).join(" "))).toEqual(['"nixon"']);
     });

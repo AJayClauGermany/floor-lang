@@ -7,8 +7,8 @@
 
 actor Villager(pub name) {
   pub state trusts is None
-  pub on trust(other) => { trusts: Some(other) }
-  pub on doubt() => { trusts: None }
+  pub on trust(other) { trusts := Some(other) }
+  pub on doubt() { trusts := None }
 }
 
 spawn @ana is Villager("Ana")
@@ -16,12 +16,12 @@ spawn @ben is Villager("Ben")
 spawn @cara is Villager("Cara")
 spawn @dov is Villager("Dov")
 
-relation leans_on(a, b) if Villager.trusts(a, Some(b))
+rule leans_on(a, b) if Villager.trusts(a, Some(b))
 fact road("village", "harbour"), road("harbour", "lighthouse")
 
 // One definition, two relations: one stored, one computed from actor state.
-relation reach(edge, x, y) if edge(x, y)
-relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
+rule reach(edge, x, y) if edge(x, y)
+rule reach(edge, x, z) if reach(edge, x, y), edge(y, z)
 rule relies_on(a, b) if reach(leans_on, a, b)
 relation route is reach(road)
 
@@ -32,12 +32,12 @@ rule self_reliant(v) if Villager(v), not reflexivity_gap(reach(leans_on), Villag
 
 warn "{who} trusts someone who trusts {other}, but not {other}" if
   transitivity_gap(leans_on, a, _, c), Villager.name(a, who), Villager.name(c, other)
-watch relies_on(a, b)
+show relies_on(a, b)
 
-scene "Ana trusts Ben" { @ana <- trust(@ben) }
-scene "Ben trusts Cara" { @ben <- trust(@cara) }
-scene "Cara trusts Ana" { @cara <- trust(@ana) }
-scene "Ben has doubts" { @ben <- doubt() }
+at "Ana trusts Ben" { @ana <- trust(@ben) }
+at "Ben trusts Cara" { @ben <- trust(@cara) }
+at "Cara trusts Ana" { @cara <- trust(@ana) }
+at "Ben has doubts" { @ben <- doubt() }
 
 test "trust" {
   expect route("village", "lighthouse")
@@ -46,5 +46,5 @@ test "trust" {
   expect self_reliant(@ana) at "Cara trusts Ana"
   expect not self_reliant(@dov)
   expect not relies_on(@ana, @cara) at "Ben has doubts"
-  without "Ben trusts Cara" { expect not relies_on(@ana, @cara) at "Cara trusts Ana" }
+  expect not relies_on(@ana, @cara) at "Cara trusts Ana" given { without "Ben trusts Cara" }
 }

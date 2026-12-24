@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  CLASSIC, CLASSIC_SYNTAX, DEFAULT_SYNTAX, commentsOf, convert, FEATURES, Floor, PRESETS, RECOMMENDED, samePrograms, show, Syntax, validate, VOCABULARY,
+  CLASSIC, CLASSIC_SYNTAX, DEFAULT_SYNTAX, commentsOf, convert, FEATURES, Floor, PRESETS, readSource, RECOMMENDED, samePrograms, show, Syntax, SYNTAX_VERSIONS, validate, VOCABULARY,
   TupleSet, type Runtime, type SyntaxOptions,
 } from "../src/lang/index.ts";
 import { lex } from "../src/lang/syntax/lexer.ts";
@@ -82,7 +82,7 @@ describe("if branches", () => {
 });
 
 const examples = readdirSync(root + "examples").filter((f) => f.endsWith(".floor")).sort()
-  .map((f) => ({ name: f, src: readFileSync(root + "examples/" + f, "utf8") }));
+  .map((f) => ({ name: f, src: readSource(readFileSync(root + "examples/" + f, "utf8")).body }));
 
 /** What a run did, independent of how the program was written. */
 function fingerprint(rt: Runtime): unknown {
@@ -120,12 +120,12 @@ describe("ordered function clauses", () => {
     fn same(x, x) is true
     fn same(_, _) is false
     fn sign(x) if x < 0 is -1
-    relation score(0) => 0
-    relation score(x) if x > 0 => x
-    relation score(Some(n)) if n = 0 => 1
-    relation score(_) => -1
-    relation positive(x) if x > 0
-    relation mapped(y) if y = [1].map(x => x + 1)
+    fn score(0) is 0
+    fn score(x) if x > 0 is x
+    fn score(Some(n)) if n = 0 is 1
+    fn score(_) is -1
+    rule positive(x) if x > 0
+    rule mapped(y) if y = [1].map(x => x + 1)
     rule equal(x) if x = 1
   `;
 
@@ -142,7 +142,7 @@ describe("ordered function clauses", () => {
       expect(back.decls[3]).toMatchObject({ params: ["x", "x"] });
       expect(back.decls[3]).not.toHaveProperty("pats");
       expect(back.decls[5]).toMatchObject({ k: "fn", guard: { op: "<" } });
-      for (const d of back.decls.slice(6, 10)) expect(d).toMatchObject({ k: "fn", asRelation: true });
+      for (const d of back.decls.slice(6, 10)) expect(d).toMatchObject({ k: "fn", name: "score" });
       expect(back.decls.slice(10).map(d => d.k)).toEqual(["rule", "rule", "rule"]);
     });
   }
@@ -163,8 +163,10 @@ describe("ordered function clauses", () => {
     const syn = new Syntax(PRESETS.find(p => p.id === "subject-first")!.options);
     const { core, back } = roundTrip("rule p(x) if q(x)\nfn is(x) is x", syn);
     expect(samePrograms(core, back)).toBe(true);
-    expect(() => DEFAULT_SYNTAX.parse("relation f(x key) => x")).toThrow(/keyed by all/);
-    expect(() => DEFAULT_SYNTAX.parse("relation f(x: min) => x")).toThrow(/keyed by all/);
+    expect(() => DEFAULT_SYNTAX.parse("fn f(x key) is x")).toThrow();
+    const v3 = new Syntax(SYNTAX_VERSIONS.find(v => v.version === 3)!.options);
+    expect(() => v3.parse("relation f(x key) => x")).toThrow(/keyed by all/);
+    expect(() => v3.parse("relation f(x: min) => x")).toThrow(/keyed by all/);
   });
 });
 
@@ -241,7 +243,7 @@ describe("Subject-first", () => {
 
 describe("binding sigils", () => {
   const src = `
-    relation square(x) => x * x
+    fn square(x) is x * x
     show [2, 3].map(square)
     fact point(2)
     actor Counter(label) {
@@ -252,17 +254,17 @@ describe("binding sigils", () => {
           emit result("{label}: {n}, {x}")
         }
       }
-      pub on reset(n) => { n: n }
+      pub on reset(n) { n := n }
     }
     spawn @a = Counter("A")
-    relation current(v) if Counter.n(@a, v)
-    scene "Test" { @a <- add(5) }
+    rule current(v) if Counter.n(@a, v)
+    at "Test" { @a <- add(5) }
   `;
   const profile = (sigils: SyntaxOptions["sigils"]) => new Syntax({ ...DEFAULT_SYNTAX.options, sigils });
 
   it("leaves the default grammar unchanged", () => {
     expect(DEFAULT_SYNTAX.options.sigils).toBe("current");
-    for (const text of ["watch point(?x)", "show &abs", "actor A() { state $n = 1 }"]) {
+    for (const text of ["show point(?x)", "show &abs", "actor A() { state $n = 1 }"]) {
       expect(() => DEFAULT_SYNTAX.parse(text)).toThrow();
     }
   });
@@ -273,11 +275,11 @@ describe("binding sigils", () => {
       const printed = convert(src, DEFAULT_SYNTAX, syn, { frontMatter: true });
       expect(printed).toContain(`sigils: ${mode}`);
       expect(printed).toContain(".map(&square)");
-      expect(printed).toContain("relation current(?v) if Counter.n(@a, ?v)");
+      expect(printed).toContain("rule current(?v) if Counter.n(@a, ?v)");
       const field = mode === "minimal" ? "n" : "$n";
       expect(printed).toContain(`state ${field} is 0`);
       expect(printed).toContain(`${field} := ${field} + ?x + offset`);
-      expect(printed).toContain(mode === "minimal" ? "on reset(n) => {n}" : "on reset(n) => {$n: n}");
+      expect(printed).toContain(mode === "minimal" ? "on reset(n) { n := n }" : "on reset(n) { $n := n }");
       expect(printed).toContain(`"{label}: {${field}}, {?x}"`);
       const rt = Floor.run(printed);
       expect(rt.query("current(?x)")).toEqual({ cols: ["x"], rows: [[7]] });
@@ -362,18 +364,20 @@ describe("random combinations of options", () => {
 
 describe("the two-letter syntax", () => {
   const minimal = new Syntax(PRESETS.find((p) => p.id === "minimal")!.options);
+  // words that came after it, which it writes as the default does. None so far.
+  const unspelled = new Set<string>([]);
   it("uses only two-letter keywords and one-character operators", () => {
     for (const ex of examples) {
       const text = minimal.print(DEFAULT_SYNTAX.parse(ex.src));
       const { toks } = lex(text, minimal.options, { reserved: minimal.reserved });
       for (const t of toks) {
-        if (t.kind === "kw") expect(t.value, `${ex.name}: keyword ${t.value}`).toMatch(/^[a-z]{2}$/);
+        if (t.kind === "kw" && !unspelled.has(t.value)) expect(t.value, `${ex.name}: keyword ${t.value}`).toMatch(/^[a-z]{2}$/);
         if (t.kind === "punct") expect(t.value, `${ex.name}: operator ${t.value}`).toHaveLength(1);
       }
     }
   });
   it("every active word is two letters", () => {
-    for (const k of minimal.reserved) expect(k).toMatch(/^[a-z]{2}$/);
+    for (const k of minimal.reserved) if (!unspelled.has(k)) expect(k).toMatch(/^[a-z]{2}$/);
   });
   it("writes <= as a negated comparison and reads it back", () => {
     const core = CLASSIC_SYNTAX.parse("rel p(x)\nfact p(1)\nrel q(x)\nrule q(x) :- p(x), x <= 2, x != 3");
@@ -382,15 +386,15 @@ describe("the two-letter syntax", () => {
     expect(text).toContain("!(x = 3)");
     expect(samePrograms(minimal.parse(text), core)).toBe(true);
   });
-  it("keeps a transition's arrow apart from its guard", () => {
+  it("keeps a handler's guard apart from its block", () => {
     const core = DEFAULT_SYNTAX.parse(`actor Dial() {
       state n is 0
-      on turn(x) if x < 10 => {n: x}
+      on turn(x) if x < 10 { n := x }
       on turn(x) if x = 10 { n := 0 }
-      on turn(_) => {n: 9}
+      on turn(_) { n := 9 }
     }`);
     const text = minimal.print(core);
-    expect(text).toContain("if x < 10 => {n: x}");
+    expect(text).toContain("if x < 10 {");
     expect(samePrograms(minimal.parse(text), core)).toBe(true);
   });
 });
@@ -432,7 +436,7 @@ describe("the playground guide", async () => {
 });
 
 describe("the default syntax", () => {
-  it("is the Recommended preset, and the examples are written in it", () => {
+  it("is the preset called recommended, and the examples are written in it", () => {
     expect(DEFAULT_SYNTAX.name).toBe("recommended");
     for (const ex of examples) {
       const core = DEFAULT_SYNTAX.parse(ex.src);

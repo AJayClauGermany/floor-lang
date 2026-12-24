@@ -34,7 +34,7 @@ describe("or", () => {
     const rt = Floor.run(`
       fact p(1)  fact q(2)  fact q(3)  fact s(2, "b")  fact s(9, "z")
       rule n(k) if k = len([x for p(x) or q(x)])
-      watch s(x, l), (p(x) or q(x))
+      show s(x, l), (p(x) or q(x))
     `);
     expect(rows(rt, "n(k)")).toEqual(["3"]);
     expect(rt.prog.watches.length).toBe(1);
@@ -134,7 +134,7 @@ describe("explaining", () => {
     rule done(s) if student(s), forall course(c) { took(s, c) }
     rule partial(s) if student(s), not (took(s, 1) and took(s, 2))
     rule c(x) if course(x) or q(x)
-    watch student(s), (took(s, 2) or took(s, 3))
+    show student(s), (took(s, 2) or took(s, 3))
   `);
   it("shows each formula as written", () => {
     expect(formatWhy(rt.why("done(@a)")[0])).toMatch(/forall course\(c\) \{ took\(s, c\) \}  \(s = @a\)/);

@@ -1,10 +1,8 @@
 // Rectangles: how many are there in an ASCII drawing?
 
-fn indexed(xs) is zip(range(0, len(xs)), xs)
-
 relation drawing(name, lines)
 rule cell(d, x, y, c) if
-  drawing(d, lines), [y, line] in indexed(lines), [x, c] in indexed(line.split(""))
+  drawing(d, lines), [y, line] in lines.numbered(0), [x, c] in line.chars().numbered(0)
 
 // Lines drawn between two corners, across and down.
 rule across(d, y, x1, x2) if

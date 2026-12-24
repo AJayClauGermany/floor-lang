@@ -39,10 +39,10 @@ What has been built and tested so far points to the same structure under each ro
 | Weighted value | Results with explicit weights. | Rows with a weight column, keyed by assignment. | Implemented as library definitions (`normalize`, `weight_gap`) |
 | Probabilistic value | Results with a justified distribution. | Weights normalized over disjoint, exhaustive assignments, under a stated model. | Stage 5a baselines and `normalize_by`; joint distributions are stage 5b |
 | Expression value | A computation stored, composed or evaluated later. | A relation from its free variables to its result. | Research ([first-class](first-class.md)) |
-| Function value | A callable computation. | A functional relation, called with its inputs. | Implemented as closures; not storable in rows |
+| Function value | A callable computation. | A functional relation, called with its inputs. | Implemented as closures. Those with a name can be [in a row](language.md#functions-in-rows) |
 | Relation value | A relationship queried, composed or passed. | A reference to a live relation. | Implemented at compile time (stage 1); at run time, research |
 | Constraint value | A condition restricting assignments. | A relation of the assignments it admits. | Research |
-| Hypothetical world | A consistent set of assignments or assumptions. | A world id joined to everything that holds in it. | Implemented as data and library definitions (`possibly`, `necessarily`) |
+| Hypothetical world | A consistent set of assignments or assumptions. | A world id joined to everything that holds in it. | Implemented as data and library definitions (`possibly`, `necessarily`), and in tests by running the program again ([other worlds](language.md#other-worlds)) |
 
 The conceptual progression, with what Floor can say about each step today:
 
@@ -88,12 +88,12 @@ The seven questions of the first release, as reviewed, then (from 8) the second 
 ```floor
 fact road("village", "harbour", 4), road("harbour", "lighthouse", 3), road("village", "lighthouse", 9)
 
-relation reach(edge: Relation, x, y) if edge(x, y)
-relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
+rule reach(edge: Relation, x, y) if edge(x, y)
+rule reach(edge, x, z) if reach(edge, x, y), edge(y, z)
 
 relation shortest(edge: Relation(Any, Any, Number), x, y, d: min)
-relation shortest(edge, x, y, d) if edge(x, y, d)
-relation shortest(edge, x, z, n) if shortest(edge, x, y, d), edge(y, z, e), n = d + e
+rule shortest(edge, x, y, d) if edge(x, y, d)
+rule shortest(edge, x, z, n) if shortest(edge, x, y, d), edge(y, z, e), n = d + e
 
 rule by_road(x, y, d) if shortest(road, x, y, d)
 ```
@@ -121,7 +121,7 @@ rule by_road(x, y, d) if shortest(road, x, y, d)
 - **Reasoning.** Learners shouldn't need an import before the first `closure`, so the environment has it; a host that wants imports to be explicit passes `env: []`. Shadowing must never stop a program, but it shouldn't be silent either.
 - **Alternatives.** Requiring an import everywhere: possible now that there are modules, and an [open question](design-next.md#modules). A prefix on every name: rejected. A warning: rejected, because shadowing is legitimate.
 - **Longer term (research).** A wider standard library, as Python's: relational algebra, sets, integer domains, mathematics, probability and statistics, constraints and solving, written in Floor or natively, with the difference invisible where the observable semantics are the same. The library is already grouped that way (relations, domains, sets, spans, worlds, evidence), so each group can become a module.
-- **Known effect, since removed.** Two learner examples define `total` ([00-learn](../examples/00-learn.floor), [03-reactive](../examples/03-reactive.floor)) and showed the hint. The library now says `connex` ([decision 11](#11-connex-not-total)).
+- **Known effect, since removed.** Two learner examples define `total` ([00-learn](../examples/00-learn.floor), [03-reactive](../examples/03-reactive.floor)) and showed the hint. The library now says `comparable` ([decision 11](#11-comparable-not-total)).
 - **Tests.** [library tests](../tests/library.test.ts).
 
 ### 4. Arity, set operations and domains
@@ -187,11 +187,11 @@ rule by_road(x, y, d) if shortest(road, x, y, d)
 
 **Accepted, implemented.** `[x for x in [3, 1, 3]]` is `[3, 1, 3]`, and a `for` block runs once per element. Facts still come sorted, each once. See [why, and how](list-comprehensions.md).
 
-- **Left to do.** The hint on a sum or count over a list with repeats is for one release. Whether sets, and lists whose elements are unique, become types of their own is [open](list-comprehensions.md#what-was-decided).
+- **Left to do.** The hint on a sum or count over a list with repeats was for one release, and is gone. Whether sets, and lists whose elements are unique, become types of their own is [open](list-comprehensions.md#what-was-decided).
 
-### 11. `connex`, not `total`
+### 11. `comparable`, not `total`
 
-**Accepted, unstable: the library's `total(r, d)` is now `connex(r, d)`, with `connexity_gap`.** Programs want `total` for a sum, and learners met the hint in their first lessons. `connex` is the usual word for "any two are related, one way or the other", but not a familiar one. A better word may still replace it.
+**Accepted, unstable: the library's `total(r, d)` is now `comparable(r, d)`, with `comparable_gap`.** Programs want `total` for a sum, and learners met the hint in their first lessons. The word for "any two are related, one way or the other" is `connex`, which it was called first, but few know it. "Connected" means something else for graphs.
 
 ### 12. Defaults that now stand
 
@@ -200,7 +200,7 @@ Asked as open questions, and answered with the default. Each says what would reo
 | Question | Answer | Reopens if |
 |---|---|---|
 | A notation `let x where …` | No. A comprehension already solves equations in `show`, functions and tests: `[x for square(x) = 16]`. | A program needs several unknowns shared across expressions, outside a rule. |
-| Functions in facts; choosing a relation by data | Deferred. | An example can't be written with a tag column. |
+| Choosing a relation by data | Deferred. [Functions](#25-a-row-can-hold-a-function-with-a-name) can be. | An example can't be written with a tag column. |
 | Open-ended and real-valued spans | Deferred. | A search needs a domain without an end. |
 | Weights combined along recursive rules | Deferred. A `max` column already finds the best path in a graph with cycles. | A model needs the *sum* over paths. |
 | A form that counts rows | No. Name the column that tells rows apart. | Bags become a type (decision 10). |
@@ -238,6 +238,152 @@ Asked as open questions, and answered with the default. Each says what would reo
 - **A fact counts once.** Two ways to the same fact are one fact. So a sum over `joint` is done one variable at a time only if each hidden weight follows from the variables that are named, which is checked against the tables. A table with two weights for one assignment is added up in full, as it means something else.
 - **What can differ.** The last digits of a sum of fractions, as in decision 14; in the tick where the rule gets too large, that can show as a change. And a calculation in the rule that fails is an error only if something needs that fact. The list needed them all.
 
+### 16. Everyday programs
+
+Asked after [74 exercises](exercism.md), and all built. Each is described in the [reference](language.md).
+
+| Question | Decided |
+|---|---|
+| How is text taken apart? | By helpers with names (`chars digit replace repeat pad_left pad_right`), in the characters a reader sees. A letter with its accent is one. How a runtime does that is its own business. It follows Unicode's tables, so two hosts with different versions can disagree about a new emoji. |
+| One form for failure | `Result(T, E)`, with `Ok` and `Error`. `map` and `and_then` work for it and for `Option`. |
+| Loops | Recursion stays the only one. A tail call is free. What stops a runaway loop is a number of calls, set by the host, or by `steps:` in the front matter. |
+| Whole numbers | `div(a, b)` rounds down, and `%` goes with it: `-7 % 3` is `2`. It was `-1`. |
+| Two messages that both pass one check | A warning. A handler that looks up a row and inserts one with the same key is told to keep it in the actor's state. |
+| Small notation | `numbered` and `windows`; either patterns; constants; patterns in lambdas; `[Number, String]` for a pair; `1e3`, `\r`, `\u{…}`; `forall [i, x] in …`; constructors in declared order; `now` in rules; `pub from … use`; Floor's own `log` and `exp`. |
+| The hint about repeats | Gone, as planned in [decision 10](#10-lists-keep-their-order-and-repeats). |
+
+### 17. The runtime says which effects there are
+
+**Decided:** a program can only ask for what its runtime offers. The runtime lists its effects, so there is always a finite set, and an `emit` of anything else is an error before the program runs.
+
+- **Not declared in the program.** A declaration there would say what the program hopes for. The runtime knows what it can do, and decides how.
+- **A list, or the handlers.** `Floor.start(source, { effects: { print } })` needs nothing more. With signatures, `"heater(room: String, power)"`, the arguments are checked too.
+- **For tools**, which only show effects, the front matter names those of the real runtime. It describes, and grants nothing.
+- **Events.** `received(who, go(_))` and `emitted(print(_))` are relations that hold for one tick. A message is written as it is sent. There is no `event` mark for a program's own relations: nothing has needed one.
+- **`emitted` only from outside.** A tick's effects aren't complete until its reactions have run, so a rule that read them could change them.
+
+### 18. Left as it is
+
+Asked, and answered with "not now". Each can come back with an example that needs it.
+
+| Question | Answer |
+|---|---|
+| Should a failed calculation be undefined instead of rejecting the tick? | No ([decision 8](#8-a-calculation-that-fails)) |
+| Sets and unique lists as types | No. A relation or `unique` has been enough |
+| An inverse that the program declares | Wait for an example that can't be solved from its body |
+| Working out a relation where it is used, though it could be listed | No. It makes speed hard to predict |
+| 10 million candidates as the limit | Keep it. A host can choose another |
+| The most likely assignment, one variable at a time; variables as data | When a model is too large to go through, or probability becomes a direction |
+| `--coordination`: which parts could run apart | When distribution is a direction |
+| Relations and functions chosen by data | Functions with a name [can be in a row](#25-a-row-can-hold-a-function-with-a-name). The rest waits |
+| Passing on a file's checks; more kinds of visibility | No |
+| Packages and versions | When a second repository wants a library |
+| Rules in WebAssembly, or a second runtime | While the language is changing, neither |
+
+### 19. A test can have its own setup
+
+**Decided:** `fact`, `spawn` and `at` inside a test are there for that test only, and `without` leaves out facts as well as an `at` block. There is no new word. [Reference](language.md#a-setup-of-its-own).
+
+- **The program is run again** from the start for each setup, as `without` did already. So a test can't touch the real run. Tests that change the same share a run.
+- **A named block replaces** the program's with that name, at its tick. A new name comes after the program's last.
+- **Checked like the program.** An error in a setup is found before anything runs. What a test adds is not there for the program, or for another test.
+- **Used by** the story, which now also asks what would happen if Ben stayed or Ana went herself, and five of the exercises, whose cases no longer share one timeline.
+- **Left:** trying many, which is [decision 24](#24-a-test-can-try-many-worlds).
+
+### 20. One way to write each thing
+
+**Decided:** six forms go, because another says the same. [The count](core.md#what-floor-has-too-much-of) is why these six.
+
+| Gone | Instead |
+|---|---|
+| `relation r(x) if …`, `relation r(x) => …` | `rule`, `fn`. `relation` only declares columns |
+| `=> { n: n + 1 }` in a handler | `{ n := n + 1 }` |
+| `scene "name"` | `at "name"` |
+| `watch query` | `show query` |
+| `by 6`, `leads to … within`, `only after` | `at t`: a tick is a value that a query can name |
+| `historically`, `since` | Two rules with `prev` |
+
+- **Older files still run.** They pin `syntax: 3`, and `--convert recommended` rewrites them. The older forms are read in one place and turned into the new ones there, so nothing after the parser knows them. In a new file they are errors that say what to write.
+- **`at t` was the doubtful one.** A deadline and an order read about as well as before. A response is longer, and says what `leads to` left to be looked up: that it counts from when the question *becomes* true.
+- **`show` of a name nobody declared** is an error now, as it is in any other query.
+- **Left:** one notation, which is [decision 23](#23-one-notation).
+
+### 21. Tables belong to actors
+
+**Decided:** an actor changes what is its own, and asks for anything outside it with a message. A `relation` inside an actor is its own table. One at the top of a file is the world's, and no actor changes it. [Who owns what](ownership.md) has the reasons, [the reference](language.md#who-may-change-what) the rules.
+
+- **It bounds how far a change can reach**: to the actor it is written in. `state` always worked that way.
+- **It replaced actor-only checking**, which depended on what an `at` block was called.
+- **It breaks programs** whose handlers write a relation of the world. The error says to move the table into the actor. All 26 here were moved, and give the same history.
+- **An actor sees its own changes at once**, in its tables as in its state, when it uses its own name for them. By the full name, and in rules, a table is as it was when the tick began. So two messages can no longer both pass one check, and the warning about that is gone.
+- **Left:** actors inside actors, which wait for an example.
+
+### 22. A type can have a second name
+
+**Decided:** `type Load(T) is Result(T, LoadFault)` is another name for that type, as `relation name is other` is for a relation. [The reference](language.md#a-second-name-for-a-type) has the rules.
+
+- **One thing after `is` is a type, several with `|` are constructors.** So a type with one constructor is written `record`, which was the shorter way already. `type Event is | Storm` is there for one whose constructor has another name.
+- **It adds no kind of type.** Each use is written out before anything else reads the program ([type-names.ts](../src/lang/semantics/type-names.ts)). A type that can't be mixed with another of its shape was there already: a `record`.
+- **It breaks** `type Pair is Pair(left, right)`, which only a few tests here used. The error says to write a `record`, and files that pin `syntax: 3` still run.
+- **It found a trap:** `type X is Number | String` quietly declared two constructors with the names of types. That is an error now, and says to write brackets.
+- **Left:** types of your own with parameters, `type Tree(T) is Leaf | Node(…)`, which wait for an example.
+
+### 23. One notation
+
+**Decided:** Floor has one notation. The other eight go on working, and nobody has to keep them in step. They were there to help choose one, and did.
+
+- **Only one is taught.** The Learn page, the reference and the tutorial show it alone. The copies of the Learn page in the others are gone: `--convert` makes one when it is wanted.
+- **A new form is designed once.** It looks the same in the others, which share a parser and a printer with it. Lisp has its own, and may say that it can't write something. [What a new form needs](syntax-survey.md#adding-a-form) is short.
+- **The layer stays.** That meaning doesn't depend on notation is what lets older versions run, and what lets the tools ignore how a program is written.
+- **Left:** removing them. That is worth doing when one of them gets in the way, and not before.
+
+### 24. A test can try many worlds
+
+**Decided:** `q given { … }` in a test asks `q` of another run of the program, one with that setup. A name in the setup that the rest of the query gives values makes one world for each. [Reference](language.md#other-worlds), and [the reasons](try-many.md).
+
+- **One form, and the rest was there.** *All*, *which* and *how many* are `forall`, a comprehension and `len`. In a test, comprehensions can say `at` now, as well as `given`.
+- **`without … { expect … }` went**: it was a second way to say this. A file that pins `syntax: 3` can still use it, and `--convert` rewrites it.
+- **`rejected(message)`** joins `received` and `emitted`, for tests and questions from outside. Without it, a test couldn't tell a rejected scene from one where nothing happened.
+- **Counted first.** A test can ask about 1,000 worlds, unless its host says otherwise. One that asks about more fails before any of them runs.
+- **An error isn't a "no".** A world that breaks fails the test, and says for which values.
+- **It costs** 1 to 6 ms a world in the five examples: the program is compiled once for each `given`, and the values go in when a run starts.
+- **In the console too**: [decision 27](#27-what-if-in-the-console).
+
+### 25. A row can hold a function with a name
+
+**Decided:** `fact strategy(copy)` stores the function `copy`, and `strategy(s), s(seen)` calls what is stored. [Reference](language.md#functions-in-rows).
+
+- **By name.** That is what a row needs a value for: to compare, sort, look up and print it. A lambda has none, so it can't be stored. `let double is x => x * 2` gives it one.
+- **A function's name in a query means the function**, as a constant's means its value. Otherwise `strategy(copy)` would bind a variable `copy` and hold for any strategy. Before, it did.
+- **Not the library's names.** Programs use `first`, `rest` and `round` as variables, and nobody should have to know which names are taken. Of 220 programs here, one used the name of a function of its own as a variable.
+- **Not one that reads.** A function that reads facts or the clock can't be stored, since a rule that reads the row wouldn't see what it depends on.
+- **Two lambdas aren't equal any more** unless they are written the same and hold the same values. Any two were, so `unique` lost some and a change of state from one to another went unnoticed.
+- **The dilemma** says each strategy once. [Its test](try-many.md#dilemma-who-defects-first-and-who-wins) and the [tournament in rules](experiments.md#a-tournament) lost the function that turned a text into a strategy.
+
+### 26. The small questions
+
+Raised by the exercises, and answered as suggested.
+
+| Question | Decided | Reopens if |
+|---|---|---|
+| Should `number("x")` be an error? | No: it gives `Some(n)` or `None`, like `digit`, so text from outside can be read safely. It is also strict now. `""` was 0, and `"0x10"` was 16. | |
+| Should a lookup say what was missing? | Any `Option` can: `price[item].or_error(NoPrice(item))` is `Ok(…)` or `Error(NoPrice(item))`. Lookups have nothing of their own for it. | |
+| Should equal messages in a tick be counted? | No. `received(@b, hit(1))` is one row however often it was sent. A message that has to be told apart can carry what makes it different. | An example can't do that. |
+| Should the tools know more effects than `print`? | No. A longer list would be one that no real runtime has. The [front matter](language.md#what-a-runtime-offers) names those of a program's own runtime. | |
+| How deep may a call that isn't a tail call go? | As deep as the host allows. | There is a [second runtime](questions.md#later). |
+
+### 27. "What if?" in the console
+
+**Decided:** a question from outside can say everything a test can expect: `knows(@dov, s) given { without at 3 }`, `at t`, and both. [Reference](language.md#questions).
+
+- **No form of its own.** `why not p assuming q` was the proposal from λProlog. `given` says it already, so a question can be tried in the console and pasted into a test, with the same answer.
+- **The same input.** A test starts from the program alone. A run in the console or in a host has had messages from outside, and "what if?" is about that run. So the other world gets them too, at the same ticks.
+- **An expression can be asked about**, `total() given { … }`: what a console is used for as often as a query.
+- **`why` needs one world and one tick.** With a name that has many values there would be many explanations, and no way to say which is meant.
+- **One path.** `rt.ask`, `--ask` and the console are the same function, and it reads a question as the only test of a program that is otherwise the same. The checks and messages are those of tests.
+- **Typos.** A setup's fact whose relation nothing reads is an error, in tests as well: it changed nothing, and the answer looked like a "no".
+- **Not in rules**, as in decision 24.
+
 ## Progress
 
 `npm test` covers the implemented examples and the stage 3a prototype.
@@ -271,8 +417,8 @@ relation road(a, b)
 -->
 
 ```floor more
-relation reach(edge, x, y) if edge(x, y)
-relation reach(edge, x, z) if reach(edge, x, y), edge(y, z)
+rule reach(edge, x, y) if edge(x, y)
+rule reach(edge, x, z) if reach(edge, x, y), edge(y, z)
 rule trusted(a, b) if reach(trusts, a, b)
 relation route = reach(road)
 ```
@@ -320,7 +466,7 @@ Domains are unary relations, Boolean tests or integer spans. Spawning an actor w
 
 ## Open questions
 
-The ten questions that stood here are answered: 2 in [decision 8](#8-a-calculation-that-fails), 8 in [decision 11](#11-connex-not-total) (the other library names stay), and the rest in [decision 12](#12-defaults-that-now-stand). Narrowing across rules, raised since, is [decision 13](#13-conditions-narrow-a-search-in-another-rule), probability [decision 14](#14-joint-distributions-are-ordinary-rules), and large joint rules [decision 15](#15-a-large-joint-rule-is-worked-out-where-it-is-used). These remain. None blocks what is implemented. [Open questions](questions.md) lists them with those of the other documents, and a suggestion for each.
+The ten questions that stood here are answered: 2 in [decision 8](#8-a-calculation-that-fails), 8 in [decision 11](#11-comparable-not-total) (the other library names stay), and the rest in [decision 12](#12-defaults-that-now-stand). Narrowing across rules, raised since, is [decision 13](#13-conditions-narrow-a-search-in-another-rule), probability [decision 14](#14-joint-distributions-are-ordinary-rules), and large joint rules [decision 15](#15-a-large-joint-rule-is-worked-out-where-it-is-used). Of these, all but the second have since been answered with the default given here ([decision 18](#18-left-as-it-is)). They are kept for what was weighed. [Open questions](questions.md) lists them with those of the other documents, and a suggestion for each.
 
 1. **Should a relation that can be listed be worked out where it is used too?** Listing 40,000 pairs so that one rule can keep one of them takes about 290 ms, and working them out there 0.3 ms. But listing is done once, and shows the facts in the playground.
    - *Options:* a word on the rule that asks for it; or let the planner decide from how it is used, which makes speed harder to predict.
@@ -330,11 +476,10 @@ The ten questions that stood here are answered: 2 in [decision 8](#8-a-calculati
    - *Default now:* give each variable a domain.
 3. **Should a failed calculation be undefined instead of rejecting the tick?** See [decision 8](#8-a-calculation-that-fails). *Default now:* reject.
 4. **Is 10 million the right limit?** It takes a few seconds on a laptop, which is long for a user interface and short for a batch job. *Default now:* 10 million, set by the host.
-5. **Is there a better word than `connex`?** See [decision 11](#11-connex-not-total).
-6. **Should the most likely assignment be found one variable at a time too?** `max([w for joint(a, b, c, w)])` goes through every assignment. The same method works with "largest" in place of "sum", but a program mostly wants to know *which* assignment, and there may be several.
+5. **Should the most likely assignment be found one variable at a time too?** `max([w for joint(a, b, c, w)])` goes through every assignment. The same method works with "largest" in place of "sum", but a program mostly wants to know *which* assignment, and there may be several.
    - *Options:* make `max` and `min` of a product quick, and leave finding the assignment to a query `joint(a, b, c, w), w = best`, which narrows nothing today; or a library relation that gives the best assignments.
    - *Default now:* only for a model small enough to go through.
-7. **Should a model's variables be data?** A chain with one variable for each day, or a network that is itself a set of facts, can't be written as one sum. Over ticks it can be done with `prev`, as in [the example](../examples/15-probability.floor).
+6. **Should a model's variables be data?** A chain with one variable for each day, or a network that is itself a set of facts, can't be written as one sum. Over ticks it can be done with `prev`, as in [the example](../examples/15-probability.floor).
    - *Default now:* no. It needs an algorithm over factors as data, and an example that asks for it.
 
 ## Findings
@@ -344,7 +489,7 @@ The [relation catalog](../src/lang/semantics/relations.ts) puts tables and compu
 | Question | What worked on the baseline | Boundary |
 |---|---|---|
 | Can a function take a predicate? | A Boolean function or a lambda such as `(x, y) => buddy(x, y)` can test supplied arguments. | Passing the table `buddy` itself as a value fails. A membership test does not enumerate unknown arguments. |
-| Can a rule take a relation? | A common `edge(r, x, y)` table lets rules vary `r` as data. **Now:** `relation find(r, x, y) if r(x, y)` takes a relation, specialized for each use ([progress](#what-stage-1-became)). | On the baseline, the checker treated `r` as a fixed relation name, not a parameter. A relation still can't be chosen at run time. |
+| Can a rule take a relation? | A common `edge(r, x, y)` table lets rules vary `r` as data. **Now:** `rule find(r, x, y) if r(x, y)` takes a relation, specialized for each use ([progress](#what-stage-1-became)). | On the baseline, the checker treated `r` as a fixed relation name, not a parameter. A relation still can't be chosen at run time. |
 | Can a formula run backwards? | With `fade(p, age) => p / (1 + age / 64)`, `fade(0.8, age, 0.4)` finds `64`; `fade(p, 64, 0.4)` finds `0.8`. | An open graph such as `square(x, y)` cannot simply be listed. Reversibility depends on the expression and the supplied arguments. |
 | Can equations constrain one another? | Adding `x in range(0, 11)` to `x + y = 10, x - y = 2` makes the solution `(6, 4)` available. | Without a binding, neither equation is individually solvable by the current planner, even though the system has a unique solution. |
 | Can Floor optimize? | For integers `x,y` from 0 to 4 with `x + y >= 4`, generating plans, taking `: min` of `2*x + 3*y` and joining back gives `(4, 0, 8)`. | Finding the best generated row is not the same as pruning a search before generating rows. |
@@ -375,15 +520,15 @@ fact trusts("Ana", "Ben"), trusts("Ben", "Cara")
 rule edge("trust", x, y) if trusts(x, y)
 rule edge("identity", x, x) if person(x)
 
-relation gap(r, x, y, z) if edge(r, x, y), edge(r, y, z), not edge(r, x, z)
-relation transitive(r) if kind(r), not gap(r, _, _, _)
-relation reflexive(r) if kind(r), forall person(x) { edge(r, x, x) }
-relation subset(r, s) if kind(r), kind(s), forall edge(r, x, y) { edge(s, x, y) }
+rule gap(r, x, y, z) if edge(r, x, y), edge(r, y, z), not edge(r, x, z)
+rule transitive(r) if kind(r), not gap(r, _, _, _)
+rule reflexive(r) if kind(r), forall person(x) { edge(r, x, x) }
+rule subset(r, s) if kind(r), kind(s), forall edge(r, x, y) { edge(s, x, y) }
 
-relation reach(r, x, y) if edge(r, x, y)
-relation reach(r, x, z) if reach(r, x, y), edge(r, y, z)
-watch gap(r, x, y, z)
-watch reach("trust", x, y)
+rule reach(r, x, y) if edge(r, x, y)
+rule reach(r, x, z) if reach(r, x, y), edge(r, y, z)
+show gap(r, x, y, z)
+show reach("trust", x, y)
 ```
 
 Only identity is reflexive. Identity and the empty relation are transitive. Empty is a subset of all three. `reach` adds the missing Ana-to-Cara pair; it does not add Dov-to-Dov. A reflexive closure would need the domain as well. The price of this encoding is an adapter per source, a common row shape and an explicit list of relation IDs. A string here is data, not permission to query a table by name.
@@ -397,16 +542,16 @@ fact size(3)
 rule node(i) if size(n), i in range(0, n)
 rule bits(0, []) if size(_)
 rule bits(i + 1, xs ++ [b]) if bits(i, xs), size(n), i < n * n, b in [0, 1]
-relation candidate(r) if size(n), bits(n * n, r)
-relation edge(r, x, y) if candidate(r), size(n), node(x), node(y), nth(r, n * x + y) = Some(1)
+rule candidate(r) if size(n), bits(n * n, r)
+rule edge(r, x, y) if candidate(r), size(n), node(x), node(y), nth(r, n * x + y) = Some(1)
 
-relation gap(r, x, y, z) if edge(r, x, y), edge(r, y, z), not edge(r, x, z)
-relation transitive(r) if candidate(r), not gap(r, _, _, _)
-relation reflexive(r) if candidate(r), forall node(x) { edge(r, x, x) }
-relation preorder(r) if transitive(r), reflexive(r)
-relation mutual(r) if edge(r, x, y), edge(r, y, x), x != y
-relation partial_order(r) if preorder(r), not mutual(r)
-watch partial_order(r)
+rule gap(r, x, y, z) if edge(r, x, y), edge(r, y, z), not edge(r, x, z)
+rule transitive(r) if candidate(r), not gap(r, _, _, _)
+rule reflexive(r) if candidate(r), forall node(x) { edge(r, x, x) }
+rule preorder(r) if transitive(r), reflexive(r)
+rule mutual(r) if edge(r, x, y), edge(r, y, x), x != y
+rule partial_order(r) if preorder(r), not mutual(r)
+show partial_order(r)
 ```
 
 Run each example separately in the playground or use `Floor.run(source)`. For B, read `rt.relation(name).length` for each column below and check that `rt.history[0].errors` is empty. The counts matched an independent JavaScript enumeration using bit masks and direct checks of every pair and triple.
@@ -441,13 +586,13 @@ rule assumed([r, b, 1], "colored") if candidate([r, b, 1])
 rule proven(w, "red") if candidate(w), not assumed(w, "blue")
 rule proven(w, "blue") if candidate(w), not assumed(w, "red")
 rule proven(w, "colored") if proven(w, "red") or proven(w, "blue")
-relation mismatch(w) if assumed(w, a), not proven(w, a)
-relation mismatch(w) if proven(w, a), not assumed(w, a)
-relation stable(w) if candidate(w), not mismatch(w)
-relation possible(a) if stable(w), proven(w, a)
-relation certain(a) if possible(a), forall stable(w) { proven(w, a) }
-watch stable(w)
-watch certain(a)
+rule mismatch(w) if assumed(w, a), not proven(w, a)
+rule mismatch(w) if proven(w, a), not assumed(w, a)
+rule stable(w) if candidate(w), not mismatch(w)
+rule possible(a) if stable(w), proven(w, a)
+rule certain(a) if possible(a), forall stable(w) { proven(w, a) }
+show stable(w)
+show certain(a)
 ```
 
 Expect `[0, 1, 1]` and `[1, 0, 1]`, with only `colored` certain. The `possible` guard avoids reporting every claim as certain when there are no worlds. Report unsatisfiability separately. As a second probe, filtering eight two-color assignments on a three-node path left `[0, 1, 0]` and `[1, 0, 1]`. That is ordinary constraint satisfaction; it needs no stable-model semantics.
@@ -457,16 +602,16 @@ Expect `[0, 1, 1]` and `[1, 0, 1]`, with only `colored` certain. The `possible` 
 Can a number retain both solutions of an equation without the programmer building a list? Floor already does this **inside a query**. Here “parallel” means alternatives in the same snapshot, not concurrent execution. `sqrt(16)` still returns the principal root `4`; asking which numbers square to `16` is a different question.
 
 ```floor
-relation square(x) => x * x
-relation root(x) if square(x, 16)
-relation positive(x) if root(x), x > 0
-relation paired(x, y) if root(x), y = abs(x)
-relation magnitude(y) if paired(_, y)
-relation shared(d) if root(x), d = x - x
-relation independent(d) if root(x), root(y), d = x - y
-relation allowed(x) if x in range(0, 8), x != 3, x != 5
-watch paired(x, y)
-watch magnitude(y)
+fn square(x) is x * x
+rule root(x) if square(x, 16)
+rule positive(x) if root(x), x > 0
+rule paired(x, y) if root(x), y = abs(x)
+rule magnitude(y) if paired(_, y)
+rule shared(d) if root(x), d = x - x
+rule independent(d) if root(x), root(y), d = x - y
+rule allowed(x) if x in range(0, 8), x != 3, x != 5
+show paired(x, y)
+show magnitude(y)
 ```
 
 | Observation | Expected result | What it tests |
@@ -485,8 +630,9 @@ This finite example uses ordinary Floor relations, not a new probability type. A
 
 ```floor
 actor Observer() {
-  pub on observe(event) { insert seen(self, event) }
-  pub on withdraw(event) { delete seen(self, event) }
+  pub relation seen(event)
+  pub on observe(event) { insert seen(event) }
+  pub on withdraw(event) { delete seen(event) }
 }
 spawn @ana = Observer()
 spawn @ben = Observer()
@@ -501,19 +647,19 @@ rule likelihood(a, "sighting", place, p) if Observer(a), prior(place, _),
   p = if place == "lighthouse" then 1 else 0
 
 fn product(xs) = xs.fold(1, (acc, v) => acc * v)
-rule weight(a, place, p * product([q for seen(a, e), likelihood(a, e, place, q)])) if
+rule weight(a, place, p * product([q for Observer.seen(a, e), likelihood(a, e, place, q)])) if
   Observer(a), prior(place, p)
 rule total(a, sum([w for weight(a, place, w)])) if Observer(a)
 rule belief(a, place, w / z) if weight(a, place, w), total(a, z), z > 0, w > 0
-relation conflict(a) if total(a, 0)
+rule conflict(a) if total(a, 0)
 
-scene "Report" { for Observer(a) { a <- observe("report") } }
-scene "Same report again" { @ana <- observe("report") }
-scene "Lighthouse ruled out" { for Observer(a) { a <- observe("search") } }
-scene "Conflicting sighting" { @ben <- observe("sighting") }
-scene "Ben retracts the search" { @ben <- withdraw("search") }
-watch belief(a, place, p)
-watch conflict(a)
+at "Report" { for Observer(a) { a <- observe("report") } }
+at "Same report again" { @ana <- observe("report") }
+at "Lighthouse ruled out" { for Observer(a) { a <- observe("search") } }
+at "Conflicting sighting" { @ben <- observe("sighting") }
+at "Ben retracts the search" { @ben <- withdraw("search") }
+show belief(a, place, p)
+show conflict(a)
 ```
 
 Read each triple in **lighthouse, harbour, village** order. A zero below means the hypothesis has no positive-weight row. A conflict means there is no distribution to normalize.

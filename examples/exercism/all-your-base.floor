@@ -1,11 +1,9 @@
 // All Your Base: rewrite a number's digits from one base in another.
 
-type Digits is Ok(digits) | Error(why)
-
 fn from_base(digits, base) is digits.fold(0, (n, d) => n * base + d)
 
 fn to_base(n, base) if n < base is [n]
-fn to_base(n, base) is to_base(floor(n / base), base) ++ [n % base]
+fn to_base(n, base) is to_base(div(n, base), base) ++ [n % base]
 
 fn rebase(digits, from_b, to_b) is
   if from_b < 2 then Error("input base must be >= 2")

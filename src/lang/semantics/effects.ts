@@ -26,7 +26,7 @@
 // needed: `xs.map(x => len([c for parent(x, c)]))` reads where the lambda is written.
 
 import { SENDER } from "./clauses.ts";
-import type { BodyItem, Decl, EffectKind, Expr, Stmt } from "../core/model.ts";
+import type { BodyItem, Decl, EffectKind, Expr, Stmt, TestQuery } from "../core/model.ts";
 import { EFFECTS } from "../core/model.ts";
 import { FloorError, NOWHERE, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
@@ -37,7 +37,7 @@ export type { EffectKind };
 
 /** Where code can be written. Each handles a fixed set of effects (CONTEXTS). */
 export type Context =
-  | "fn" | "value" | "init" | "rule" | "check" | "watch" | "test" | "when" | "at" | "handler" | "console";
+  | "fn" | "value" | "init" | "rule" | "check" | "show" | "test" | "when" | "at" | "handler" | "console";
 
 interface ContextInfo {
   /** The effects this context handles. A function's row is its declared effects instead. */
@@ -52,7 +52,7 @@ export const CONTEXTS: Record<Context, ContextInfo> = {
   init: { allows: [], name: "a state field's initial value" },
   rule: { allows: ["reads"], name: "a rule" },
   check: { allows: ["reads", "time"], name: "a check" },
-  watch: { allows: ["reads", "time"], name: "a {q:watch}" },
+  show: { allows: ["reads", "time"], name: "a {q:show}" },
   test: { allows: ["reads", "time"], name: "a test" },
   when: { allows: ["reads", "time", "sends", "emits"], name: "a {q:when} reaction" },
   at: { allows: ["reads", "time", "writes", "spawns", "sends", "emits"], name: "an at block" },
@@ -62,7 +62,7 @@ export const CONTEXTS: Record<Context, ContextInfo> = {
 
 /** What each effect means, for people. */
 export const EFFECT_MEANING: Record<EffectKind, string> = {
-  reads: "reads facts as of the start of the tick (relations, actors' public state, lookups)",
+  reads: "reads facts as of the start of the tick (relations, actors' public state, lookups), and an actor's own tables as they are now",
   time: "reads the clock, {q:now}",
   state: "is an actor: uses {q:self} or changes its own state with {q:assign}",
   writes: "inserts or deletes facts, at the end of the tick",
@@ -118,7 +118,7 @@ const order = (s: Iterable<EffectKind>): EffectKind[] => EFFECTS.filter((e) => [
  * doesn't handle it. `fail` receives each error; it is called once per declaration
  * at most (the first problem), so one mistake doesn't produce a cascade.
  */
-export function checkEffects(decls: Decl[], interp: Interp, frontend: Frontend | null, fail: (e: FloorError, d: Decl) => void, actorOnly = false): EffectResult {
+export function checkEffects(decls: Decl[], interp: Interp, frontend: Frontend | null, fail: (e: FloorError, d: Decl) => void): EffectResult {
   const fnEffects = new Map<string, EffectKind[]>();
   const fnDecls = new Map<string, Extract<Decl, { k: "fn" }>>();
   for (const d of decls) {
@@ -126,7 +126,7 @@ export function checkEffects(decls: Decl[], interp: Interp, frontend: Frontend |
     fnDecls.set(d.name, d);
     fnEffects.set(d.name, d.effects ? order(d.effects) : []);
   }
-  const ctx = new Ctxt(interp, frontend, fnEffects, actorOnly);
+  const ctx = new Ctxt(interp, frontend, fnEffects);
 
   // Relations a reading function reads, through other reading functions too.
   const fnReads = new Map<string, Set<string>>();
@@ -179,7 +179,7 @@ export function checkEffects(decls: Decl[], interp: Interp, frontend: Frontend |
         break;
       }
       case "fact": row(d, "fact", "value", d.loc, d.atoms.flatMap((a) => a.args.flatMap((x) => ctx.expr(x, new Set())))); break;
-      case "show": row(d, "show", "value", d.loc, ctx.expr(d.e, new Set())); break;
+      case "show": row(d, "show", "show", d.loc, ctx.body(d.body, new Set())); break;
       case "spawn": row(d, `spawn @${d.name}`, "value", d.loc, d.args.flatMap((x) => ctx.expr(x, new Set()))); break;
       case "rule": {
         const uses = [...ctx.body(d.body, new Set()), ...d.head.args.flatMap((x) => ctx.expr(x, new Set()))];
@@ -187,12 +187,15 @@ export function checkEffects(decls: Decl[], interp: Interp, frontend: Frontend |
         break;
       }
       case "check": row(d, d.level, "check", d.loc, [...ctx.body(d.body, new Set()), ...ctx.expr(d.message, new Set())]); break;
-      case "watch": row(d, "watch", "watch", d.loc, ctx.body(d.body, new Set())); break;
       case "when": row(d, "when", "when", d.loc, [...ctx.body(d.body, new Set()), ...ctx.stmts(d.block, new Set())]); break;
       case "at": row(d, `at ${d.tick}`, "at", d.loc, ctx.stmts(d.block, new Set())); break;
       case "test": {
-        const items = (its: typeof d.items): Use[] => its.flatMap((it) => (it.k === "expect" ? [...ctx.body(it.body, new Set()), ...ctx.body(it.leadsTo?.body ?? it.after ?? [], new Set())] : items(it.items)));
-        row(d, `test "${d.name}"`, "test", d.loc, items(d.items));
+        const query = (its: TestQuery[]): Use[] => its.flatMap((it) => it.k === "at" ? [...query(it.items), ...ctx.expr(it.tick, new Set())]
+          : it.k === "forall" ? [...query(it.cond), ...query(it.then)]
+          : it.k === "gather" ? [...query(it.body), ...ctx.expr(it.head, new Set())]
+          : it.k === "asked" || it.k === "given" ? [] // looked at in the program of its own world
+          : ctx.body([it], new Set()));
+        row(d, `test "${d.name}"`, "test", d.loc, d.items.flatMap((it) => (it.k === "expect" ? query(it.body) : [])));
         break;
       }
       case "actor": {
@@ -230,7 +233,7 @@ type Found = Use & { rel?: string; fn?: string };
 
 /** The inference itself: walks expressions, queries and statements, listing every use of an effect. */
 class Ctxt {
-  constructor(readonly interp: Interp, readonly fe: Frontend | null, readonly fnEffects: Map<string, EffectKind[]>, readonly actorOnly = false) {}
+  constructor(readonly interp: Interp, readonly fe: Frontend | null, readonly fnEffects: Map<string, EffectKind[]>) {}
 
   q = (c: Concept, fallback?: string) => quoteWord(this.fe, c, fallback);
   /** Fill in `{q:word}` (quoted) and `{w:word}` placeholders with the program's own spelling. */
@@ -259,7 +262,7 @@ class Ctxt {
     const walk = (x: Expr, b: ReadonlySet<string>) => {
       const plus = (names: Iterable<string>) => new Set([...b, ...names]);
       switch (x.k) {
-        case "self": out.push({ effect: "state", what: `uses ${this.q("self")}`, loc: x.loc }); return;
+        case "self": if (!x.implied) out.push({ effect: "state", what: `uses ${this.q("self")}`, loc: x.loc }); return;
         case "now": out.push({ effect: "time", what: `uses ${this.q("now")}`, loc: x.loc }); return;
         case "var": out.push(...this.named(x.name, x.loc, b)); return;
         case "str": x.parts.forEach((p) => typeof p !== "string" && walk(p, b)); return;
@@ -370,16 +373,11 @@ class Ctxt {
 
   /** The first effect a row uses that its context (or its declaration) doesn't allow, as an error. */
   judge(r: EffectRow): FloorError | null {
-    const input = this.actorOnly && r.context === "at";
-    const info = CONTEXTS[input ? "console" : r.context];
-    // In actor-only programs the checker proves that writes are local. Keep
-    // them visible in reports without requiring them in a handler's contract.
-    const allowed: readonly EffectKind[] = r.declared && this.actorOnly && r.context === "handler"
-      ? [...r.declared, "state", "writes"] : r.declared ?? info.allows;
+    const allowed: readonly EffectKind[] = r.declared ?? CONTEXTS[r.context].allows;
     const use = r.uses.find((u) => !allowed.includes(u.effect));
     if (!use) return null;
     const who = cap(this.who(r));
-    const tip = this.spell(hint(input ? "console" : r.context, use.effect, r.label));
+    const tip = this.spell(hint(r.context, use.effect, r.label));
     let msg: string;
     if (r.declared && r.context === "handler") {
       // a handler's declaration narrows what it may do
@@ -420,7 +418,7 @@ function hint(c: Context, e: EffectKind, label: string): string {
   if (c === "init") return "Compute it from the constructor parameters only.";
   if (c === "value") return "It is computed before the program runs.";
   if (e === "state") return "{q:self} and {q:assign} only exist inside an actor's handlers.";
-  if (c === "rule" && e === "time") return "Rules read the clock as a relation: {w:now}(t).";
+  if (c === "rule" && e === "time") return "Write {w:now} in the rule itself, and give the function the tick.";
   if (c === "when" && e === "writes") return "In Floor, rules only request actions: send a message to an actor that owns this change.";
   if (c === "when" && e === "spawns") return "Send a message to an actor that does.";
   if (c === "console" && (e === "writes" || e === "spawns")) return "Facts change through actors: send one a message.";
