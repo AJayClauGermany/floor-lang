@@ -468,7 +468,7 @@ rule big(c) if Counter.count(c, n), n >= 10
 <p>Everything that happens, happens in a tick. In each one:</p>
 <ol class="steps">
   <li><code>at</code> blocks for this tick run.</li>
-  <li>Messages are delivered. Each handler sees the world as it was at the start of the tick.</li>
+  <li>Messages are delivered. Each handler sees the world as it was at the start of the tick, and what is its actor's own as the last message left it.</li>
   <li>All the changes are applied together: state, ${f.kw("insert")}ed and ${f.kw("retract")}d facts.</li>
   <li>Rules are brought up to date.</li>
   <li>Messages sent during the tick wait for the <em>next</em> one.</li>

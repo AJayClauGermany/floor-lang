@@ -167,7 +167,7 @@ describe("what others can read", () => {
   });
   it("holds for questions from outside too", () => {
     const rt = Floor.run(`${src}at 1 { @d <- put(2) }`);
-    expect(rt.history[1].effects[0].args).toEqual([1]);
+    expect(rt.history[1].effects[0].args).toEqual([2]); // with the row it just inserted
     expect(() => rt.query("D.secret(d, x)")).toThrow(/private to D/);
     expect(() => rt.evalExpr("[x for D.secret(_, x)]")).toThrow(/private to D/);
     expect(() => rt.relation("D.secret")).toThrow(/private to D/);

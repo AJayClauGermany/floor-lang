@@ -97,7 +97,9 @@ A function that opens a list still warns that it doesn't handle `[]` when nothin
 
 ### 8. Two messages in one tick can both pass a check
 
-A handler reads tables as they were when the tick began. A guard such as `if enrolled[student] = None` therefore lets the same student in twice, and the second replaces the first:
+A handler read tables as they were when the tick began. A guard such as `if enrolled[student] = None` therefore let the same student in twice, and the second replaced the first. Keeping the list in the actor's state avoided it, but nothing said so.
+
+**Fixed.** A table now [belongs to an actor](language.md#who-may-change-what), and the actor sees its own changes at once, as it does with state:
 
 ```floor
 actor School() {
@@ -107,11 +109,10 @@ actor School() {
 }
 spawn @school is School()
 at "Twice" { @school <- add("Jim", 3), @school <- add("Jim", 1) }
-test "the second one wins" { expect School.enrolled(@school, "Jim", 1) }
+test "the first one wins" { expect School.enrolled(@school, "Jim", 3) }
 ```
 
-This follows from snapshot reads, but nothing at the guard showed it. **Now it has a warning,** which says what to do: keep what is checked in the actor's own state, which each message sees as the last one left it. [grade-school](../examples/exercism/grade-school.floor) does that. Now that a table can have one owner, [it could work as state does](ownership.md#next-an-actor-sees-its-own-changes).
-
+[grade-school](../examples/exercism/grade-school.floor) is written that way.
 
 ### 9. Smaller things
 

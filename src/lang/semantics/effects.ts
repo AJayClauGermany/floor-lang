@@ -62,7 +62,7 @@ export const CONTEXTS: Record<Context, ContextInfo> = {
 
 /** What each effect means, for people. */
 export const EFFECT_MEANING: Record<EffectKind, string> = {
-  reads: "reads facts as of the start of the tick (relations, actors' public state, lookups)",
+  reads: "reads facts as of the start of the tick (relations, actors' public state, lookups), and an actor's own tables as they are now",
   time: "reads the clock, {q:now}",
   state: "is an actor: uses {q:self} or changes its own state with {q:assign}",
   writes: "inserts or deletes facts, at the end of the tick",

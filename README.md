@@ -89,7 +89,7 @@ npm run floor -- examples/05-story.floor --test
 
 The [round-trip side story](examples/10-roundtrip.floor) uses `sender <- acknowledged(...)` to reply without passing a return address. Ana changes how she tells the story after Ben replies. Ben counts Dov's retelling as the same evidence, but Cara's independent account raises his confidence. Run `npm run floor -- examples/10-roundtrip.floor --ticks` to follow the messages.
 
-**An actor changes only what is its own**: its `state`, and the relations inside it. Facts outside actors are the world, which no actor changes. Anything else it asks for, with a message. So you can tell how far a change can reach by looking at where it is written ([who may change what](docs/language.md#who-may-change-what)).
+**An actor changes only what is its own**: its `state`, and the relations inside it. Facts outside actors are the world, which no actor changes. Anything else it asks for, with a message. It sees its own changes at once, and everyone else when the tick ends. So you can tell how far a change can reach by looking at where it is written ([who may change what](docs/language.md#who-may-change-what)).
 
 Definitions can come [from other files, and from a standard library](docs/language.md#imports-and-libraries) [Every program has a small prelude; the host decides which libraries are in scope without an import.](docs/language.md#the-standard-library) A definition is private to its file, and an actor's state and messages to the actor, until `pub` makes them public. `unstable_` marks a library that may still change:
 

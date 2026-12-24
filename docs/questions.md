@@ -5,11 +5,11 @@ Everything about Floor that waits for a decision, in one place. What needed none
 The reasons are behind the links. When a question is answered, the decision goes there and the question leaves this list. The answers so far are in the roadmap's [decisions](relation-roadmap.md#decisions), the last ones in [20](relation-roadmap.md#20-one-way-to-write-each-thing) and [21](relation-roadmap.md#21-tables-belong-to-actors).
 
 - [1. What the five examples need](#1-what-the-five-examples-need)
-- [2. One notation, one owner](#2-one-notation-one-owner)
+- [2. One notation](#2-one-notation)
 - [3. Small ones](#3-small-ones), raised by the exercises
 - [4. Later](#4-later): not needed yet, and why
 
-**Start with** [2.2](#2-one-notation-one-owner), which finishes what tables in actors began. Most of this comes from [A smaller core](core.md).
+**Start with** [1](#1-what-the-five-examples-need). Most of this comes from [A smaller core](core.md).
 
 ## 1. What the five examples need
 
@@ -29,15 +29,11 @@ A test can now have [a setup of its own](language.md#a-setup-of-its-own). These 
 - **A new type with the same shape**, which can't be mixed with the first. `record Celsius(value: Number)` does this today.
 **Suggestion:** the first, with parameters allowed (`type Load(T) is Result(T, LoadFault)`). The second is there already. (S–M)
 
-## 2. One notation, one owner
+## 2. One notation
 
-**2.1 Should Floor have one notation?** Every new form is designed, printed and tested in nine. All 92 example programs use one of them.
+**Should Floor have one notation?** Every new form is designed, printed and tested in nine. All 92 example programs use one of them.
 *Options:* keep all nine equal; keep the layer, teach one, and let the others fall behind; remove the others.
 **Suggestion:** the second. New forms would be written the default way in every notation unless someone cares to do better. (S)
-
-**2.2 Should an actor see its own changes to its tables?** [Tables belong to actors now](language.md#who-may-change-what), but a handler still reads them as they were when the tick began. So two orders for the last loaf in one tick both succeed, and there is a warning about it.
-*Options:* read them as state is read, where each message sees what the last one left; keep the snapshot and the warning.
-**Suggestion:** the first. [One owner makes it possible](ownership.md#next-an-actor-sees-its-own-changes), the warning goes, and state and tables follow one rule. (M)
 
 ## 3. Small ones
 

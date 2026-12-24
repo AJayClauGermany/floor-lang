@@ -1,21 +1,16 @@
 // Grade School: who is in which grade? A student can be enrolled only once.
 
 actor School() {
-  // Each is [grade, student], so sorting them gives the roster's order. The list is the
-  // school's own state, so a second request in the same tick sees what the first one did.
-  pub state enrolled is []
+  // The table is the school's own, so a second request in one tick sees what the first did.
+  pub relation enrolled(student key, grade)
 
-  pub on add(student, grade) if enrolled.any(([_, name]) => name = student) {
-    emit print("{student} is in a grade already")
-  }
-  pub on add(student, grade) { enrolled := [[grade, student], ...enrolled].sort() }
+  pub on add(student, grade) if enrolled[student] != None { emit print("{student} is in a grade already") }
+  pub on add(student, grade) { insert enrolled(student, grade) }
 }
 spawn @school is School()
 
-rule student(name, grade) if School.enrolled(@school, all), [grade, name] in all
-
-fn roster() ! reads is [name for School.enrolled(@school, all), [_, name] in all]
-fn in_grade(grade) ! reads is [name for student(name, grade)]
+fn roster() ! reads is [[grade, name] for School.enrolled(@school, name, grade)].sort().map(([_, name]) => name)
+fn in_grade(grade) ! reads is [name for School.enrolled(@school, name, grade)]
 
 test "sorts by grade, and then by name" {
   at 1 { @school <- add("Jim", 3), @school <- add("Anna", 2), @school <- add("Barb", 3) }

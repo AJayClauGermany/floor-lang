@@ -23,6 +23,8 @@ import { RANGE, Search, type Bounds } from "./search.ts";
 /** Read access to relations. Absent in pure functions. */
 export interface DbView {
   get(rel: string): TupleSet | undefined;
+  /** Only in a handler: a table of the actor's own, with what it did to it in this tick (drafts.ts). */
+  own?(rel: string): TupleSet | undefined;
   /** Only during semi-naive rule evaluation: the newest tuples of a relation. */
   delta?(rel: string): TupleSet | undefined;
   /**
@@ -33,6 +35,11 @@ export interface DbView {
   negGet?(rel: string): TupleSet | undefined;
   /** Three-valued evaluation: the view with certain and possible swapped, for the inside of comprehensions (which `forall` and `not (...)` compile to). */
   flipped?: DbView;
+}
+
+/** The facts to read `rel(args)` from. A table named inside its actor has an implied `self` as its owner (owned.ts). */
+function factsOf(db: DbView, rel: string, args: readonly Expr[]): TupleSet | undefined {
+  return db.own && args[0]?.k === "self" && args[0].implied ? db.own(rel) : db.get(rel);
 }
 
 export interface Ctx {
@@ -539,7 +546,7 @@ export class Interp {
         const vals = e.keys.map((x) => this.eval(x, env, ctx));
         if (k.kind === "computed") return new Ctor("Some", [this.call(this.globals.get(k.name)!, vals, e.loc, ctx)]);
         if (!ctx.db) throw new FloorError(PURE_MSG, e.loc);
-        const rows = ctx.db.get(e.rel)?.lookup(k.keys, vals) ?? [];
+        const rows = factsOf(ctx.db, e.rel, e.keys)?.lookup(k.keys, vals) ?? [];
         if (!rows.length) return new Ctor("None", []);
         if (rows.length > 1) throw new FloorError(`'${e.rel}' has ${rows.length} rows for the key ${vals.map(show).join(", ")}`, e.loc);
         return new Ctor("Some", [keyedValue(rows[0], { keys: k.keys, cols: k.cols })]);
@@ -1054,7 +1061,7 @@ export class Interp {
 
   /** The rows an atom step looks at, if they are listed. */
   rows(s: Extract<Step, { k: "atom" }>, env: Env, ctx: Ctx): readonly Tuple[] | undefined {
-    const set = s.delta ? ctx.db?.delta?.(s.rel) : ctx.db?.get(s.rel);
+    const set = s.delta ? ctx.db?.delta?.(s.rel) : ctx.db && factsOf(ctx.db, s.rel, s.args);
     if (set instanceof LazySet) return undefined;
     const cols: number[] = [], vals: Value[] = [];
     s.args.forEach((a, j) => {
@@ -1133,7 +1140,7 @@ export class Interp {
       }
       case "atom": case "not": {
         if (!ctx.db) throw new FloorError(PURE_MSG, s.loc);
-        const set = s.k === "atom" && s.delta ? ctx.db.delta?.(s.rel) : s.k === "not" && ctx.db.negGet ? ctx.db.negGet(s.rel) : ctx.db.get(s.rel);
+        const set = s.k === "atom" && s.delta ? ctx.db.delta?.(s.rel) : s.k === "not" && ctx.db.negGet ? ctx.db.negGet(s.rel) : factsOf(ctx.db, s.rel, s.args);
         const cols: number[] = [];
         const vals: Value[] = [];
         const free: number[] = [];

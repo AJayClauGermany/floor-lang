@@ -37,7 +37,7 @@ Floor's [effects](effects.md) split into two groups ([foundations.md 3.4](founda
 |---|---|---|---|
 | Facts as of the start of the tick | `reads` (coeffect) | The tick's snapshot | No: facts are the program's |
 | The clock | `time` (coeffect) | The tick number | Only *when* a tick happens: the host decides |
-| An actor's own state | `state` (coeffect) | The handler's draft | No |
+| An actor's own state and tables | `state`, `reads` (coeffects) | The handler's draft | No |
 | Insert, delete | `writes` | Buffered, applied at the end of the tick | No |
 | Create actors | `spawns` | Buffered | No |
 | Messages between actors | `sends` | Queued for the next tick | No (but the host can send them too) |

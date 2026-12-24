@@ -306,7 +306,7 @@ Asked, and answered with "not now". Each can come back with an example that need
 - **Older files still run.** They pin `syntax: 3`, and `--convert recommended` rewrites them. The older forms are read in one place and turned into the new ones there, so nothing after the parser knows them. In a new file they are errors that say what to write.
 - **`at t` was the doubtful one.** A deadline and an order read about as well as before. A response is longer, and says what `leads to` left to be looked up: that it counts from when the question *becomes* true.
 - **`show` of a name nobody declared** is an error now, as it is in any other query.
-- **Left:** [one notation](questions.md#2-one-notation-one-owner).
+- **Left:** [one notation](questions.md#2-one-notation).
 
 ### 21. Tables belong to actors
 
@@ -315,7 +315,8 @@ Asked, and answered with "not now". Each can come back with an example that need
 - **It bounds how far a change can reach**: to the actor it is written in. `state` always worked that way.
 - **It replaced actor-only checking**, which depended on what an `at` block was called.
 - **It breaks programs** whose handlers write a relation of the world. The error says to move the table into the actor. All 26 here were moved, and give the same history.
-- **Left:** [should an actor see its own changes within a tick](questions.md#2-one-notation-one-owner), and actors inside actors, which wait for an example.
+- **An actor sees its own changes at once**, in its tables as in its state, when it uses its own name for them. By the full name, and in rules, a table is as it was when the tick began. So two messages can no longer both pass one check, and the warning about that is gone.
+- **Left:** actors inside actors, which wait for an example.
 
 ## Progress
 

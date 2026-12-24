@@ -232,7 +232,7 @@ Persistent relations make the assumed database cheap: it shares structure with t
 
 **From:** Girard's linear logic (1987), and Ceptre (Martens 2015), a linear-logic language designed for interactive stories and games.
 
-In linear logic a fact is a resource: a rule *consumes* its premises and produces its conclusion. Ceptre writes a story beat as `at C L * has C key -o at C L' * has C key`. Floor's handlers already do this: a handler that deletes one fact and inserts another is a linear rewrite, and a keyed relation's upsert is a linear rule that consumes the old row. The tick makes it safe: all rewrites in one tick read the same snapshot and commit together.
+In linear logic a fact is a resource: a rule *consumes* its premises and produces its conclusion. Ceptre writes a story beat as `at C L * has C key -o at C L' * has C key`. Floor's handlers already do this: a handler that deletes one fact and inserts another is a linear rewrite, and a keyed relation's upsert is a linear rule that consumes the old row. The tick makes it safe: an actor's rewrites follow one another, and all of a tick's commit together.
 
 Floor shouldn't adopt linear-logic rules as syntax, because "only actors change facts" is one of its clearest teaching points. But linear logic is the right theory to *explain* actor state and keys, and Ceptre's stories are a good source of examples for Floor's story world. **Cost:** none (documentation).
 
@@ -555,8 +555,8 @@ All of these are now tested in `tests/laws.test.ts`, one group per law; the last
 | Unique model | Each tick's derived facts are the perfect model of the rules over that tick's base facts | Stratified Datalog | Yes: incremental is compared with from-scratch at every tick |
 | Incremental = from scratch | For every program and every tick, the incremental engine gives the same relations as evaluating from nothing | DBSP, differential dataflow | Yes (`tests/incremental.test.ts`, random programs) |
 | Atomic ticks | A tick commits all of its writes, state changes, spawns, messages and effects, or none | Transactions | Partly (rollback tests) |
-| Snapshot reads | Every handler and reaction in a tick reads the facts of the start of the tick; an actor sees only its own earlier updates | Snapshot isolation | Partly |
-| Message order independence | Permuting a tick's messages to *different* actors gives the same next tick, unless two of them insert and delete the same fact, or upsert the same key | Actor model; confluence | **No.** Now checked on every example by reordering each tick's messages |
+| Snapshot reads | Every handler and reaction in a tick reads the facts of the start of the tick; an actor sees only its own earlier updates, to its state and its tables | Snapshot isolation | Partly |
+| Message order independence | Permuting a tick's messages to *different* actors gives the same next tick, since two actors never write the same thing | Actor model; confluence | **No.** Now checked on every example by reordering each tick's messages |
 | Delayed feedback | Nothing computed in a tick can change that tick's inputs; every cycle between actors crosses a tick | Lustre's `pre` rule; Esterel causality | By construction (effects table) |
 | Termination | Rule evaluation in a tick terminates if no head computes a new value and every function it calls is total | Datalog | **No**, and it didn't hold: a looping function crashed the runtime (1.1). Now a looping function fails its tick |
 | Purity | A pure function's call can be replaced by its value; calls can be cached | λ-calculus, referential transparency | By construction (effects table) |

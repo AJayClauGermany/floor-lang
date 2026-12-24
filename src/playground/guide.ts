@@ -106,7 +106,7 @@ ${code("imports")}
 <h3>What happens in one tick</h3>
 <ol>
   <li>The <code>at</code> block for this tick runs.</li>
-  <li>Queued messages are delivered, one at a time. Handlers read the state as it was at the start of the tick; an actor sees its own updates.</li>
+  <li>Queued messages are delivered, one at a time. Handlers read the state as it was at the start of the tick; an actor sees its own updates, to its state and its tables.</li>
   <li>All buffered changes are applied together.</li>
   <li>Rules are re-derived, skipping rule groups whose inputs didn't change.</li>
   <li><code>never</code> checks run; one failure rolls back every change in the tick.</li>

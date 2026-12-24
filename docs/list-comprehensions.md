@@ -116,7 +116,7 @@ In the order I would do them. The preview shows those marked *shown*, before and
 | 2 ✓ | **Text and list helpers**: `chars digit replace repeat pad_left pad_right numbered windows` (*shown*) | `split("")` is in 30 of 74 solutions, and six write their own `numbered` | Built in, from [a draft](../experiments/library/text-and-lists.floor) |
 | 3 ✓ | **`and_then` and `map` for options, and a shared `Result`** (*shown*) | Seven solutions declare the same `Ok \| Error` type | Built in |
 | 4 ✓ | **Free tail calls**, or a higher limit. (An error that names the limit is done) | Loops stop after 850 to 900 steps, and the message blames the program | Tail calls are free, and a limit on calls stops a runaway loop |
-| 5 ✓ | **Warn when a handler inserts a row that its own guard looked up** | [Two messages in one tick can both pass](exercism.md#8-two-messages-in-one-tick-can-both-pass-a-check), and nothing shows it | Small, a check |
+| 5 ✓ | **Warn when a handler inserts a row that its own guard looked up** | [Two messages in one tick can both pass](exercism.md#8-two-messages-in-one-tick-can-both-pass-a-check), and nothing shows it | It can't happen any more: an actor sees its own changes at once |
 | 6 ✓ | **Either patterns**: `"UUU" \| "UUC"` (*shown*) | Guards with `contains` hide what is really a table | Small, notation |
 | 7 ✓ | **Constants**: `let alphabet is …` (*shown*) | 11 solutions use a function without arguments | Small, notation |
 | 8 ✓ | **Patterns in lambdas**: `([x, y]) => x != y` (*shown*) | Clauses, `match` and `for` take them already. Less needed if A is accepted | Small, notation |

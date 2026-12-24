@@ -68,7 +68,7 @@ The [tick](design.md#the-tick) never lets code change the world while it runs. E
 
 | Operation | Effect | How the tick handles it |
 |---|---|---|
-| `p(x)`, `rel[k]`, `Class.field(a, v)`, `prev p(x)` | `reads` | Answered from the snapshot taken at the start of the tick |
+| `p(x)`, `rel[k]`, `Class.field(a, v)`, `prev p(x)` | `reads` | Answered from the snapshot taken at the start of the tick; a table the actor names as its own, from its draft |
 | `now` | `time` | Answered with the tick number |
 | `self`, `x := e` | `state` | Only inside a handler: the actor's own draft state, applied at the end of the tick |
 | `insert`, `delete` | `writes` | Buffered; applied together at the end of the tick. A handler writes only its actor's own tables |
@@ -85,7 +85,7 @@ That is exactly the semantics of an effect handler. The tick is the handler for 
 
 | Effect | Means | Comes from |
 |---|---|---|
-| `reads` | reads facts as of the start of the tick | atoms, `not`, comprehensions over relations, `rel[k]`, `Class.field`, `Class(x)`, calling a `! reads` function |
+| `reads` | reads facts as of the start of the tick, and an actor's own as they are now | atoms, `not`, comprehensions over relations, `rel[k]`, `Class.field`, `Class(x)`, calling a `! reads` function |
 | `time` | reads the clock | `now`, calling a `! time` function |
 | `state` | is an actor: its identity and own state | `self`, `:=` |
 | `writes` | inserts or deletes facts | `insert`, `delete` |

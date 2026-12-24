@@ -4,7 +4,8 @@
 //   1. at-blocks scheduled for this tick run (input from the "outside world")
 //   2. every queued message is delivered to its actor, one at a time.
 //      Handlers read a consistent snapshot of the previous tick; their writes
-//      (state :=, insert, retract, spawn) are buffered, never visible mid-tick.
+//      (state :=, insert, retract, spawn) are buffered. Mid-tick only the actor
+//      itself sees what it did to its own state and tables (see drafts.ts).
 //   3. the buffered changes are applied to the base facts
 //   4. the reactive core re-derives only what changed (see engine.ts)
 //   5. `never` checks run; if one fails the whole tick is rolled back
@@ -13,6 +14,7 @@
 //   7. effects are handed to the host, after the tick is committed
 
 import { privateReads } from "./owned.ts";
+import { apply, Draft, type Change } from "./drafts.ts";
 import { SENDER } from "./clauses.ts";
 import { NONE, SOME } from "./builtins.ts";
 import { checkInputEffects } from "./effects.ts";
@@ -137,9 +139,7 @@ export interface RuntimeOptions {
   deliveryOrder?: (messages: readonly Message[], tick: number) => Message[];
 }
 
-type Op =
-  | { op: "insert"; rel: string; tuple: Tuple; by?: Origin }
-  | { op: "retract"; rel: string; args: (Value | null)[]; by?: Origin }; // null = wildcard
+type Op = Change & { by?: Origin };
 
 interface Buffer {
   spawnCount: number;
@@ -430,7 +430,8 @@ export class Runtime {
     }
 
     // 2. deliver messages
-    const working = new Map<string, Map<string, Value>>(); // actor id -> draft fields
+    const working = new Map<string, Draft>(); // by actor
+    const setUp = [...buf.ops]; // by the `at` blocks
     const messages: MessageLog[] = [];
     const arriving = [...inbox, ...atSends];
     for (const m of this.opts.deliveryOrder ? this.opts.deliveryOrder(arriving, t) : arriving) {
@@ -457,19 +458,22 @@ export class Runtime {
         errors.push({ message: `${m.name}(${m.args.map(show).join(", ")}) to @${m.to.id} from ${senderName(m.from)} was refused: ${error}`, loc: m.at, from: m.from });
         continue;
       }
-      const draft = new Map(working.get(actor.id) ?? actor.fields);
+      let own = working.get(actor.id);
+      if (!own) working.set(actor.id, own = new Draft(m.to, actor.fields, (rel) => snapshot.get(rel), p.rels, setUp));
       const local = newBuffer(buf.spawnCount);
+      const draft = own.begin(local.ops);
       try {
         // `sender`: the actor that sent the message, if one did; fields and parameters of that name hide it
         const sender = m.from.startsWith("@") ? SOME(new Ref(m.from.slice(1))) : NONE;
         const env = new Env(draft, new Env(new Map([[SENDER, sender]]))).extend(new Map(h.params.map((pn, i) => [pn, m.args[i]])));
-        this.exec(h.body, env, { db: snapshot, now: t, self: m.to }, local, `@${actor.id}`, { cls, draft });
-        working.set(actor.id, draft);
+        this.exec(h.body, env, { db: { get: snapshot.get, own: own.table }, now: t, self: m.to }, local, `@${actor.id}`, { cls, draft });
+        own.end(true);
         collect(local, { from: `@${actor.id}`, message: messages.length });
         buf.sends.push(...local.sends);
         messages.push({ ...m, status: "handled" });
       } catch (e) {
         if (!(e instanceof FloorError)) throw e;
+        own.end(false);
         messages.push({ ...m, status: "error", error: e.message, loc: e.loc });
         errors.push({ message: `${cls.name} handling ${m.name}: ${e.message}`, loc: e.loc, from: `@${actor.id}` });
       }
@@ -543,7 +547,7 @@ export class Runtime {
   private commit(
     t: number,
     buf: Buffer,
-    working: Map<string, Map<string, Value>>,
+    working: ReadonlyMap<string, Draft>,
     errors: TickRecord["errors"],
     messages: MessageLog[] = [],
   ) {
@@ -564,28 +568,11 @@ export class Runtime {
         m.set(k, o);
       };
       for (const op of buf.ops) {
-        const set = touch(op.rel);
-        if (op.op === "insert") {
-          const keys = p.rels.get(op.rel)?.keys;
-          if (keys) {
-            // upsert: the new row replaces the row that has its key
-            for (const old of set.lookup(keys, keys.map((i) => op.tuple[i]))) {
-              const k = tupleKey(old);
-              if (k !== tupleKey(op.tuple) && set.deleteKey(k)) by(op.rel, k, op.by);
-            }
-          }
-          if (set.add(op.tuple)) by(op.rel, tupleKey(op.tuple), op.by);
-        }
-        else if (op.args.every((a) => a !== null)) { if (set.delete(op.args as Value[])) by(op.rel, tupleKey(op.args as Value[]), op.by); }
-        else {
-          for (const [k, tup] of [...set.rows]) {
-            if (op.args.every((a, i) => a === null || key(a) === key(tup[i]))) { set.deleteKey(k); by(op.rel, k, op.by); }
-          }
-        }
+        apply(touch(op.rel), op, p.rels.get(op.rel)?.keys, (k) => by(op.rel, k, op.by));
       }
       // actor state
       const actors = new Map(this.actors);
-      for (const [id, draft] of working) {
+      for (const [id, { fields: draft }] of working) {
         const old = this.actors.get(id)!;
         const cls = p.actors.get(old.cls)!;
         let changed = false;

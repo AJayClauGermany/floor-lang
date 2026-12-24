@@ -23,7 +23,6 @@ import { expandGenerics, type Generic, type Generics, type Instance } from "./ge
 import { eventUses, givenRelations } from "./events.ts";
 import { comprehensionHints } from "./hints.ts";
 import { checkOffers, type Offer } from "./offers.ts";
-import { raceWarnings } from "./races.ts";
 import { findDemand } from "./demand.ts";
 import { MAX_FACTS, TupleSet } from "./tuples.ts";
 import { plan as planMoments, timed } from "./moments.ts";
@@ -1016,7 +1015,7 @@ const { name, less } = asNamed(e.rel, e.keys);
     }
   }
   if (problems.length) throw new CompileErrors(dedupe(problems));
-  prog.warnings = [...typed.warnings, ...inTests, ...raceWarnings(lowered.ast, rels, (w) => frontend?.word(w) ?? w)].sort((a, b) => byPlace(a.loc, b.loc));
+  prog.warnings = [...typed.warnings, ...inTests].sort((a, b) => byPlace(a.loc, b.loc));
   return prog;
 }
 

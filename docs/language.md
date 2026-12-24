@@ -838,14 +838,38 @@ test "each has its own" {
 - A long name can be given a short one: `relation product is Bakery.product`, or a rule that leaves the actor out.
 - Its columns can have types and keys. A `min` or `max` column is for rules to work out, so it stays outside, and a rule can't add rows to an actor's table.
 
-Tables are read as they were when the tick began, also by their owner; its `state` isn't, so [each message sees what the last one left](#one-tick). Rules and `show` see all of a tick's changes together.
+**An actor sees its own changes at once.** Its messages are handled one after the other, and each finds the actor's tables and `state` as the last one left them. So of two orders for the last loaf in one tick, the second finds none:
+
+```floor
+actor Bakery() {
+  pub relation product(name key, left)
+  pub relation sold(name, to)
+  pub on order(name, to) {
+    for product(name, left), left > 0 { insert product(name, left - 1), insert sold(name, to) }
+  }
+}
+spawn @corner is Bakery()
+fact Bakery.product(@corner, "bread", 1)
+at 1 { @corner <- order("bread", "Ana"), @corner <- order("bread", "Ben") }
+test "one loaf, one buyer" { expect Bakery.sold(_, "bread", who), who = "Ana"  expect not Bakery.sold(_, _, "Ben") }
+```
+
+Everyone else sees them when the tick ends, and so do rules. Which one is read shows in the name:
+
+| In a handler of `Bakery` | |
+|---|---|
+| `product["bread"]`, `open` | The actor's own, as it is now |
+| `Bakery.product[self, "bread"]`, `Bakery.open[self]` | What everyone sees: as it was when the tick began |
+| A rule, or a function that reads facts | The same, since they name it in full |
+
+So a check that has to hold for each message, such as "is there any left?", belongs in the handler, by the actor's own name. A function can still help, if it is given the row: `if can_sell(product[name])`.
 
 In [The Lighthouse](../examples/05-story.floor), each character's `evidence` holds immutable reports. `fade(p, age)` computes `p / (1 + age / 64)`, halving the weight after 64 ticks. `confidence` takes the strongest current account, and `knows` applies a threshold. `invalid_report` is an ordinary query; `never` specifies what to do if it has answers. This is a deterministic confidence model, not random sampling or an assumption that repeated accounts are independent.
 
 ### One tick
 
 1. `at` blocks for this tick run.
-2. Messages are delivered in order: those sent last tick, then those from `at` blocks. Each handler reads the database as it was at the start of the tick. An actor's own state is the exception: messages to the same actor are handled one at a time, and each sees the updates of the last. A handler that fails is skipped as a whole and logged.
+2. Messages are delivered in order: those sent last tick, then those from `at` blocks. Each handler reads the database as it was at the start of the tick. What is [the actor's own](#who-may-change-what) is the exception, its state and its tables: messages to the same actor are handled one at a time, and each sees the updates of the last. A handler that fails is skipped as a whole and logged.
 3. All buffered changes are applied together: inserts and deletes in order, actor state, spawns, the clock.
 4. The reactive core re-derives rules (see [design.md](design.md)).
 5. `never` and `warn` checks run. A `never` violation discards the proposed changes, including allocated actor IDs. Time still advances and temporal views are updated.
@@ -1000,7 +1024,6 @@ Warnings don't stop the program:
 
 - a `match` that doesn't handle every case: `This match doesn't handle Calm`;
 - a message the receiver has no handler for: `Character has no handler for 'lern'. Did you mean 'learn'?`
-- a handler that looks up a row and inserts one with the same key. Two such messages in one tick both see the table as it was, so both can pass, and the second replaces the first. Keep what has to be checked in the actor's own state, which each message sees after the last.
 
 Hints are milder: they point out something legitimate that may not be what you meant.
 
@@ -1059,7 +1082,7 @@ An *effect* is anything code does besides compute a value. Code never changes th
 
 | Effect | Means | Comes from |
 |---|---|---|
-| `reads` | reads facts as of the start of the tick | queries, comprehensions over relations, `rel[k]`, `Class.field(a, v)` |
+| `reads` | reads facts as of the start of the tick, and an actor's own as they are now | queries, comprehensions over relations, `rel[k]`, `Class.field(a, v)` |
 | `time` | reads the clock | `now` |
 | `state` | is an actor: its identity and own state | `self`, `:=` |
 | `writes` | inserts or deletes facts at the end of the tick; for an actor, [in its own tables](#who-may-change-what) | `insert`, `delete` |

@@ -1,6 +1,6 @@
 # Who owns what
 
-**Status:** [the first step](#steps) is in Floor: tables in actors, and a world that no actor changes. [The reference](language.md#who-may-change-what) says how it works. This page says why, and what could come next.
+**Status:** [the first two steps](#steps) are in Floor: tables in actors, which see their own changes at once, and a world that no actor changes. [The reference](language.md#who-may-change-what) says how it works. This page says why, and what could come next.
 
 **The principle:** the world is a set of facts that hardly changes. Inside it are actors, and each may change what is its own however it likes. Everything outside it is fixed, unless it asks with a message. So you can tell how far a change can reach by looking at where it is written.
 
@@ -90,19 +90,20 @@ actor Bakery() {
 
 **Should a bakery be able to change a product's `left` directly?** It is within its purview. But then two actors can write one value in the same tick, and what it ends up as depends on who went first. State can't have that today, because it has one writer. So: rows directly, parts by message. An owner still has the last word, because it decides which parts there are.
 
-## Next: an actor sees its own changes
+## An actor sees its own changes
 
-A handler reads tables as they were when the tick began, so two orders for the last loaf in one tick both see it, and [the second replaces the first](exercism.md#8-two-messages-in-one-tick-can-both-pass-a-check). State doesn't have this problem: each message sees what the last one left. It can, because only its owner writes it.
+A handler used to read tables as they were when the tick began, so two orders for the last loaf in one tick both saw it, and [the second replaced the first](exercism.md#8-two-messages-in-one-tick-can-both-pass-a-check). State never had this problem: each message sees what the last one left. It can, because only its owner writes it.
 
-A table now has one owner too, so it could work the same way. Inside the actor, `product["bread"]` would be what is left after the order before. Everyone else would still see the table as it was when the tick began, as they do with state.
+A table has one owner too now, so [it works the same way](language.md#who-may-change-what). `product["bread"]`, by the actor's own name for it, is what is left after the order before. `Bakery.product(b, …)`, as everyone else names it, is the table as it was when the tick began. That is also what rules and functions see, because they name it in full.
 
-- **What goes:** the warning about two messages that pass one check, and the advice to keep a list in state instead of a table.
-- **What it costs:** a handler that inserts a row and then reads the table sees the row. A program that counts on the old answer would change. And a rule that reads the table still gives what held when the tick began, as with state.
+- **What went:** a warning about two messages that pass one check, and the advice to keep a list in state instead of a table.
+- **What changed:** of the 200 programs in the examples, experiments and docs, one gave another history: the one written to show the second message winning.
+- **What to look out for:** a check behind a function reads what everyone sees. The library example did that, `if available(title)`, and would have lent one book to two readers in one tick. The check is in the handler now.
 
 ## Steps
 
 1. ✓ **Tables in actors**, with the rule that no actor changes the world.
-2. **An actor sees its own changes to its tables** within the tick, as it does with state. (M)
+2. ✓ **An actor sees its own changes to its tables** within the tick, as it does with state.
 3. **Actors in actors.** Wait for an example with parts that act. (M)
 
 **Open:** whether an actor's own facts can be given where the table is declared (`fact product("bread", 3, 5)` inside `Bakery`, for every bakery). Today's examples can use the outside form.
