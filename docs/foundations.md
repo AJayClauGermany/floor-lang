@@ -9,7 +9,7 @@
 
 As in design-next.md, each proposal says where the idea comes from, how it fits Floor's model (immutable facts that change between ticks), what it would cost, and what it would do for learners. Code uses Floor's default syntax; new notation would go through the syntax layer like everything else.
 
-**Progress.** Items 1–6, 9, 16 and the first half of 15 of the [suggested order](#suggested-order) are done. Items 7, 8, 10 to 14 and hypothetical queries need a yes first, and are listed with the other [open questions](questions.md#later). The first five:
+**Progress.** Items 1–6, 9, 16 and the first half of 15 of the [suggested order](#suggested-order) are done. Hypothetical queries came with [`given`](language.md#questions). Items 7, 8 and 10 to 14 need a yes first, and are listed with the other [open questions](questions.md#later). The first five:
 
 - **Runaway recursion** (`semantics/interp.ts`). A function that recurses until the host's stack runs out now fails with "Recursion too deep in f", at the outermost call, so the rule's tick rolls back or the handler fails, and the program carries on. The depth counter, which went negative after its limit tripped, unwinds correctly. A call in tail position has since become free, and a budget of calls stops a loop that never ends. Other calls still nest on the host's stack, which in Node holds about 850 of a simple function, below the 3,000 limit.
 - **Laws** (`tests/laws.test.ts`). Each law in [Part 5](#part-5-laws) has its own test group. Message-order independence is checked on every example by reordering each tick's messages to different actors (a `deliveryOrder` runtime option for tests), with two tests showing the exceptions: an insert and a delete of the same fact, and two upserts of one key.
@@ -225,6 +225,8 @@ why not knows(@dov, s) assuming went(@ben, "lighthouse", 3)
 ```
 
 Persistent relations make the assumed database cheap: it shares structure with the real one. Keeping it to the console, tests and explanations (not rules) keeps the engine first-order. **Cost:** M.
+
+**Done**, as [`why knows(@dov, s) given { … }`](language.md#questions): the form that tests have. The program runs again from the start, so an assumption can be about any tick.
 
 **Datafun: relations as first-class values in the functional layer** (Arntzenius and Krishnaswami 2016, 2019). Sets are values, set comprehensions are the query language, and a fixed point is allowed when the type system proves the function monotone. This is the principled version of Floor's comprehensions-meet-rules design, and it would let a function take and return relations. It is the long-term direction if Floor's functional and logic halves are ever merged, but it needs a type system with monotonicity, which Floor doesn't have. **Not now**; it is the theory to check proposals against.
 
@@ -583,7 +585,7 @@ Stating each law in a test's title, and checking it on every example, is the mos
 | 12 | Catch-all handlers and forwarding | 4.2 | Proxies and delegation without inheritance | S–M (needs 6) |
 | 13 | Capability warnings | 4.5 | Who can affect whom, from the source | S |
 | 14 | Protocols in interfaces | 4.6 | Session types, checked at delivery with blame | M |
-| 15 | ✓ Generic rules (HiLog, [relations that take relations](language.md#relations-that-take-relations)), and, not done, hypothetical queries (λProlog) | 2.3 | Abstraction over relations; "what if?" in the console | M each |
+| 15 | ✓ Generic rules (HiLog, [relations that take relations](language.md#relations-that-take-relations)), ✓ [hypothetical queries](language.md#questions) (λProlog) | 2.3 | Abstraction over relations; "what if?" in the console | M each |
 | 16 ✓ | Well-founded semantics | 2.2 | Games and other non-stratified programs | M–L |
 
 Items 1–5 are independent of each other and can be done in any order. 6 is needed by 12 and makes 7 and 9 simpler. Datafun-style first-class relations and real distribution are directions to check designs against, not steps.

@@ -24,17 +24,21 @@ import { nameInput } from "./functions.ts";
 import { instanceNamed, resolveInstances } from "./generics.ts";
 import { resolvePast } from "./temporal.ts";
 import { resolveFormulas } from "./formulas.ts";
-import type { Decl, Atom, BodyItem, Expr, Stmt } from "../core/model.ts";
+import type { Decl, Atom, BodyItem, Expr, Stmt, TestQuery } from "../core/model.ts";
 import { evaluate, type StratumStat } from "./engine.ts";
 import type { AggState } from "./aggregates.ts";
 import { eventRows, handled, ROLLED_BACK } from "./events.ts";
 import { checkOffers } from "./offers.ts";
 import { STEP_LIMIT, isPattern, patVars, queryNames, type Ctx, type DbView } from "./interp.ts";
 import { Contracts, printTypeExpr, senderName } from "./contracts.ts";
+import { answers, asksOf, plan, shownNames, timelinesOf } from "./moments.ts";
+import { VALUE, aboutQuestion, asksValue, isExpression, onePlace, otherRuns, withQuestion } from "./questions.ts";
+import { worldsOf } from "./worlds.ts";
+import { hasGiven, saysWhen } from "../core/rewrite.ts";
 import { Explainer, type ExplainLimits, type Why, type WhyNot } from "./explain.ts";
 import { FloorError, NOWHERE, type Loc } from "../core/errors.ts";
 import type { Frontend } from "../core/frontend.ts";
-import type { ActorClass, CompiledProgram } from "./checker.ts";
+import { CompileErrors, type ActorClass, type CompiledProgram } from "./checker.ts";
 import type { Relation } from "./relations.ts";
 import { TupleSet, diff, type Delta, type Tuple } from "./tuples.ts";
 import { Closure, Ctor, Env, Rec, Ref, display, key, ownName, show, tupleKey, unstorable, type Value } from "./values.ts";
@@ -178,6 +182,8 @@ export class Runtime {
   actors = new Map<string, ActorSnap>();
   pending: Message[] = [];
   history: TickRecord[] = [];
+  /** What came from outside, and after which tick: a message, statements that ran as a tick, or a tick with nothing to do in it. */
+  private inputs: ({ after: number } & ({ k: "send"; message: Message } | { k: "stmts"; stmts: Stmt[] } | { k: "wait" }))[] = [];
   shows: { loc: Loc; text: string; error?: boolean }[] = [];
   /** answers last seen by reactions that are evaluated each tick (those that use `now`) */
   private whenPrev = new Map<number, Set<string>>();
@@ -377,14 +383,36 @@ export class Runtime {
   /** Queue a message from the host; it is delivered on the next tick. */
   send(to: string | Ref, name: string, args: Value[] = [], from = "host") {
     if (this.stopped !== undefined) throw new FloorError(this.stopped);
-    this.pending.push({ to: new Ref(typeof to === "string" ? to.replace(/^@/, "") : to.id), name, args: copyRow(args).map((v) => this.interp.adopt(v)), from });
+    const message = { to: new Ref(typeof to === "string" ? to.replace(/^@/, "") : to.id), name, args: copyRow(args).map((v) => this.interp.adopt(v)), from };
+    this.inputs.push({ after: this.tick, k: "send", message });
+    this.pending.push(message);
   }
 
   /** Run one tick. */
   step(): TickRecord {
     if (this.stopped !== undefined) throw new FloorError(this.stopped);
     if (this.tick < 0) return this.init();
+    if (this.idle) this.inputs.push({ after: this.tick, k: "wait" });
     return this.advance();
+  }
+
+  /**
+   * The same run of another program: one that differs in what a question gives it. It gets the
+   * same input at the same ticks. If nothing is left to happen here, it runs until that is so
+   * there, and otherwise as far as this one is. Its effects go nowhere.
+   */
+  private again(prog: CompiledProgram): Runtime {
+    const { maxTicks, searchLimit, stepLimit, deliveryOrder } = this.opts;
+    const rt = new Runtime(prog, { maxTicks, searchLimit, stepLimit, deliveryOrder });
+    const upTo = (tick: number) => { while (rt.tick < tick) rt.step(); };
+    for (const x of this.inputs) {
+      upTo(x.after);
+      if (x.k === "send") rt.send(x.message.to, x.message.name, x.message.args, x.message.from);
+      else if (x.k === "stmts") rt.performStmts(x.stmts);
+      else upTo(x.after + 1);
+    }
+    if (this.idle) rt.run(); else upTo(this.tick);
+    return rt;
   }
 
   private advance(input?: Stmt[]): TickRecord {
@@ -993,13 +1021,86 @@ export class Runtime {
   }
 
   /** Run statements of the model as input from the outside world, and advance one tick. */
-  performStmts(stmts: Stmt[]): TickRecord {
-    stmts = this.resolve(stmts);
+  performStmts(written: Stmt[]): TickRecord {
+    const stmts = this.resolve(written);
     this.offered(stmts);
     // input from outside handles the same effects as a reaction: it can ask, not change
     checkInputEffects(stmts, this.interp, this.prog.frontend, this.prog.effects.fnEffects);
     if (this.tick < 0) this.init();
-    return this.advance(stmts);
+    const after = this.tick, rec = this.advance(stmts);
+    this.inputs.push({ after, k: "stmts", stmts: written });
+    return rec;
+  }
+
+  // ---------------- questions that a test could ask ----------------
+
+  /**
+   * Ask anything a test can expect, or what an expression is. Beside a query, that is one that
+   * says when, `knows(@dov, s) at t`, or asks in another world, `knows(@dov, s) given { without
+   * at 3 }`. That world is the program with this setup, run again from the start with the input
+   * this one got. What says neither is asked of `tick`, and what has a `given` of the last tick
+   * of its own run, as in a test.
+   */
+  ask(src: string, opts: AskOptions = {}): Answer {
+    const { tick } = this.record(opts.tick), question = this.question(src);
+    if (!saysWhen(question)) {
+      if (question.length === 1 && isExpression(question[0], this.interp)) return { cols: [], rows: [], value: this.evalExpr(src, tick), tick, worlds: 0 };
+      return { ...this.query(src, tick), tick, worlds: 0 };
+    }
+    return this.asking(() => {
+      const other = hasGiven(question) ? this.prog.asking(question) : null;
+      const source = other?.source ?? withQuestion(this.prog.source, question, this.interp);
+      const body = this.resolve(worldsOf(source).find((w) => !w.asks)!.expects[0].body);
+      const { runs, tried } = this.others(opts.worldLimit);
+      const parts = plan(body, new Set(), this.interp, other ? timelinesOf(other) : undefined);
+      const value = asksValue(question, this.interp), rows = new Map<string, Value[]>();
+      const found = [...answers(this, parts, [{ known: new Map(), tick, from: 0 }], runs)];
+      // of closure(road, a, b), `road` is the relation, unless something gives it a value
+      const names = shownNames(body).filter((n) => (found.length ? found[0].known.has(n) : !this.interp.relations.has(n)));
+      for (const { known } of found) {
+        const row = [...names.map((n) => known.get(n)!), ...(value ? [known.get(VALUE)!] : [])];
+        rows.set(tupleKey(row), row);
+      }
+      const all = [...rows.values()], ends = [...tried.values()].map((rt) => rt!.tick);
+      return {
+        cols: value ? [...names, "value"] : names, rows: all, ...(value && !names.length && all.length === 1 ? { value: all[0][0] } : {}),
+        ...(question.every((it) => it.k === "at" || it.k === "given") ? {} : { tick }), worlds: ends.length, ...(question.length === 1 && question[0].k === "given" ? { ended: ends[0] } : {}),
+      };
+    });
+  }
+
+  /** A question as it is written. */
+  private question(src: string): TestQuery[] { return this.fe.parseQuestion(src); }
+
+  /** An error in what a question adds is one error, in the question. */
+  private asking<T>(f: () => T): T {
+    try { return f(); } catch (e) {
+      if (e instanceof CompileErrors) throw new FloorError(e.errors.map((x) => x.message).join("; "), e.errors.length === 1 ? aboutQuestion(e.errors[0]).loc : undefined, "check");
+      throw e instanceof FloorError ? aboutQuestion(e) : e;
+    }
+  }
+
+  private others(most?: number) {
+    return otherRuns({ asker: "question", most, start: (p) => this.again(p), frontend: this.fe });
+  }
+
+  /**
+   * Where a question that says when or in which world is asked: a run, a tick of it, and what is
+   * asked there. Null if it says neither. It has to be about one tick of one world.
+   */
+  elsewhere(src: string): { rt: Runtime; tick: number; src: string } | null {
+    const question = this.question(src);
+    if (!saysWhen(question)) return null;
+    const at = onePlace(question), one = "Ask why about one tick of one world: the last, or one with a number";
+    if (!at) throw new FloorError(one, undefined, "check");
+    let rt: Runtime = this;
+    if (at.given) rt = this.asking(() => {
+      const other = this.prog.asking(question), [it] = asksOf(worldsOf(other.source).find((w) => !w.asks)!.expects[0].body);
+      return this.others().runs(timelinesOf(other)(it), [[]])[0]();
+    });
+    const tick = at.tick ?? rt.tick;
+    if (tick > rt.tick) throw new FloorError(`No tick ${tick} (${at.given ? "that world" : "the program"} is at tick ${rt.tick})`);
+    return { rt, tick, src: this.fe.printQuery(at.body) };
   }
 
   // ---------------- why and why not ----------------
@@ -1013,6 +1114,8 @@ export class Runtime {
 
   /** Why each fact matching `rel(args)` holds at a tick (at most `max` of them). Open arguments (`_`, variables) match anything. */
   why(src: string, tick?: number, limits?: ExplainLimits, max = 5): Why[] {
+    const there = this.elsewhere(src);
+    if (there) return there.rt.why(there.src, there.tick, limits, max);
     const { rel, pattern } = this.factPattern(src);
     const r = this.record(tick);
     const w = this.explainer.whyNot(rel, pattern, r.tick);
@@ -1027,6 +1130,8 @@ export class Runtime {
 
   /** Why nothing matches a fact pattern (`told(@ana, _)`) or a whole query at a tick. */
   whyNot(src: string, tick?: number): WhyNot {
+    const there = this.elsewhere(src);
+    if (there) return there.rt.whyNot(there.src, there.tick);
     return this.whyNotItems(this.fe.parseQuery(src), src, tick);
   }
 
@@ -1149,6 +1254,25 @@ export interface QueryResult {
   rows: Value[][];
   /** Answers that are neither true nor false, when the query reads facts under the well-founded semantics. Not in `rows`. */
   undef?: Value[][];
+}
+
+export interface AskOptions {
+  /** The tick to ask at (default: the last). */
+  tick?: number;
+  /** How many worlds the question may ask about (default 1,000). They are counted before any of them runs. */
+  worldLimit?: number;
+}
+
+/** What `ask` found. */
+export interface Answer extends QueryResult {
+  /** What an expression is, if the question is one. */
+  value?: Value;
+  /** The tick it was asked of, if some of it doesn't say. */
+  tick?: number;
+  /** How many other worlds it asked about. */
+  worlds: number;
+  /** The last tick of the other world, for a question that is all about one. */
+  ended?: number;
 }
 
 /** Rows that became true and rows that stopped being true. */

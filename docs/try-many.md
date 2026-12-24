@@ -253,7 +253,7 @@ How it works: [worlds.ts](../src/lang/semantics/worlds.ts) takes the worlds out 
 
 ## What else it settles
 
-- **"What if?" in the console**, [question 2](questions.md#later): `knows(@dov, s) given { … }` in the playground, and `why not` in front of it. It is the same form, and a step of its own after tests.
+- **"What if?" in the console**, **[done](language.md#questions)**: `knows(@dov, s) given { … }` in the playground, and `why` in front of it. It is the same form.
 - **`without … { expect … }` is gone.** It is `expect … given { without … }`, which leaves one way to ask about another world. A file that pins `syntax: 3` can still use it.
 - **An input for a rule**, [question 1](questions.md#later), for tests: `solution(x) given { fact puzzle("…") }`.
 

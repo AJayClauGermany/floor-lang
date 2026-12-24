@@ -26,8 +26,11 @@ export class FloorError extends Error {
   }
 }
 
+/** Places in a question from outside start here, so that none is a place in the program too (semantics/questions.ts). */
+export const OUTSIDE = 2 ** 40;
+
 /** A place in words, for messages: `line 3`, or `line 3 of dice.floor` in an imported file. */
-export const lineOf = (loc: Loc) => `line ${loc.line}${loc.file ? ` of ${loc.file}` : ""}`;
+export const lineOf = (loc: Loc) => loc.offset >= OUTSIDE ? "given in the question" : `line ${loc.line}${loc.file ? ` of ${loc.file}` : ""}`;
 
 /** Places in reading order: the program's own file first, then each imported one. */
 export const byPlace = (a?: Loc, b?: Loc) =>

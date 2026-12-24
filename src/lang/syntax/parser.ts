@@ -62,11 +62,15 @@ export function parseProgram(src: string, o: SyntaxOptions): Program {
   return program;
 }
 
-export function parseQuery(src: string, o: SyntaxOptions): BodyItem[] {
+export const parseQuery = (src: string, o: SyntaxOptions): BodyItem[] => queryFrom(src, o, (p) => p.body());
+/** A query as in a test: it can say when, and in which world. */
+export const parseQuestion = (src: string, o: SyntaxOptions): TestQuery[] => queryFrom(src, o, (p) => p.testQuery(true));
+
+function queryFrom<T extends TestQuery>(src: string, o: SyntaxOptions, read: (p: Parser) => T[]): T[] {
   const c = context(o, src);
   const p = new Parser(lexWith(src, c), c);
   p.skipSeps();
-  const body = p.body();
+  const body = read(p);
   p.skipSeps();
   p.expectEof();
   if (c.marks.size) {
@@ -163,9 +167,9 @@ class Parser {
   }
   skipPhrase(c: Word) { for (let n = this.o.words[c].split(" ").filter(Boolean).length; n > 0; n--) this.next(); }
   err(msg: string, tok = this.t): never {
-    if (tok === this.t && /^Expected .* but found/.test(msg) && this.isWord("given") && this.isP("{", this.peek())) {
+    if (tok === this.t && /^(Expected .* but found|Unexpected )/.test(msg) && this.isWord("given") && this.isP("{", this.peek())) {
       const g = this.o.words.given;
-      msg = `'${g} { … }' asks one part of a test's query in another world, so it goes right after that part: '${this.o.words.expect} p(x), q(x) ${g} { … }'. It can't be in brackets with it, in a list by itself, or outside a test`;
+      msg = `'${g} { … }' asks one part of a test's query in another world, so it goes right after that part: '${this.o.words.expect} p(x), q(x) ${g} { … }'. It can't be in brackets with it, in a list by itself, or in the program, outside a test`;
     }
     throw new FloorError(msg, tok.loc, "syntax");
   }
@@ -899,7 +903,7 @@ class Parser {
   }
 
   /** A test's query. `inside` something, no block of the test can follow it. */
-  private testQuery(inside = false): TestQuery[] {
+  testQuery(inside = false): TestQuery[] {
     return this.whileAsking(true, () => {
       const out: TestQuery[] = [];
       for (let since = 0; ; this.next()) {

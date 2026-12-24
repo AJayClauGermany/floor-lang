@@ -130,6 +130,19 @@ Two choices in `onInput` matter:
 
 `tests/host.test.ts` checks that the same inputs give the same history whether they are stepped by hand or delivered by `onInput`, including a reading of 70°C that a `never` check rejects.
 
+### Asking "what if?"
+
+`rt.ask` answers [what a test could expect](language.md#questions), and what an expression is:
+
+```js
+rt.ask("line(item, cost)", { tick: 3 });                    // { cols: ["item", "cost"], rows: [...], tick: 3, worlds: 0 }
+rt.ask("total() given { without line(\"tea\", _) }").value;  // the total, had there been no tea
+```
+
+For `given`, the program is run again from the start. It gets what this run got from outside, at the same ticks: `rt.send`, `rt.perform`, and ticks in which nothing was left to do. If nothing is left to happen in this run, it goes on until that is so there too, and otherwise to the tick this one is at. Its effects aren't passed to the host. If a host answers effects with messages, the other run gets the answers that this one got, whatever it asked.
+
+It costs a compilation and one run for each world, at most 1,000 of them unless `worldLimit` says otherwise. `rt.why` and `rt.whyNot` take a `given` as well, and `rt.elsewhere(q)` gives the run they look at.
+
 ### Real time and chance are input
 
 A program has no clock but the tick count and no dice but [`unstable_random`](language.md#the-standard-library), so the host brings both, as messages. The history then holds everything the program saw, and sending the same messages again gives the same history, however long either run took.

@@ -35,7 +35,7 @@ This pass also changed Floor in three places:
 | Function symbols (Prolog terms) | Partly | Constructors in facts work, bounded recursion works | Unbounded recursion is cut off at 500 levels of nesting or 200,000 facts |
 | Prolog-style relations | **Partly (new)** | `fn append(xs, ys) = xs ++ ys` runs in every direction: `append(xs, ys, [1, 2])` lists the splits ([equations.md](equations.md)) | A rule's head still runs forwards only; solving stops at what has finitely many answers; no logic variables in data |
 | Higher-order logic (HiLog) | **Runs (new)** | `rule reach(edge, x, y) if edge(x, y)`: a column that takes a relation, specialized for each use before checking ([language.md](language.md#relations-that-take-relations)) | The relation is fixed when the program is written; no relation chosen at run time, stored or returned; a definition has one number of columns |
-| Hypothetical reasoning | Partly | `p given { fact q }` in tests, [also for many `q`](language.md#other-worlds) | Not in rules or the console yet |
+| Hypothetical reasoning | Partly | `p given { fact q }` in tests, [also for many `q`](language.md#other-worlds), and in [the console](language.md#questions) | Not in rules |
 | Linear logic | Runs (as handlers) | A handler that deletes and inserts is a linear rewrite (see foundations.md §2.4) | Not in rules, by design |
 
 ## The logics that run
@@ -95,7 +95,7 @@ The failures fall into five groups. Each comes from a guarantee Floor makes on p
 There are also smaller gaps in notation, not in meaning:
 
 - **Prolog-style relations run in one direction, unless they are functions.** `rule append(xs, ys, xs ++ ys)` derives forwards from lists that already exist. Written as a function, `fn append(xs, ys) = xs ++ ys`, it is a relation a query can run backwards: `append(xs, ys, [1, 2])` gives every split. Floor solves against values, never with logic variables in data, so it runs backwards only what has finitely many answers (see [equations.md](equations.md)).
-- **No hypothetical queries.** A test can ask "what if?" of the whole program, with [a setup of its own](language.md#a-setup-of-its-own). λProlog's "assuming q, does p hold?" inside a query is missing (foundations.md §2.3).
+- **Hypothetical queries only from outside.** A test and [the console](language.md#questions) can ask "what if?" of the whole program. λProlog's "assuming q, does p hold?" inside a rule is missing (foundations.md §2.3).
 - **Facts and rules can't share a relation.** `fact bird("tweety")` plus `rule bird(x) if penguin(x)` is an error, and needs a base relation (`sparrow`) and a rule. This is deliberate (a rule is never also changed by hand), but it is the first thing a Prolog programmer hits.
 - **`forall` through a cycle** needs a relation of its own, as described above.
 
@@ -148,7 +148,7 @@ This is where Floor's reactive side and its logic meet. A `when` reacts to an an
 
 1. ~~Future-time operators in tests~~: **done**, see below.
 2. ~~Generic rules (HiLog)~~: **done** (`semantics/generics.ts`), with a library of relations written in Floor (`src/lang/std/relations.ts`). What is left of group 4 needs relations as values.
-3. **Hypothetical queries in `why` and the console** (`why not p assuming q`): M. Persistent relations make the assumed database cheap.
+3. ~~Hypothetical queries in `why` and the console~~: **done**, as [`why p given { fact q }`](language.md#questions). The program runs again from the start, since what is assumed can change every tick.
 4. **Incremental well-founded evaluation**: M. Groups with undefined facts, and everything downstream of them, are recomputed today. Strata that read a well-founded group but don't depend on its undefined facts could stay incremental.
 5. **More lattices**: S–M per lattice. A `: union` (set) column and a bounded `: or` for booleans would cover more of Flix and Datafun's examples. Probability through recursion stays out, since it is not a lattice.
 6. **Choice as an effect, for search**: L. A `choose` effect handled by a test or planning block, enumerating models. It closes group 1 without changing what a tick means.

@@ -23,17 +23,18 @@
 // scene never happened?", written down. So can one query, `q given { … }`, also for each of
 // many cases. Runs are shared between expectations that change the same.
 
-import type { BodyItem, Expr, TestQuery } from "../core/model.ts";
+import type { BodyItem, TestQuery } from "../core/model.ts";
 import type { Loc } from "../core/errors.ts";
 import { REFERENCE_WORDS, type Concept } from "../core/frontend.ts";
 import { showInstances } from "./generics.ts";
 import { FloorError } from "../core/errors.ts";
 import { CompileErrors, type CompiledProgram } from "./checker.ts";
 import { Runtime } from "./runtime.ts";
-import { hasGiven, rewriteBody, rewriteSetup, type Rewrite } from "../core/rewrite.ts";
-import { answers, asksOf, compiledExpect, counterexamples, plan, showKnown, shownNames, step, timed, timelinesOf, type Ask, type Known, type Part, type Runs, type Timeline, type Timelines } from "./moments.ts";
+import { hasGiven } from "../core/rewrite.ts";
+import { answers, asksOf, compiledExpect, counterexamples, plan, showKnown, shownNames, step, timed, timelinesOf, type Ask, type Part, type Runs, type Timelines } from "./moments.ts";
 import { formatWhyNot } from "./explain.ts";
-import { Ctor, Rec, Ref, isFn, ownName, show, tupleKey, unstorable, type Value } from "./values.ts";
+import { givenAs, otherRuns } from "./questions.ts";
+import { show, tupleKey } from "./values.ts";
 import { leftOut, worldKey, worldsOf, type Expect, type World } from "./worlds.ts";
 
 export interface ExpectResult {
@@ -67,9 +68,6 @@ export interface TestOptions {
   worldLimit?: number;
 }
 
-/** How many worlds a test may ask about, unless its host says otherwise. */
-export const WORLD_LIMIT = 1000;
-
 type Verdict = [passed: boolean, detail: string];
 
 export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestResult[] {
@@ -86,25 +84,9 @@ export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestRes
     return rt;
   };
   const there = timelinesOf(prog);
-  /** The worlds that the queries of one test ask about, by their setup and the values in it. */
-  let tried = new Map<string, Runtime | null>();
-  const others: Runs = (t, cases) => {
-    const most = opts.worldLimit ?? WORLD_LIMIT, ks = cases.map((c) => `${worldKey(t.world)} ${tupleKey(c)}`);
-    for (const k of ks) if (!tried.has(k)) tried.set(k, null);
-    if (tried.size > most) throw new FloorError(`This test asks about ${tried.size.toLocaleString("en-US")} worlds, and it may ask about ${most.toLocaleString("en-US")}. None of these were tried`, t.world.asks!.loc);
-    return cases.map((c, i) => () => {
-      const fail = (message: string) => { throw new FloorError(`${given(t, new Map(t.world.uses.map((n, j) => [n, c[j]])), fe)} can't be answered: ${message}`, t.world.asks!.loc); };
-      try {
-        const p = t.prog.cases?.(c) ?? t.prog;
-        const rt = tried.get(ks[i]) ?? start(p);
-        tried.set(ks[i], rt);
-        return rt.stopped === undefined ? rt : fail(rt.stopped);
-      } catch (e) {
-        return e instanceof FloorError && !e.message.includes("can't be answered: ") ? fail(e.message) : (() => { throw e; })();
-      }
-    });
-  };
   const fe = prog.frontend;
+  /** The worlds that the queries of one test ask about. */
+  let others: Runs;
   const word = (c: Concept) => fe?.word(c) ?? REFERENCE_WORDS[c];
   const notText = () => { const n = word("not"); return /^[a-z]/i.test(n) ? `${n} ` : n; };
   const query = (p: CompiledProgram, body: TestQuery[]) => (fe ? fe.printQuery(showInstances(body, p.generics)) : "…");
@@ -141,33 +123,10 @@ export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestRes
   const worlds = worldsOf(prog.source).filter((w) => !w.asks);
   return prog.source.decls.flatMap((test) => {
     if (test.k !== "test") return [];
-    tried = new Map();
+    others = otherRuns({ asker: "test", most: opts.worldLimit, start, frontend: fe }).runs;
     const expects = worlds.flatMap((w) => (w.test === test ? w.expects.map((it, i) => check(it, w.written[i], w)) : []));
     return [{ name: test.name, passed: expects.every((e) => e.passed), expects, loc: test.loc }];
   });
-}
-
-/** `clue(0, 1, 2)` for `clue(r, c, v)`: a part about another world as it is written, for one case. It can be pasted into a test. */
-function given(t: Timeline, known: Known, fe: CompiledProgram["frontend"]): string {
-  const it = t.world.asks!;
-  const value: Rewrite = (e, hidden) => {
-    const v = e.k === "var" && t.world.uses.includes(e.name) && !hidden.has(e.name) ? known.get(e.name) : undefined;
-    return v === undefined || unstorable(v)?.source ? null : written(v, e.loc); // a lambda has no name to write
-  };
-  const none = new Set<string>();
-  return fe ? fe.printQuery([{ ...it, items: rewriteBody(it.items, none, value), setup: it.setup.map((x) => rewriteSetup(x, none, value)) }]) : "another world";
-}
-
-/** A value as it is written in a program. */
-function written(v: Value, loc: Loc): Expr {
-  if (typeof v === "number") return v < 0 ? { k: "unary", op: "-", e: { k: "num", v: -v, loc }, loc } : { k: "num", v, loc };
-  if (typeof v === "string") return { k: "str", parts: [v], loc };
-  if (typeof v === "boolean") return { k: "bool", v, loc };
-  if (isFn(v)) return { k: "var", name: ownName(v.name), loc };
-  if (v instanceof Ref) return { k: "ref", name: v.id, loc };
-  if (v instanceof Ctor) return { k: "ctor", name: v.name, args: v.args.map((x) => written(x, loc)), loc };
-  if (v instanceof Rec) return { k: "record", fields: Object.entries(v.fields).map(([name, x]) => ({ name, value: written(x, loc) })), loc };
-  return { k: "list", items: Array.isArray(v) ? v.map((x: Value) => written(x, loc)) : [], loc };
 }
 
 /** Whether an expectation holds at the ticks it is about. */
@@ -219,7 +178,7 @@ function timedVerdict(rt: Runtime, it: Expect, tick: number, there: Timelines, o
   if (parts.length === 1 && only.it.k === "forall") {
     const known = counterexamples(rt, only, [ask], runs).get(0)!;
     const which = showKnown(shownNames(only.it.cond), known);
-    const replay = asksOf(only.it.then).map((x) => given(there(x), known, fe));
+    const replay = asksOf(only.it.then).map((x) => givenAs(there(x), known, fe));
     return [false, `it isn't so${which ? ` for ${which}` : ""}${replay.length ? `: ${replay.join(", ")}` : `, and the program stopped at tick ${last}`}`];
   }
   return [false, whereItEnds(rt, parts, ask, runs) ?? (seen.size ? `nothing fits, with ${worlds()} tried` : `no tick from 0 to ${last} fits`)];

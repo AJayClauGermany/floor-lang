@@ -68,7 +68,7 @@ function ofTest(test: Test, names: ReadonlySet<string>): World[] {
     if (it.k !== "expect") continue;
     const [only] = it.body;
     // nothing else is asked, so the whole expectation is about that world
-    if (it.body.length === 1 && only.k === "given") {
+    if (it.body.length === 1 && only.k === "given" && !test.outside) {
       const more = split(only.setup), [q] = only.items;
       loose(more.without, names);
       const at = q.k === "at" && q.tick.k === "num" ? { at: q.tick.v, ...(q.sceneName !== undefined ? { sceneName: q.sceneName } : {}) } : {};
@@ -236,6 +236,21 @@ function mentioned(x: unknown, out = new Set<string>()): Set<string> {
   for (const [k, v] of Object.entries(o)) if (k !== "loc" && k !== "c") mentioned(v, out);
   return out;
 }
+/** What a test names anywhere, but for the relations it only adds facts to. */
+export function namesOutsideFacts(test: Test): ReadonlySet<string> {
+  const out = new Set<string>();
+  const go = (x: unknown): void => {
+    if (!x || typeof x !== "object") return;
+    if (Array.isArray(x)) { x.forEach(go); return; }
+    const o = x as Record<string, unknown>;
+    if (o.k === "fact") { go((o.atoms as { args: Expr[] }[]).map((a) => a.args)); return; }
+    for (const n of [o.rel, o.name]) if (typeof n === "string") out.add(n);
+    for (const [k, v] of Object.entries(o)) if (k !== "loc" && k !== "c") go(v);
+  };
+  go(test.items);
+  return out;
+}
+
 /** Every name that one item of a prepared query mentions. */
 export const namesOf = (it: TestQuery): ReadonlySet<string> => mentioned(it);
 

@@ -7,7 +7,7 @@
 import { collectAliases, resolveAliases } from "./aliases.ts";
 import { lower, lowerInput } from "./lower.ts";
 import { functionNames, nameFunctions, nameInput } from "./functions.ts";
-import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, Stmt, TypeExpr } from "../core/model.ts";
+import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, Stmt, TestQuery, TypeExpr } from "../core/model.ts";
 import { Interp, boundBy, exprRelations, isEmptyCall, isPattern, patVars, prevRel, refs, type Plan } from "./interp.ts";
 import { byPlace, FloorError, lineOf, type Loc } from "../core/errors.ts";
 import { BUILTINS, BUILTIN_CTORS } from "./builtins.ts";
@@ -28,7 +28,8 @@ import { findDemand } from "./demand.ts";
 import { expandTypeNames, namesIn } from "./type-names.ts";
 import { MAX_FACTS, TupleSet } from "./tuples.ts";
 import { asksOf, compiledExpect, plan as planMoments, timed, timelinesOf } from "./moments.ts";
-import { inWorld, isCase, plain, worldKey, worldsOf, type World } from "./worlds.ts";
+import { withQuestion } from "./questions.ts";
+import { inWorld, isCase, namesOutsideFacts, plain, worldKey, worldsOf, type World } from "./worlds.ts";
 
 /** prev: a hidden input holding another relation as it was at the end of the previous tick */
 export type RelKind = "base" | "derived" | "state" | "kind" | "clock" | "event" | "prev";
@@ -238,6 +239,8 @@ export interface CompiledProgram {
   world(w: World): CompiledProgram;
   /** For a world whose setup has names from a query (`World.uses`): the program with values for them, in that order. Give them again before asking an earlier run anything. */
   cases?: (values: Value[]) => CompiledProgram;
+  /** The program with a question from outside, as its only test (questions.ts). */
+  asking(question: TestQuery[]): CompiledProgram;
   /** The same program with one more relation worked out where it is used: one of `interp.demand.candidates` (demand.ts). */
   unlist(rel: string): CompiledProgram;
 }
@@ -1039,6 +1042,11 @@ const { name, less } = asNamed(e.rel, e.keys);
     warnings: [],
     hints: allHints(interp),
     world,
+    asking: (question) => {
+      const p = compileProgram(withQuestion(source, question, interp), frontend, opts);
+      if (prog.steps !== undefined) p.steps = prog.steps;
+      return p;
+    },
     unlist: (rel) => unlist(prog, rel),
     effects,
     generics: { generics: generic.generics, instances: generic.instances },
@@ -1076,7 +1084,14 @@ const { name, less } = asNamed(e.rel, e.keys);
     const inside = (e: FloorError) => !!e.loc && e.loc.file === w.test.loc.file && e.loc.offset >= w.test.loc.offset && e.loc.offset < w.test.loc.end;
     try { inTests.push(...world(w).warnings.filter(inside)); } catch (e) {
       if (!(e instanceof CompileErrors)) throw e;
-      problems.push(...e.errors.map((x) => (inside(x) ? x : new FloorError(`With what this test adds, the program doesn't compile: ${x.message}${x.loc ? ` (on ${lineOf(x.loc)})` : ""}`, w.test.loc, x.phase))));
+      problems.push(...e.errors.map((x) => (inside(x) ? x : new FloorError(`With what ${w.test.outside ? "the question" : "this test"} adds, the program doesn't compile: ${x.message}${x.loc ? ` (on ${lineOf(x.loc)})` : ""}`, w.test.loc, x.phase))));
+    }
+  }
+  if (!problems.length) for (const w of worlds) {
+    // a fact that neither the program nor the query knows of would change nothing: more likely, its name is misspelled
+    const read = namesOutsideFacts(w.test);
+    for (const a of new Set(w.given.flatMap((d) => (d.k === "fact" ? d.atoms : [])))) {
+      if (!rels.has(a.rel) && !interp.aliases.has(a.rel) && !read.has(a.rel)) problems.push(new FloorError(`${interp.unknownRel(a.rel).replace(/ Declare it with .*$/, "")} Nothing reads '${a.rel}', so this fact would change nothing`, a.loc, "check"));
     }
   }
   if (problems.length) throw new CompileErrors(dedupe(problems.map((e) => {

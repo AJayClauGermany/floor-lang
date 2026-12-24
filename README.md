@@ -139,7 +139,7 @@ The playground has an editor coloured by paradigm, a timeline of ticks you can s
 - **Guide**: the whole language on one page.
 - **Syntax**: the program in [other looks](docs/learn.md#other-looks), such as Python's or Lisp's. Floor rewrites the editor and checks it is still the same program.
 
-The console under the editor runs queries (`knows(who, s)`) and expressions against the selected tick, explains them (`why knows(@ana, s)`), or sends a message (`@ana <- go("cave")`) that runs one more tick. When you edit the code, the program re-runs, your console messages are replayed, and ticks whose outcome changed are marked.
+The console under the editor runs queries (`knows(who, s)`) and expressions against the selected tick, explains them (`why knows(@ana, s)`), asks [what if](docs/language.md#questions) (`knows(who, s) given { without at 3 }`), or sends a message (`@ana <- go("cave")`) that runs one more tick. When you edit the code, the program re-runs, your console messages are replayed, and ticks whose outcome changed are marked.
 
 To build a static site run `npm run build` (output in `dist/`). For one self-contained HTML file run `npm run build:single` (output in `dist-single/index.html`). `.github/workflows/pages.yml` deploys `dist/` to GitHub Pages.
 
@@ -159,6 +159,7 @@ Ask why a fact holds, or why nothing matches it, at the last tick:
 
 ```bash
 npm run floor -- examples/02-logic.floor --why 'generation("Finn", g)'
+npm run floor -- examples/05-story.floor --ask 'knows(@dov, s) given { without at 3 }'
 ```
 
 List what each declaration can do besides compute a value, from *pure* through *reads* and *requests* to *changes* (see [Effects](docs/effects.md)):
@@ -210,6 +211,7 @@ rt.step();                                         // advance one tick
 rt.query("line(item, cost)");                      // query any tick: rt.query(q, tick)
 rt.select("line", ["apple", null]);               // match a row without parsing source; null leaves a column open
 rt.why("line(item, cost)");                        // why each answer holds; rt.whyNot(q) when there is none
+rt.ask("total(t) given { at 1 { @me <- add(\"tea\", 1) } }"); // what a test can ask: at other ticks, in other worlds
 rt.runUntil("total(t), t > 100");                  // run ticks until it has an answer, and say how it ended
 rt.history;                                        // every tick: messages, effects, changes, state
 ```
@@ -267,6 +269,7 @@ npm test
 | `src/lang/semantics/effects.ts` | Effects: what each declaration does, checked against one table of what each context allows |
 | `src/lang/semantics/engine.ts` | Reactive core: semi-naive, incremental Datalog evaluation |
 | `src/lang/semantics/runtime.ts` | Ticks, actors, messages, checks, reactions, effects, history |
+| `src/lang/semantics/testing.ts`, `worlds.ts`, `moments.ts`, `questions.ts` | Tests, the other worlds and ticks they ask about, and the same questions from outside |
 | `src/lang/syntax/` | Notations: options and presets, front matter and the versions of the default syntax (`frontmatter.ts`), lexer, parser (desugars), printer (re-sugars, keeps comments) |
 | `src/lang/modules.ts`, `src/lang/std/` | Imports: definitions from other files and from the standard library, linked into one program before checking; and those libraries, the prelude and the environment (`std/index.ts`) |
 | `src/lang/host/` | Embedding: the host contract (`contract.ts`: what a program needs and offers, as text or a WIT world), its implementation for a typed component (`typed.ts`), and tick drivers (`drive.ts`) |

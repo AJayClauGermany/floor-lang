@@ -3,9 +3,9 @@ import { FloorError } from "../core/errors.ts";
 import { REFERENCE_WORDS, type Concept, type Frontend } from "../core/frontend.ts";
 import type { Program, Stmt } from "../core/model.ts";
 import { body, statement, stmt } from "./lisp-body.ts";
-import { declaration, declarations, header, testGoal } from "./lisp-decl.ts";
+import { declaration, declarations, header, testBody, testGoal } from "./lisp-decl.ts";
 import { ex, expr, typeText } from "./lisp-expr.ts";
-import { head, readForms } from "./lisp-reader.ts";
+import { head, readForms, whileAsking } from "./lisp-reader.ts";
 
 const words: Partial<Record<Concept, string>> = {
   assign: "set!", send: "send", eq: "=", implements: "implements", neck: "",
@@ -82,6 +82,11 @@ export const lisp: Frontend & {
     const items = fs.length === 1 && fs[0].text === "(" && head(fs[0]) === "query" ? fs[0].items.slice(1) : fs;
     if (!items.length) throw new FloorError("Expected a query", fs[0]?.loc, "syntax");
     return body(items);
+  },
+  parseQuestion(src) {
+    const fs = whileAsking(() => testBody(readForms(src)));
+    if (!fs.length) throw new FloorError("Expected a query", undefined, "syntax");
+    return fs;
   },
   parseStmts: src => readForms(src).map(stmt),
   printQuery: q => q.map(testGoal).join(" "),

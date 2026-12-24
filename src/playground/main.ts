@@ -10,7 +10,7 @@ import { LESSON_PREFIX, allDone, lessonProgramId, taskStates, tutorialHtml, upda
 import {
   compile, CompileErrors, FloorError, Runtime, show, display, key, Ref, Ctor, columnTypes, relLabel,
   Syntax, CLASSIC, CLASSIC_SYNTAX, DEFAULT_SYNTAX, PRESETS, FEATURES, VOCABULARY, validate, samePrograms, convert, runTests,
-  readSource, frontMatterFor, parseFrontMatter, resolvePath,
+  readSource, frontMatterFor, parseFrontMatter, resolvePath, whereAsked, lineOf,
 } from "../lang/index.ts";
 import type { CompiledProgram, Loc, TickRecord, Value, SyntaxOptions, Group, TestResult } from "../lang/index.ts";
 import { LazySet, type Tuple } from "../lang/semantics/tuples.ts";
@@ -158,8 +158,8 @@ const editor = createEditor($("editor"), "", syntax, (text) => {
 const pageOf = (loc: Loc) => (loc.file === undefined ? 0 : pages.findIndex((p) => p.name === loc.file));
 /** A place in the program: a button that shows it, unless it is in the standard library. */
 function lineLink(loc: Loc, cls = "linkish"): string {
-  const text = `${loc.file ? `${esc(loc.file)} ` : ""}line ${loc.line}`;
-  const p = pageOf(loc);
+  const own = lineOf({ ...loc, file: undefined }), text = `${loc.file ? `${esc(loc.file)} ` : ""}${own}`;
+  const p = own === `line ${loc.line}` ? pageOf(loc) : -1; // what a question adds is on no page
   return p < 0 ? `<span class="muted">${text}</span>` : `<button class="${cls}" data-page="${p}" data-line="${loc.line}" data-col="${loc.col}">${text}</button>`;
 }
 
@@ -654,8 +654,9 @@ function convertInputs(from: Syntax, to: Syntax) {
     try { return [to.printStmts(from.parseStmts(line))]; } catch { return []; }
   });
   for (const target of [whyTarget, ...whyBack]) {
-    if (!target || !("src" in target)) continue;
-    try { target.src = to.printQuery(from.parseQuery(target.src)); } catch { /* keep an incomplete query */ }
+    const again = (src: string) => { try { return to.printQuery(from.parseQuestion(src)); } catch { return src; /* keep an incomplete query */ } };
+    if (target && "src" in target) target.src = again(target.src);
+    else if (target?.there !== undefined) target.there = again(target.there);
   }
 }
 
@@ -814,7 +815,7 @@ function runConsole(input: string) {
   const ask = /^why(\s+not)?\s+(.+)$/.exec(line);
   if (ask) {
     openWhy({ src: ask[2] });
-    consoleLog.push(`${srcHtml}<div class="muted">explained in the Why tab, at tick ${sel}</div></div>`);
+    consoleLog.push(`${srcHtml}<div class="muted">explained in the Why tab</div></div>`);
     renderOutput();
     updateTutorial();
     return;
@@ -831,22 +832,14 @@ function runConsole(input: string) {
       sel = rec.tick;
       consoleLog.push(`${srcHtml}<div class="muted">sent; ran tick ${rec.tick} (it replays after edits)</div></div>`);
     } else {
-      const items = syntax.parseQuery(line);
-      // A call like (square 3) is an expression, but (square 3 y) asks for a binding.
-      const first = items[0];
-      const kind = first?.k === "atom" && prog.interp.globals.has(first.atom.rel) && !first.once && !first.prev
-        ? prog.interp.normalize(first).k : first?.k;
-      const isQuery = items.length > 1 || kind !== "guard" ||
-        (first?.k === "guard" && first.e.k === "ctor" && prog.interp.kinds.has(first.e.name));
-      if (isQuery) {
-        const r = rt.queryItems(items, sel);
+      const r = rt.ask(line, { tick: sel }), where = `<div class="muted">${esc(whereAsked(r))}</div>`;
+      if (r.value === undefined) {
         const table = r.cols.length
           ? `<div class="scroll"><table><thead><tr>${r.cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${r.rows.map((row) => `<tr>${row.map((v) => `<td>${val(v)}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${r.cols.length}" class="muted">no results</td></tr>`}</tbody></table></div>`
           : `<div>${r.rows.length ? val(true) : val(false)}</div>`;
-        consoleLog.push(`${srcHtml}<div class="muted">at tick ${sel}</div>${table}</div>`);
+        consoleLog.push(`${srcHtml}${where}${table}</div>`);
       } else {
-        const v = rt.evalExpr(line, sel);
-        consoleLog.push(`${srcHtml}<div>${typeof v === "string" ? `${val(v)}` : val(v)}</div></div>`);
+        consoleLog.push(`${srcHtml}${r.worlds ? where : ""}<div>${val(r.value)}</div></div>`);
       }
     }
   } catch (e) {

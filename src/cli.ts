@@ -7,6 +7,7 @@
 // --env none runs with only the prelude in scope, so all else has to be imported; --env a,b names
 // the libraries to have in scope instead (default: what the JavaScript runtime has).
 // --why explains, at the last tick, why a fact holds or why nothing matches it.
+// --ask answers a query at the last tick, or an expression. It can say when, and in which world: 'q given { without at 3 }'.
 // --until stops at the first tick where a query has an answer, and says so.
 // --search-limit <n> is how many candidates each tick may try before it is rejected (default 10 million).
 // --convert prints the program in another notation instead of running it, starting with front
@@ -20,11 +21,11 @@
 import { TIERS, tierOf } from "./lang/semantics/effects.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
-import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, convert, FloorError, columnTypes, relLabel, formatWhy, formatWhyNot, runTests, formatTests, hostContract, formatContract, toWit, useWasm } from "./lang/index.ts";
+import { compile, CompileErrors, Runtime, show, display, Syntax, PRESETS, convert, FloorError, columnTypes, relLabel, formatWhy, formatWhyNot, runTests, formatTests, hostContract, formatContract, toWit, useWasm, whereAsked } from "./lang/index.ts";
 
 const args = process.argv.slice(2);
 const opt = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--sigils", "--env", "--why", "--wasm-out", "--search-limit", "--step-limit", "--world-limit", "--until"].includes(args[i - 1]));
+const file = args.find((a, i) => !a.startsWith("--") && !["--syntax", "--convert", "--sigils", "--env", "--why", "--ask", "--wasm-out", "--search-limit", "--step-limit", "--world-limit", "--until"].includes(args[i - 1]));
 const verbose = args.includes("--ticks");
 const presetSyntax = (id: string | undefined) => {
   if (id === undefined) return new Syntax();
@@ -36,7 +37,7 @@ const presetSyntax = (id: string | undefined) => {
   return new Syntax(p.options);
 };
 if (!file) {
-  console.error("usage: npm run floor -- <file.floor> [--env none|<library,...>] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--why <fact or query>] [--until <query>] [--search-limit <n>] [--step-limit <n>] [--world-limit <n>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
+  console.error("usage: npm run floor -- <file.floor> [--env none|<library,...>] [--ticks] [--types] [--effects] [--host] [--wit] [--wasm] [--wasm-out <file>] [--ask <query>] [--why <fact or query>] [--until <query>] [--search-limit <n>] [--step-limit <n>] [--world-limit <n>] [--syntax <preset>] [--sigils current|minimal|explicit] [--convert <preset> [--pin] [--bare]] [--test]");
   process.exit(2);
 }
 const searchLimit = opt("--search-limit") === undefined ? undefined : Number(opt("--search-limit"));
@@ -167,14 +168,25 @@ for (const w of prog.watches) {
   for (const row of r.undef ?? []) console.log("  " + r.cols.map((c, i) => `${c}=${show(row[i])}`).join(" ") + "  (undefined)");
   if (!r.rows.length && !r.undef?.length) console.log("  (no results)");
 }
-const ask = opt("--why");
-if (ask) {
-  try {
-    const w = rt.whyNot(ask);
-    console.log(`why ${ask}, at tick ${rt.tick}:`);
-    console.log(w.present.length && w.rel ? rt.why(ask).map((x) => formatWhy(x, "  ")).join("\n") : formatWhyNot(w));
-  } catch (e) {
+/** Answer a question from the command line, or say what is wrong with it. */
+const answer = (f: () => void) => {
+  try { f(); } catch (e) {
     if (e instanceof FloorError) { console.error(e.message); process.exit(1); }
     throw e;
   }
-}
+};
+const ask = opt("--ask");
+if (ask) answer(() => {
+  const a = rt.ask(ask, { worldLimit });
+  console.log(`ask ${ask}, ${whereAsked(a)}:`);
+  if (a.value !== undefined) console.log(`  ${show(a.value)}`);
+  else if (!a.cols.length) console.log(`  ${a.rows.length > 0}`);
+  else for (const line of a.rows.length ? a.rows.map((r) => a.cols.map((c, i) => `${c}=${show(r[i])}`).join(" ")) : ["(no results)"]) console.log(`  ${line}`);
+});
+const why = opt("--why");
+if (why) answer(() => {
+  const there = rt.elsewhere(why), at = there ?? { rt, tick: rt.tick, src: why };
+  const w = at.rt.whyNot(at.src, at.tick);
+  console.log(`why ${why}, at tick ${at.tick}${at.rt === rt ? "" : " of that world"}:`);
+  console.log(w.present.length && w.rel ? at.rt.why(at.src, at.tick).map((x) => formatWhy(x, "  ")).join("\n") : formatWhyNot(w));
+});

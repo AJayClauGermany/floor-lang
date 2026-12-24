@@ -28,6 +28,8 @@ export interface Frontend {
   /** How a concept is written, e.g. word("assign") is ":=" in classic Floor. */
   word(c: Concept): string;
   parseQuery(src: string): BodyItem[];
+  /** A query that can say when and in which world, as one in a test can. */
+  parseQuestion(src: string): TestQuery[];
   parseExpr(src: string): Expr;
   parseStmts(src: string): Stmt[];
   printQuery(q: TestQuery[]): string;

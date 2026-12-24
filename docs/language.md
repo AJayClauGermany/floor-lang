@@ -1078,7 +1078,8 @@ test "what if" {
 - **A world that breaks isn't a "no".** If its run stops with an error or at a limit, the `expect` fails and says for which case.
 - **A failure can be replayed.** It gives the part with its values filled in, to paste into a test: `it isn't so for item = "cake": Shop.till(@corner, 3) given { without price("cake", _) }`.
 - **A test can ask about 1,000 worlds.** They are counted before any of them runs, and a test that asks about more fails without trying some. A host can change the number (`worldLimit`, or `--world-limit`).
-- It is only for tests. A rule that asked about another run would start one at every tick.
+- **[Questions from outside](#questions) can say it too**, in the console for one. A rule can't: it would start another run at every tick.
+- **A misspelled fact is an error.** One of a relation that neither the program nor the test reads would change nothing.
 
 [Trying many](try-many.md) has larger examples: a puzzle's needless clue, a story's missing scene, an election and a tournament.
 
@@ -1282,9 +1283,26 @@ test "what was said and done" {
 - Two equal messages to one actor in one tick are one row. To count them, give each something of its own.
 - A program that has a relation of its own called `received`, `emitted` or `rejected` keeps it.
 
+## Questions
+
+A finished run can be asked anything a test can expect, and what an expression is: in the playground's console, with `npm run floor -- file.floor --ask 'q'`, or with [`rt.ask(q)`](embedding.md#asking-what-if). So a question can be tried there and then pasted into a test:
+
+```floor sketch
+knows(@dov, s)                                    // at the tick you look at
+knows(@dov, s) at t                               // when?
+knows(@dov, s) given { without at 3 }             // in another world?
+price(item, _), Shop.till(@corner, n) given { without price(item, _) }     // which price matters?
+total() given { fact price("tea", 4) }            // what would the total be?
+why knows(@dov, s) given { without at 3 }         // why there, or why not?
+```
+
+- **[`given`](#other-worlds) means what it does in a test**: another run of the program from the start, asked at the end of it, or `at` a tick of it. Nothing in the run you look at changes, and the other one has no effects outside.
+- **The other world gets the same input.** Messages you sent from the console, or a host did, arrive there at the same ticks. So the question is what would have happened to *this* run.
+- **`why` and `why not` are about one tick of one world**, so the setup after them has values in it, no names from the rest of the question. In the Why tab, what you click on from there is explained in that world too.
+
 ## Why and why not
 
-Any fact can be explained at any tick: in the playground's Why tab, with `why fact` in the console, with `npm run floor -- file.floor --why 'fact'`, or with `rt.why(src, tick)` and `rt.whyNot(src, tick)`.
+Any fact can be explained at any tick: in the playground's Why tab, with `why fact` in the console, with `npm run floor -- file.floor --why 'fact'`, or with `rt.why(src, tick)` and `rt.whyNot(src, tick)`. With `given { … }` after it, it is explained [in another world](#questions).
 
 - **Why** a fact holds: the rule that gives it, the values of the rule's variables, and each fact, absence (`not`) and condition the rule used. Facts used are explained in turn, down to facts the program declared, facts an actor inserted (and the message it was handling), actor state, and the clock.
 - **Why not**: for each rule that could give the fact, the first item of its body that leaves no candidates, and why. A row is missing (and, if a value is nowhere in that column, which value), a `not` is blocked by a fact that holds, a condition is false, a computed value is different. For a `forall` or a `not (…)`, it names a counterexample: a row that should have passed and didn't, or one that shouldn't be there. For a fact that only comes from outside, when it was last deleted, and by whom.

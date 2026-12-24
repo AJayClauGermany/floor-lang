@@ -5,7 +5,7 @@ import type { Concept, Frontend } from "../core/frontend.ts";
 import { FloorError } from "../core/errors.ts";
 import type { BodyItem, Decl, Expr, Program, Stmt, TestQuery, TypeExpr } from "../core/model.ts";
 import { CLASSIC, PRESETS, RECOMMENDED, sameOptions, validate, type SyntaxOptions } from "./options.ts";
-import { parseExpr, parseProgram, parseQuery, parseStmts, reservedWords } from "./parser.ts";
+import { parseExpr, parseProgram, parseQuery, parseQuestion, parseStmts, reservedWords } from "./parser.ts";
 import { Printer } from "./printer.ts";
 import { lisp } from "./lisp.ts";
 import { Sigils } from "./sigils.ts";
@@ -67,6 +67,7 @@ export class Syntax implements Frontend {
   }
 
   parseQuery(src: string): BodyItem[] { return this.options.lisp ? lisp.parseQuery(src) : parseQuery(src, this.options); }
+  parseQuestion(src: string): TestQuery[] { return this.options.lisp ? lisp.parseQuestion(src) : parseQuestion(src, this.options); }
   parseExpr(src: string): Expr { return this.options.lisp ? lisp.parseExpr(src) : parseExpr(src, this.options); }
   parseStmts(src: string): Stmt[] { return this.options.lisp ? lisp.parseStmts(src) : parseStmts(src, this.options); }
   printQuery(q: TestQuery[]): string { return this.options.lisp ? lisp.printQuery(q) : this.printer.shownQuery(this.sigils()?.query(q) ?? q); }

@@ -41,8 +41,8 @@ export type { Ty, TypeInfo } from "./semantics/types.ts";
 export type { CompiledProgram, RelInfo, Stratum, RuleInfo } from "./semantics/checker.ts";
 export type { Relation, RelationCatalog, ComputedRelation } from "./semantics/relations.ts";
 export { Runtime } from "./semantics/runtime.ts";
-export type { Message, TickRecord, Origin, Effect, Violation, MessageLog, QueryResult, QueryChange, RunUntil, WatchCallback, RuntimeOptions, ActorSnap } from "./semantics/runtime.ts";
-export { FloorError } from "./core/errors.ts";
+export type { Message, TickRecord, Origin, Effect, Violation, MessageLog, QueryResult, QueryChange, Answer, AskOptions, RunUntil, WatchCallback, RuntimeOptions, ActorSnap } from "./semantics/runtime.ts";
+export { FloorError, lineOf } from "./core/errors.ts";
 export type { Loc } from "./core/errors.ts";
 export type * from "./core/model.ts";
 export type { Frontend, Concept } from "./core/frontend.ts";
@@ -51,6 +51,7 @@ export { show, display, toJS, fromJS, Ref, Ctor, Rec, key } from "./semantics/va
 export type { Value } from "./semantics/values.ts";
 export type { StratumStat } from "./semantics/engine.ts";
 export { formatWhy, formatWhyNot } from "./semantics/explain.ts";
+export { whereAsked } from "./semantics/questions.ts";
 export { runTests, formatTests } from "./semantics/testing.ts";
 export type { TestResult, ExpectResult, TestOptions } from "./semantics/testing.ts";
 export type { Why, WhyNot, How, Premise, Miss, Pattern, ExplainLimits } from "./semantics/explain.ts";

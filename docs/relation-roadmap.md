@@ -347,7 +347,7 @@ Asked, and answered with "not now". Each can come back with an example that need
 - **Counted first.** A test can ask about 1,000 worlds, unless its host says otherwise. One that asks about more fails before any of them runs.
 - **An error isn't a "no".** A world that breaks fails the test, and says for which values.
 - **It costs** 1 to 6 ms a world in the five examples: the program is compiled once for each `given`, and the values go in when a run starts.
-- **Left:** the same question [in the console](questions.md#later).
+- **In the console too**: [decision 27](#27-what-if-in-the-console).
 
 ### 25. A row can hold a function with a name
 
@@ -371,6 +371,18 @@ Raised by the exercises, and answered as suggested.
 | Should equal messages in a tick be counted? | No. `received(@b, hit(1))` is one row however often it was sent. A message that has to be told apart can carry what makes it different. | An example can't do that. |
 | Should the tools know more effects than `print`? | No. A longer list would be one that no real runtime has. The [front matter](language.md#what-a-runtime-offers) names those of a program's own runtime. | |
 | How deep may a call that isn't a tail call go? | As deep as the host allows. | There is a [second runtime](questions.md#later). |
+
+### 27. "What if?" in the console
+
+**Decided:** a question from outside can say everything a test can expect: `knows(@dov, s) given { without at 3 }`, `at t`, and both. [Reference](language.md#questions).
+
+- **No form of its own.** `why not p assuming q` was the proposal from λProlog. `given` says it already, so a question can be tried in the console and pasted into a test, with the same answer.
+- **The same input.** A test starts from the program alone. A run in the console or in a host has had messages from outside, and "what if?" is about that run. So the other world gets them too, at the same ticks.
+- **An expression can be asked about**, `total() given { … }`: what a console is used for as often as a query.
+- **`why` needs one world and one tick.** With a name that has many values there would be many explanations, and no way to say which is meant.
+- **One path.** `rt.ask`, `--ask` and the console are the same function, and it reads a question as the only test of a program that is otherwise the same. The checks and messages are those of tests.
+- **Typos.** A setup's fact whose relation nothing reads is an error, in tests as well: it changed nothing, and the answer looked like a "no".
+- **Not in rules**, as in decision 24.
 
 ## Progress
 

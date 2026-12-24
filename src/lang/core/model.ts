@@ -291,7 +291,8 @@ export type Decl = (
    */
   | { k: "import"; from: string; lib?: true; items: ImportItem[]; loc: Loc }
   /** Assertions about the program's timeline, run by the test runner, not by the program. */
-  | { k: "test"; name: string; items: TestItem[]; loc: Loc }
+  /** `outside`: not a test of the program, but a question about it (semantics/questions.ts). */
+  | { k: "test"; name: string; items: TestItem[]; outside?: true; loc: Loc }
   /** `pub`: other files can import it, and a host can use it. One of a relation's facts or rules is enough. */
 ) & { c?: Trivia; pub?: true };
 

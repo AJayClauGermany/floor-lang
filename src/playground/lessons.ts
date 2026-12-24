@@ -41,7 +41,7 @@ export function inSyntax(syntax: Syntax, src: string, kind: "program" | "query" 
   const D = DEFAULT_SYNTAX;
   switch (kind) {
     case "program": return tryConv(() => convert(src, D, syntax).trimEnd(), src);
-    case "query": return tryConv(() => syntax.printQuery(D.parseQuery(src)), src);
+    case "query": return tryConv(() => syntax.printQuery(D.parseQuestion(src)), src);
     case "expr": return tryConv(() => syntax.printExpr(D.parseExpr(src)), src);
     case "stmts": return tryConv(() => syntax.printStmts(D.parseStmts(src)), src);
     case "why": {
@@ -659,7 +659,7 @@ rule busy(who) if loan(_, who), loans_of(who) >= 2
 <ul>
   <li>${f.kw("expect")} checks that a query holds at the last tick. Add ${f.kw("not")} to check that it has no answer there.</li>
   <li>Add <code>at 3</code> to check tick 3, or <code>at t</code> to ask <em>when</em>: <code>t</code> is a name like any other.</li>
-  <li>${f.kw("given")} after a query asks it in another world: the program runs again, with what is in the braces. <code>given { without at 2 }</code> asks "what if this never happened?"</li>
+  <li>${f.kw("given")} after a query asks it in another world: the program runs again, with what is in the braces. <code>given { without at 2 }</code> asks "what if this never happened?" The console under the editor takes such a question too.</li>
   <li>A test can also have a setup of its own: facts, actors and <code>at</code> blocks inside it are there for that test only.</li>
 </ul>`,
     code: `actor Counter(name) {
