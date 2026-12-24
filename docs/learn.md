@@ -12,9 +12,9 @@ npm run floor -- examples/00-learn.floor --ticks
 npm run floor -- examples/00-learn.floor --test
 ```
 
-In the playground, pick **Learn Floor in Y minutes** from the examples, then scrub through the ticks, click any fact to see why it holds, or change the syntax and watch the same program rewritten. For a slower start, the playground's **Tutorial** has fifteen short lessons with tasks that check themselves; [language.md](language.md) is the full reference.
+In the playground, pick **Learn Floor in Y minutes** from the examples, then scrub through the ticks, and click any fact to see why it holds. For a slower start, the playground's **Tutorial** has fourteen short lessons with tasks that check themselves; [language.md](language.md) is the full reference.
 
-The program uses Floor's default syntax, Recommended. Use `is` for definitions, `=` for equality in expressions and queries, and `:=` to update actor state. [The same program in every other syntax](#the-same-program-in-every-syntax) is below, and so is the [front matter](#front-matter) that tells Floor which syntax a file is in.
+`is` defines, `=` compares, and `:=` updates an actor's state. A file can start with [front matter](#front-matter), which says what version of Floor it is written in.
 
 ## The program
 
@@ -31,8 +31,6 @@ The program uses Floor's default syntax, Recommended. Use `is` for definitions, 
 // steps called ticks. This file runs, top to bottom:
 //   npm run floor -- examples/00-learn.floor --ticks
 //   npm run floor -- examples/00-learn.floor --test
-// It is written in Floor's default syntax. docs/learn/ has the same file in
-// every other syntax, each one saying which it is in its front matter.
 
 // ── 1. Values ────────────────────────────────────────────────────
 // This is a line comment. `show` prints a value when the program loads.
@@ -335,52 +333,60 @@ from unstable_random use roll, shuffle
 show [roll(6, "a"), roll(6, "a"), roll(6, "b")]      // [2, 2, 4]
 show ["pie", "cake", "bun"].shuffle("today")
 
-// ── 12. Syntax and front matter ──────────────────────────────────
-// Floor's meaning is kept apart from how it is written. A file can start
-// with front matter that says which syntax it uses, as a preset and any
-// single options:
+// ── 12. Front matter ─────────────────────────────────────────────
+// A file can start with a few lines that say how to read it:
 //
 //   ---
-//   syntax: python
-//   comments: slash
+//   syntax: 4
 //   ---
 //
-// `syntax: 2` pins a version of the default syntax, so the file keeps
-// reading the same if the default moves on. A file without front matter,
-// like this one, is in the latest default.
+// The number is a version of Floor, so the file keeps reading the same if the
+// notation changes. A file without them, like this one, is in the latest.
 ```
 <!-- learn:end -->
 
-## The same program in every syntax
-
-Floor keeps what a program means apart from how it is written, so the program above can be written in any of these. Each file is generated from [examples/00-learn.floor](../examples/00-learn.floor), starts with front matter naming its syntax, and runs as the same program. When a syntax changes, the change shows up in these files.
-
-| Syntax | File | In short |
-|---|---|---|
-| Recommended (the default) | [examples/00-learn.floor](../examples/00-learn.floor) | `is` for definitions, `=` for equality, `:=` for state updates, `if` rules, `for` comprehensions, method-style calls, `relation` and `delete` |
-| Classic Floor | [learn/classic.floor](learn/classic.floor) | Floor as first designed: Prolog-style `:-` rules, ML-style functions, `\|>` pipes, `<-` for messages |
-| Python-like | [learn/python.floor](learn/python.floor) | Indentation, `#` comments, `def` and `class`, `lambda`, `x if c else y`, `self.field = value` |
-| JavaScript-like | [learn/javascript.floor](learn/javascript.floor) | Braces, `function` and `class`, arrow functions, `c ? a : b`, `&&`, `${}` templates, `this.x = v`, `new` |
-| Ruby/Elixir-like | [learn/ruby.floor](learn/ruby.floor) | `do … end` blocks, `#{}` interpolation, `\|x\|` blocks, `case … of` with `->` |
-| Haskell/ML-like | [learn/haskell.floor](learn/haskell.floor) | Indentation, `--` comments, `\x -> …` lambdas, `case … of`, `data` types, functions without a keyword |
-| Two-letter | [learn/minimal.floor](learn/minimal.floor) | Every keyword is two letters and every operator one symbol |
-| Subject-first | [learn/subject-first.floor](learn/subject-first.floor) | Start with names instead of declaration keywords where the shape is enough |
-
-The comments in those files are the ones written for the default syntax, so where they name a keyword or an operator, read it in the file's own spelling.
-
-To convert any program yourself, with front matter on the result:
-
-```bash
-npm run floor -- examples/05-story.floor --convert python
-```
-
 ## Front matter
 
-A file can start with *front matter*: a few lines between two `---` lines that say which syntax the rest of the file is in. Floor reads it before anything else and parses the file in that syntax, so tools never have to guess the notation from the code.
+A file can start with *front matter*: a few lines between two `---` lines that say how to read the rest. Most files need none. Floor reads it before anything else, so tools never have to guess.
 
 ```floor
 ---
-syntax: python        # a preset, or a version of the default syntax
+syntax: 4             # the version this file is written in
+steps: 50000000       # more room for loops
+---
+show 42
+```
+
+- **`syntax`** is a [version of Floor](#versions), or one of its [other looks](#other-looks).
+- **`effects:`** names the [effects of the runtime](language.md#what-a-runtime-offers) the program is for, and **`steps:`** gives it [more room for loops](language.md#loops).
+- It has `#` comments and `key: value` lines, with values bare or quoted. It must be the very first thing in the file. Errors in it point at its own lines, and the program's line numbers are the file's.
+
+### Versions
+
+A file **without** front matter is in the latest version. The notation is allowed to keep improving, so a file that wants to stay as it is can name one:
+
+| Version | Is | |
+|---|---|---|
+| `syntax: 1` | Classic Floor | Floor's first default: `:-` rules, `[x \| query]` comprehensions, `\|>` pipes, `rel` and `retract` |
+| `syntax: 2` | | `if` rules, `[x for query]` comprehensions, method-style calls, `relation` and `delete` |
+| `syntax: 3` | | Version 2 with `is` for definitions and `=` for equality in expressions and queries. State updates still use `:=` |
+| `syntax: 4` | **The current one** | Version 3 with [fewer ways to say the same](language.md#older-forms) |
+
+When the notation changes again it gets the next number, and `syntax: 4` goes on reading exactly as it does today. `--convert recommended --pin` writes a program with `syntax: 4`.
+
+### Other looks
+
+Floor has one notation. What a program means is kept apart from it, though, so the same program can be written to look like another language, and Floor checks that it is still the same when it converts one:
+
+```bash
+npm run floor -- examples/00-learn.floor --convert python
+```
+
+The others are `subject-first`, `classic`, `python`, `javascript`, `ruby`, `haskell`, `minimal` and `lisp`, and `recommended` is Floor's own. They came from [a survey](syntax-survey.md) that helped to choose it, and go on working. Newer parts of Floor are not designed again for them: they look the same everywhere.
+
+```floor
+---
+syntax: python        # one of the other looks
 blocks: braces        # then any single option, on top of it
 words:                # and any keyword's spelling
   fn: fun
@@ -389,23 +395,5 @@ words:                # and any keyword's spelling
 fun double(x) = x * 2
 ```
 
-- **`syntax`** is a preset: `recommended`, `subject-first`, `classic`, `python`, `javascript`, `ruby`, `haskell` or `minimal`. Or it is a number, a *version of the default syntax*.
-- **Options**, one per line, change single features on top of it. Their names and values are the ones in the playground's Syntax tab and in `SyntaxOptions`: `blocks` (`braces`, `indent`, `end`), `comments` (`slash`, `hash`, `dash`), `interpolation`, `lambda`, `conditional`, `match`, `chains`, `logicOps`, `definition` (`is`, `equals`), `equality` (`single`, `double`), `comparisons`, `concat`, `spread`, `rules`, `subjectFirst` (`true`, `false`), `clauseKeywords` (`true`, `false`), `comprehension`, `send`, `assign`, `implements`, `spawn`, `updates`. [syntax-survey.md](syntax-survey.md) lists every choice.
+- **Options**, one per line, change single features on top of it. Their names and values are the ones in the playground's Syntax tab: `blocks` (`braces`, `indent`, `end`), `comments` (`slash`, `hash`, `dash`), `interpolation`, `lambda`, `conditional`, `match`, `chains`, `logicOps`, `definition` (`is`, `equals`), `equality` (`single`, `double`), `comparisons`, `concat`, `spread`, `rules`, `subjectFirst` (`true`, `false`), `clauseKeywords` (`true`, `false`), `comprehension`, `send`, `assign`, `implements`, `spawn`, `updates`. [syntax-survey.md](syntax-survey.md) lists every choice.
 - **`words:`** respells keywords, one indented `concept: spelling` per line.
-- **`effects:`** names the [effects of the runtime](language.md#what-a-runtime-offers) the program is for, and **`steps:`** gives it [more room for loops](language.md#loops).
-- Front matter looks the same whatever syntax the file is in: `#` comments, `key: value`, values bare or quoted. It must be the very first thing in the file. Errors in it point at its own lines, and the program's line numbers are the file's.
-
-### Versions of the default syntax
-
-A file **without** front matter is in the latest default syntax. The default is allowed to keep improving, so a file that wants to stay as it is can name a version instead of a preset:
-
-| Version | Is | |
-|---|---|---|
-| `syntax: 1` | Classic Floor | Floor's first default: `:-` rules, `[x \| query]` comprehensions, `\|>` pipes, `rel` and `retract` |
-| `syntax: 2` | | `if` rules, `[x for query]` comprehensions, method-style calls, `relation` and `delete` |
-| `syntax: 3` | Previous default | Version 2 with `is` for definitions and `=` for equality in expressions and queries. State updates still use `:=` |
-| `syntax: 4` | Recommended | The current default: version 3 with [fewer ways to say the same](language.md#older-forms) |
-
-When the default changes again it gets the next number, and `syntax: 4` goes on reading exactly as it does today. Nobody has to name the notation they use: no front matter means "the current default", and a number means "the default as it was then". `--convert recommended --pin` writes `syntax: 4` rather than `syntax: recommended`.
-
-A syntax only chooses the notation. The same program written in two syntaxes is the same program: Floor checks this whenever it converts one.

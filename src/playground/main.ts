@@ -753,26 +753,32 @@ const GROUP_TITLES: Record<Group, string> = {
   general: "General", functional: "Functions and expressions", logic: "Facts and rules", objects: "Actors", reactive: "Reactions",
 };
 
+let featuresOpen = false;
+
 function syntaxView(): string {
   const o = syntax.options;
-  let h = `<h2>How Floor looks</h2><p>Pick a notation${o.lisp ? "" : " or change one feature at a time"}. Floor rewrites the code in the editor and checks it is still the same program.</p>`;
+  const button = (p: (typeof PRESETS)[number]) =>
+    `<button data-preset="${p.id}" class="${p.id === syntax.name ? "on" : ""}" aria-pressed="${p.id === syntax.name}"><strong>${esc(p.label)}</strong><small>${esc(p.blurb)}</small></button>`;
+  const [floor, ...others] = PRESETS;
+  let h = `<h2>How Floor looks</h2><p>Floor has one notation, and everything here is written in it. What a program means doesn't depend on it, so Floor can also rewrite the code in the editor to look like another language, and checks that it is still the same program.</p>`;
   if (syntaxNote) h += `<div class="${syntaxNote.ok ? "okbox" : "errbox"}">${esc(syntaxNote.text)}</div>`;
-  h += `<h3>Starting points</h3><div class="presets">` + PRESETS.map((p) =>
-    `<button data-preset="${p.id}" class="${p.id === syntax.name ? "on" : ""}" aria-pressed="${p.id === syntax.name}"><strong>${esc(p.label)}</strong><small>${esc(p.blurb)}</small></button>`).join("") + `</div>`;
+  h += `<div class="presets">${button(floor)}</div>
+    <h3>Other looks</h3><p class="muted">They go on working, and newer parts of Floor look the same in all of them.</p><div class="presets">${others.map(button).join("")}</div>`;
   if (o.lisp) {
     const preview = inSyntax(syntax, `fn square(x) is x * x
 fact goal(square(5))
 show goal(a)`, "program");
     h += `<h3>Lisp preview</h3><pre class="mono">${esc(preview)}</pre>
-      <p>Lisp uses fixed notation. Put the operation first, enclose parameters in <code>[]</code> and start comments with <code>;</code>. Choose another preset to customize individual features and keywords.</p>`;
+      <p>Lisp uses fixed notation. Put the operation first, enclose parameters in <code>[]</code> and start comments with <code>;</code>. Choose another look to change single features and keywords.</p>`;
   }
   let hasFm = false;
   try { hasFm = !!parseFrontMatter(pages[page].text); } catch { hasFm = true; }
   h += `<h3>Front matter</h3><p class="muted">A file can start with a few lines between <code>---</code> that say which syntax it is in, so any tool reads it right.
-    Without them it is in the latest default syntax; <code>syntax: 3</code> pins this version of the default. See <code>docs/learn.md</code>.</p>
+    Without them it is in the latest default syntax; <code>syntax: 4</code> pins this version of it. See <code>docs/learn.md</code>.</p>
     <pre>${esc(frontMatterFor(syntax).trimEnd())}</pre>
     <button data-frontmatter class="fm-toggle">${hasFm ? `Remove the front matter from ${pages.length > 1 ? pages[page].name : "this program"}` : `Add this front matter to ${pages.length > 1 ? pages[page].name : "the program"}`}</button>`;
   if (o.lisp) return h;
+  h += `<details class="features"${syntax.name === "custom" || featuresOpen ? " open" : ""}><summary>Change one feature at a time</summary>`;
   for (const g of Object.keys(GROUP_TITLES) as Group[]) {
     const feats = FEATURES.filter((f) => f.group === g);
     const vocab = VOCABULARY.filter((v) => v.group === g);
@@ -795,7 +801,7 @@ show goal(a)`, "program");
       }).join("") + `</div>`;
     }
   }
-  return h;
+  return h + `</details>`;
 }
 
 // ---------- console ----------
@@ -956,6 +962,10 @@ $("panel").addEventListener("click", (e) => {
   if (f) { setSyntax({ ...syntax.options, [f.dataset.feat!]: JSON.parse(f.dataset.val!) }); return; }
   if (t.closest("[data-frontmatter]")) toggleFrontMatter();
 });
+$("panel").addEventListener("toggle", (e) => {
+  const d = e.target as HTMLDetailsElement;
+  if (d.classList.contains("features")) featuresOpen = d.open;
+}, true);
 $("panel").addEventListener("change", (e) => {
   const t = e.target as HTMLSelectElement;
   if (t.dataset.word) setSyntax({ ...syntax.options, words: { ...syntax.options.words, [t.dataset.word]: t.value } });

@@ -93,8 +93,6 @@ export interface Ctx {
   /** Lines typed into the console. */
   typed: string[];
   lookedUp(rel: string): boolean;
-  /** The id of the chosen syntax preset ("custom" for a mix). */
-  syntaxName: string;
 }
 
 export function makeCtx(prog: CompiledProgram | null, rt: Runtime | null, ok: boolean, typed: string[], syntax: Syntax): Ctx {
@@ -131,7 +129,6 @@ export function makeCtx(prog: CompiledProgram | null, rt: Runtime | null, ok: bo
         return e.k === "lookup" && e.rel === rel;
       } catch { return false; }
     }),
-    syntaxName: syntax.name,
   };
 }
 
@@ -710,36 +707,6 @@ test "the clicks add up" {
   expect Counter.count(@taps, 3)
 }` }],
       },
-    ],
-  },
-  {
-    id: "syntax",
-    part: "more",
-    title: "Syntax is a choice",
-    tab: "syntax",
-    body: (f) => `
-<p>What a Floor program means is kept apart from how it is written. The ${f.tab("syntax", "Syntax")} tab rewrites your code in another notation: like Lisp, Python, JavaScript, Ruby, Haskell, or the original Floor with Prolog-style rules. Lisp uses fixed notation; the other presets let you change one feature at a time. Floor checks the rewritten program is the same program.</p>
-<p>The tutorial follows your choice: every code sample in it, and every lesson's code, is shown in the syntax you pick. You are reading the <strong>${esc(f.syntax.name === "custom" ? "custom" : f.syntax.name)}</strong> syntax now.</p>`,
-    code: `type Mood is Calm | Angry(at)
-
-actor Person(name) {
-  pub state mood is Calm
-  pub on insult(by) { mood := Angry(by) }
-}
-spawn @ana is Person("Ana")
-spawn @ben is Person("Ben")
-
-rule angry_at(a, b) if Person.mood(a, Angry(b))
-when angry_at(a, b) { emit print("{a} is angry at {b}") }
-
-at 1 { @ana <- insult(@ben) }
-`,
-    tasks: [
-      {
-        text: () => `Pick another starting point in the Syntax tab, and see how the code and this lesson change.`,
-        check: (c) => c.syntaxName !== "recommended",
-      },
-      { text: () => `Go back to any earlier lesson: it is shown in the new syntax too. Switch back to <strong>Recommended</strong> whenever you like.` },
     ],
   },
   {

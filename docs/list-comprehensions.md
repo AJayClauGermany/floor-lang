@@ -122,4 +122,4 @@ In the order I would do them. The preview shows those marked *shown*, before and
 | 8 ✓ | **Patterns in lambdas**: `([x, y]) => x != y` (*shown*) | Clauses, `match` and `for` take them already. Less needed if A is accepted | Small, notation |
 | 9 | **Rules with an input** (*shown*, as a direction only) | Ten puzzles carry a name through every row, because rules see one fixed world | Large. Needs its own design, beside [hypothetical worlds](relation-roadmap.md#4-hypothetical-worlds) |
 
-1 to 8 are done ([decision 16](relation-roadmap.md#16-everyday-programs)). 9 [waits](questions.md#4-later) for tests with a setup of their own.
+1 to 8 are done ([decision 16](relation-roadmap.md#16-everyday-programs)). 9 [waits](questions.md#3-later) for tests with a setup of their own.

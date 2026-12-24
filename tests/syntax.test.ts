@@ -364,18 +364,20 @@ describe("random combinations of options", () => {
 
 describe("the two-letter syntax", () => {
   const minimal = new Syntax(PRESETS.find((p) => p.id === "minimal")!.options);
+  // words that came after it, which it writes as the default does. None so far.
+  const unspelled = new Set<string>([]);
   it("uses only two-letter keywords and one-character operators", () => {
     for (const ex of examples) {
       const text = minimal.print(DEFAULT_SYNTAX.parse(ex.src));
       const { toks } = lex(text, minimal.options, { reserved: minimal.reserved });
       for (const t of toks) {
-        if (t.kind === "kw") expect(t.value, `${ex.name}: keyword ${t.value}`).toMatch(/^[a-z]{2}$/);
+        if (t.kind === "kw" && !unspelled.has(t.value)) expect(t.value, `${ex.name}: keyword ${t.value}`).toMatch(/^[a-z]{2}$/);
         if (t.kind === "punct") expect(t.value, `${ex.name}: operator ${t.value}`).toHaveLength(1);
       }
     }
   });
   it("every active word is two letters", () => {
-    for (const k of minimal.reserved) expect(k).toMatch(/^[a-z]{2}$/);
+    for (const k of minimal.reserved) if (!unspelled.has(k)) expect(k).toMatch(/^[a-z]{2}$/);
   });
   it("writes <= as a negated comparison and reads it back", () => {
     const core = CLASSIC_SYNTAX.parse("rel p(x)\nfact p(1)\nrel q(x)\nrule q(x) :- p(x), x <= 2, x != 3");
@@ -434,7 +436,7 @@ describe("the playground guide", async () => {
 });
 
 describe("the default syntax", () => {
-  it("is the Recommended preset, and the examples are written in it", () => {
+  it("is the preset called recommended, and the examples are written in it", () => {
     expect(DEFAULT_SYNTAX.name).toBe("recommended");
     for (const ex of examples) {
       const core = DEFAULT_SYNTAX.parse(ex.src);

@@ -1,14 +1,14 @@
 # Floor language reference
 
-This reference uses Floor's default syntax (the **Recommended** preset). Floor's meaning is separate from its notation, so the same programs can also be written in other syntaxes: classic Floor (the original, with Prolog-style `:-` rules, `[x | query]` comprehensions and `|>` pipes), Python-like, JavaScript-like, Ruby/Elixir-like, Haskell/ML-like, a two-letter-keyword syntax, or any mix of options. Try them in the playground's Syntax tab, run a file written in another syntax with `npm run floor -- file.floor --syntax <preset>`, convert one with `--convert <preset>`, or see [syntax-survey.md](syntax-survey.md) for the options and where they come from.
+A file is in the latest version of Floor unless it starts with [front matter](learn.md#front-matter) that says otherwise: `syntax: 4` pins this version, and `syntax: 3` is the last one with [the older forms](#older-forms). Front matter can also [name its runtime's effects](#what-a-runtime-offers) and [raise the limit on steps](#loops). [Learn X in Y minutes](learn.md) has the whole language at a glance, as one program.
 
-A file can start with front matter that names its syntax, such as `---`, `syntax: python`, `---` on three lines. Without it a file is in the latest default syntax. `syntax: 4` pins the current default. `syntax: 3` is the last version with [the older forms](#older-forms), and `syntax: 2` the one before it. It can also [name its runtime's effects](#what-a-runtime-offers) and [raise the limit on steps](#loops). See [learn.md](learn.md#front-matter), which also has the whole language at a glance as one program.
+What a program means doesn't depend on how it is written, so Floor can show one in [other looks](learn.md#other-looks) too. This reference has only its own.
 
 A Floor program is a list of top-level declarations, in any order. Comments are `// line` and `/* block */`. Statements and declarations need no separators; `;` is allowed.
 
 ## Definitions, equality and updates
 
-| Recommended | Example | Meaning |
+| Written | Example | Meaning |
 |---|---|---|
 | `is` | `fn square(x) is x * x` | Define a name in terms of the right-hand side. |
 | `=` | `square(4) = 16` | Compare two values in an expression. The result is `true` or `false`. |
@@ -17,7 +17,7 @@ A Floor program is a list of top-level declarations, in any order. Comments are 
 
 `is` is contextual: it marks definitions in `fn`, `let`, `type`, relation aliases, initial `state` and named `spawn` declarations. Rules use `if`.
 
-Recommended still accepts `=` in definitions and `==` as an alias for `=` in expressions and queries. The front matter option `definition: is` or `definition: equals` selects the definition spelling independently of `equality: single` or `equality: double`. Other presets keep their existing defaults.
+Floor also accepts `=` in definitions and `==` as an alias for `=` in expressions and queries.
 
 When migrating queries from version 2, parenthesize a comparison or Boolean expression being bound as a value: `p = (x > 0)` or `p = (a and b)`. Since version 3, `=` has comparison precedence just like `==`, so `p = x > 0` is a chained comparison and `p = a and b` means `(p = a) and b`.
 
@@ -655,10 +655,9 @@ at 1 { insert @cara.friends_with(@ana) }
 ```
 
 - It works wherever an atom goes: facts, rule heads and bodies, `not`, `prev`, `insert`, `delete`, checks, `when`, `show`, `for`, comprehensions, tests, and the console (`why @ana.friends_with(x)`).
-- It's notation only. Both forms are the same atom, and they can be mixed freely, even in one rule. Converting a program keeps the form each atom was written in; a syntax without method-style calls (classic Floor uses `|>` pipes instead) prints the prefix form.
+- It's notation only. Both forms are the same atom, and they can be mixed freely, even in one rule. Converting a program keeps the form each atom was written in.
 - As with functions, nothing is looked up on the subject. A name that is a function stays a call, so `xs.contains(x)` in a query is still a condition.
 - What an actor has keeps its own form, `Character.place(c, p)`. For its tables, `relation knows is Character.knows` allows `c.knows(s)`. A subject that would read as something else is bracketed: `(3).rel(x)`, `(Calm).rel(x)`.
-- In syntaxes where facts and rules start without a keyword (the Haskell/ML-like preset), their heads are written prefix.
 
 ### Checks
 
@@ -1217,11 +1216,11 @@ Any fact can be explained at any tick: in the playground's Why tab, with `why fa
 
 `type fn relation fact rule never warn when actor interface spawn let in if then else match not and or true false self insert delete emit for now`. `at` and `show` are only keywords at the start of a declaration (and `at` in a test); `state` and `on` only inside an actor; `pub` only before a definition, or in an actor before a parameter, `state`, `relation` or `on`; `key` only after a relation column; `prev` and `once` only before a relation in a query, and `forall` only before a query; `test` only before a string at the start of a declaration, `expect` and `without` only inside a test, and `always` and `eventually` only inside an expectation. `from` and `use` are keywords only at the start of an import and between its parts, and `as` only after a name in its list. `min` and `max` mark a lattice column only after `:` in a relation's columns, and are functions everywhere else. Built-in type names (`Number`, `String`, `Bool`, `Any`, `Fn`, `Option`, `Result`) can't be used for your own types.
 
-These are the default syntax's reserved words. Other syntaxes reserve their own spellings (`rel` and `retract` in classic Floor, `def` and `class` in the Python-like preset), and converting a program into a syntax where one of its names is a keyword is refused with a message naming it.
+Converting a program into [another look](learn.md#other-looks) where one of its names is a keyword is refused, with a message naming it.
 
 ## Older forms
 
-Version 4 of the default syntax has fewer ways to say the same thing. In a new file, an older form is an error that says what to write. A file that starts with `syntax: 3`, `2` or `1` in its front matter can still use them, and `npm run floor -- file.floor --convert recommended` rewrites one.
+Version 4 has fewer ways to say the same thing. In a new file, an older form is an error that says what to write. A file that starts with `syntax: 3`, `2` or `1` in its front matter can still use them, and `npm run floor -- file.floor --convert recommended` rewrites one.
 
 | Older | Now |
 |---|---|

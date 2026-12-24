@@ -1,5 +1,9 @@
 // Syntax options: every way Floor's notation can vary, and named presets.
 //
+// Floor has one notation, RECOMMENDED. It is what the documentation teaches and where a new
+// form is designed. The other presets keep what they have. A new option or word gets its
+// default in CLASSIC, which they all start from, so they write it the same way.
+//
 // Each option changes only how a concept is written, never what it means: any
 // combination parses to the same semantic model and prints back from it. The
 // catalog below says, for every choice, which languages it is borrowed from (see
@@ -111,11 +115,12 @@ export interface Preset {
   options: SyntaxOptions;
 }
 
+/** Floor's notation, and then the others. */
 export const PRESETS: Preset[] = [
   {
     id: "recommended",
-    label: "Recommended",
-    blurb: "The default. Define with 'is', compare with '=' or '==', update state with ':='. Rules read 'if', comprehensions read 'for'.",
+    label: "Floor",
+    blurb: "Floor's notation. Define with 'is', compare with '=' or '==', update state with ':='. Rules read 'if', comprehensions read 'for'.",
     options: RECOMMENDED,
   },
   {
@@ -182,7 +187,7 @@ export const PRESETS: Preset[] = [
       logicOps: "single", definition: "equals", equality: "single", comparisons: "minimal", concat: "caret", spread: "star",
       rules: "if", clauseKeywords: false, subjectFirst: false, comprehension: "bar",
       send: "bang", assign: "equals", implements: "colon", spawn: "decl", updates: "signs",
-      words: {
+      words: w({
         type: "ty", fn: "fn", let: "my", then: "th", else: "el", match: "mt", case: "", true: "tt", false: "ff",
         show: "sh", rel: "rl", fact: "ft", rule: "ru", never: "no", warn: "nb", watch: "lo", for: "ea",
         actor: "ac", interface: "tr", implements: "is", state: "st", on: "on", spawn: "mk",
@@ -190,7 +195,7 @@ export const PRESETS: Preset[] = [
         prev: "pv", test: "ts", expect: "ex", without: "wo", once: "oc", historically: "hs", since: "sn", forall: "fa",
         always: "al", eventually: "ev", leads_to: "to", within: "wi", only_after: "af",
         from: "fr", use: "us", pub: "pb",
-      },
+      }),
     },
   },
   {
@@ -352,7 +357,7 @@ export const FEATURES: Feature[] = [
   {
     key: "subjectFirst", group: "logic", title: "Subject-first definitions", help: "Omit prefixes on types, simple relation aliases and named actor instances.",
     choices: [
-      { value: false, label: "relation friends is knows", like: "Recommended" },
+      { value: false, label: "relation friends is knows", like: "Floor" },
       { value: true, label: "friends is knows", like: "Subject-first" },
     ],
   },

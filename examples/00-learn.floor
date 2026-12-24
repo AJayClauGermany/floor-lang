@@ -9,8 +9,6 @@
 // steps called ticks. This file runs, top to bottom:
 //   npm run floor -- examples/00-learn.floor --ticks
 //   npm run floor -- examples/00-learn.floor --test
-// It is written in Floor's default syntax. docs/learn/ has the same file in
-// every other syntax, each one saying which it is in its front matter.
 
 // ── 1. Values ────────────────────────────────────────────────────
 // This is a line comment. `show` prints a value when the program loads.
@@ -313,16 +311,12 @@ from unstable_random use roll, shuffle
 show [roll(6, "a"), roll(6, "a"), roll(6, "b")]      // [2, 2, 4]
 show ["pie", "cake", "bun"].shuffle("today")
 
-// ── 12. Syntax and front matter ──────────────────────────────────
-// Floor's meaning is kept apart from how it is written. A file can start
-// with front matter that says which syntax it uses, as a preset and any
-// single options:
+// ── 12. Front matter ─────────────────────────────────────────────
+// A file can start with a few lines that say how to read it:
 //
 //   ---
-//   syntax: python
-//   comments: slash
+//   syntax: 4
 //   ---
 //
-// `syntax: 2` pins a version of the default syntax, so the file keeps
-// reading the same if the default moves on. A file without front matter,
-// like this one, is in the latest default.
+// The number is a version of Floor, so the file keeps reading the same if the
+// notation changes. A file without them, like this one, is in the latest.

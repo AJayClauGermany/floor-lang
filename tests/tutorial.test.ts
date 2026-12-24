@@ -28,9 +28,9 @@ describe("tutorial", () => {
           const before = runSource(starter, syn);
           expect(before.ok, `starter of ${lesson.id}`).toBe(!lesson.broken);
 
-          // checked tasks start undone (the syntax lesson's is done by choosing a syntax)
+          // checked tasks start undone
           for (const [i, t] of lesson.tasks.entries()) {
-            if (!t.check || lesson.id === "syntax") continue;
+            if (!t.check) continue;
             expect(t.check(before), `${lesson.id} task ${i + 1} is done before starting`).toBe(false);
           }
 
@@ -40,7 +40,7 @@ describe("tutorial", () => {
             inSyntax(syn, line, /^why\b/.test(line) ? "why" : /<-/.test(line) ? "stmts" : "query")));
           expect(after.ok, `solved ${lesson.id}`).toBe(true);
           for (const [i, t] of lesson.tasks.entries()) {
-            if (!t.check || (lesson.id === "syntax" && syn.name === "recommended")) continue;
+            if (!t.check) continue;
             expect(t.check(after), `${lesson.id} task ${i + 1} with its answer`).toBe(true);
           }
         });

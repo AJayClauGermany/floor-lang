@@ -102,7 +102,7 @@ After this `=>` means one thing, "gives", in a lambda and in a `match`. Today it
 - **A name changes what is allowed.** `at 1 { insert log(…) }` may change facts, and `scene "x" { insert log(…) }` may not. Using a scene also makes every handler in the program keep to rows of its own. Nobody would guess that from a name. **Settled since:** [tables belong to actors](language.md#who-may-change-what), whatever a block is called.
 - **`Class.field(x, v)`, `rel(x, v)`, `rel[x]` and `r.field`** all read something. The first two are the same thing, a relation, and are fine. But `rel[x]` gives `Some(v)`, `r.field` gives `v`, and `@ana.mood` is an error that has to be explained.
 
-**The notations are the heaviest part**, though they add nothing to a program. Every new form has to be designed, printed and tested in all nine, and a reader who searches for help finds nine languages. They did their job, which was to choose one. The suggestion is to keep the layer that makes them possible, stop extending the other eight, and teach one.
+**The notations are the heaviest part**, though they add nothing to a program. Every new form has to be designed, printed and tested in all nine, and a reader who searches for help finds nine languages. They did their job, which was to choose one. The suggestion is to keep the layer that makes them possible, stop extending the other eight, and teach one. **Settled since:** [decision 23](relation-roadmap.md#23-one-notation).
 
 **What stays, though it looks like repetition:**
 

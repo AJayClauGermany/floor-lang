@@ -28,7 +28,7 @@ Floor combines **functional**, **logic**, **object-oriented** and **reactive** p
 
 Floor has two kinds of objects: **records** are immutable values, and **actors** own state that can change between ticks. In the [story example](examples/05-story.floor), characters are actors and their eyewitness reports are records.
 
-In **Recommended**, the default syntax, `is` introduces a definition, `=` tests equality or asks a query to find matching values, and `:=` updates an actor's state. Older code still works: `=` is accepted in definitions and `==` is an alias for `=` in expressions and queries.
+`is` introduces a definition, `=` tests equality or asks a query to find matching values, and `:=` updates an actor's state. Older code still works: `=` is accepted in definitions and `==` is an alias for `=` in expressions and queries.
 
 <!--
 ```floor
@@ -110,7 +110,7 @@ Run a program with nothing in scope but the prelude, so that it must import the 
 npm run floor -- examples/14-imports/main.floor --env none
 ```
 
-To see the whole language at a glance, read **[Learn X in Y minutes, where X = Floor](docs/learn.md)**: every part of Floor in one commented program that runs, and the same program in every other syntax.
+To see the whole language at a glance, read **[Learn X in Y minutes, where X = Floor](docs/learn.md)**: every part of Floor in one commented program that runs.
 
 ## Playground
 
@@ -122,7 +122,7 @@ npm install
 npm run dev
 ```
 
-New to Floor? Click **Tutorial** at the top of the playground. It's a walkthrough of fifteen short lessons, from values and functions through facts and rules, actors and ticks, reactions and checks, to keys, effects, tests and syntax. Each lesson puts runnable code in the editor and gives you tasks that tick themselves off as your program starts doing the right thing, with a hint and an answer for each. Lessons are shown in whichever syntax you choose. It opens on your first visit, and `#learn-<lesson>` links to a lesson (e.g. `#learn-facts`).
+New to Floor? Click **Tutorial** at the top of the playground. It's a walkthrough of fourteen short lessons, from values and functions through facts and rules, actors and ticks, reactions and checks, to keys, effects and tests. Each lesson puts runnable code in the editor and gives you tasks that tick themselves off as your program starts doing the right thing, with a hint and an answer for each. It opens on your first visit, and `#learn-<lesson>` links to a lesson (e.g. `#learn-facts`).
 
 You can resize the panels by dragging the bars between them, or with the arrow keys once a bar has focus. Double-click a bar to put it back. **Write** gives you a big editor, **Run** a big inspector and output, and **Balanced** splits them evenly. The playground remembers your sizes.
 
@@ -136,8 +136,8 @@ The playground has an editor coloured by paradigm, a timeline of ticks you can s
 - **Why**: why a fact holds at the selected tick, as a tree: the rule, its bindings, and the facts it used, down to the facts the program declared and the messages that inserted or changed them. If the fact doesn't hold, each rule that could give it shows the first part of its body that ruled it out, and why. Click any row in State, Watches or Tick to open it here, or type a fact or a query.
 - **Dataflow**: relations as a graph, coloured by which rule groups were skipped, extended incrementally or recomputed.
 - **Tests**: the program's `test` blocks, passed or failed, with the reason for each failed `expect` and a link to its line.
-- **Syntax**: how the language looks. Pick a preset (Recommended, which is the default, [Subject-first](docs/learn/subject-first.floor), Classic, Python-like, JavaScript-like, Ruby/Elixir-like, Haskell/ML-like, Two-letter, [Lisp](docs/learn/lisp.floor)). Floor rewrites the editor and checks it is still the same program. Lisp uses fixed prefix notation, e.g. `(fn square [x] (* x x))`. The other presets let you customize individual features and keywords.
-- **Guide**: the whole language on one page, in the chosen syntax.
+- **Guide**: the whole language on one page.
+- **Syntax**: the program in [other looks](docs/learn.md#other-looks), such as Python's or Lisp's. Floor rewrites the editor and checks it is still the same program.
 
 The console under the editor runs queries (`knows(who, s)`) and expressions against the selected tick, explains them (`why knows(@ana, s)`), or sends a message (`@ana <- go("cave")`) that runs one more tick. When you edit the code, the program re-runs, your console messages are replayed, and ticks whose outcome changed are marked.
 
@@ -149,34 +149,11 @@ To build a static site run `npm run build` (output in `dist/`). For one self-con
 npm run floor -- examples/05-story.floor --ticks
 ```
 
-A file can say which syntax it is written in with front matter at the top, and Floor reads it in that syntax. Without front matter a file is in the latest default syntax; a number pins a version of the default, so the file reads the same if the default changes (see [Front matter](docs/learn.md#front-matter)):
-
-```floor
----
-syntax: python      # a preset, or a version of the default syntax: syntax: 3
-blocks: braces      # then any single option
----
-```
-
-Print a program in another syntax, with front matter naming it, with `--convert <preset>` (`--pin` names the default syntax by its version, `--bare` leaves the front matter out). `--syntax <preset>` reads a file without front matter in another syntax:
+A file can say what version of Floor it is written in, with `syntax: 4` in [front matter](docs/learn.md#front-matter) at the top. Without it a file is in the latest version. `--convert <preset>` prints a program in one of Floor's [other looks](docs/learn.md#other-looks), and `--syntax <preset>` reads one that has no front matter:
 
 ```bash
 npm run floor -- examples/05-story.floor --convert python
 ```
-
-Try **Syntax > Binding sigils** in the playground to rewrite a program without changing its meaning. This option is independent of the two-letter `minimal` syntax preset. Set `sigils: minimal` or `sigils: explicit` in front matter, or preview a conversion without changing the source file:
-
-```bash
-npm run floor -- examples/10-roundtrip.floor --convert recommended --sigils explicit
-```
-
-| `sigils` | Query | Passing a function | Actor state |
-|---|---|---|---|
-| `current` (default) | `point(x)` | `xs.map(square)` | `n := n + 1` |
-| `minimal` | `point(?x)` | `xs.map(&square)` | `n := n + 1` |
-| `explicit` | `point(?x)` | `xs.map(&square)` | `$n := $n + 1` |
-
-The two opt-in profiles still accept unmarked names. The printer marks query variables throughout their scope, not parameters or local bindings. `&` marks a named function used as a value, including a computed relation, not a direct call or a stored table. `$` marks actor-owned state, including transition fields, not public queries such as `Counter.n(@ana, ?value)`. Concrete actor identities always use `@`. Use `--sigils` without `--convert` to run a file without front matter in that profile.
 
 Ask why a fact holds, or why nothing matches it, at the last tick:
 
@@ -251,7 +228,7 @@ useWasm(rt.prog);                                    // run its functions as Web
 
 `npm run component` builds the whole runtime as a WebAssembly component (`component/wit/runtime.wit`) for hosts in other languages. `npm run component -- examples/07-embedding.floor` builds one program as a typed component, whose world is the one `--wit` prints and whose only imports are the program's effects; `component/hosts/thermostat.py` drives it from Python. Add `--check` to either to compare the component with the runtime run directly. [docs/embedding.md](docs/embedding.md) has the research behind all of this.
 
-Programs can be written in any syntax. A program's front matter says which; otherwise pass one to `Floor.start`, `Floor.run` or `compile`. The runtime then reads queries and messages in it too:
+A program can be written in one of Floor's [other looks](docs/learn.md#other-looks). Its front matter says which; otherwise pass one to `Floor.start`, `Floor.run` or `compile`. The runtime then reads queries and messages in it too:
 
 ```ts
 import { Floor, Syntax, preset, convert, readSource, DEFAULT_SYNTAX } from "./src/lang/index.ts";
@@ -300,7 +277,7 @@ npm test
 | `src/playground/` | The web playground (`lessons.ts` is the tutorial's content and checks, `tutorial.ts` its pane, `layout.ts` the resizable panels) |
 | `examples/` | The whole language in one program (`00-learn.floor`), then tutorial programs, one per paradigm, then all four together, then effects, then a program driven by its host, then other logics written in Floor's rules, equations, a round-trip story, and rules that take relations (`11-relations.floor`), replayable randomness (`13-random.floor`), a game in three files (`14-imports/`), and probability models (`15-probability.floor`) |
 | `examples/exercism/`, [docs/exercism.md](docs/exercism.md) | 74 [Exercism](https://github.com/exercism/problem-specifications) exercises solved in Floor, to see how ordinary programs read, and what that showed about the language: what reads well, what gets in the way, and idioms to decide on |
-| `docs/learn.md`, `docs/learn/` | Learn X in Y minutes, where X = Floor: the whole language at a glance, the same program in every syntax, and front matter. `scripts/learn.ts` (`npm run learn`) writes them from `examples/00-learn.floor` |
+| `docs/learn.md` | Learn X in Y minutes, where X = Floor: the whole language at a glance, and front matter. `scripts/learn.ts` (`npm run learn`) writes it from `examples/00-learn.floor` |
 | `docs/language.md` | Language reference |
 | `docs/design.md` | Design notes: semantics, trade-offs, prior art, open questions |
 | `docs/design-next.md` | Second design pass: gradual types, incremental updates, and other ideas, with measurements and a suggested order |

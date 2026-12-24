@@ -306,7 +306,7 @@ Asked, and answered with "not now". Each can come back with an example that need
 - **Older files still run.** They pin `syntax: 3`, and `--convert recommended` rewrites them. The older forms are read in one place and turned into the new ones there, so nothing after the parser knows them. In a new file they are errors that say what to write.
 - **`at t` was the doubtful one.** A deadline and an order read about as well as before. A response is longer, and says what `leads to` left to be looked up: that it counts from when the question *becomes* true.
 - **`show` of a name nobody declared** is an error now, as it is in any other query.
-- **Left:** [one notation](questions.md#2-one-notation).
+- **Left:** one notation, which is [decision 23](#23-one-notation).
 
 ### 21. Tables belong to actors
 
@@ -327,6 +327,15 @@ Asked, and answered with "not now". Each can come back with an example that need
 - **It breaks** `type Pair is Pair(left, right)`, which only a few tests here used. The error says to write a `record`, and files that pin `syntax: 3` still run.
 - **It found a trap:** `type X is Number | String` quietly declared two constructors with the names of types. That is an error now, and says to write brackets.
 - **Left:** types of your own with parameters, `type Tree(T) is Leaf | Node(…)`, which wait for an example.
+
+### 23. One notation
+
+**Decided:** Floor has one notation. The other eight go on working, and nobody has to keep them in step. They were there to help choose one, and did.
+
+- **Only one is taught.** The Learn page, the reference and the tutorial show it alone. The copies of the Learn page in the others are gone: `--convert` makes one when it is wanted.
+- **A new form is designed once.** It looks the same in the others, which share a parser and a printer with it. Lisp has its own, and may say that it can't write something. [What a new form needs](syntax-survey.md#adding-a-form) is short.
+- **The layer stays.** That meaning doesn't depend on notation is what lets older versions run, and what lets the tools ignore how a program is written.
+- **Left:** removing them. That is worth doing when one of them gets in the way, and not before.
 
 ## Progress
 

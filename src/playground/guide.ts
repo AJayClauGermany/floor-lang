@@ -114,12 +114,12 @@ ${code("imports")}
   <li>Effects leave the program.</li>
 </ol>
 
-<h3>Syntax and front matter</h3>
-<p>How Floor looks is a choice (the Syntax tab); what a program means is not. A file can start with front matter that says which syntax it is in, so whatever reads it reads it right:</p>
+<h3>Front matter</h3>
+<p>A file can start with a few lines that say how to read it, such as the version of Floor it was written for:</p>
 <pre>---
-syntax: ${lisp ? "lisp" : "python"}
+syntax: ${lisp ? "lisp" : "4"}
 ---</pre>
-<p>Without front matter a file is in the latest default syntax. <code>syntax: 4</code> pins this version. Use <code>syntax: 3</code> for the previous default, which has more ways to write the same, or <code>syntax: 1</code> for classic Floor. ${lisp ? "Lisp has fixed notation and uses <code>;</code> for line comments." : "Single options and keyword spellings can follow the preset."}</p>
+<p>Without them a file is in the latest version, which is 4. Version 3 has more ways to write the same. ${lisp ? "Lisp is one of the other looks in the Syntax tab. It has fixed notation, and <code>;</code> for line comments." : "Front matter can also name one of the other looks in the Syntax tab."}</p>
 
 <h3>Console</h3>
 <p>Type a query (${f.q("knows(who, s)")}), an expression (${f.e("len([c for Character(c)])")}) or a message (${f.s(`@ana <- go("cave")`)}). Queries and expressions run against the selected tick; a message runs one more tick, and is replayed whenever you edit the code.</p>

@@ -33,7 +33,7 @@ The model keeps only what a program *means*. Notation is desugared by the parser
 
 Comments are kept as trivia on the nearest node, so a program can be printed in another syntax without losing them. `samePrograms(a, b)` compares two models while ignoring locations, comments and member order. The round-trip tests use it: every example, printed in every preset and read back, must be the same program and must run with the same history.
 
-Programs are written in the **Recommended** syntax unless another is chosen. [syntax-survey.md](syntax-survey.md) describes the options, where they come from, and why Recommended is the default.
+Floor has one notation, the preset called `recommended`. The other presets still work, and [a new form isn't designed for them](syntax-survey.md#adding-a-form). [syntax-survey.md](syntax-survey.md) describes the options, where they come from, and how this one was chosen.
 
 ## How each paradigm fits
 

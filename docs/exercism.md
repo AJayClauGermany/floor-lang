@@ -73,7 +73,7 @@ A function takes arguments. A rule doesn't: it sees one fixed world. So the ten 
 rule longer(words, w) if w in words, len(w) > 3
 ```
 
-This decides which half of the language you write in. 51 solutions have no rules, actors or facts at all, sometimes only because an exercise starts with an argument. *To decide:* a way to ask a rule about given facts, such as "`change` when the till is this" ([later](questions.md#4-later)).
+This decides which half of the language you write in. 51 solutions have no rules, actors or facts at all, sometimes only because an exercise starts with an argument. *To decide:* a way to ask a rule about given facts, such as "`change` when the till is this" ([later](questions.md#3-later)).
 
 ### 5. Recursion stopped after 850 to 900 calls
 
