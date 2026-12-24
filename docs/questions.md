@@ -25,6 +25,7 @@ All that the [five examples](core.md#what-the-examples-lack) lacked is there: [a
 | 13 | **How many ticks should a host keep?** All of them today: [10 to 25 KB a tick](experiments.md#varying-one-input) in a small game | A number the host sets | A host that runs for long | M |
 | 14 | **Warn about `at` when a host drives the ticks**, where `at 3` means "after the third input" ([more](embedding.md#what-the-prototype-exposed)) | From the component builder | | S |
 | 15 | **How deep may a call that isn't a tail call go?** [Several hundred to 3,000](language.md#loops), depending on the host | Leave it to the host. Loops don't need it any more, and an interpreter with its own stack is slower | A second runtime | M |
+| 16 | **Take words from specifications and mathematics?** `x in xs` in any condition, `0 <= p <= 1`, `must "…" if q { r }`, and `ln` for `log` ([proposal](borrowed-words.md#to-decide)) | The first two, then `must`. `x^2` once it can be solved backwards | | S each |
 
 ## Not questions
 
