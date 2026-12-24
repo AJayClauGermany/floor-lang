@@ -9,7 +9,7 @@ fn protein("UGU" | "UGC") is Some("Cysteine")
 fn protein("UGG") is Some("Tryptophan")
 fn protein(_) is None
 
-fn stops(codon) is ["UAA", "UAG", "UGA"].contains(codon)
+fn stops(codon) is codon in ["UAA", "UAG", "UGA"]
 
 fn proteins(strand) is translate(strand.chars(), [])
 

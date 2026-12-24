@@ -1,22 +1,22 @@
 # Words from specifications and mathematics
 
-**A proposal. Nothing here is in the language unless it says so.** It looks at two kinds of writing that aren't programming but are declarative too: languages for requirements, and languages for typing mathematics. Which of their words would make Floor easier to understand?
+**1 to 4 below are in the language now, and part of 6. The rest is a proposal.** This looks at two kinds of writing that aren't programming but are declarative too: languages for requirements, and languages for typing mathematics. Which of their words make Floor easier to understand?
 
-**In short:** Floor already has most of the ideas, often under the same word. What it lacks is less than expected, and the best of it is small:
+**In short:** Floor already had most of the ideas, often under the same word. What it lacked was less than expected, and the best of it is small:
 
-| | What | From | Size |
+| | What | From | |
 |---|---|---|---|
-| 1 | [Errors that know the other word](#1-errors-that-know-the-other-word): `≤`, `mod`, `while`, `shall` | Both | S |
-| 2 | [A failing case that is named plainly](#2-a-failing-case-named-plainly) | Gherkin | S |
-| 3 | [`x in xs` wherever a condition can be](#3-x-in-xs-wherever-a-condition-can-be) | Mathematics | S |
-| 4 | [`0 <= p <= 1`](#4-chained-comparisons) | Mathematics | S |
-| 5 | [`must` and `should`](#5-must-and-should), next to `never` and `warn` | RFC 2119, EARS | S–M |
-| 6 | [Three names in the library](#6-names-in-the-library): `product`, `gcd`, and `ln` in place of `log` | Mathematics | S |
-| 7 | [`x^2`](#7-powers), once it can be solved backwards | Mathematics | M |
+| 1 | [Errors that know the other word](#1-errors-that-know-the-other-word): `≤`, `mod`, `while`, `shall` | Both | **In** |
+| 2 | [A failing case that is named plainly](#2-a-failing-case-named-plainly) | Gherkin | **In** |
+| 3 | [`x in xs` wherever a condition can be](#3-x-in-xs-wherever-a-condition-can-be) | Mathematics | **In** |
+| 4 | [`0 <= p <= 1`](#4-chained-comparisons) | Mathematics | **In** |
+| 5 | [`must` and `should`](#5-must-and-should), next to `never` and `warn` | RFC 2119, EARS | Open |
+| 6 | [Names in the library](#6-names-in-the-library): `product`, `gcd` and others. `ln` in place of `log` | Mathematics | **In**, but for `ln` |
+| 7 | [`x^2`](#7-powers), once it can be solved backwards | Mathematics | Waits |
 
-The first two change no program. The rest has to get past [one way to write each thing](relation-roadmap.md#20-one-way-to-write-each-thing), so each says what it replaces. [What not to take](#what-not-to-take) is the longer list.
+Each had to get past [one way to write each thing](relation-roadmap.md#20-one-way-to-write-each-thing), so each says what it replaces. [What not to take](#what-not-to-take) is the longer list. What was decided is in [decision 28](relation-roadmap.md#28-words-from-mathematics).
 
-**How it was tried.** About 75 snippets in these languages' words were given to Floor as it is, and the [92 example programs](../examples) were searched for what they work around. Then 3, 4, 5 and 7 were added to a copy of the parser, in under 40 lines. All 1,925 tests still passed, so none of them takes a meaning that a tested program uses. The copy didn't print them back, which a real version has to.
+**How it was looked for.** About 75 snippets in these languages' words were given to Floor as it was, and the [92 example programs](../examples) were searched for what they worked around.
 
 ## What Floor has already
 
@@ -83,65 +83,74 @@ test "17 is cold and 18 isn't" {
 | Absence: never | `expect always not p(x)` |
 | Universality: always | `expect always p(x)` |
 | Existence: at some time | `expect eventually p(x)` |
-| Response: `q` follows `p` within 2 | `expect forall p(x) at t { q(x) at u, u >= t, u <= t + 2 }` |
+| Response: `q` follows `p` within 2 | `expect forall p(x) at t { q(x) at u, t <= u <= t + 2 }` |
 | Precedence: `q` only after `p` | `expect forall q(x) at t { p(x) at u, u <= t }` |
 
-`p(x) at t` is every tick at which `p` holds. For the one at which it *becomes* true, [say so](language.md#queries-that-say-when). The last two had words of their own, `leads to … within` and `only after`. They were [cut](relation-roadmap.md#20-one-way-to-write-each-thing), and nothing here is a reason to bring them back. [Chained comparisons](#4-chained-comparisons) shorten the first of the two.
+`p(x) at t` is every tick at which `p` holds. For the one at which it *becomes* true, [say so](language.md#queries-that-say-when). The last two had words of their own, `leads to … within` and `only after`. They were [cut](relation-roadmap.md#20-one-way-to-write-each-thing), and nothing here is a reason to bring them back.
 
-## What to take
+## What to take, and what has been
 
 ### 1. Errors that know the other word
 
-Floor already does this for its [older forms](language.md#older-forms) and for names in a library. For words from elsewhere it mostly lists every declaration, or stops at a character:
+**In.** Floor did this already for its [older forms](language.md#older-forms) and for names in a library. Now it does for words and signs from elsewhere:
 
-| Written | Floor says now | It could say |
+| Written | Floor said | It says now |
 |---|---|---|
-| `3 ≤ 4` | Unexpected character '≤' | Write `<=` |
-| `7 mod 3` | Expected a declaration (fn, let, type, …) but found 'mod' | Write `7 % 3` |
-| `2^3` | Expected a declaration (…) but found '^' | Write `pow(2, 3)` |
-| `gcd(12, 18)` | Unknown relation 'gcd'. Declare it with 'relation' … | Unknown *function or* relation |
-| `while cold(r) { … }` | Expected a declaration (…) but found 'while' | `when` runs once, as it becomes true. For as long as it is true, write a rule |
-| `expect never p(x)` | 'never' is a keyword … and can't start an expression | `expect always not p(x)` |
-| `expect exists p(x)` | Expected 'expect', 'without', a fact … | `expect p(x)`: a query asks whether there is one |
+| `3 ≤ 4` | Unexpected character '≤' | … Write `<=` |
+| `7 mod 3` | Expected a declaration (fn, let, type, …) but found 'mod' | There is no 'mod' here. Write `x % 3` |
+| `2^3` | Expected a declaration (…) but found '^' | … Write `pow(x, 2)` |
+| `gcd(12, 18)` | Unknown relation 'gcd'. Declare it with 'relation' … | … It is in unstable_numbers. To import it: … |
+| `while cold(r) { … }` | Expected a declaration (…) but found 'while' | … For what is so as long as p is, write a rule: … |
+| `must "…" if q` | Expected a declaration (…) but found 'must' | … For what has to be so, say what must never be: … |
+| `expect never p(x)` | 'never' is a keyword … and can't start an expression | … Write `expect always not p(x)` |
+| `expect exists p(x)` | Expected 'expect', 'without', a fact … | … Leave it out: a query asks whether there is an answer |
 
-This is the way to take in a large vocabulary without adding any of it. Text pasted from a paper or a word processor is full of `≤`, `×` and `−`. [UnicodeMath](https://www.unicode.org/notes/tn28/) turns a typed `<=` into `≤`, and [AsciiMath](https://asciimath.org/) reads `<=` and `!=` as Floor does, so the plain spelling is one that many of these users type already.
+This is the way to take in a large vocabulary without adding any of it. Text pasted from a paper or a word processor is full of `≤`, `×` and `−`. [UnicodeMath](https://www.unicode.org/notes/tn28/) turns a typed `<=` into `≤`, and [AsciiMath](https://asciimath.org/) reads `<=` and `!=` as Floor does, so the plain spelling is one that many of these users type already. The words aren't reserved: a program can have a function called `mod`.
 
 ### 2. A failing case, named plainly
 
-A table of cases is what Gherkin users will write first, and it works. When a case fails, the report shows what Floor made of it. `expect forall [a, b] in [[1, 2], [2, 5]] { double(a) = b }` gives
+**In.** A table of cases is what Gherkin users will write first. When one failed, the report showed what Floor had made of the query, `(%empty([0 for [a, b] in …`, and only at the end which case it was. Now it is what was written, and the case:
 
-> expect (%empty([0 for [a, b] in [[1, 2], [2, 5]] if (%empty([0 for double(a) = b]))])) — it doesn't hold at tick 0: (%empty([0 for …
-
-and only at the end `A counterexample: a = 2, b = 5`. The same test with `at t` in it already says what is wanted: `it isn't so for a = 2, b = 5`. So this is a defect rather than a proposal: the plain form should print the same way. A negated `and` also loses its brackets there.
+> expect forall [a, b] in [[1, 2], [2, 5]] { double(a) = b } — it doesn't hold at tick 0, for a = 2, b = 5
 
 ### 3. `x in xs` wherever a condition can be
 
-`∈` is `in` in AsciiMath and in [Typst](https://typst.app/docs/reference/symbols/sym/). Floor has it in a query, but not in a function, an `if` or a guard. There it is `xs.contains(x)`, which puts the list first.
+**In.** `∈` is `in` in AsciiMath and in [Typst](https://typst.app/docs/reference/symbols/sym/). Floor had it in a query, but not in a function, an `if` or a guard. There it was `xs.contains(x)`, which puts the list first.
 
-```floor sketch
-fn days_in(month) is if month in [4, 6, 9, 11] then 30 else 31       // today: [4, 6, 9, 11].contains(month)
-pub on guess(letter) if not letter in guessed { … }                  // today: not guessed.contains(letter)
+```floor
+fn days_in(month) is if month in [4, 6, 9, 11] then 30 else 31       // was: [4, 6, 9, 11].contains(month)
+fn left(numbers, crossed) is numbers.filter(n => not n in crossed)   // was: not crossed.contains(n)
 ```
 
-- **Evidence.** 14 of the 92 programs use `contains`, 18 times. 8 of those ask about a list, and the others about a text.
-- **What it replaces.** Nothing goes. `contains` stays for text and as a function to pass on. What goes is a *difference*: the same condition is written in two ways today, depending on where it stands. In a query, `not x in xs` is an error now, and a confusing one: "the value holds numbers, never true/false".
-- **What to watch.** `let x is e in body` uses the same word. After `let x is`, an `in` has to end the value, as it does now, so a test for membership there needs brackets.
+- **Evidence.** 14 of the 92 programs used `contains`, 18 times. 8 of those asked about a list, and the others about a text.
+- **What it replaces.** A *difference*: the same condition was written in two ways, depending on where it stood. `contains` stays for text, and as a function to pass on.
+- **What to watch.** `let x is e in body` uses the same word, so there a test for membership needs [brackets](language.md#in-a-list-and-between-two-values).
 
 ### 4. Chained comparisons
 
-All of mathematics writes `0 ≤ p ≤ 1`. In Floor it is an error, "Comparisons can't be chained; use 'and'", so it is free to mean what everyone reads.
+**In.** All of mathematics writes `0 ≤ p ≤ 1`. In Floor it was an error, so it was free to mean what everyone reads.
 
 ```floor sketch
-expect forall p(x) at t { q(x) at u, t <= u <= t + 2 }      // today: u >= t, u <= t + 2
+expect forall p(x) at t { q(x) at u, t <= u <= t + 2 }      // was: u >= t, u <= t + 2
 rule valid(s, p) if report(_, s, p), 0 <= p <= 1
 ```
 
-- **Evidence.** Few programs need it: a search found 3 of the 92 with both bounds on one value. But one of the three is a deadline, which is what `u >= t, u <= t + 2` became when `within` was cut, and the pages that teach tests repeat it.
+- **Evidence.** Few programs needed it: 3 of the 92 have both bounds on one value. But one of the three is a deadline, which is what `u >= t, u <= t + 2` became when `within` was cut, and the pages that teach tests repeat it.
 - **What it replaces.** The error, and saying the middle twice.
 - **Only one way round**, `<` with `<=` or `>` with `>=`. `a < b > c` stays an error. So does `=` in a chain, because `p = x > 0` [once meant something else](language.md#definitions-equality-and-updates).
-- **In a query it should count as two parts**, as if there were a comma. A search [narrows by its parts](language.md#queries): a search for three numbers under 400, kept in order by four bounds, took 0.6 s that way, and 1.0 s when the chain became one condition with `and`.
+- **In a query it counts as two parts**, as if there were a comma. A search [narrows by its parts](language.md#queries): a search for three numbers under 400, kept in order by four bounds, took 0.6 s that way in a trial, and 1.0 s when the chain was one condition with `and`.
 
 ### 5. `must` and `should`
+
+**Open.** It can say nothing new, so it waits until checks turn out to be hard to read.
+
+A rule, a check and a requirement are easy to mix up, since all three are "what is so":
+
+| | Says | Does |
+|---|---|---|
+| `rule shut(l) if moving(l)` | The doors of a moving lift *are* shut | **Makes** it so: the fact is there because of the rule |
+| `never "…" if moving(l), not shut(l)` | There is *never* a moving lift with open doors | **Checks**: it changes nothing, and rejects a tick that breaks it |
+| `must "…" if moving(l) { shut(l) }` | A moving lift's doors *must* be shut | The same check, said the other way round |
 
 [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) has two strengths, each both ways. Floor has both strengths, one way:
 
@@ -171,17 +180,12 @@ should "{room} should be between 16 and 24, not {c}" if reading(room, c) { 16 <=
 
 ### 6. Names in the library
 
-[Typst's `calc`](https://typst.app/docs/reference/foundations/calc/) and AsciiMath's functions mostly have Floor's names already: `abs floor ceil round sqrt pow min max clamp`. Of what is left, the examples miss three:
+**In, but for `ln`.** [Typst's `calc`](https://typst.app/docs/reference/foundations/calc/) and AsciiMath's functions mostly had Floor's names already: `abs floor ceil round sqrt pow min max clamp`. The more specific ones are in a library that has to be imported, [`unstable_numbers`](language.md#the-standard-library): `product`, `gcd`, `lcm`, `factorial` and `binomial`.
 
-| Name | Why |
-|---|---|
-| `product` | `sum` has no partner. One exercise and two pages here define `product`, and two more examples fold a product by hand |
-| `gcd` | One exercise defines it. Easy to get wrong for negative numbers |
-| `ln`, in place of `log` | `log` means different things to different readers: base ten in Typst, and the natural one in Floor. `ln` can't be misread, and the library is built on something it calls `ln`. `unstable_probability` [can still change](language.md#the-standard-library) |
-
-`product` is also a likely name for a *relation*, and [one exercise](../examples/exercism/react.floor) has it. That is fine: a program's own name wins.
-
-Not `fact` for a factorial, as Typst has it: that is Floor's word for a fact. No example needs `lcm`, `binom`, `even` or trigonometry, so they can wait for one.
+- **Evidence.** `sum` had no partner: one exercise and two pages here defined `product`, and two more examples fold a product by hand. One exercise defined `gcd`, which is easy to get wrong for negative numbers. No example needs the other three, but they are what someone who looks for the first two expects next to them.
+- **Why imported.** `product` is also a likely name for a *relation*, and [one exercise](../examples/exercism/react.floor) has it.
+- **Not `fact`** for a factorial, as Typst has it: that is Floor's word for a fact. Trigonometry can wait for an example.
+- **Still a proposal: `ln`, in place of `log`.** `log` means different things to different readers: base ten in Typst, and the natural one in Floor. `ln` can't be misread. For now, an unknown `ln` says where `log` is.
 
 ### 7. Powers
 
@@ -206,7 +210,7 @@ These mean something else to someone who comes from one of these languages. None
 
 | | Why not |
 |---|---|
-| `≤ ∈ ∀ ∧ ×` as other spellings | Two ways to write everything, which [one notation](relation-roadmap.md#23-one-notation) has just ended, and few keyboards have them. An editor could *show* them |
+| `≤ ∈ ∀ ∧ ×` as other spellings | Two ways to write everything, which [one notation](relation-roadmap.md#23-one-notation) has just ended, and few keyboards have them. The error says what to write, and an editor could *show* them |
 | `Given`, `When`, `Then` | `when` is taken, by the EARS meaning. The blocks of a test do the same work |
 | Steps in plain English | Gherkin ties each sentence to code elsewhere. In Floor the sentence *is* the code, which is worth more |
 | `while` | A rule already is one |
@@ -220,11 +224,10 @@ These mean something else to someone who comes from one of these languages. None
 
 ## To decide
 
-1. **1 and 2** can be done at any time. They need no decision about the language.
-2. **3 and 4** are suggested. Both remove a surprise, and use an expression that is an error today.
-3. **5** is the one with a real choice in it: is a requirement a different sentence from a prohibition, or a second way to write one? Suggested: yes, a different one, and `must` first.
-4. **6** is suggested: `product` and `gcd`, and `ln` while the library is still `unstable_`.
-5. **7** waits for the solver.
+1. **5** is the one with a real choice in it: is a requirement a different sentence from a prohibition, or a second way to write one? `never … not` does the work today.
+2. **`ln`** in place of `log`, while the library is still `unstable_`.
+3. **7** waits for the solver.
+4. **Signs such as `≤` as notation, and operators that a program defines**: no for now. Look again if a program needs one.
 
 ## Sources
 

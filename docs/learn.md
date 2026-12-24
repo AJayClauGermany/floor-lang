@@ -46,6 +46,9 @@ show @ana                        // a reference to an actor (made below)
 show 7 % 3 = 1 and 2 * 3 >= 5    // arithmetic and comparisons
 show "Floor " + 1                // + joins a string with anything
 
+// Is it in a list, or between two values? A text is searched with contains.
+show [2 in [1, 2, 3], not 2 in [1, 3], 0 <= 5 < 10, "floor".contains("oo")]
+
 // Every value is immutable. Equality is structural.
 show [1, {a: 2}] = [1, {a: 2}]
 
@@ -307,7 +310,7 @@ test "the bakery over time" {
   expect eventually spender("Ben", _)               // at some tick
   expect always not sold("pie", _, _)
   // whenever a shop opens, something is sold then or a tick later
-  expect forall just_opened(_) at t { sold(_, _, _) at u, u >= t, u <= t + 1 }
+  expect forall just_opened(_) at t { sold(_, _, _) at u, t <= u <= t + 1 }
   // nothing is sold before it is ordered: `received` reads messages
   expect forall sold(item, _, _) at t { received(@bakery, order(item, _)) at u, u <= t }
   expect always not emitted(print(""))              // and `emitted` effects

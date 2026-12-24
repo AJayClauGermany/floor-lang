@@ -2,7 +2,7 @@
 
 Everything about Floor that is left to decide, in one place. **Nothing waits for an answer now.** What is here can wait, and most of it should: each question has a **suggestion**, and some name what they wait for. Sizes are S, M and L.
 
-The reasons are behind the links. When a question is answered, the decision goes there and the question leaves this list. The answers so far are in the roadmap's [decisions](relation-roadmap.md#decisions), the last ones in [26](relation-roadmap.md#26-the-small-questions) and [27](relation-roadmap.md#27-what-if-in-the-console).
+The reasons are behind the links. When a question is answered, the decision goes there and the question leaves this list. The answers so far are in the roadmap's [decisions](relation-roadmap.md#decisions), the last ones in [27](relation-roadmap.md#27-what-if-in-the-console) and [28](relation-roadmap.md#28-words-from-mathematics).
 
 All that the [five examples](core.md#what-the-examples-lack) lacked is there: [actors with tables](language.md#who-may-change-what), tests with [a setup of their own](language.md#a-setup-of-its-own) that can [try many worlds](language.md#other-worlds), and [functions in rows](language.md#functions-in-rows).
 
@@ -25,7 +25,7 @@ All that the [five examples](core.md#what-the-examples-lack) lacked is there: [a
 | 13 | **How many ticks should a host keep?** All of them today: [10 to 25 KB a tick](experiments.md#varying-one-input) in a small game | A number the host sets | A host that runs for long | M |
 | 14 | **Warn about `at` when a host drives the ticks**, where `at 3` means "after the third input" ([more](embedding.md#what-the-prototype-exposed)) | From the component builder | | S |
 | 15 | **How deep may a call that isn't a tail call go?** [Several hundred to 3,000](language.md#loops), depending on the host | Leave it to the host. Loops don't need it any more, and an interpreter with its own stack is slower | A second runtime | M |
-| 16 | **Take words from specifications and mathematics?** `x in xs` in any condition, `0 <= p <= 1`, `must "…" if q { r }`, and `ln` for `log` ([proposal](borrowed-words.md#to-decide)) | The first two, then `must`. `x^2` once it can be solved backwards | | S each |
+| 16 | **Is a requirement a sentence of its own?** `must "…" if moving(l) { shut(l) }`, for what `never "…" if moving(l), not shut(l)` says today ([proposal](borrowed-words.md#5-must-and-should)) | It would only read better: it can't say anything new. Wait for programs whose checks are hard to read | Checks with a `not` that people get wrong | S |
 
 ## Not questions
 

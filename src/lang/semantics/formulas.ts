@@ -20,12 +20,16 @@
 //   forall q { r }               %empty([0 for q, not r])
 //                                (`not r` for one atom; %empty([0 for r]) for more)
 //
+//   x in xs and r, 0 < x < 9     x in xs, r   and   0 < x, x < 9: an `in` can find x, and
+//                                each comparison of a chain is used as soon as it can be
+//
 // A comprehension runs with the bindings of the query around it, so the nested queries
 // see the outer variables; and because the engine already treats a comprehension as a
 // read under negation, stratification and incremental evaluation are unchanged.
 // `%empty` is the builtin `empty`, under a name no program can redefine.
 
 import { givenRelations } from "./events.ts";
+import { isIn } from "../core/model.ts";
 import type { Atom, BodyItem, Decl, Expr, Program, TestQuery } from "../core/model.ts";
 import { timed } from "./moments.ts";
 import type { Loc } from "../core/errors.ts";
@@ -188,7 +192,7 @@ function compiler(names: Names) {
   };
   /** The variables that every way through an `or` gives a value, and nothing else does. */
   const opens = (ways: BodyItem[][], others: BodyItem[]): string[] => {
-    if (!ways.some((w) => w.some(sides))) return [];
+    if (!ways.some((w) => w.some((it) => it.k === "in" || sides(it)))) return [];
     const already = determined(others, (n) => scope.has(n));
     const named = ways.map((w) => new Set([...boundBy(w), ...w.flatMap((it) => (sides(it) ?? []).flatMap(variables))]));
     const open = new Set([...named[0]].filter((n) => !scope.has(n) && !already.has(n) && named.every((s) => s.has(n))));
@@ -199,7 +203,9 @@ function compiler(names: Names) {
     e.k === "binary" && !logical(e) && (e.op === "or" ? opens(disjuncts(e).map(conjuncts), others).length > 0
       : e.op === "and" && (choice(e.l, [...others, ...conjuncts(e.r)]) || choice(e.r, [...others, ...conjuncts(e.l)])));
   const conjuncts = (e: Expr): BodyItem[] => (e.k === "binary" && e.op === "and" ? [...conjuncts(e.l), ...conjuncts(e.r)] : [asItem(e)]);
-  const asItem = (e: Expr): BodyItem => { const atom = leaf(e); return atom ? { k: "atom", atom, loc: e.loc } : { k: "guard", e, loc: e.loc }; };
+  const asItem = (e: Expr): BodyItem => { const atom = leaf(e); return atom ? { k: "atom", atom, loc: e.loc } : isIn(e) ? { k: "in", pat: e.args[0], e: e.args[1], once: true, loc: e.loc } : { k: "guard", e, loc: e.loc }; };
+  /** Conditions to use one by one, as if there were commas between them. */
+  const several = (e: Expr): boolean => e.k === "binary" && e.op === "and" && (!!e.chain || [e.l, e.r].some((x) => isIn(x) || several(x)));
 
   /** `not x`: an absence for one atom, else no solution of x. */
   const negation = (x: BodyItem[], loc: Loc): BodyItem => {
@@ -213,7 +219,7 @@ function compiler(names: Names) {
     if (a) return [{ k: "atom", atom: a, loc: e.loc }];
     if (!logical(e) && !choice(e, others)) {
       const x = within(around, () => expr(e)), parts = conjuncts(x);
-      return parts.some(sides) ? parts : [{ k: "guard", e: x, loc: e.loc }];
+      return several(x) || parts.some((it) => it.k === "in" || sides(it)) ? parts : [{ k: "guard", e: x, loc: e.loc }];
     }
     if (e.k === "binary" && e.op === "and") return [...items(e.l, [...others, ...conjuncts(e.r)]), ...items(e.r, [...others, ...conjuncts(e.l)])];
     const out = e.k === "unary" ? negation(items(e.e), e.loc) : disjunction(e as Extract<Expr, { k: "binary" }>, others);
@@ -257,7 +263,7 @@ function compiler(names: Names) {
     const others = among.filter((x) => x !== it), outer = around;
     around = namesIn(among);
     try {
-      if (it.k === "guard" && (compound(it.e) || choice(it.e, others))) return items(it.e, others);
+      if (it.k === "guard" && (compound(it.e) || choice(it.e, others) || several(it.e))) return items(it.e, others);
       return [within(around, () => go(it)) as BodyItem];
     } finally { around = outer; }
   };

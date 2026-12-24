@@ -14,6 +14,7 @@
 // functions (semantics/builtins.ts). `natives` gives names inside a source to builtins that
 // programs can't name themselves.
 
+import { NUMBERS } from "./numbers.ts";
 import { PROBABILITY } from "./probability.ts";
 import { RANDOM } from "./random.ts";
 import { RELATIONS_LIBRARY } from "./relations.ts";
@@ -33,6 +34,7 @@ export const PRELUDE: readonly string[] = [
 
 export const STD: Readonly<Record<string, StdModule>> = {
   unstable_math: { builtins: ["abs", "floor", "ceil", "round", "sqrt", "pow", "clamp", "avg", "div"] },
+  unstable_numbers: { source: NUMBERS },
   unstable_strings: { builtins: ["upper", "lower", "trim", "split", "join", "startsWith", "number", "chars", "digit", "replace", "repeat", "pad_left", "pad_right"] },
   unstable_lists: { builtins: ["find", "first", "last", "nth", "rest", "take", "drop", "reverse", "sort", "sortBy", "unique", "flatten", "zip", "numbered", "windows"] },
   unstable_values: { builtins: ["keys", "get", "has", "typeOf"] },

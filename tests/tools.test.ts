@@ -111,11 +111,24 @@ describe("the index of names", () => {
   const gist = (src: string, syntax: Syntax) =>
     [...indexProgram(syntax.parse(src), src, syntax).symbols.values()].map((s) => `${s.id.replace(/#.*/, "#")} ${s.kind} ${s.uses.length} ${s.defs.length}`).sort();
 
+  /** The program with `a < b < c` written as `a < b and b < c`, which uses b twice. */
+  const longhand = (src: string) => {
+    const model = DEFAULT_SYNTAX.parse(src);
+    const go = (x: unknown): void => {
+      if (!x || typeof x !== "object") return;
+      delete (x as { chain?: true }).chain;
+      Object.values(x).forEach(go);
+    };
+    go(model);
+    return DEFAULT_SYNTAX.print(model);
+  };
+
   it.each(files)("is the same for %s in every syntax", (path) => {
-    const src = readSource(text(path)).body, want = gist(src, DEFAULT_SYNTAX);
+    const src = readSource(text(path)).body, want = gist(src, DEFAULT_SYNTAX), long = gist(longhand(src), DEFAULT_SYNTAX);
     for (const p of PRESETS) {
       const syntax = new Syntax(p.options, p.id);
-      expect(gist(convert(src, DEFAULT_SYNTAX, syntax), syntax), p.id).toEqual(want);
+      // two notations have no chains
+      expect(gist(convert(src, DEFAULT_SYNTAX, syntax), syntax), p.id).toEqual(p.id === "minimal" || p.id === "lisp" ? long : want);
     }
   });
   it.each(files)("knows every name in %s, and exactly where it is", (path) => {

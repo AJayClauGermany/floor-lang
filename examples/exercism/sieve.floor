@@ -3,7 +3,7 @@
 fn primes(limit) is
   let numbers is range(2, limit + 1) in
   let crossed_out is [n * times for n in numbers, times in range(2, div(limit, n) + 1)] in
-  numbers.filter(n => not crossed_out.contains(n))
+  numbers.filter(n => not n in crossed_out)
 
 test "primes" {
   expect primes(1) = []

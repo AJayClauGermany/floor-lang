@@ -15,7 +15,7 @@
 //
 //   expect always q                      q holds at every tick (G q)
 //   expect eventually q                  q holds at some tick (F q)
-//   expect forall asked(c) at t { answered(c) at u, u >= t, u <= t + 2 }
+//   expect forall asked(c) at t { answered(c) at u, t <= u <= t + 2 }
 //   expect forall knows(s) at t { told(s) at u, u <= t }
 //
 // A test can have its own facts, actors and `at` blocks, and leave out some of the program's.
@@ -26,13 +26,12 @@
 import type { BodyItem, TestQuery } from "../core/model.ts";
 import type { Loc } from "../core/errors.ts";
 import { REFERENCE_WORDS, type Concept } from "../core/frontend.ts";
-import { showInstances } from "./generics.ts";
 import { FloorError } from "../core/errors.ts";
 import { CompileErrors, type CompiledProgram } from "./checker.ts";
 import { Runtime } from "./runtime.ts";
-import { hasGiven } from "../core/rewrite.ts";
+import { hasGiven, isConnective } from "../core/rewrite.ts";
 import { answers, asksOf, compiledExpect, counterexamples, plan, showKnown, shownNames, step, timed, timelinesOf, type Ask, type Part, type Runs, type Timelines } from "./moments.ts";
-import { formatWhyNot } from "./explain.ts";
+import { formatWhyNot, type WhyNot } from "./explain.ts";
 import { givenAs, otherRuns } from "./questions.ts";
 import { show, tupleKey } from "./values.ts";
 import { leftOut, worldKey, worldsOf, type Expect, type World } from "./worlds.ts";
@@ -89,14 +88,13 @@ export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestRes
   let others: Runs;
   const word = (c: Concept) => fe?.word(c) ?? REFERENCE_WORDS[c];
   const notText = () => { const n = word("not"); return /^[a-z]/i.test(n) ? `${n} ` : n; };
-  const query = (p: CompiledProgram, body: TestQuery[]) => (fe ? fe.printQuery(showInstances(body, p.generics)) : "…");
+  const query = (body: TestQuery[]) => fe?.printQuery(body) ?? "…";
 
   /** `written`: the expectation as the source has it. The world's own program has it compiled, at the same place. */
   const check = (it0: Expect, written: Expect, w: World): ExpectResult => {
     const when = written.sceneName !== undefined ? ` at ${JSON.stringify(written.sceneName)}` : written.at !== undefined ? ` at ${written.at}` : "";
-    // a query with other worlds in it is shown as it is written
-    const own = asksOf(it0.body).length > 0 || written.body[0]?.k === "given" || it0.body.some((x) => x.k === "gather");
-    const src = (p: CompiledProgram, compiled: Expect, it = own ? written : compiled) => `${word("expect")} ${it.over ? `${word(it.over)} ` : ""}${it.neg ? notText() : ""}${query(p, it.body)}${when}`;
+    // shown as it is written, not as it was compiled
+    const text = `${word("expect")} ${written.over ? `${word(written.over)} ` : ""}${written.neg ? notText() : ""}${written.neg && isConnective(written.body) ? `(${query(written.body)})` : query(written.body)}${when}`;
     const without = [...new Set(w.left.map((x) => leftOut(x, fe)))];
     let rt: Runtime;
     try {
@@ -104,16 +102,15 @@ export function runTests(prog: CompiledProgram, opts: TestOptions = {}): TestRes
     } catch (e) {
       const errs = e instanceof CompileErrors ? e.errors : e instanceof FloorError ? [e] : null;
       if (!errs) throw e;
-      return { src: src(prog, written), passed: false, detail: `without ${w.without.map((x) => leftOut(x, fe)).join(" and ")}, the program doesn't compile: ${errs.map((x) => x.message).join("; ")}`, without, loc: written.loc };
+      return { src: text, passed: false, detail: `without ${w.without.map((x) => leftOut(x, fe)).join(" and ")}, the program doesn't compile: ${errs.map((x) => x.message).join("; ")}`, without, loc: written.loc };
     }
     const it = compiledExpect(rt.prog, it0);
-    const text = src(rt.prog, it);
     const res = ([passed, detail]: Verdict): ExpectResult => ({ src: text, passed, detail, without, ...(hasGiven(written.body) ? { elsewhere: true as const } : {}), loc: written.loc });
     const last = rt.tick;
     // a program that stopped has no state to test from there on
     if (rt.stopped !== undefined && !(it.at !== undefined && it.at < last)) return res([false, rt.stopped]);
     try {
-      return res(timed(it.body) ? timedVerdict(rt, it, it.at ?? last, there, others, fe) : verdict(rt, it, query(rt.prog, it.body)));
+      return res(timed(it.body) ? timedVerdict(rt, it, it.at ?? last, there, others, fe) : verdict(rt, it, query(written.body)));
     } catch (e) {
       if (!(e instanceof FloorError)) throw e;
       return res([false, e.message]);
@@ -139,8 +136,14 @@ function verdict(rt: Runtime, it: Expect, q: string): Verdict {
     const first = r.rows[0];
     return first && r.cols.length ? ` (${r.cols.map((c, i) => `${c} = ${show(first[i])}`).join(", ")}${r.rows.length > 1 ? `, and ${r.rows.length - 1} more` : ""})` : "";
   };
+  /** What a report adds to "it doesn't hold": what it isn't so for, or the item that nothing fits. The query itself is already there. */
   const whyNot = (t: number) => {
-    try { return `: ${formatWhyNot(rt.whyNotItems(body, q, t)).replace(/\n\s*/g, " ")}`; } catch { return ""; }
+    let w: WhyNot;
+    try { w = rt.whyNotItems(body, q, t); } catch { return ""; }
+    const [miss] = w.rules, whole = !w.rel && body.length === 1;
+    if (whole && miss) return miss.counter ? `, for ${miss.counter}` : miss.reason === "It is false" ? "" : `: ${miss.reason}`;
+    const text = formatWhyNot(w).replace(/\n\s*/g, " "), again = `${w.text} does not hold: `;
+    return `: ${text.startsWith(again) ? text.slice(again.length) : text}`;
   };
   if (it.over === "always") {
     for (let t = 0; t <= last; t++) {

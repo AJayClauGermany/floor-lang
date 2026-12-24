@@ -9,6 +9,7 @@
 
 import { FloorError, type Loc } from "../core/errors.ts";
 import type { SyntaxOptions } from "./options.ts";
+import { insteadOfChar } from "./instead.ts";
 
 export type { Loc };
 export { FloorError };
@@ -228,7 +229,8 @@ export function lex(src: string, o: SyntaxOptions, lo: LexOptions): Lexed {
       toks.push(mk("punct", p));
       continue;
     }
-    throw new FloorError(`Unexpected character '${c}'`, { ...start, end: start.offset + 1 }, "syntax");
+    const instead = insteadOfChar(c, o);
+    throw new FloorError(`Unexpected character '${c}'${instead ? `. ${instead}` : ""}`, { ...start, end: start.offset + 1 }, "syntax");
   }
   const end = here();
   const eof: Token = { kind: "eof", value: "<end of input>", loc: { ...end, end: end.offset } };

@@ -384,6 +384,18 @@ Raised by the exercises, and answered as suggested.
 - **Typos.** A setup's fact whose relation nothing reads is an error, in tests as well: it changed nothing, and the answer looked like a "no".
 - **Not in rules**, as in decision 24.
 
+### 28. Words from mathematics
+
+**Decided:** `x in xs` is a condition anywhere, and `0 <= p <= 1` is one too. [Reference](language.md#in-a-list-and-between-two-values), and [where they come from](borrowed-words.md).
+
+- **Both were errors**, so nothing that worked means anything else now. In a query `x in xs` had found `x` all along, but a function had to say `xs.contains(x)`.
+- **`contains` stays**, for a part of a text and as a function to pass on.
+- **A chain goes one way.** `a < b > c` says nothing about `a` and `c`, and an `=` in one would bring back what [version 3 cleared up](language.md#definitions-equality-and-updates).
+- **In a query a chain is several conditions**, as with commas, so [a search narrows](#13-conditions-narrow-a-search-in-another-rule) by each.
+- **Other signs and words are errors that say what to write.** For `≤` that is `<=`, for `mod` it is `%`, and for `while` a rule. No second spelling comes in this way, not even for pasted text. There is no way to define an operator either. Both can be looked at again if a program needs one.
+- **Less common mathematics is imported**, from `unstable_numbers`: `product`, `gcd`, `lcm`, `factorial`, `binomial`. So their names stay free, and the environment doesn't grow.
+- **Open:** [`must`](borrowed-words.md#5-must-and-should).
+
 ## Progress
 
 `npm test` covers the implemented examples and the stage 3a prototype.

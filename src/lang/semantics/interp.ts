@@ -6,6 +6,7 @@ import { wrongColumns } from "./owned.ts";
 import { isEvent, isPattern } from "../core/rewrite.ts";
 import type { EventNames } from "./events.ts";
 import type { Alias } from "./aliases.ts";
+import { isIn } from "../core/model.ts";
 import type { Atom, BinOp, BodyItem, Expr, TypeExpr } from "../core/model.ts";
 import { BUILTINS, BUILTIN_CTORS } from "./builtins.ts";
 import { mod } from "../core/divide.ts";
@@ -256,6 +257,18 @@ interface Tail {
 const sameChoice = (a: Value, b: Value) =>
   a instanceof Ctor && b instanceof Ctor && !a.args.length && !b.args.length && !!a.place && a.place.type === b.place?.type;
 
+/** Functions that people know by another name, and what to write here. A program that defines one of them has its own. */
+const ELSEWHERE: Readonly<Record<string, string>> = {
+  mod: "Write 'a % b'", rem: "Write 'a % b'",
+  power: "Write 'pow(x, n)'", ceiling: "Write 'ceil(x)'",
+  length: "Write 'len(xs)'", size: "Write 'len(xs)'",
+  member: "Write 'x in xs'", elem: "Write 'x in xs'",
+  mean: "Write 'avg(xs)'", average: "Write 'avg(xs)'",
+  exists: "Leave it out: a query asks whether there is an answer",
+  ln: "It is 'log', in unstable_probability. To import it: from unstable_probability use log",
+  choose: "It is 'binomial', in unstable_numbers. To import it: from unstable_numbers use binomial",
+};
+
 export class Interp {
   /** The private parameters and state of actor classes, as `Class.name`: no relation, so a query can't read them. */
   readonly hidden = new Map<string, "parameter" | "state" | "table">();
@@ -270,8 +283,8 @@ export class Interp {
       const text = this.frontend?.printType(type) ?? "a type";
       return `'${ownName(name)}' is only another name for a type, ${text}, so it can't be used as ${/^[aeiou]/.test(what) ? "an" : "a"} ${what}. Only annotations can use it${what === "constructor" ? ": make a value with one of that type's constructors" : ""}`;
     }
-    const from = this.offer?.(name, loc?.file);
-    return `Unknown ${what} '${ownName(name)}'${from ? `. ${from}` : rest}`;
+    const from = this.offer?.(name, loc?.file) ?? (/function|relation/.test(what) && Object.hasOwn(ELSEWHERE, name) ? ELSEWHERE[name] : undefined);
+    return `Unknown ${from && what === "relation" ? "function or relation" : what} '${ownName(name)}'${from ? `. ${from}` : rest}`;
   }
   /** What is wrong with making this value, if anything: no such constructor, or one with other fields. */
   wrongCtor(e: Extract<Expr, { k: "ctor" }>): FloorError | null {
@@ -514,6 +527,11 @@ export class Interp {
         if (e.fn.k === "var" && !env.has(e.fn.name) && !this.globals.has(e.fn.name)) {
           if (this.relations.has(e.fn.name)) return this.atomTest({ rel: e.fn.name, args: e.args, loc: e.loc }, env, ctx);
           throw new FloorError(this.unknown("function or relation", e.fn.name, e.fn.loc), e.fn.loc);
+        }
+        const ends = isIn(e) ? this.ends(e.args[1], env, ctx) : undefined; // `n in range(a, b)` needs no list
+        if (ends) {
+          const n = this.eval(e.args[0], env, ctx);
+          return Number.isInteger(n) && (n as number) >= ends[0] && (n as number) < ends[1];
         }
         const f = this.eval(e.fn, env, ctx);
         if (f instanceof Builtin && ctx.db && !this.exhaustive && e.args.length === 1 && TOTALS.has(f.name) && e.args[0].k === "comp" && e.args[0].body.length > 1) return this.total(e, f, env, ctx);
@@ -819,7 +837,7 @@ export class Interp {
       .map((r) => [r, editDistance(r, name)] as const)
       .filter(([, d]) => d <= Math.max(1, Math.min(2, Math.floor(name.length / 3))))
       .sort((a, b) => a[1] - b[1])[0]?.[0];
-    return this.unknown("relation", name, loc, near ? `. Did you mean '${near}'?` : `. Declare it with ${quoteWord(this.frontend, "rel")}, or give it a fact or a rule.`);
+    return this.unknown("relation", name, loc, near ? `. Did you mean '${near}'?` : `. Declare it with ${quoteWord(this.frontend, "rel")}, or give it a fact or a rule. If it is a function, define it with ${quoteWord(this.frontend, "fn")}.`);
   }
 
   /**
@@ -1158,10 +1176,12 @@ export class Interp {
       }
       case "in": {
         const only = s.place === undefined ? undefined : env.get(s.place); // looking for the element at one position
+        // `len(xs) in [1, 2]`: a value, which can read facts, not a pattern
+        const value = isPattern(s.pat) ? undefined : this.eval(s.pat, env, ctx);
         const element = (v: Value, j: number) => {
           if (only !== undefined && only !== j) return;
           this.count(s.loc);
-          const env2 = this.match(s.pat, v, env);
+          const env2 = value === undefined ? this.match(s.pat, v, env) : equals(value, v) ? env : null;
           if (env2) go(s.place === undefined || only !== undefined ? env2 : env2.with(s.place, j));
         };
         if (s.pat.k === "var") {

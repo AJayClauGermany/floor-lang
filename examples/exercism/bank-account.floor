@@ -10,7 +10,7 @@ actor Account() {
 
   pub on close() if open { open := false }
   pub on deposit(amount) if open and amount > 0 { balance := balance + amount }
-  pub on withdraw(amount) if open and amount > 0 and amount <= balance { balance := balance - amount }
+  pub on withdraw(amount) if open and 0 < amount <= balance { balance := balance - amount }
 
   pub on close() { self <- refuse("account not open") }
   pub on deposit(_) { self <- refuse(if open then "amount must be greater than 0" else "account not open") }

@@ -137,6 +137,8 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
   ["%exp", 1, ([x]) => exp(num(x, "exp"))],
   ["contains", 2, ([xs, x]) =>
     typeof xs === "string" ? text.contains(xs, str(x, "contains")) : list(xs, "contains").some((y) => equals(x, y))],
+  // `x in xs` as a condition. Only for lists, as in a query: a text's parts are found with contains
+  ["%in", 2, ([x, xs]) => (Array.isArray(xs) ? xs.some((y) => equals(x, y)) : fail(`'in' needs a list but got ${typeName(xs)} ${show(xs)}${typeof xs === "string" ? `. For a part of a text, write ${show(xs)}.contains(…)` : ""}`))],
   ["map", 2, ([xs, f], call) => {
     if (xs instanceof Ctor && xs.name in BUILTIN_CTORS) return xs.name === "Some" || xs.name === "Ok" ? new Ctor(xs.name, [call(fnv(f, "map"), xs.args as Value[])]) : xs;
     if (!Array.isArray(xs)) fail(`map expects a list, an Option or a Result but got ${typeName(xs)} ${show(xs)}`);

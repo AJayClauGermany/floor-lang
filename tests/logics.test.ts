@@ -322,7 +322,7 @@ describe("where Floor breaks down", () => {
     expect(compileError(`fact person("ana")\nrule man(x) or woman(x) if person(x)`)).toMatch(/Expected 'if'/);
     expect(compileError(`fact person("ana")\nrule mother(m, x), person(m) if person(x)`)).toMatch(/Expected 'if'/);
     expect(compileError(`rule closure(r)(a, b) if r(a, b)`)).toMatch(/Expected 'if'/);
-    expect(compileError(`fact e("a", "b")\nrule could(x) if (e("b", x) => e("a", "b"))`)).toMatch(/Expected/);
+    expect(compileError(`fact e("a", "b")\nrule could(x) if (e("b", x) => e("a", "b"))`)).toMatch(/There is no '=>' here/);
   });
 
   it("facts and rules can't share a relation", () => {

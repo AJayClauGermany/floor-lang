@@ -16,6 +16,7 @@
 // `%r`, `%c` and `%v`, whose values are filled in before each run (checker.ts, `cases`). What
 // is left of the query names the world, and moments.ts joins what is found in each.
 
+import { isIn } from "../core/model.ts";
 import type { BodyItem, Decl, Expr, Given, Program, Setup, TestItem, TestQuery } from "../core/model.ts";
 import type { Frontend } from "../core/frontend.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
@@ -197,6 +198,7 @@ class Prepare {
     const condition = (e: Expr) => {
       if (e.k === "binary" && (e.op === "and" || e.op === "or")) { condition(e.l); condition(e.r); }
       else if (e.k === "ctor" || e.k === "qcall") pats(e.args);
+      else if (isIn(e)) pats([e.args[0]]);
       else if (e.k === "call" && e.fn.k === "var" && !this.fixed.has(e.fn.name)) pats(e.args);
     };
     for (const it of items) {

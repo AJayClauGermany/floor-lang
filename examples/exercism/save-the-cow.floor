@@ -7,12 +7,12 @@ actor Game(pub word) {
   pub state mistakes is 0
 
   pub on guess(_) if outcome(word, guessed, mistakes) != Ongoing { emit print("The game is over") }
-  pub on guess(letter) if word.contains(letter) and not guessed.contains(letter) { guessed := guessed ++ [letter] }
+  pub on guess(letter) if word.contains(letter) and not letter in guessed { guessed := guessed ++ [letter] }
   pub on guess(_) { mistakes := mistakes + 1 }
 }
 
 fn masked(word, guessed) is
-  word.chars().map(c => if guessed.contains(c) then c else "_").join()
+  word.chars().map(c => if c in guessed then c else "_").join()
 
 fn outcome(word, guessed, mistakes) is
   if masked(word, guessed) = word then Win else if mistakes = 10 then Lose else Ongoing

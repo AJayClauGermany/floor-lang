@@ -296,7 +296,7 @@ npm test
 | [List comprehensions](docs/list-comprehensions.md) | A proposal, not in the language: going through a list keeps its order and repeats. What that would change, the alternatives, and what else the Exercism solutions suggest. `npx vite experiments/preview` shows it in the editor |
 | [Open questions](docs/questions.md) | Everything that waits for a decision, with a suggestion for each |
 | [Who owns what](docs/ownership.md) | Why tables belong to actors, so that you can see how far a change can reach, and what could come next |
-| [Borrowed words](docs/borrowed-words.md) | What Floor could take from requirements languages (EARS, Gherkin, RFC 2119) and mathematical notation (AsciiMath, UnicodeMath, Typst), and what it has already. A proposal |
+| [Borrowed words](docs/borrowed-words.md) | What Floor could take from requirements languages (EARS, Gherkin, RFC 2119) and mathematical notation (AsciiMath, UnicodeMath, Typst), what it has taken and what is still a proposal |
 | [Trying many](docs/try-many.md) | How a test asks a query in other worlds, `q given { … }`: all five motivating examples, why it is written this way, and what it costs |
 | [A smaller core](docs/core.md) | What the motivating examples still lack, and what could be cut to make room |
 | [What the design examples showed](docs/experiments.md) | Counterexamples, varying one input, counting ballots, scenarios as rows and late news, with programs and measurements |

@@ -20,6 +20,7 @@
 //   - A relation is one relation wherever it is imported: a fact or rule for it in any of
 //     the program's files adds to it.
 
+import { isIn } from "./core/model.ts";
 import type { Atom, Decl, Expr, ImportItem, Program, Stmt, TestQuery, TypeExpr } from "./core/model.ts";
 import { FloorError, lineOf, type Loc } from "./core/errors.ts";
 import type { SyntaxOptions } from "./syntax/options.ts";
@@ -487,6 +488,7 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
         if (e.k === "binary" && (e.op === "and" || e.op === "or")) { condition(e.l); condition(e.r); }
         else if (e.k === "unary") condition(e.e);
         else if (e.k === "ctor" || e.k === "qcall") pats(e.args);
+        else if (isIn(e)) pats([e.args[0]]);
         else if (e.k === "call" && e.fn.k === "var" && !scope.isFn(e.fn.name)) pats(e.args);
       };
       for (const it of body) {

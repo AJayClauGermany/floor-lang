@@ -12,7 +12,7 @@ fn weekday(year, month, day) is
 
 fn leap(year) is year % 4 = 0 and (year % 100 != 0 or year % 400 = 0)
 fn days_in(year, 2) is if leap(year) then 29 else 28
-fn days_in(_, month) is if [4, 6, 9, 11].contains(month) then 30 else 31
+fn days_in(_, month) is if month in [4, 6, 9, 11] then 30 else 31
 
 fn meetup(year, month, week, name) is
   let days is range(1, days_in(year, month) + 1).filter(d => weekday(year, month, d) = name) in

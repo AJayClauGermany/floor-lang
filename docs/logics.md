@@ -135,7 +135,7 @@ test "the cart puts itself right" {
 }
 ```
 
-- The first is the **response** pattern of Dwyer, Avrunin and Corbett (G(p → F≤N q)), with `forall p at t { q at u, u >= t, u <= t + N }`. It is asked when `p` *becomes* true, as `when` is, because facts persist: `asked(c, q)` stays true after the question is answered. The second is **precedence**: no `q` before `p`.
+- The first is the **response** pattern of Dwyer, Avrunin and Corbett (G(p → F≤N q)), with `forall p at t { q at u, t <= u <= t + N }`. It is asked when `p` *becomes* true, as `when` is, because facts persist: `asked(c, q)` stays true after the question is answered. The second is **precedence**: no `q` before `p`.
 - "Keeps coming back" and "until" need nothing new: `forall now(t) at t { q at u, u >= t }`, and `q at u, forall now(t) at t, t < u { p at t }`.
 - A failure names what it isn't true of, such as the tick at which the total became too large.
 - They work in [a setup of its own](language.md#a-setup-of-its-own): "if this scene never happened, the alarm would never be answered".

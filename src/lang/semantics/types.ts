@@ -20,6 +20,7 @@
 import { SENDER } from "./clauses.ts";
 import { BUILTIN_CTORS } from "./builtins.ts";
 import { Builtin, ownName } from "./values.ts";
+import { isIn } from "../core/model.ts";
 import type { BodyItem, Expr, Stmt, TypeExpr } from "../core/model.ts";
 import { byPlace, FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept } from "../core/frontend.ts";
@@ -359,7 +360,7 @@ const SIGS: Record<string, { args: Arg[]; ret: (a: Ty[], fnRet: Ty, written: Exp
   upper: { args: ["s"], ret: () => STR }, lower: { args: ["s"], ret: () => STR }, trim: { args: ["s"], ret: () => STR },
   split: { args: ["s", "s"], ret: () => listOf(STR) }, join: { args: ["l", "s"], ret: () => STR },
   startsWith: { args: ["s", "s"], ret: () => BOOL },
-  len: { args: ["sl"], ret: () => NUM }, count: { args: ["l"], ret: () => NUM, lambda: 1 }, empty: { args: ["l"], ret: () => BOOL }, "%empty": { args: ["l"], ret: () => BOOL }, "%noclause": { args: ["s", "l"], ret: () => BOT }, "%hole": { args: [], ret: () => BOT }, "%random": { args: ["*"], ret: () => NUM }, "%log": { args: ["n"], ret: () => NUM }, "%exp": { args: ["n"], ret: () => NUM },
+  len: { args: ["sl"], ret: () => NUM }, count: { args: ["l"], ret: () => NUM, lambda: 1 }, empty: { args: ["l"], ret: () => BOOL }, "%empty": { args: ["l"], ret: () => BOOL }, "%in": { args: ["*", "l"], ret: () => BOOL }, "%noclause": { args: ["s", "l"], ret: () => BOT }, "%hole": { args: [], ret: () => BOT }, "%random": { args: ["*"], ret: () => NUM }, "%log": { args: ["n"], ret: () => NUM }, "%exp": { args: ["n"], ret: () => NUM },
   contains: { args: ["sl"], ret: () => BOOL },
   map: { args: ["lo"], ret: (a, f) => (a[0].any ? ANY : join(a[0].list ? listOf(f) : BOT, holding(a[0], f))), lambda: 1 },
   // what holds no value stays as it is; a value goes on to whatever the step gives
@@ -1187,7 +1188,7 @@ class Typer {
       let bad = false;
       sig.args.forEach((k, i) => {
         if (i < args.length && !fits(args[i], k)) {
-          this.err(`${name} expects ${KIND_WORD[k]} but got ${singular(args[i])}`, e.args[i].loc);
+          this.err(isIn(e) ? `'in' needs a list but got ${singular(args[i])}${args[i].str ? `. For a part of a text, write ${this.print(e.args[1])}.contains(${this.print(e.args[0])})` : ""}` : `${name} expects ${KIND_WORD[k]} but got ${singular(args[i])}`, e.args[i].loc);
           bad = true;
         }
       });
@@ -1392,6 +1393,7 @@ class Typer {
       if (!x || typeof x !== "object") return;
       if (Array.isArray(x)) { x.forEach(visit); return; }
       const o = x as Record<string, unknown>;
+      if (o.k === "fn" && o.lib) return; // a library refuses what it can't work with, like gcd(1.5, 2)
       if (o.k === "match" && Array.isArray(o.arms) && "loc" in o) this.exhaustiveArms(o.arms as { pat: Expr; guard?: Expr }[], o.loc as Loc, this.subjects.get(o));
       for (const [k, v] of Object.entries(o)) if (k !== "loc" && k !== "c") visit(v);
     };

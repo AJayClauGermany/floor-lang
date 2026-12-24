@@ -1,6 +1,6 @@
 // Largest Series Product: the largest product of neighbouring digits in a number.
 
-fn product(xs) is xs.fold(1, (a, b) => a * b)
+from unstable_numbers use product
 
 fn largest_product(digits, span) is
   let ds is [d for c in digits.chars(), c.digit() = Some(d)] in

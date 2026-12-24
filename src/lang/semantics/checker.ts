@@ -7,6 +7,7 @@
 import { collectAliases, resolveAliases } from "./aliases.ts";
 import { lower, lowerInput } from "./lower.ts";
 import { functionNames, nameFunctions, nameInput } from "./functions.ts";
+import { IN } from "../core/model.ts";
 import type { Annotations, Atom, BodyItem, Decl, Expr, Handler, Lattice, Program, Stmt, TestQuery, TypeExpr } from "../core/model.ts";
 import { Interp, boundBy, exprRelations, isEmptyCall, isPattern, patVars, prevRel, refs, type Plan } from "./interp.ts";
 import { byPlace, FloorError, lineOf, type Loc } from "../core/errors.ts";
@@ -699,12 +700,18 @@ const { name, less } = asNamed(e.rel, e.keys);
   // `show` takes a query, or a value. A value that reads facts or the clock is shown as a query is: `value = total()`.
   const values = new Map<Decl, Expr>();
   if (ast.decls.some((d) => d.k === "show")) ast = { ...ast, decls: ast.decls.map((d) => {
-    if (d.k !== "show" || effectBad.has(d) || d.body.length !== 1) return d;
-    let it: BodyItem;
-    try { it = interp.normalize(d.body[0]); } catch { return d; /* reported with the query */ }
-    // `1 + 1 = 2` binds nothing, so it is true or false
-    if (it.k === "bind" && ![it.pat, it.e].some((e) => [...refs(e)].some((n) => !interp.globals.has(n)))) it = { k: "guard", e: { k: "binary", op: "==", l: it.pat, r: it.e, loc: it.loc }, loc: it.loc };
-    if (it.k !== "guard") return d;
+    if (d.k !== "show" || effectBad.has(d)) return d;
+    const loc = d.loc, ground = (e: Expr) => ![...refs(e)].some((n) => !interp.globals.has(n));
+    // `1 + 1 = 2`, `2 in [1, 2]` and `0 < 1 < 2` bind nothing, so they are true or false
+    const conditions = d.body.map((x): Expr | null => {
+      let it: BodyItem;
+      try { it = interp.normalize(x); } catch { return null; /* reported with the query */ }
+      if (it.k === "guard") return d.body.length === 1 || ground(it.e) ? it.e : null;
+      if ((it.k !== "bind" && it.k !== "in") || !ground(it.pat) || !ground(it.e)) return null;
+      return it.k === "in" ? { k: "call", fn: { k: "var", name: IN, loc: it.loc }, args: [it.pat, it.e], loc: it.loc } : { k: "binary", op: "==", l: it.pat, r: it.e, loc: it.loc };
+    });
+    if (!conditions.length || !conditions.every((e) => e !== null)) return d;
+    const it = { e: conditions.reduce((l, r) => ({ k: "binary", op: "and", l, r, loc })) };
     if (!effects.rows.some((r) => r.context === "show" && r.loc === d.loc && r.effects.length)) { values.set(d, it.e); return d; }
     const out: Decl = { ...d, body: [{ k: "bind", pat: { k: "var", name: "value", loc: d.loc }, e: it.e, loc: d.loc }] };
     written.set(out, written.get(d) ?? d);

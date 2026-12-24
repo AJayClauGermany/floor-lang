@@ -142,10 +142,12 @@ Koka's insight is the important one. `x.f(a)` can simply mean `f(x, a)`: there's
 | and, or, not | `and/or/not` (Python, Haskell `not`, SQL, Lua, CodeQL), `&& \|\| !` (C family, JavaScript, Java, Swift, Rust) |
 | equality | `==` (most), `=` (SQL, OCaml, F#, Prolog unification, Excel, Verse) |
 | not equal | `!=` (C family, Python), `<>` (SQL, OCaml, F#, Excel), `/=` (Haskell), `\=` (Prolog) |
+| in a list | `x in xs` (Python, SQL, AsciiMath, Typst), `xs.contains(x)` (Java, Rust, Swift), `x ∈ xs` (mathematics) |
+| between two values | `a <= b < c` (mathematics, Python, Raku, Julia), `a <= b && b < c` (most) |
 | concatenation | `++` (Haskell, Elm, Elixir lists), `+` (Python, JavaScript, Java), `^` (OCaml strings), `<>` (Elixir strings, Gleam), `&` (Excel), `\|\|` (SQL) |
 | spread / rest | `...xs` (JavaScript), `*xs` / `**d` (Python), `..xs` (Rust), `\| rest` (Prolog, Erlang) |
 
-Floor keeps only `<` and `>` for ordering in its model. `a != b`, `a <= b` and `a >= b` are written as `not (a = b)`, `not (a > b)` and `not (a < b)`. To make these always agree, comparison is total, NaN included.
+Floor keeps only `<` and `>` for ordering in its model. `a != b`, `a <= b` and `a >= b` are written as `not (a = b)`, `not (a > b)` and `not (a < b)`. To make these always agree, comparison is total, NaN included. `a <= b < c` is an `and`, marked so that it prints as it was written. Minimal and Lisp write it out.
 
 **Options** `logicOps`: words, c, single (`& | !`). `definition`: equals (`=`), is (`is`). `equality`: double (`==`), single (`=`). `comparisons`: full, minimal (no `!=`, `<=`, `>=`). `concat`: plusplus, caret. `spread`: dots, star.
 

@@ -6,7 +6,7 @@ fact allergen(16, "tomatoes"), allergen(32, "chocolate"), allergen(64, "pollen")
 fn has_bit(score, bit) is div(score, bit) % 2 = 1
 
 fn allergies(score) ! reads is [thing for allergen(bit, thing), score.has_bit(bit)]
-fn allergic_to(score, thing) ! reads is allergies(score).contains(thing)
+fn allergic_to(score, thing) ! reads is thing in allergies(score)
 
 test "allergies" {
   expect allergies(0) = []

@@ -4,13 +4,14 @@
 // operators exist, how blocks are delimited, and how sugar (pipes, method calls,
 // `<=`, `!=`, `self.field`) becomes plain model nodes.
 
-import { EFFECTS, isRelationType } from "../core/model.ts";
+import { EFFECTS, IN, isIn, isRelationType } from "../core/model.ts";
 import type { Annotations, Arm, Atom, BinOp, BodyItem, Decl, EffectKind, Expr, Handler, Given, ImportItem, Lattice, MessageSig, Program, StateField, Table, Setup, Stmt, TestItem, TestQuery, Trivia, TypeExpr } from "../core/model.ts";
 import { lex, FloorError, type Lexed, type Loc, type Token } from "./lexer.ts";
 import { activeWords, computedArrow, LAST_OLDER, recordWord, type SyntaxOptions, type Word } from "./options.ts";
 import { handlerNames, hasGiven, patNames } from "../core/rewrite.ts";
 import { numberScenes } from "../core/scenes.ts";
 import { askedIn, by, leadsTo, nextState, onlyAfter, PastRules, type Fresh, type Nested } from "./older.ts";
+import { insteadOf, insteadOfDecl } from "./instead.ts";
 import { desugarSelf, desugarSelfExpr } from "./sugar.ts";
 import { Sigils, type Marks } from "./sigils.ts";
 
@@ -116,13 +117,14 @@ export function parseStmts(src: string, o: SyntaxOptions): Stmt[] {
 const LAYOUT = new Set(["newline", "indent", "dedent"]);
 const CMP = 5;
 
-type OpInfo = { op: BinOp | "|>" | "!=" | "<=" | ">="; prec: number };
+type OpInfo = { op: BinOp | "|>" | "!=" | "<=" | ">=" | "in"; prec: number };
 
 class Parser {
   i = 0;
   private ci = 0; // next unclaimed comment
   private nest = 0; // bracket nesting, for python-style conditionals inside for-comprehensions
   private noCondAt = -1;
+  private noIn = false; // `in` ends the value of a `let`, unless it is in brackets
   private definitionAt = -1; // an unparenthesised '=' ends a guard in an '=' definition
   private parens = new WeakSet<Expr>();
   private methods = new WeakSet<Expr>();
@@ -170,6 +172,11 @@ class Parser {
     if (tok === this.t && /^(Expected .* but found|Unexpected )/.test(msg) && this.isWord("given") && this.isP("{", this.peek())) {
       const g = this.o.words.given;
       msg = `'${g} { … }' asks one part of a test's query in another world, so it goes right after that part: '${this.o.words.expect} p(x), q(x) ${g} { … }'. It can't be in brackets with it, in a list by itself, or in the program, outside a test`;
+    }
+    else if (tok === this.t && /^(Expected .* but found|Unexpected |'.*' is a keyword in this syntax and can't start)/.test(msg)) {
+      const start = / a declaration |, an actor /.test(msg) ? insteadOfDecl(tok.value, this.o) : undefined;
+      const [shown, instead] = start ? [tok.value, start] : insteadOf(tok, this.prevReal(), this.peek(), / an expression/.test(msg), this.o) ?? [];
+      if (instead) msg = `There is no '${shown}' here. ${instead}`;
     }
     throw new FloorError(msg, tok.loc, "syntax");
   }
@@ -221,7 +228,14 @@ class Parser {
     const prev = this.prevReal();
     return { ...start, end: prev ? prev.loc.end : start.end };
   }
-  commaList<T>(close: string, item: () => T): T[] {
+  /** Whether `in` ends an expression, while `f` reads one. */
+  private endsAtIn<T>(ends: boolean, f: () => T): T {
+    const outer = this.noIn;
+    this.noIn = ends;
+    try { return f(); } finally { this.noIn = outer; }
+  }
+  commaList<T>(close: string, item: () => T): T[] { return this.endsAtIn(false, () => this.commas(close, item)); }
+  private commas<T>(close: string, item: () => T): T[] {
     const out: T[] = [];
     this.nest++;
     try {
@@ -454,7 +468,7 @@ class Parser {
         while (this.isP(";") || this.isP(",")) this.next();
         if (this.isP("}")) break;
         if (this.atEof()) this.err("Unclosed block: expected '}'");
-        add();
+        this.endsAtIn(false, add);
       }
       finish();
       this.nest--;
@@ -467,7 +481,7 @@ class Parser {
         while (this.isP(";") || this.isP(",")) this.next();
         if (this.isFixed("end")) break;
         if (this.atEof()) this.err("Unclosed block: expected 'end'");
-        add();
+        this.endsAtIn(false, add);
       }
       finish();
       this.next();
@@ -483,7 +497,7 @@ class Parser {
         if (this.tk() === "dedent") break;
         if (this.atEof()) this.err("Unclosed block");
         if (this.isFixed("pass")) { this.next(); continue; }
-        add();
+        this.endsAtIn(false, add);
       }
       finish(col);
       this.next();
@@ -1335,7 +1349,7 @@ class Parser {
       const save = this.i;
       this.next();
       const e = this.postfix(this.primary());
-      const followed = this.binOp() || this.isP("=") || this.isFixed("in") || this.isP("?");
+      const followed = this.binOp() || this.isP("=") || this.isP("?");
       if (!followed) {
         const atom = this.callAtom(e);
         if (atom) return { k: "not", atom, loc: this.span(start) };
@@ -1345,16 +1359,13 @@ class Parser {
       this.i = save;
     }
     const e = this.expr();
+    if (isIn(e) && !this.parens.has(e)) return { k: "in", pat: e.args[0], e: e.args[1], loc: this.span(start) };
     if (this.o.equality === "double" && this.isP("=")) {
       this.next();
       return { k: "bind", pat: e, e: this.expr(), loc: this.span(start) };
     }
     if (this.o.equality === "single" && e.k === "binary" && e.op === "==" && !this.parens.has(e)) {
       return { k: "bind", pat: e.l, e: e.r, loc: this.span(start) };
-    }
-    if (this.isFixed("in")) {
-      this.next();
-      return { k: "in", pat: e, e: this.expr(), loc: this.span(start) };
     }
     // A bare call of a lowercase name, `knows(a, b)` or `a.knows(b)`, is (tentatively) an
     // atom; the checker turns it back into a condition if the name is a function.
@@ -1637,7 +1648,7 @@ class Parser {
       this.next();
       const pat = this.pattern();
       this.expectDefinition();
-      const value = this.expr();
+      const value = this.endsAtIn(true, () => this.expr());
       if (o.blocks === "indent" && this.t.kind === "newline" && this.isFixed("in", this.peek())) this.next();
       this.expectFixed("in");
       return { k: "let", pat, value, body: this.expr(), loc: this.span(start) };
@@ -1680,6 +1691,7 @@ class Parser {
       if (t.value === "or") return { op: "or", prec: 2 };
       if (t.value === "and") return { op: "and", prec: 3 };
     }
+    if (this.isFixed("in") && !this.noIn) return { op: "in", prec: CMP };
     if (t.kind !== "punct") return null;
     switch (t.value) {
       case "|>": return { op: "|>", prec: 1 };
@@ -1707,17 +1719,32 @@ class Parser {
       if (!info || info.prec <= minPrec) break;
       this.next();
       // Equations can bind a whole conditional, match or let, not just a binary operand.
-      const fullRhs = info.op === "==" && this.o.equality === "single" && (
+      const fullRhs = (info.op === "in" || (info.op === "==" && this.o.equality === "single")) && (
         this.isFixed("if") || this.isWord("let") ||
         this.isWord(this.o.match === "haskell" ? "case" : "match"));
-      const right = fullRhs ? this.expr() : this.binary(info.prec);
-      if (info.prec === CMP) {
-        const nxt = this.binOp();
-        if (nxt && nxt.prec === CMP) this.err(`Comparisons can't be chained; use '${this.o.logicOps === "words" ? "and" : this.o.logicOps === "c" ? "&&" : "&"}'`);
-      }
+      let right = fullRhs ? this.expr() : this.binary(info.prec);
+      // `x in xs |> rest`: the list is all of the pipeline
+      while (info.op === "in" && this.isP("|>")) { this.next(); right = this.mkBinary("|>", right, this.binary(1)); }
       left = this.mkBinary(info.op, left, right);
+      if (info.prec === CMP) left = this.chained(left, info.op, right);
     }
     return left;
+  }
+
+  /** `a <= b < c`: each of its comparisons, all going the same way. `first` is the one read already, and `mid` its right side. */
+  private chained(first: Expr, op: OpInfo["op"], mid: Expr): Expr {
+    let all = first;
+    for (let nxt = this.binOp(); nxt?.prec === CMP; nxt = this.binOp()) {
+      if (!/^[<>]/.test(op) || op[0] !== nxt.op[0]) {
+        const and = this.o.logicOps === "words" ? "and" : this.o.logicOps === "c" ? "&&" : "&";
+        this.err(`Only comparisons that go the same way can be chained, like 0 < x <= 9. Use '${and}' between these, or brackets around one`);
+      }
+      this.next();
+      const r = this.binary(CMP);
+      all = { k: "binary", op: "and", l: all, r: this.mkBinary(nxt.op, mid, r), chain: true, loc: { ...first.loc, end: r.loc.end } };
+      mid = r;
+    }
+    return all;
   }
 
   /** Build a binary node, desugaring notation (pipes and derived comparisons). */
@@ -1728,6 +1755,7 @@ class Parser {
       case "|>":
         if (r.k === "call" && !this.parens.has(r)) return { k: "call", fn: r.fn, args: [l, ...r.args], loc };
         return { k: "call", fn: r, args: [l], loc };
+      case "in": return { k: "call", fn: { k: "var", name: IN, loc }, args: [l, r], loc };
       case "!=": return not({ k: "binary", op: "==", l, r, loc });
       case "<=": return not({ k: "binary", op: ">", l, r, loc });
       case ">=": return not({ k: "binary", op: "<", l, r, loc });
@@ -1850,14 +1878,14 @@ class Parser {
         if (t.value === "(") {
           this.next();
           this.nest++;
-          const e = this.part();
+          const e = this.endsAtIn(false, () => this.part());
           this.nest--;
           this.expectP(")");
           this.parens.add(e);
           return e;
         }
-        if (t.value === "[") return this.listOrComp();
-        if (t.value === "{") return this.record();
+        if (t.value === "[") return this.endsAtIn(false, () => this.listOrComp());
+        if (t.value === "{") return this.endsAtIn(false, () => this.record());
         break;
     }
     if (this.isWord("spawn")) this.err(`'${this.w("spawn")}' is only allowed when naming a new actor`);
