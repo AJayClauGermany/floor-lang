@@ -48,6 +48,8 @@ test "Dov hears of it if Ben goes to the harbour" {
 
 ### Then: try many
 
+**Since then** this has [a design](try-many.md), which writes it another way. This was the first sketch.
+
 The same, once for each answer to a query, and ask which of them work:
 
 ```floor sketch

@@ -293,6 +293,7 @@ npm test
 | [List comprehensions](docs/list-comprehensions.md) | A proposal, not in the language: going through a list keeps its order and repeats. What that would change, the alternatives, and what else the Exercism solutions suggest. `npx vite experiments/preview` shows it in the editor |
 | [Open questions](docs/questions.md) | Everything that waits for a decision, with a suggestion for each |
 | [Who owns what](docs/ownership.md) | Why tables belong to actors, so that you can see how far a change can reach, and what could come next |
+| [Trying many](docs/try-many.md) | A design, not in the language yet: a test that asks a query in other worlds, for all five motivating examples |
 | [A smaller core](docs/core.md) | What the motivating examples still lack, and what could be cut to make room |
 | [What the design examples showed](docs/experiments.md) | Counterexamples, varying one input, counting ballots, scenarios as rows and late news, with programs and measurements |
 | `docs/foundations.md` | The theory under each paradigm (lambda calculus, first-order and higher-order logic, synchronous languages and temporal logic, actors and Erlang), what Floor has of it, and what to bring in |

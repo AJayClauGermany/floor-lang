@@ -14,9 +14,9 @@ The reasons are behind the links. When a question is answered, the decision goes
 
 A test can now have [a setup of its own](language.md#a-setup-of-its-own). These build on it.
 
-**1.1 Can a test try many?** The same setup once for each answer to a query, and then ask [which of them work](core.md#then-try-many). It would find a story's missing scene, a puzzle's bad clue and a strategy's worst opponent.
-*Options:* `for query` at the start of a test, with a way to list the cases that hold; or a list the host makes.
-**Suggestion:** yes, once setups have been used for a while. How the answer is written needs a design with all five examples side by side. (M)
+**1.1 Can a test try many?** The same setup once for each answer to a query, and then ask which of them work. It would find a story's missing scene, a puzzle's bad clue and a strategy's worst opponent. **[The design](try-many.md)** has all five examples side by side, with their answers.
+*Options:* a query asked in another world, `knows(@dov, _) given { at "Choice" { who <- go(to) } }`; or `for query` at the start of a test, with or without a way to keep rows of each run.
+**Suggestion:** the first. With it come [three smaller decisions](try-many.md#to-decide): the word, whether `without … { expect … }` goes, and whether a test can ask what was rejected. (M)
 
 **1.2 Can a fact hold a function that has a name?** `Player(copy)` works and `fact strategy(copy)` doesn't, so the dilemma [names every strategy twice](core.md#smaller-a-strategy-in-a-fact).
 *Options:* functions with a name, compared by name; no functions, as now.
