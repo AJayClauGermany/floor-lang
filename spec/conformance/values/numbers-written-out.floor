@@ -1,0 +1,13 @@
+show str(1 / 3)
+show str(2 / 3)
+show str(2.50)
+show str(-0.5)
+show str(1e6)
+show str(123456789012)
+show str(0.1 + 0.2)
+show str(1.0000001)
+/* expect {
+  "about": "A number is written with at most six decimals.",
+  "rules": ["show.number"],
+  "at": {"0": {"shown": [{"value": "0.333333"}, {"value": "0.666667"}, {"value": "2.5"}, {"value": "-0.5"}, {"value": "1000000"}, {"value": "123456789012"}, {"value": "0.3"}, {"value": "1"}]}}
+} */

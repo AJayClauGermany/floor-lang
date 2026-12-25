@@ -1,0 +1,17 @@
+relation p(x)
+fact p(1)
+at 1 { insert p(2) }
+at 2 { delete p(1) }
+test "at the end" { expect p(2)  expect not p(1)  expect p(x), x > 1 }
+test "one is wrong" { expect p(2)  expect p(1) }
+test "not of a whole query" { expect not p(x), x > 5 }
+test "not doesn't hold" { expect not p(x), x > 1 }
+test "at a tick" { expect p(1) at 0  expect not p(2) at 0  expect p(2) at 1 }
+test "past the end" { expect p(2) at 9 }
+test "not past the end" { expect not p(7) at 9 }
+/* expect {
+  "about": "What a test expects, at the end or at a tick.",
+  "rules": ["test.expect", "test.at", "test.apart"],
+  "last": 2,
+  "tests": {"at the end": true, "one is wrong": false, "not of a whole query": true, "not doesn't hold": false, "at a tick": true, "past the end": false, "not past the end": false}
+} */

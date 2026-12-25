@@ -1,0 +1,7 @@
+at "Night" {}
+at 2 {}
+/* expect {
+  "about": "A program has 'at' blocks with names, or with numbers.",
+  "rules": ["at.name"],
+  "error": {"line": [1, 2], "replace": "at 2", "with": "at \"Day\""}
+} */

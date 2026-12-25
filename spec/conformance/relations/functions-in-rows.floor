@@ -1,0 +1,8 @@
+fn double(x) is x * 2
+fact step("a", double)
+rule result(s, f(5)) if step(s, f)
+/* expect {
+  "about": "A row can have a function that has a name.",
+  "rules": ["fact.function"],
+  "at": {"0": {"facts": {"step": [["a", {"fn": "double"}]], "result": [["a", 10]]}}}
+} */

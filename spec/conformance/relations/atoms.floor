@@ -1,0 +1,15 @@
+record At(x, y)
+fact place("ana", At(1, 2)), place("ben", At(1, 1)), place("cem", At(3, 1))
+fact pair(1, 1), pair(1, 2)
+show place(who, At(x, x))
+show place(who, At(1, _))
+show place("cem", p)
+show pair(n, n)
+show pair(n, 2 - 1)
+show pair(m, n), pair(n - 1, m)
+/* expect {
+  "about": "What an argument of a relation can be, and that a name has one value in the whole query.",
+  "rules": ["query.atom"],
+  "at": {"0": {"shown": [{"cols": ["who", "x"], "rows": [["ben", 1]]}, {"rows": [["ana"], ["ben"]]}, {"rows": [[{"ctor": "At", "args": [3, 1]}]]},
+    {"rows": [[1]]}, {"rows": [[1]]}, {"cols": ["m", "n"], "rows": [[1, 2]]}]}}
+} */

@@ -1,0 +1,9 @@
+fn f(x) is x
+fn g(x) is x
+show f = f
+show f = g
+/* expect {
+  "about": "A function is equal to itself only.",
+  "rules": ["equal.function"],
+  "at": {"0": {"shown": [{"value": true}, {"value": false}]}}
+} */

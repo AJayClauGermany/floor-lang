@@ -1,0 +1,8 @@
+actor Person() { pub state mood is "calm" }
+spawn @ana is Person()
+rule moods(m) if Person(p), m = p.mood
+/* expect {
+  "about": "The field of an actor is read as a relation, and not with a point.",
+  "rules": ["actor.private"],
+  "error": {"line": 3, "replace": "m = p.mood", "with": "Person.mood(p, m)"}
+} */

@@ -1,0 +1,9 @@
+let who is "Ana"
+fn wrap(s) is "<{s}>"
+show "{who} is {if who = "Ana" then "in {[1, 2].map(n => "{n}")}" else "}"}"
+show "{wrap("}")}{ {a: 1}.a }"
+/* expect {
+  "about": "An expression in a text can have texts, braces and further expressions in it.",
+  "rules": ["word.text.expression", "expr.interpolate"],
+  "at": {"0": {"shown": [{"value": "Ana is in [\"1\", \"2\"]"}, {"value": "<}>1"}]}}
+} */

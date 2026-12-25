@@ -1,0 +1,28 @@
+type Shape is Circle(r: Number) | Dot
+actor A() {
+  pub on num(n: Number) { emit ok("num") }
+  pub on list(xs: [Number]) { emit ok("list") }
+  pub on rec(r: {a: Number, b: String}) { emit ok("rec") }
+  pub on opt(o: Option(Number)) { emit ok("opt") }
+  pub on shape(s: Shape) { emit ok("shape") }
+  pub on either(x: Number | Bool) { emit ok("either") }
+  pub on who(a: A) { emit ok("who") }
+}
+actor B() {}
+spawn @a is A()
+spawn @b is B()
+/* expect {
+  "about": "A message is refused if a value isn't of its parameter's type, however deep.",
+  "rules": ["message.types"],
+  "input": [
+    {"tick": 1, "to": "a", "message": "num", "args": [1]}, {"tick": 1, "to": "a", "message": "num", "args": ["1"]},
+    {"tick": 1, "to": "a", "message": "list", "args": [[1, 2]]}, {"tick": 1, "to": "a", "message": "list", "args": [[1, "2"]]},
+    {"tick": 1, "to": "a", "message": "rec", "args": [{"record": {"a": 1, "b": "x"}}]}, {"tick": 1, "to": "a", "message": "rec", "args": [{"record": {"a": 1}}]},
+    {"tick": 1, "to": "a", "message": "opt", "args": [{"ctor": "Some", "args": [1]}]}, {"tick": 1, "to": "a", "message": "opt", "args": [{"ctor": "Some", "args": ["x"]}]},
+    {"tick": 1, "to": "a", "message": "shape", "args": [{"ctor": "Dot", "args": []}]}, {"tick": 1, "to": "a", "message": "shape", "args": [{"ctor": "Circle", "args": [true]}]},
+    {"tick": 1, "to": "a", "message": "either", "args": [true]}, {"tick": 1, "to": "a", "message": "either", "args": ["true"]},
+    {"tick": 1, "to": "a", "message": "who", "args": [{"actor": "a"}]}, {"tick": 1, "to": "a", "message": "who", "args": [{"actor": "b"}]}],
+  "at": {"1": {"effects": [["ok", "num"], ["ok", "list"], ["ok", "rec"], ["ok", "opt"], ["ok", "shape"], ["ok", "either"], ["ok", "who"]],
+    "messages": [{"outcome": "handled"}, {"outcome": "refused"}, {"outcome": "handled"}, {"outcome": "refused"}, {"outcome": "handled"}, {"outcome": "refused"}, {"outcome": "handled"}, {"outcome": "refused"},
+      {"outcome": "handled"}, {"outcome": "refused"}, {"outcome": "handled"}, {"outcome": "refused"}, {"outcome": "handled"}, {"outcome": "refused"}]}}
+} */

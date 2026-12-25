@@ -1,0 +1,8 @@
+relation p(x)
+relation q(x)
+when p(x) { emit saw(x)  insert q(x) }
+/* expect {
+  "about": "A 'when' block sends and emits, and can't change facts.",
+  "rules": ["stmt.when"],
+  "error": {"line": 3, "replace": "insert q(x)", "with": "emit saw(x + 1)"}
+} */

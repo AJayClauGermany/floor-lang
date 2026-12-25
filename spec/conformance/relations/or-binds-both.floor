@@ -1,0 +1,8 @@
+fact p(1), q(2)
+rule a(x) if p(x) or q(x)
+rule b(x) if p(x) or q(y)
+/* expect {
+  "about": "A name that only one side of an 'or' gives a value can't be used outside it.",
+  "rules": ["query.logic"],
+  "error": {"line": 3, "replace": "q(y)", "with": "q(x)"}
+} */

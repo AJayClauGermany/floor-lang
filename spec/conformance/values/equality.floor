@@ -1,0 +1,17 @@
+show [1, [2, "a"]] = [1, [2, "a"]]
+show [1, 2] = [2, 1]
+show {a: 1, b: 2} = {b: 2, a: 1}
+show {a: 1} = {a: 1, b: 2}
+show Some(1) = Some(1)
+show Some(1) = Ok(1)
+show [] = [[]]
+show @a = @a
+show @a = @b
+spawn @a is T()
+spawn @b is T()
+actor T() {}
+/* expect {
+  "about": "Values are equal if they have the same parts.",
+  "rules": ["equal.structure", "value.kinds"],
+  "at": {"0": {"shown": [{"value": true}, {"value": false}, {"value": true}, {"value": false}, {"value": true}, {"value": false}, {"value": false}, {"value": true}, {"value": false}]}}
+} */

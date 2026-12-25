@@ -1,0 +1,7 @@
+fact p(1, 2)
+rule q(x) if p(x)
+/* expect {
+  "about": "A relation is used with as many columns as it has.",
+  "rules": ["fact.unknown"],
+  "error": {"line": 2, "replace": "if p(x)", "with": "if p(x, _)"}
+} */

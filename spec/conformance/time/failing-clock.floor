@@ -1,0 +1,8 @@
+rule share(6 / (2 - t)) if now(t)
+at 3 {}
+/* expect {
+  "about": "If a rule fails because time goes on, the program stops.",
+  "rules": ["fail.start"],
+  "ended": "stopped",
+  "at": {"0": {"facts": {"share": [[3]]}}, "1": {"facts": {"share": [[6]]}}}
+} */

@@ -1,0 +1,11 @@
+show even(10)
+fn even(n) is if n = 0 then true else odd(n - 1)
+fn odd(n) is if n = 0 then false else even(n - 1)
+fn length([]) is 0
+fn length([_, ...rest]) is 1 + length(rest)
+show length([1, 2, 3])
+/* expect {
+  "about": "Functions can call each other, in any order in the file.",
+  "rules": ["fn.call"],
+  "at": {"0": {"shown": [{"value": true}, {"value": 3}]}}
+} */

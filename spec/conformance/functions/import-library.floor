@@ -1,0 +1,7 @@
+from unstable_strings use split
+show "a,b".split(",")
+/* expect {
+  "about": "A definition of a library has to be brought into scope.",
+  "rules": ["import.library"],
+  "at": {"0": {"shown": [{"value": ["a", "b"]}]}}
+} */

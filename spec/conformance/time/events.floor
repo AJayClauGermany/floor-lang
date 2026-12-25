@@ -1,0 +1,14 @@
+actor A() { pub on hi(n) { emit said(n) } }
+spawn @a is A()
+rule greeted(who, n) if received(who, hi(n))
+relation p(x)
+never "no p" if p(_)
+at 1 { @a <- hi(1) }
+at 2 { insert p(1) }
+test "events" { expect emitted(said(1)) at 1  expect rejected("no p") at 2 }
+/* expect {
+  "about": "What went on in a tick can be asked like a relation.",
+  "rules": ["event.received", "event.test"],
+  "at": {"0": {"facts": {"greeted": []}}, "1": {"facts": {"greeted": [[{"actor": "a"}, 1]]}}, "2": {"facts": {"greeted": []}}},
+  "tests": {"events": true}
+} */

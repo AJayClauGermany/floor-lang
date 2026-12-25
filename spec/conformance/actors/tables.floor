@@ -1,0 +1,18 @@
+actor Desk() {
+  pub relation loan(book key, who)
+  relation note(text)
+  pub on lend(book, who) { insert loan(book, who)  insert note("lent") }
+  pub on back(book) { delete loan(book, _)  emit notes([t for note(t)]) }
+}
+spawn @north is Desk()
+spawn @south is Desk()
+rule out(book) if Desk.loan(_, book, _)
+at 1 { @north <- lend("Dune", "ana")  @south <- lend("Dune", "ben")  @north <- lend("Emma", "ana") }
+at 2 { @north <- lend("Dune", "cem")  @south <- back("Dune") }
+/* expect {
+  "about": "Each actor has its own rows in a table of its class, and a rule reads all.",
+  "rules": ["actor.table"],
+  "at": {
+    "1": {"facts": {"Desk.loan": [[{"actor": "north"}, "Dune", "ana"], [{"actor": "north"}, "Emma", "ana"], [{"actor": "south"}, "Dune", "ben"]], "out": [["Dune"], ["Emma"]]}},
+    "2": {"facts": {"Desk.loan": [[{"actor": "north"}, "Dune", "cem"], [{"actor": "north"}, "Emma", "ana"]]}, "effects": [["notes", ["lent"]]]}}
+} */

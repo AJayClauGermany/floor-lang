@@ -1,0 +1,10 @@
+fact road("a", "b"), road("b", "c"), knows("x", "y")
+rule reach(edge, x, y) if edge(x, y)
+rule reach(edge, x, z) if reach(edge, x, y), edge(y, z)
+show reach(road, "a", x)
+show reach(knows, a, b)
+/* expect {
+  "about": "A definition can be given a relation.",
+  "rules": ["generic.use"],
+  "at": {"0": {"shown": [{"rows": [["b"], ["c"]]}, {"rows": [["x", "y"]]}]}}
+} */

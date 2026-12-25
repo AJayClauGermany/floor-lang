@@ -1,0 +1,14 @@
+interface Greeter { greet(who) }
+actor Loud(): Greeter { on greet(who) { emit said("{who}!") } }
+actor Shy(): Greeter { on greet(_) {} }
+actor Mute() {}
+spawn @l is Loud()
+spawn @s is Shy()
+spawn @m is Mute()
+at 1 { for Greeter(g) { g <- greet("Ana") } }
+show Greeter(g)
+/* expect {
+  "about": "An interface holds for the actors of the classes that implement it, and its messages are public.",
+  "rules": ["actor.public", "actor.interface", "message.private"],
+  "at": {"0": {"shown": [{"rows": [[{"actor": "l"}], [{"actor": "s"}]]}]}, "1": {"effects": [["said", "Ana!"]], "messages": [{"to": "l", "outcome": "handled"}, {"to": "s", "outcome": "handled"}]}}
+} */

@@ -1,0 +1,10 @@
+relation p(x)
+actor A() {
+  relation own(x)
+  pub on go() { insert p(1) }
+}
+/* expect {
+  "about": "A handler can't change a relation of the world.",
+  "rules": ["actor.write"],
+  "error": {"line": 4, "replace": "insert p(1)", "with": "insert own(1)"}
+} */

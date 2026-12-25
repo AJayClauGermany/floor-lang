@@ -18,6 +18,7 @@
     "extension": "node --experimental-transform-types --no-warnings scripts/extension.ts",
     "bench": "node --experimental-transform-types --no-warnings scripts/bench.ts",
     "component": "node --experimental-transform-types --no-warnings scripts/component.ts",
+    "conform": "node --experimental-transform-types --no-warnings scripts/conform.ts",
     "learn": "node --experimental-transform-types --no-warnings scripts/learn.ts"
   },
   "devDependencies": {

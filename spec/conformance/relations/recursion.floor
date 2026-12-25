@@ -1,0 +1,12 @@
+fact edge(1, 2), edge(2, 3), edge(3, 1), edge(4, 5)
+rule path(a, b) if edge(a, b)
+rule path(a, c) if path(a, b), path(b, c)
+rule ping(x) if pong(x)
+rule pong(x) if ping(x)
+/* expect {
+  "about": "Rules can depend on themselves, and nothing is true only because it supports itself.",
+  "rules": ["rule.fixpoint"],
+  "at": {"0": {"facts": {
+    "path": [[1, 1], [1, 2], [1, 3], [2, 1], [2, 2], [2, 3], [3, 1], [3, 2], [3, 3], [4, 5]],
+    "ping": [], "pong": []}}}
+} */

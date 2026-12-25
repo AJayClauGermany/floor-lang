@@ -1,0 +1,23 @@
+fact p(2), p(1), p(3)
+actor A() {
+  pub state total is 0
+  pub on go(kind) {
+    for p(x), x != 2 { total := total + x  emit seen(x, total) }
+    if kind = "a" { emit is_a() } else if kind = "b" { emit is_b() } else { emit other() }
+    if kind = "a" { emit again() }
+    match kind { "a" | "b" => emit letter(), k if len(k) > 1 => { emit long(k)  emit done() }, _ => {} }
+    let double is total * 2
+    emit double(double)
+  }
+}
+spawn @a is A()
+at 1 { @a <- go("a") }
+at 2 { @a <- go("b") }
+at 3 { @a <- go("cc") }
+/* expect {
+  "about": "Loops, conditions and 'match' as statements.",
+  "rules": ["stmt.for", "stmt.branch"],
+  "at": {"1": {"effects": [["seen", 1, 1], ["seen", 3, 4], ["is_a"], ["again"], ["letter"], ["double", 8]]},
+    "2": {"effects": [["seen", 1, 5], ["seen", 3, 8], ["is_b"], ["letter"], ["double", 16]]},
+    "3": {"effects": [["seen", 1, 9], ["seen", 3, 12], ["other"], ["long", "cc"], ["done"], ["double", 24]]}}
+} */

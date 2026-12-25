@@ -1,0 +1,8 @@
+fact start(1)
+rule p(x) if start(x)
+rule p(n) if start(_), n = len([x for p(x)])
+/* expect {
+  "about": "A relation can't depend on itself through a comprehension.",
+  "rules": ["strata.aggregate"],
+  "error": {"line": 3, "replace": "[x for p(x)]", "with": "[x for start(x)]"}
+} */

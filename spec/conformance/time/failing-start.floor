@@ -1,0 +1,8 @@
+fact p(0)
+rule share(x, 6 / x) if p(x)
+at 1 { delete p(0) }
+/* expect {
+  "about": "If a rule fails at the start, there is nothing to go on from.",
+  "rules": ["fail.start"],
+  "last": 0, "ended": "stopped"
+} */

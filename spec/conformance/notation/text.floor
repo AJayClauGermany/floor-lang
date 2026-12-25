@@ -1,0 +1,8 @@
+show "a\n\t\r\"\\\{\}b"
+show "\u{e9}\u{1F44D}"
+show "é 👍"
+/* expect {
+  "about": "The escapes of a text.",
+  "rules": ["word.text"],
+  "at": {"0": {"shown": [{"value": "a\n\t\r\"\\{}b"}, {"value": "é👍"}, {"value": "é 👍"}]}}
+} */

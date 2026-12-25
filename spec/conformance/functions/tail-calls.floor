@@ -1,0 +1,11 @@
+fn count(n, total) is if n = 0 then total else count(n - 1, total + 1)
+fn even(0) is true
+fn even(n) is match n { 1 => false, _ => odd(n - 1) }
+fn odd(n) is let m is n - 1 in even(m)
+show count(200000, 0)
+show even(100000)
+/* expect {
+  "about": "A call that is the last thing a function does takes no space.",
+  "rules": ["limits.tail"],
+  "at": {"0": {"shown": [{"value": 200000}, {"value": true}]}}
+} */

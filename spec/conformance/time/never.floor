@@ -1,0 +1,17 @@
+actor Box() { pub state n is 0  pub on set(v) { n := v  emit set(v)  self <- told(v) }  on told(v) { emit told(v) } }
+spawn @b is Box()
+relation p(x)
+never "{b} has {n}" if Box.n(b, n), n > 5
+when p(x) { emit new(x) }
+at 1 { @b <- set(1) }
+at 2 { insert p(1)  @b <- set(9)  let c is spawn Box() }
+at 3 { insert p(1) }
+/* expect {
+  "about": "Nothing of a tick that breaks a 'never' happens, and time goes on.",
+  "rules": ["check.never", "check.rejected", "check.message", "when.rejected", "law.atomic"],
+  "last": 3,
+  "at": {
+    "1": {"rejected": false, "effects": [["set", 1]]},
+    "2": {"rejected": true, "never": ["@b has 9"], "effects": [], "facts": {"p": [], "Box.n": [[{"actor": "b"}, 1]]}, "messages": [{"message": "told", "args": [1]}, {"message": "set", "args": [9]}]},
+    "3": {"rejected": false, "never": [], "messages": [], "effects": [["new", 1]], "facts": {"p": [[1]]}}}
+} */

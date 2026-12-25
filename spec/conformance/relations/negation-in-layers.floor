@@ -1,0 +1,12 @@
+fact node(1), node(2), node(3), edge(1, 2)
+rule reach(1) if node(1)
+rule reach(y) if reach(x), edge(x, y)
+rule cut_off(x) if node(x), not reach(x)
+rule all_well(1) if not cut_off(_)
+rule cut_off_count(len([x for cut_off(x)])) if node(1)
+at 1 { insert edge(2, 3) }
+/* expect {
+  "about": "What is under 'not' or in a comprehension is complete before it is used.",
+  "rules": ["strata.not"],
+  "at": {"0": {"facts": {"cut_off": [[3]], "all_well": [], "cut_off_count": [[1]]}}, "1": {"facts": {"cut_off": [], "all_well": [[1]], "cut_off_count": [[0]]}}}
+} */

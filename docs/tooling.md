@@ -16,6 +16,8 @@ A file is right if everything in it compiles and every `test` passes. Errors are
 
 Checking doesn't start the program or let any of its effects reach a host. It does work out the facts and run the tests, so a program that computes for ever is checked for ever. Editors have a [time limit](#in-an-editor).
 
+`npm run conform` is about runtimes rather than programs: it tests one against [the specification](../spec/README.md), this one or [any other](../spec/conformance/README.md#a-runtime).
+
 ## Programs in Markdown
 
 A block fenced as `floor` in a Markdown page is a program, and is checked like a file. Words after `floor` change that:

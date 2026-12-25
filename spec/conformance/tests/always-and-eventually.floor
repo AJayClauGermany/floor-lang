@@ -1,0 +1,16 @@
+relation p(x)
+fact p(1)
+at 1 { insert p(2) }
+at 2 { delete p(2) }
+test "always" { expect always p(1) }
+test "not at each tick" { expect always p(2) }
+test "once is enough" { expect eventually p(2) }
+test "never" { expect always not p(3) }
+test "there was one" { expect always not p(2) }
+test "without" { expect eventually not p(2) }
+test "at no tick" { expect eventually p(3) }
+/* expect {
+  "about": "'always' looks at every tick, and 'eventually' for one.",
+  "rules": ["test.always"],
+  "tests": {"always": true, "not at each tick": false, "once is enough": true, "never": true, "there was one": false, "without": true, "at no tick": false}
+} */

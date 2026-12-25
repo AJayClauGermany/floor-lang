@@ -1,0 +1,10 @@
+relation p(x)
+rule ever(x) if once p(x)
+rule never_was(x) if x in [1, 2, 3], not once p(x)
+at 1 { insert p(1) }
+at 2 { delete p(1)  insert p(2) }
+/* expect {
+  "about": "'once' holds from the tick in which something was true.",
+  "rules": ["query.once"],
+  "at": {"0": {"facts": {"ever": [], "never_was": [[1], [2], [3]]}}, "1": {"facts": {"ever": [[1]]}}, "2": {"facts": {"ever": [[1], [2]], "never_was": [[3]]}}}
+} */

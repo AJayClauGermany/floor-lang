@@ -1,0 +1,10 @@
+fact v(1), v(true)
+show [if x then 1 else 2 for v(x)]
+show [x or false for v(x)]
+show [not x for v(x)]
+show [if x then 1 else 2 for v(x), x = true]
+/* expect {
+  "about": "Only true and false are conditions.",
+  "rules": ["expr.bool"],
+  "at": {"0": {"shown": [{"error": true}, {"error": true}, {"error": true}, {"value": [1]}]}}
+} */

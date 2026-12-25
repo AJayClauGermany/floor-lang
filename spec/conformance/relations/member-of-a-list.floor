@@ -1,0 +1,7 @@
+fact p(2), p(1)
+show [x for p(x), x in [2, 1, 2]]
+/* expect {
+  "about": "'in' is a condition if its left side has a value already, so repeats don't matter.",
+  "rules": ["list.member"],
+  "at": {"0": {"shown": [{"value": [1, 2]}]}}
+} */

@@ -1,0 +1,19 @@
+actor A() {
+  pub on one(n) if n > 0 { emit one(n) }
+  on two() { emit two() }
+  pub on three() { self <- two() }
+  pub on four(n) { emit four(1 / n) }
+}
+spawn @a is A()
+/* expect {
+  "about": "What can become of a message.",
+  "rules": ["message.clauses", "message.private", "message.lost", "fail.handler"],
+  "input": [
+    {"tick": 1, "to": "a", "message": "one", "args": [1]}, {"tick": 1, "to": "a", "message": "one", "args": [0]}, {"tick": 1, "to": "a", "message": "one"},
+    {"tick": 1, "to": "a", "message": "two"}, {"tick": 1, "to": "a", "message": "three"}, {"tick": 1, "to": "a", "message": "four", "args": [0]},
+    {"tick": 1, "to": "a", "message": "five"}, {"tick": 1, "to": "b", "message": "one", "args": [1]}],
+  "at": {
+    "1": {"rejected": false, "effects": [["one", 1]], "messages": [{"outcome": "handled"}, {"outcome": "failed"}, {"outcome": "failed"}, {"outcome": "refused"}, {"outcome": "handled"}, {"outcome": "failed"},
+      {"outcome": "not understood"}, {"outcome": "no such actor"}]},
+    "2": {"messages": [{"message": "two", "outcome": "handled"}], "effects": [["two"]]}}
+} */

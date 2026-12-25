@@ -1,0 +1,11 @@
+from "dice.floor" use double, limit as most
+at 1 { insert seen(1) }
+relation seen(x)
+show double(most)
+/* expect {
+  "about": "A program can use what another file marks as public, and not what else is in there.",
+  "rules": ["import.file"],
+  "files": {"dice.floor": "pub fn double(x) is x * two\nlet two is 2\npub let limit is 6\nfact seen(5)\nat 3 { insert seen(6) }\n"},
+  "last": 1,
+  "at": {"0": {"shown": [{"value": 12}], "facts": {"seen": []}}}
+} */

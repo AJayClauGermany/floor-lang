@@ -1,6 +1,6 @@
 # Open questions
 
-Everything about Floor that is left to decide, in one place. **Nothing waits for an answer now.** What is here can wait, and most of it should: each question has a **suggestion**, and some name what they wait for. Sizes are S, M and L.
+Everything about Floor that is left to decide, in one place. **[A second runtime](#before-a-second-runtime) waits for the ones about it.** The others can wait, and most of them should: each question has a **suggestion**, and some name what they wait for. Sizes are S, M and L.
 
 The reasons are behind the links. When a question is answered, the decision goes there and the question leaves this list. The answers so far are in the roadmap's [decisions](relation-roadmap.md#decisions), the last ones in [27](relation-roadmap.md#27-what-if-in-the-console) and [28](relation-roadmap.md#28-words-from-mathematics).
 
@@ -25,6 +25,23 @@ All that the [five examples](core.md#what-the-examples-lack) lacked is there: [a
 | 13 | **How many ticks should a host keep?** All of them today: [10 to 25 KB a tick](experiments.md#varying-one-input) in a small game | A number the host sets | A host that runs for long | M |
 | 14 | **Warn about `at` when a host drives the ticks**, where `at 3` means "after the third input" ([more](embedding.md#what-the-prototype-exposed)) | From the component builder | | S |
 | 15 | **How deep may a call that isn't a tail call go?** [Several hundred to 3,000](language.md#loops), depending on the host | Leave it to the host. Loops don't need it any more, and an interpreter with its own stack is slower | A second runtime | M |
+
+### Before a second runtime
+
+Writing [the specification](../spec/README.md) down brought up what JavaScript decided and Floor didn't. In the specification these are *(open)*, so a program can't rely on them. Each has to be settled before what it is about can be called stable without a footnote.
+
+| | What | Today, in JavaScript | Suggestion | Size |
+|---|---|---|---|---|
+| 16 | **Is the stable part the right one?** The marks in [spec/](../spec/README.md#rules) are a proposal | What the language reference has without a caveat is stable. Libraries, imports, relations given to relations, `min` and `max` columns, undefined facts, solving equations, events and tests with a setup are experimental | Go through the marks once. Taking one away later is easy, and putting one back breaks programs | S |
+| 17 | [The order of records](../spec/2-values.md#order) | As they are written, so `{a: 10}` is before `{a: 9}` | Field by field, in the order of their names | S |
+| 18 | [The order of texts](../spec/2-values.md#order) with characters above U+FFFF | By UTF-16 units | By Unicode number, which is also the order of UTF-8 | S |
+| 19 | [The order of `None` and `Some`](../spec/2-values.md#order), and of constructors of different types | By name | The prelude's as if it declared `Some, None` and `Ok, Error` | S |
+| 20 | [A calculation that is too large](../spec/2-values.md#kinds), or has no answer | An infinity or NaN, which isn't equal to itself | An error, as for dividing by zero | S |
+| 21 | [Writing out](../spec/2-values.md#written-out) numbers from 1e21, and braces in a text | `1e+21`, and `"{x}"` for `"\{x}"` | All digits, and an escaped brace | S |
+| 22 | [The name of an actor made while running](../spec/5-time.md#actors) | `@person1`, with one count for all classes, so `@person10` is before `@person2` | Keep the name, and order such actors by when they were made | S |
+| 23 | [A message from an `at` block to an actor it has just made](../spec/5-time.md#actors) | Lost | Arrives in the next tick, as from a handler | S |
+| 24 | [`f(x)` in a query, where `f` is a constant](../spec/4-relations.md#queries) that holds a function | Asks whether `f` is `x` | A call | S |
+| 25 | [What `warn` says in a rejected tick](../spec/5-time.md#checks) | It reports both the rejected state and the one gone back to | Only the one gone back to | S |
 
 ## Not questions
 

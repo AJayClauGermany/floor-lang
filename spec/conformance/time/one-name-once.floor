@@ -1,0 +1,7 @@
+at "Night" {}
+at "Night" {}
+/* expect {
+  "about": "The name of an 'at' block is used once.",
+  "rules": ["at.name"],
+  "error": {"line": [1, 2], "replace": "{}\nat \"Night\"", "with": "{}\nat \"Day\""}
+} */

@@ -1,0 +1,7 @@
+show 1e308
+show 1e309
+/* expect {
+  "about": "A number that a 64-bit float can't hold is an error.",
+  "rules": ["word.number"],
+  "error": {"line": 2, "replace": "1e309", "with": "1e307"}
+} */

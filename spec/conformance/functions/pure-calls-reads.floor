@@ -1,0 +1,8 @@
+fact price("tea", 3)
+fn cost(item) ! reads is sum([c for price(item, c)])
+fn double(item) is cost(item) * 2
+/* expect {
+  "about": "A pure function can't call one that reads facts.",
+  "rules": ["fn.effects"],
+  "error": {"line": 3, "replace": "double(item) is", "with": "double(item) ! reads is"}
+} */

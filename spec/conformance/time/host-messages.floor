@@ -1,0 +1,13 @@
+actor Desk() {
+  pub on ask(q, n) { emit answered(q, n * 2, sender) }
+}
+spawn @desk is Desk()
+at 2 { @desk <- ask("at", 1) }
+/* expect {
+  "about": "Messages of the host arrive before those of an 'at' block.",
+  "rules": ["at.host", "tick.order", "message.sender"],
+  "input": [{"tick": 2, "to": "desk", "message": "ask", "args": ["host", 5]}, {"tick": 4, "to": "desk", "message": "ask", "args": ["late", 6]}],
+  "last": 4,
+  "at": {"2": {"effects": [["answered", "host", 10, {"ctor": "None", "args": []}], ["answered", "at", 2, {"ctor": "None", "args": []}]]}, "3": {"messages": []},
+    "4": {"effects": [["answered", "late", 12, {"ctor": "None", "args": []}]]}}
+} */

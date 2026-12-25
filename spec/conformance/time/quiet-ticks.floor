@@ -1,0 +1,9 @@
+relation p(x)
+at 3 { insert p(1) }
+rule old(t) if now(t), t > 1
+/* expect {
+  "about": "A run goes on to its last 'at' block, and ticks in between count.",
+  "rules": ["tick.end", "at.number"],
+  "last": 3, "ended": "idle",
+  "at": {"1": {"facts": {"p": [], "old": []}}, "2": {"facts": {"old": [[2]]}}, "3": {"facts": {"p": [[1]]}}}
+} */

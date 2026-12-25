@@ -1,0 +1,11 @@
+relation p(x)
+rule share(x, 6 / x) if p(x)
+at 1 { insert p(2) }
+at 2 { insert p(0)  insert p(3)  emit x() }
+at 3 { insert p(3) }
+/* expect {
+  "about": "A tick in which a rule fails is rejected.",
+  "rules": ["fail.rule"],
+  "last": 3,
+  "at": {"1": {"rejected": false, "facts": {"share": [[2, 3]]}}, "2": {"rejected": true, "facts": {"p": [[2]], "share": [[2, 3]]}, "effects": []}, "3": {"rejected": false, "facts": {"share": [[2, 3], [3, 2]]}}}
+} */

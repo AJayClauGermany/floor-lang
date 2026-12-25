@@ -1,0 +1,9 @@
+show range(1, 4)
+show range(-1, 1)
+show range(2, 2)
+show range(3, 1)
+/* expect {
+  "about": "A range has its start and not its end.",
+  "rules": ["prelude.range"],
+  "at": {"0": {"shown": [{"value": [1, 2, 3]}, {"value": [-1, 0]}, {"value": []}, {"value": []}]}}
+} */

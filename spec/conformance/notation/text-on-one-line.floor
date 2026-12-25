@@ -1,0 +1,7 @@
+show "one
+two"
+/* expect {
+  "about": "A text ends on the line it starts on.",
+  "rules": ["word.text"],
+  "error": {"line": 1, "replace": "one\n", "with": "one\\n"}
+} */

@@ -1,0 +1,9 @@
+show "\u{e9}" = "e\u{301}"
+show len("\u{e9}")
+show len("e\u{301}")
+show "\u{e9}" = "é"
+/* expect {
+  "about": "Two texts that look the same are different if their characters are.",
+  "rules": ["equal.text", "value.text"],
+  "at": {"0": {"shown": [{"value": false}, {"value": 1}, {"value": 1}, {"value": true}]}}
+} */

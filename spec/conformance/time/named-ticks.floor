@@ -1,0 +1,12 @@
+relation p(x)
+at "Night" { insert p(1) }
+at "Dawn" {}
+at "Day" { insert p(now) }
+test "by name" { expect not p(3) at "Dawn"  expect p(1) at "Night"  expect p(3) at "Day" }
+/* expect {
+  "about": "Named 'at' blocks run one in each tick, in source order.",
+  "rules": ["at.name", "test.at"],
+  "last": 3,
+  "at": {"3": {"facts": {"p": [[1], [3]]}}},
+  "tests": {"by name": true}
+} */

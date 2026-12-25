@@ -1,0 +1,14 @@
+relation p(x)
+warn "w" if p(x), 1 / x > 0
+warn "fine" if p(_)
+when p(x), 1 / x > 0 { emit bad() }
+when p(x) { emit bad(1 / x) }
+when p(x) { emit good(x) }
+show p(x), y = 1 / x
+show p(x)
+at 1 { insert p(0) }
+/* expect {
+  "about": "A 'warn', 'when' or 'show' that fails doesn't affect the tick or the others.",
+  "rules": ["fail.report"],
+  "at": {"1": {"rejected": false, "facts": {"p": [[0]]}, "warn": ["fine"], "effects": [["good", 0]], "shown": [{"error": true}, {"rows": [[0]]}]}}
+} */

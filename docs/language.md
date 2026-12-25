@@ -2,6 +2,8 @@
 
 A file is in the latest version of Floor unless it starts with [front matter](learn.md#front-matter) that says otherwise: `syntax: 4` pins this version, and `syntax: 3` is the last one with [the older forms](#older-forms). Front matter can also [name its runtime's effects](#what-a-runtime-offers) and [raise the limit on steps](#loops). [Learn X in Y minutes](learn.md) has the whole language at a glance, as one program.
 
+This reference describes the JavaScript runtime, with everything that is being tried out. [The specification](../spec/README.md) says which of it is stable, and is what any other runtime goes by.
+
 What a program means doesn't depend on how it is written, so Floor can show one in [other looks](learn.md#other-looks) too. This reference has only its own.
 
 A Floor program is a list of top-level declarations, in any order. Comments are `// line` and `/* block */`. Statements and declarations need no separators; `;` is allowed.

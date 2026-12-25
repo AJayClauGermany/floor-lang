@@ -1,0 +1,11 @@
+fn first(a, b) is a
+fact zero(0), zero(1)
+show [first(1, 1 / z) for zero(z)]
+show [len([1 / z]) for zero(z)]
+show [let _ is 1 / z in 1 for zero(z)]
+show [first(1, 1 / z) for zero(z), z = 1]
+/* expect {
+  "about": "An argument is worked out even if it isn't used.",
+  "rules": ["expr.strict"],
+  "at": {"0": {"shown": [{"error": true}, {"error": true}, {"error": true}, {"value": [1]}]}}
+} */

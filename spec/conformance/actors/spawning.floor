@@ -1,0 +1,20 @@
+actor Child(pub n) { pub on hello(from) { emit hi(n, from) } }
+actor Parent() {
+  pub on make(n) {
+    let c is spawn Child(n)
+    c <- hello("a handler")
+    emit count(len([x for Child(x)]))
+  }
+}
+spawn @p is Parent()
+at 1 { @p <- make(1)  @p <- make(2) }
+at 2 { let c is spawn Child(3) }
+show [n for Child.n(_, n)]
+/* expect {
+  "about": "An actor made in a tick is there at its end, and a message to it arrives as any other.",
+  "rules": ["actor.spawn.handler", "tick.send"],
+  "at": {
+    "0": {"shown": [{"value": []}]},
+    "1": {"shown": [{"value": [1, 2]}], "effects": [["count", 0], ["count", 0]]},
+    "2": {"shown": [{"value": [1, 2, 3]}], "effects": [["hi", 1, "a handler"], ["hi", 2, "a handler"]]}}
+} */

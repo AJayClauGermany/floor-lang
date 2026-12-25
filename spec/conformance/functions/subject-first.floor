@@ -1,0 +1,11 @@
+fn plus(a, b) is a + b
+fn last(a, b) is b
+show 3.plus(4).plus(5)
+show {last: 1}.last(2)
+fn odd(n) is n % 2 = 1
+show [1, 2, 3].filter(odd).len()
+/* expect {
+  "about": "'x.f(a)' is f(x, a), and nothing is looked up in x.",
+  "rules": ["fn.method"],
+  "at": {"0": {"shown": [{"value": 12}, {"value": 2}, {"value": 2}]}}
+} */

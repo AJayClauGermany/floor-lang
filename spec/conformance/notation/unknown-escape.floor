@@ -1,0 +1,7 @@
+show "a\n"
+show "a\q"
+/* expect {
+  "about": "Any other backslash in a text is an error.",
+  "rules": ["word.text"],
+  "error": {"line": 2, "replace": "\\q", "with": "\\\\q"}
+} */

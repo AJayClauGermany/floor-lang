@@ -1,0 +1,9 @@
+relation p(x)
+rule q(x) if p(x)
+show q(x)
+show not p(_)
+/* expect {
+  "about": "A relation without rows can be asked.",
+  "rules": ["fact.declare", "query.not"],
+  "at": {"0": {"facts": {"p": [], "q": []}, "shown": [{"cols": ["x"], "rows": []}, {"cols": [], "rows": [[]]}]}}
+} */

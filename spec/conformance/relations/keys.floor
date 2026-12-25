@@ -1,0 +1,11 @@
+relation place(who key, where)
+relation seat(row key, n key, who)
+fact place("ana", "home"), seat(1, 1, "ana"), seat(1, 2, "ben")
+at 1 { insert place("ana", "work")  insert place("ben", "home")  insert seat(1, 2, "cem") }
+at 2 { insert place("ben", "a")  insert place("ben", "b") }
+/* expect {
+  "about": "There is one row for each key, and the last that is inserted stays.",
+  "rules": ["key.upsert", "tick.together"],
+  "at": {"0": {"facts": {"place": [["ana", "home"]]}}, "1": {"facts": {"place": [["ana", "work"], ["ben", "home"]], "seat": [[1, 1, "ana"], [1, 2, "cem"]]}},
+    "2": {"facts": {"place": [["ana", "work"], ["ben", "b"]]}}}
+} */

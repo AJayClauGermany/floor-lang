@@ -1,0 +1,9 @@
+relation p(x)
+at 1 { insert p(2)  insert p(10)  insert p(1) }
+when p(x) { emit first(x) }
+when p(x), x > 1 { emit second(x) }
+/* expect {
+  "about": "'when' blocks go in source order, and each through its answers in order.",
+  "rules": ["tick.order"],
+  "at": {"1": {"effects": [["first", 1], ["first", 2], ["first", 10], ["second", 2], ["second", 10]]}}
+} */

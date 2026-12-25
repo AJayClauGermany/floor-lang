@@ -1,0 +1,9 @@
+spawn @1st is Box()
+spawn @a_B is Box()
+actor Box() {}
+show Box(b)
+/* expect {
+  "about": "The name of an actor can start with a digit or a capital.",
+  "rules": ["word.ref", "actor.public"],
+  "at": {"0": {"shown": [{"cols": ["b"], "rows": [[{"actor": "1st"}], [{"actor": "a_B"}]]}]}}
+} */

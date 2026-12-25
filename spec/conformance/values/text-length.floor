@@ -1,0 +1,10 @@
+show len("👍🏽")
+show len("🇳🇱🇧🇪")
+show len("a👩‍👩‍👧b")
+show len("a\r\nb")
+show len("")
+/* expect {
+  "about": "The length of a text is how many characters a reader sees.",
+  "rules": ["value.text.length", "prelude.text"],
+  "at": {"0": {"shown": [{"value": 1}, {"value": 2}, {"value": 3}, {"value": 4}, {"value": 0}]}}
+} */

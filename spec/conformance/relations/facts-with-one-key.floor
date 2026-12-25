@@ -1,0 +1,8 @@
+relation place(who key, where)
+fact place("ana", "home")
+fact place("ana", "work")
+/* expect {
+  "about": "Two facts can't have the same key.",
+  "rules": ["key.fact"],
+  "error": {"line": 3, "replace": "\"ana\", \"work\"", "with": "\"ben\", \"work\""}
+} */

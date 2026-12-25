@@ -1,0 +1,9 @@
+actor A() {
+  state n is 0
+  pub on go() ! emits { emit x()  n := 1 }
+}
+/* expect {
+  "about": "A handler that says what it does can't do anything else.",
+  "rules": ["stmt.effects"],
+  "error": {"line": 3, "replace": "! emits", "with": "! emits, state"}
+} */

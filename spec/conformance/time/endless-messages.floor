@@ -1,0 +1,11 @@
+actor Loop() {
+  state n is 0
+  pub on go() { n := n + 1  self <- go() }
+}
+spawn @l is Loop()
+at 1 { @l <- go() }
+/* expect {
+  "about": "A run with a message on its way isn't over.",
+  "rules": ["tick.end"],
+  "ticks": 5, "last": 5, "ended": "limit"
+} */

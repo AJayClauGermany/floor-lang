@@ -1,0 +1,13 @@
+fn f(x) is match x {
+  [a, b] if a > b => "falls",
+  [a, b] if a < b => "rises",
+  [_, _] => "level",
+}
+show [[2, 1], [1, 2], [1, 1]].map(f)
+fact v([1, 2, 3])
+show [f(x) for v(x)]
+/* expect {
+  "about": "The first arm that fits is taken, and it is an error if none does.",
+  "rules": ["pattern.match"],
+  "at": {"0": {"shown": [{"value": ["falls", "rises", "level"]}, {"error": true}]}}
+} */

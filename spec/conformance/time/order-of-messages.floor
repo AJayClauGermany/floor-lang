@@ -1,0 +1,14 @@
+actor Relay(other) {
+  pub on pass(text) { emit got(text)  other <- pass2(text)  other <- pass2(text ++ "'") }
+  pub on pass2(text) { emit got2(text) }
+}
+spawn @a is Relay(@b)
+spawn @b is Relay(@a)
+at 1 { @b <- pass("x")  @a <- pass("y") }
+at 2 { @a <- pass2("at") }
+/* expect {
+  "about": "Messages arrive in the order they were sent, those of the last tick before those of an 'at' block.",
+  "rules": ["tick.order", "at.number"],
+  "last": 2,
+  "at": {"1": {"effects": [["got", "x"], ["got", "y"]]}, "2": {"effects": [["got2", "x"], ["got2", "x'"], ["got2", "y"], ["got2", "y'"], ["got2", "at"]]}}
+} */

@@ -1,0 +1,9 @@
+fact p(0), p(-0)
+show 0 = -0
+show str(-0)
+show [-0]
+/* expect {
+  "about": "There is one zero.",
+  "rules": ["equal.zero"],
+  "at": {"0": {"facts": {"p": [[0]]}, "shown": [{"value": true}, {"value": "0"}, {"value": [0]}]}}
+} */

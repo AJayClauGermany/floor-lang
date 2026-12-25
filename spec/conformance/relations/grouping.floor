@@ -1,0 +1,8 @@
+fact group("x"), group("y"), group("z"), item("x", 1), item("x", 2), item("y", 5)
+rule total(g, sum([n for item(g, n)])) if group(g)
+rule many(g) if group(g), len([n for item(g, n)]) > 1
+/* expect {
+  "about": "A name from outside keeps its value in a comprehension.",
+  "rules": ["list.outer"],
+  "at": {"0": {"facts": {"total": [["x", 3], ["y", 5], ["z", 0]], "many": [["x"]]}}}
+} */

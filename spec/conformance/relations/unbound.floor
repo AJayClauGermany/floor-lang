@@ -1,0 +1,7 @@
+fact p(1)
+rule q(x, y) if p(x)
+/* expect {
+  "about": "Each name gets a value from some item.",
+  "rules": ["query.bound"],
+  "error": {"line": 2, "replace": "if p(x)", "with": "if p(x), p(y)"}
+} */

@@ -1,0 +1,8 @@
+fact start(1)
+fn age(s) ! time is now - s
+rule old(s) if start(s), age(s) > 3
+/* expect {
+  "about": "A rule can use 'now', and can't call a function with '! time'.",
+  "rules": ["fn.effects"],
+  "error": {"line": 3, "replace": "age(s) > 3", "with": "now - s > 3"}
+} */

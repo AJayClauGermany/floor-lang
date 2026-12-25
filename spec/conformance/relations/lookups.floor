@@ -1,0 +1,15 @@
+relation price(item key, cents)
+relation stock(item key, qty, shelf)
+relation seat(row key, n key, who)
+fact price("tea", 300), stock("tea", 2, "A"), seat(1, 2, "ben")
+show price["tea"]
+show price["jam"]
+show stock["tea"]
+show seat[1, 2]
+rule cost(i, c) if stock(i, _, _), Some(c) = price[i]
+/* expect {
+  "about": "A lookup is an Option, of a value or of a record of the other columns.",
+  "rules": ["key.lookup"],
+  "at": {"0": {"facts": {"cost": [["tea", 300]]}, "shown": [{"value": {"ctor": "Some", "args": [300]}}, {"value": {"ctor": "None", "args": []}},
+    {"value": {"ctor": "Some", "args": [{"record": {"qty": 2, "shelf": "A"}}]}}, {"value": {"ctor": "Some", "args": ["ben"]}}]}}
+} */

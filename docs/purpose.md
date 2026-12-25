@@ -27,6 +27,8 @@ The definitions stay fixed even as the answers change between ticks. Different m
 
 For example, if Alice and Bob play on different machines, the runtime must still ensure that neither sees the other's next move early. Network arrival order cannot decide the match. These are implementation choices, not claims that the prototype ships a distributed runtime or SQL backend.
 
+**[The specification](../spec/README.md) says this rule by rule**, with cases that any runtime can be tested with. The JavaScript runtime in this repository is where Floor is tried out. A second one, in Rust, is to be for production and to have only what the specification calls stable.
+
 Use [Floor's laws](foundations.md#part-5-laws) as the test: replay the same program with the same inputs at the same ticks. The observable history, including facts, messages, reactions and effects, must agree. The indexes, execution order of independent work and amount of recomputation need not.
 
 ## One model, different questions

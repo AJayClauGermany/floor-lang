@@ -1,0 +1,17 @@
+actor Echo() {
+  pub on say(text) { emit said(text) }
+}
+relation p(x)
+spawn @e is Echo()
+at 1 { insert p(1)  @e <- say("one")  emit from_at(1) }
+at 1 { @e <- say("two") }
+when p(x) { emit now_true(x)  @e <- say("later {x}") }
+/* expect {
+  "about": "In one tick: 'at' blocks, messages, the changes, then 'when'. What 'when' sends arrives in the next.",
+  "rules": ["tick.order", "tick.send", "tick.end", "effect.emit"],
+  "last": 2, "ended": "idle",
+  "at": {
+    "1": {"facts": {"p": [[1]]}, "messages": [{"to": "e", "message": "say", "args": ["one"], "outcome": "handled"}, {"args": ["two"]}],
+      "effects": [["from_at", 1], ["said", "one"], ["said", "two"], ["now_true", 1]]},
+    "2": {"messages": [{"args": ["later 1"]}], "effects": [["said", "later 1"]]}}
+} */

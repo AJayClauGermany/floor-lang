@@ -1,0 +1,13 @@
+relation p(x)
+fact p(1)
+rule q(x) if p(x), x > 1
+test "with another fact" { fact p(2)  expect q(2) }
+test "without one" { without p(1)  expect not p(_) }
+test "in another world" { expect q(3) given { fact p(3) }  expect not q(3) }
+test "as it is" { expect not q(_) }
+/* expect {
+  "about": "A test can change the program for itself.",
+  "rules": ["test.setup", "test.given", "test.apart"],
+  "at": {"0": {"facts": {"q": []}}},
+  "tests": {"with another fact": true, "without one": true, "in another world": true, "as it is": true}
+} */

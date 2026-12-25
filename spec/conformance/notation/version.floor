@@ -1,0 +1,9 @@
+---
+syntax: 4
+---
+show 1 + 1
+/* expect {
+  "about": "Front matter can say which version of Floor a file is in.",
+  "rules": ["file.version"],
+  "at": {"0": {"shown": [{"value": 2}]}}
+} */

@@ -1,0 +1,9 @@
+fact road("a", "b", 1), road("b", "c", 1), road("a", "c", 5), road("c", "a", 1)
+relation trip(to, km: min)
+rule trip("a", 0) if road("a", _, _)
+rule trip(y, d + km) if trip(x, d), road(x, y, km)
+/* expect {
+  "about": "A 'min' column keeps the smallest, also in rules that go round.",
+  "rules": ["key.best"],
+  "at": {"0": {"facts": {"trip": [["a", 0], ["b", 1], ["c", 2]]}}}
+} */

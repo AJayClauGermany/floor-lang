@@ -1,0 +1,8 @@
+fact p(1), p("a")
+show [x for p(x), x > 0]
+show [x for x in [1, 2], x > 0]
+/* expect {
+  "about": "Comparing a number with a text is an error, here in one 'show' and not in the other.",
+  "rules": ["order.same-kind", "fail.report"],
+  "at": {"0": {"rejected": false, "shown": [{"error": true}, {"value": [1, 2]}]}}
+} */

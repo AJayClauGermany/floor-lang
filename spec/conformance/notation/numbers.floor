@@ -1,0 +1,8 @@
+show [3, 2.5, 1e3, 1.5e-3, 1E+2, 007]
+show 3.map(n => n + 1)
+fn map(n, f) is f(n)
+/* expect {
+  "about": "How numbers are written. A point without a digit after it isn't part of the number.",
+  "rules": ["word.number", "prelude.names"],
+  "at": {"0": {"shown": [{"value": [3, 2.5, 1000, 0.0015, 100, 7]}, {"value": 4}]}}
+} */

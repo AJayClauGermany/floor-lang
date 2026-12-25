@@ -1,0 +1,10 @@
+show 2 in [1, 2]
+show "a" in []
+show [1] in [[1], 2]
+fact v("abc"), v([1])
+show ["a" in x for v(x)]
+/* expect {
+  "about": "'in' looks for an element of a list. A text isn't one.",
+  "rules": ["expr.in"],
+  "at": {"0": {"shown": [{"value": true}, {"value": false}, {"value": true}, {"error": true}]}}
+} */

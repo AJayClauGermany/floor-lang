@@ -1,0 +1,9 @@
+fn f([x]) is x
+fact v([1]), v([2, 3])
+show [f(x) for v(x)]
+show [f(x) for v(x), len(x) = 1]
+/* expect {
+  "about": "A call that no clause is for is an error.",
+  "rules": ["fn.clauses"],
+  "at": {"0": {"shown": [{"error": true}, {"value": [1]}]}}
+} */

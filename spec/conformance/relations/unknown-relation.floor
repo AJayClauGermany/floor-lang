@@ -1,0 +1,8 @@
+relation knows(a, b)
+rule p(x) if knows(x, _)
+rule q(x) if hears(x, _)
+/* expect {
+  "about": "A query of a relation that nothing declares is an error.",
+  "rules": ["fact.unknown", "fact.declare", "refuse.before"],
+  "error": {"line": 3, "replace": "hears", "with": "knows"}
+} */

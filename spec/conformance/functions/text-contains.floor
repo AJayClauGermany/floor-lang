@@ -1,0 +1,8 @@
+show [contains("banana", "nan"), contains("banana", "x"), contains("a", ""), contains("", "")]
+show contains("e\u{301}", "e")
+show contains("👩‍👧", "👩")
+/* expect {
+  "about": "A part of a text is made of whole characters.",
+  "rules": ["prelude.text"],
+  "at": {"0": {"shown": [{"value": [true, false, true, true]}, {"value": false}, {"value": false}]}}
+} */

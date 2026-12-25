@@ -1,0 +1,9 @@
+interface Greeter { greet(who) }
+actor Loud(): Greeter {
+  pub on greet() {}
+}
+/* expect {
+  "about": "A class handles each message of its interfaces, with as many arguments.",
+  "rules": ["actor.interface"],
+  "error": {"line": [2, 3], "replace": "greet()", "with": "greet(_)"}
+} */

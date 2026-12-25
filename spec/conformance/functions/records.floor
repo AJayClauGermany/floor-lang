@@ -1,0 +1,15 @@
+let r is {a: 1, b: 2}
+let a is 9
+show {...r, b: 3, c: 4}
+show {a}
+show {...r, a}.a
+show r.b
+type Shape is Rect(w, h) | Dot
+show Rect(2, 3).h
+fact s(Dot), s(Rect(1, 2))
+show [x.w for s(x)]
+/* expect {
+  "about": "Records are copied with changes, and fields of records and constructors read with a point.",
+  "rules": ["expr.record", "expr.field"],
+  "at": {"0": {"shown": [{"value": {"record": {"a": 1, "b": 3, "c": 4}}}, {"value": {"record": {"a": 9}}}, {"value": 9}, {"value": 2}, {"value": 3}, {"error": true}]}}
+} */

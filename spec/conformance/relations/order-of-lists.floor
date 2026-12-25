@@ -1,0 +1,11 @@
+fact p(2, "a"), p(1, "z"), p(1, "b"), p(10, "c")
+let xs is [3, 1, 3]
+show [t for p(n, t)]
+show [x for x in xs]
+show [x * 10 + y for x in [2, 1] for y in [4, 3]]
+show [x * 2 for x in xs if x > 1]
+/* expect {
+  "about": "Rows are in their order, and a list keeps its own, repeats included.",
+  "rules": ["list.rows", "list.keep", "list.nested"],
+  "at": {"0": {"shown": [{"value": ["b", "z", "a", "c"]}, {"value": [3, 1, 3]}, {"value": [24, 23, 14, 13]}, {"value": [6, 6]}]}}
+} */

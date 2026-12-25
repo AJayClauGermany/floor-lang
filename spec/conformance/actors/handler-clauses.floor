@@ -1,0 +1,14 @@
+type Place is Home | Work
+actor A() {
+  state tired is false
+  pub on go(Home) if tired { emit sleep() }
+  pub on go(Home) { emit rest()  tired := true }
+  pub on go(p) if p != Home { emit travel(p) }
+}
+spawn @a is A()
+at 1 { @a <- go(Work)  @a <- go(Home)  @a <- go(Home) }
+/* expect {
+  "about": "The first handler that fits runs, and guards see the state as it is then.",
+  "rules": ["message.clauses", "tick.own"],
+  "at": {"1": {"effects": [["travel", {"ctor": "Work", "args": []}], ["rest"], ["sleep"]]}}
+} */

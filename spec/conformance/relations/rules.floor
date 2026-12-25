@@ -1,0 +1,13 @@
+fact parent("ana", "ben"), parent("ben", "cem"), parent("dov", "cem")
+rule grandparent(a, c) if parent(a, b), parent(b, c)
+rule related(a, b) if parent(a, b)
+rule related(a, b) if parent(b, a)
+rule shout(name ++ "!", len(name) * 2) if parent(name, _)
+/* expect {
+  "about": "A relation has the rows of all its rules, and a head can calculate.",
+  "rules": ["rule.derive"],
+  "at": {"0": {"facts": {
+    "grandparent": [["ana", "cem"]],
+    "related": [["ana", "ben"], ["ben", "ana"], ["ben", "cem"], ["cem", "ben"], ["dov", "cem"], ["cem", "dov"]],
+    "shout": [["ana!", 6], ["ben!", 6], ["dov!", 6]]}}}
+} */

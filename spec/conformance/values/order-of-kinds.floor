@@ -1,0 +1,10 @@
+actor T() {}
+spawn @b is T()
+spawn @a is T()
+fact p({a: 1}), p([1]), p(Some(1)), p(@b), p(@a), p("a"), p(2), p(1), p(true), p(false)
+show [x for p(x)]
+/* expect {
+  "about": "Rows with values of different kinds have an order too, which shows in a list made from them.",
+  "rules": ["order.kinds", "list.rows"],
+  "at": {"0": {"shown": [{"value": [false, true, 1, 2, "a", {"actor": "a"}, {"actor": "b"}, {"ctor": "Some", "args": [1]}, [1], {"record": {"a": 1}}]}]}}
+} */
