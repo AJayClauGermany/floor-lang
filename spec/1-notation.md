@@ -5,9 +5,8 @@ How a program is written is what has changed most in Floor, so nothing here is a
 ## Files
 
 - **[file.text]** A program is Unicode text. Space, tab and the ends of lines separate words and mean nothing else.
-- **[file.comment]** `//` starts a comment that goes to the end of the line, and `/*` one that goes to the next `*/`. Neither starts inside a text.
-- **[file.version]** A file can start with front matter: a line `---`, lines of `key: value`, and another `---`. `syntax: 4` says that the file is in the version described here. Without front matter, a file is in the latest version, which is this one.
-- **[file.limits]** `steps: 50000000` in the front matter raises the limit on calls, and `effects: { … }` says which effects the program's runtime has.
+- **[file.comment]** `//` starts a comment that goes to the end of the line, and `/*` one that goes to the next `*/`. Neither starts inside a text. A program means the same without its comments. A runtime can look into them for what concerns only itself, as JavaScript does for [`// runtime:`](../docs/language.md#comments-for-the-runtime), and another can pass over that.
+- **[file.version]** A file can start with front matter, which is about how to read the rest and nothing else: a line `---`, lines of `key: value`, and another `---`. `syntax: 4` says that the file is in the version described here. Without front matter, a file is in the latest version, which is this one.
 - **[file.looks]** Other values of `syntax:` choose an older version or [another look](../docs/learn.md#other-looks). A runtime that has them turns a file into the same program that this notation would give.
 
 ## Words
@@ -42,8 +41,8 @@ It is a [parsing expression grammar](https://en.wikipedia.org/wiki/Parsing_expre
 Program     <- (Decl ";"*)* End
 
 Decl        <- "pub" !"is" !"=" Definition
-             / "pub" Import                                               # extra
-             / Import                                                     # extra
+             / "pub" Import                                                      # extra
+             / Import                                                            # extra
              / Definition
              / ("never" / "warn") text "if" Query
              / "when" !"(" Query Block
@@ -59,9 +58,9 @@ Definition  <- "record" Name Params
              / "fn" name "(" Parameter,* ")" (":" Type)? Effects? ("if" Or)? Is Expr
              / "let" name (":" Type)? Is Expr
              / "relation" name Is Table !"("
-             / "relation" name Is Table "(" Given,* ")"                   # extra
+             / "relation" name Is Table "(" Given,* ")"                          # extra
              / "relation" name "(" name,* ")" Is Table "(" name,* ")"
-             / "relation" name "(" name,* ")" Is Table "(" Given,* ")"    # extra
+             / "relation" name "(" name,* ")" Is Table "(" Given,* ")"           # extra
              / "relation" name "(" Column,* ")"
              / "fact" Atom,+
              / "rule" Head "if" Query
@@ -69,20 +68,20 @@ Definition  <- "record" Name Params
              / "actor" Name ("(" ActorParam,* ")")? (":" Name,+)? "{" Member;* "}"
 Is          <- "is" / "="
 
-Import      <- "from" Source "use" Use,+                                  # extra
-             / "use" Use,+ "from" Source                                  # extra
-Source      <- text / name                                                # extra
-Use         <- (name / Name) ("as" (name / Name))?                        # extra
+Import      <- "from" Source "use" Use,+                                         # extra
+             / "use" Use,+ "from" Source                                         # extra
+Source      <- text / name                                                       # extra
+Use         <- (name / Name) ("as" (name / Name))?                               # extra
 
 Constructor <- Name Params?
 Params      <- "(" Param,* ")"
 Param       <- name (":" Type)?
 Parameter   <- name ":" Type / Either
 ActorParam  <- "pub" Param / Param
-Column      <- name ":" ("min" / "max") "key"?                            # extra
+Column      <- name ":" ("min" / "max") "key"?                                   # extra
              / name (":" Type)? "key"?
 Table       <- Name "." name / name
-Given       <- Name "." name / Name / name                                # extra
+Given       <- Name "." name / Name / name                                       # extra
 Signature   <- name Params
 Effects     <- "!" Effect,+
 Effect      <- "reads" / "time" / "state" / "writes" / "spawns" / "sends" / "emits"
@@ -95,7 +94,7 @@ Member      <- "pub" (State / Relation / Handler) / State / Relation / Handler
 State       <- "state" name (":" Type)? Is Expr
 Relation    <- "relation" name "(" Column,* ")"
 Handler     <- "on" name ("(" Parameter,* ")")? ("if" Or)? Block
-             / "on" name ("(" Parameter,* ")")? Effects ("if" Or)? Block  # extra
+             / "on" name ("(" Parameter,* ")")? Effects ("if" Or)? Block         # extra
 
 Block       <- "{" Stmt;* "}"
 Stmt        <- "let" name Is "spawn" Name "(" Expr,* ")"
@@ -112,28 +111,28 @@ If          <- "if" Expr Block ("else" (If / Block))?
 StmtArm     <- Either ("if" Or)? "=>" (Block / Stmt)
 
 Query       <- Item ("," Item)*
-Item        <- Plain "given" "{" (Without / Setup);* "}"                  # extra
-             / Plain When "given" "{" (Without / Setup);* "}"             # extra
-             / Plain When                                                 # extra
+Item        <- InExpect Plain "given" "{" (Without / Setup);* "}"                # extra
+             / InExpect Plain When "given" "{" (Without / Setup);* "}"           # extra
+             / InExpect Plain When                                               # extra
              / Plain
 Plain       <- "forall" !"(" Query "{" Query "}"
-             / "forall" !"(" Query "at" (number / text) "{" Query "}"     # extra
-             / "not"? ("prev" / "once") !"(" Postfix
+             / InExpect "forall" !"(" Query "at" (number / text) "{" Query "}"   # extra
+             / "not"? ("prev" / "once") &(name / Name / ref / "self") Postfix
              / Expr
-When        <- !Setup "at" (text / Join)                                  # extra
+When        <- !Setup "at" (text / Join)                                         # extra
 Atom        <- (Table / "now") "(" Expr,* ")" / Subject
 Subject     <- !Name Primary (Suffix &Suffix)* "." name "(" Expr,* ")"
 Head        <- Atom &"if"
-             / name "(" (name ":" Type / Expr),* ")"                      # extra
+             / name "(" (name ":" Type / Expr),* ")"                             # extra
 
 TestItem    <- "expect" ("always" !"(" / "eventually" !"(")? "not"? Query ("at" (number / text) !"{" !(text "{"))? !","
-             / Without                                                    # extra
-             / Setup                                                      # extra
-Without     <- "without" (text / "at" number / Atom,+ !",")               # extra
-Setup       <- "fact" Atom,+ !","                                         # extra
-             / "spawn" ref Is Name "(" Expr,* ")"                         # extra
-             / "at" number text? Block                                    # extra
-             / "at" text Block                                            # extra
+             / Without                                                           # extra
+             / Setup                                                             # extra
+Without     <- "without" (text / "at" number / Atom,+ !",")                      # extra
+Setup       <- "fact" Atom,+ !","                                                # extra
+             / "spawn" ref Is Name "(" Expr,* ")"                                # extra
+             / "at" number text? Block                                           # extra
+             / "at" text Block                                                   # extra
 
 Expr        <- (name / "_") "=>" Expr
              / "(" Pattern,* ")" "=>" Expr
@@ -179,6 +178,7 @@ Pattern     <- "_" / "-"? number / text / ref / "true" / "false"
 ```
 
 - **[grammar.in]** `ExprBeforeIn` is `Expr`, except that `in` isn't a comparison there, unless it is inside brackets. So the `in` of `let xs is [1, 2] in …` ends the value.
+- **[grammar.asked]** `InExpect` takes no words. It fits inside what an `expect` asks, except in the braces after `given`. So only a test can ask `q at 3`.
 - **[grammar.left]** `+ - * / %` and `++` group from the left: `7 - 2 - 1` is `4`.
 - **[grammar.chain]** `a < b <= c` is `a < b and b <= c`, with `b` worked out once.
 - **[grammar.not-equal]** `a != b` is `not a = b`, `a <= b` is `not a > b`, and `a >= b` is `not a < b`.

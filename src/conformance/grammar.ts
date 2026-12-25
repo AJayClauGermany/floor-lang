@@ -77,7 +77,7 @@ export class Grammar {
       const rest = body.trim().replace(/^\/\s*/, ""); // its first lines can be extra, or all of them
       if (rest) this.rules.set(name, this.read(rest));
     }
-    for (const r of this.used) if (!this.rules.has(r) && !["name", "Name", "number", "text", "ref", "End", "ExprBeforeIn"].includes(r)) throw new Error(`the grammar uses ${r}, and doesn't say what it is`);
+    for (const r of this.used) if (!this.rules.has(r) && !["name", "Name", "number", "text", "ref", "End", "ExprBeforeIn", "InExpect"].includes(r)) throw new Error(`the grammar uses ${r}, and doesn't say what it is`);
   }
 
   get names() { return [...this.rules.keys()]; }
@@ -126,29 +126,30 @@ export class Grammar {
     if (rule === "Program") this.reached = 0;
     if (!words) return false;
     const seen = new Map<string, number>();
-    const named = (name: string, i: number, noIn: boolean): number => {
+    const named = (name: string, i: number, noIn: boolean, asked: boolean): number => {
       const w = words[i];
       if (name === "End") return w.kind === "end" ? i : -1;
-      if (name === "ExprBeforeIn") return named("Expr", i, true);
+      if (name === "ExprBeforeIn") return named("Expr", i, true, asked);
+      if (name === "InExpect") return asked ? i : -1;
       if (name === "text") return w.kind === "text" && w.inside!.every((e) => this.accepts(e, "Expr")) ? i + 1 : -1;
       if (["name", "Name", "number", "ref"].includes(name)) return w.kind === name && !RESERVED.has(w.text) ? i + 1 : -1;
-      const id = `${name} ${i} ${noIn}`;
+      const id = `${name} ${i} ${noIn} ${asked}`;
       const known = seen.get(id);
       if (known !== undefined) return known;
-      const end = match(this.rules.get(name)!, i, noIn);
+      const end = match(this.rules.get(name)!, i, noIn, asked);
       seen.set(id, end);
       return end;
     };
-    /** The place after `p` from `i`, or -1. `noIn`: `in` isn't a comparison here. */
-    const match = (p: Peg, i: number, noIn: boolean): number => {
+    /** The place after `p` from `i`, or -1. `noIn`: `in` isn't a comparison here. `asked`: this is what a test asks. */
+    const match = (p: Peg, i: number, noIn: boolean, asked: boolean): number => {
       switch (p.k) {
         case "word":
           if (rule === "Program") this.reached = Math.max(this.reached, words[i].at);
           return words[i].text === p.text && words[i].kind !== "text" && !(p.text === "in" && noIn) ? i + 1 : -1;
-        case "ref": return named(p.name, i, noIn);
-        case "look": return (match(p.of, i, noIn) >= 0) === p.is ? i : -1;
-        case "touch": return i > 0 && words[i - 1].end === words[i].at ? match(p.of, i, noIn) : -1;
-        case "or": for (const x of p.of) { const end = match(x, i, noIn); if (end >= 0) return end; } return -1;
+        case "ref": return named(p.name, i, noIn, asked);
+        case "look": return (match(p.of, i, noIn, asked) >= 0) === p.is ? i : -1;
+        case "touch": return i > 0 && words[i - 1].end === words[i].at ? match(p.of, i, noIn, asked) : -1;
+        case "or": for (const x of p.of) { const end = match(x, i, noIn, asked); if (end >= 0) return end; } return -1;
         case "seq": {
           // inside brackets `in` is a comparison again, and the word after a bracketed value isn't
           const open: boolean[] = [];
@@ -156,8 +157,9 @@ export class Grammar {
             const bracket = x.k === "word" ? x.text : x.k === "touch" && x.of.k === "word" ? x.of.text : "";
             if (/^[)\]}]$/.test(bracket)) noIn = open.pop() ?? noIn;
             // the `in` of a `let` ends its value, whatever it is in itself
-            i = x.k === "word" && x.text === "in" && p.of.some((y) => y.k === "ref" && y.name === "ExprBeforeIn") ? match(x, i, false) : match(x, i, noIn);
+            i = x.k === "word" && x.text === "in" && p.of.some((y) => y.k === "ref" && y.name === "ExprBeforeIn") ? match(x, i, false, asked) : match(x, i, noIn, asked);
             if (i < 0) return -1;
+            if (x.k === "word" && (x.text === "expect" || x.text === "given")) asked = x.text === "expect";
             if (/^[([{]$/.test(bracket)) { open.push(noIn); noIn = false; }
           }
           return i;
@@ -167,7 +169,7 @@ export class Grammar {
           const seps = () => { if (p.by === ";") while (words[i].text === ";" || words[i].text === ",") i++; };
           for (seps(); n < p.max; n++) {
             const from = n && p.by === "," ? (words[i].text === "," ? i + 1 : -1) : i;
-            const end = from < 0 ? -1 : match(p.of, from, noIn);
+            const end = from < 0 ? -1 : match(p.of, from, noIn, asked);
             if (end < 0 || end === i) break;
             i = end;
             seps();
@@ -177,7 +179,7 @@ export class Grammar {
         }
       }
     };
-    const end = named(rule, 0, false);
+    const end = named(rule, 0, false, false);
     return end >= 0 && words[end].kind === "end";
   }
 }

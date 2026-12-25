@@ -367,13 +367,12 @@ A file can start with *front matter*: a few lines between two `---` lines that s
 ```floor
 ---
 syntax: 4             # the version this file is written in
-steps: 50000000       # more room for loops
 ---
 show 42
 ```
 
 - **`syntax`** is a [version of Floor](#versions), or one of its [other looks](#other-looks).
-- **`effects:`** names the [effects of the runtime](language.md#what-a-runtime-offers) the program is for, and **`steps:`** gives it [more room for loops](language.md#loops).
+- It is only about the notation. What a program needs of its runtime, such as more room for loops, goes in [a comment](language.md#comments-for-the-runtime).
 - It has `#` comments and `key: value` lines, with values bare or quoted. It must be the very first thing in the file. Errors in it point at its own lines, and the program's line numbers are the file's.
 
 ### Versions

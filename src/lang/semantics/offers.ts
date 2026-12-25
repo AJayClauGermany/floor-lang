@@ -4,12 +4,10 @@
 // else is an error before the program runs, whether it is a typo or something this runtime
 // can't do.
 //
-// A program for another runtime names that one's effects in its front matter, so the tools
+// A program for another runtime names that one's effects in a comment at its top, so the tools
 // that only show effects (the command line, the editor, the playground) know them too:
 //
-//   ---
-//   effects: heater(room, power), notify(text)
-//   ---
+//   // runtime: effects heater(room, power), notify(text)
 
 import { FloorError } from "../core/errors.ts";
 import type { Annotations, Decl, Program, Stmt } from "../core/model.ts";
@@ -43,7 +41,7 @@ export function checkOffers(code: Decl[] | Stmt[], offers: ReadonlyMap<string, O
     const o = offers.get(s.name);
     if (!o) {
       const close = near(s.name, names);
-      out.push(new FloorError(`This runtime has no effect '${s.name}'${close || `. ${has}`}${listed && !close ? `. If the program is for a runtime that does, name it in the front matter, effects: ${s.name}` : ""}`, s.loc, "check"));
+      out.push(new FloorError(`This runtime has no effect '${s.name}'${close || `. ${has}`}${listed && !close ? `. If the program is for a runtime that does, name it in a comment at the top, runtime: effects ${s.name}` : ""}`, s.loc, "check"));
     } else if (o.params && o.params.length !== s.args.length) {
       out.push(new FloorError(`${o.name}(${o.params.join(", ")}) takes ${o.params.length} argument${o.params.length === 1 ? "" : "s"} but got ${s.args.length}`, s.loc, "check"));
     }

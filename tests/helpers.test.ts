@@ -120,10 +120,8 @@ fn deep(n) is if n = 0 then 0 else 1 + deep(n - 1)
     const told = (src: string, stepLimit?: number) => { try { return show(Floor.start(src, { stepLimit }).evalExpr("count(5000, 0)")); } catch (e) { return (e as Error).message; } };
     expect(told(LOOPS)).toBe("5000");
     expect(told(LOOPS, 5000)).toMatch(/^count was stopped after 5,000 calls: does something in it call itself forever/);
-    expect(told(`---\nsteps: 1_000\n---\n${LOOPS}`)).toMatch(/^count was stopped after 1,000 calls/);
-    expect(told(`---\nsteps: 1_000\n---\n${LOOPS}`, 1e6)).toBe("5000");
-    expect(problems("---\nsteps: many\n---\nshow 1")).toMatch(/'steps' is how many calls one call may make/);
-    expect(convert("---\nsteps: 1000\n---\nshow 1", new Syntax(), new Syntax(preset("python")))).toContain("steps: 1000\n---");
+    expect(told(`// runtime: steps 1_000\n${LOOPS}`)).toMatch(/^count was stopped after 1,000 calls/);
+    expect(told(`// runtime: steps 1_000\n${LOOPS}`, 1e6)).toBe("5000");
   });
   it("gives the next call a new allowance, so one that loops stops nothing else", () => {
     const rt = Floor.start(`${LOOPS}actor A() { pub relation done(x)  pub on a() { insert done(forever(1)) }  pub on b() { insert done(count(500, 0)) } }\nspawn @a is A()`, { stepLimit: 1000 });

@@ -1,6 +1,5 @@
----
-effects: heater(room: String, power: Power), notify(text: String)
----
+// runtime: effects heater(room: String, power: Power), notify(text: String)
+//
 // Embedding: a program whose time comes from its host.
 //
 // Nothing here says when anything happens: there are no at blocks. The host

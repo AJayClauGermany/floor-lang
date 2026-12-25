@@ -102,6 +102,39 @@ q(x) if p(x)
   });
 });
 
+describe("what a program says of its runtime", () => {
+  const warnings = (src: string) => compile(src).warnings.map((w) => w.describe());
+  const steps = (src: string) => compile(src).steps;
+
+  it("is in the comments at its top, in every notation", () => {
+    expect(steps("// Counts far.\n\n// runtime: steps 50_000_000\nshow 1")).toBe(5e7);
+    expect(steps("/* two\n lines */ /* runtime: steps 7 */\nshow 1")).toBe(7);
+    expect(steps("---\nsyntax: 4\n---\r\n// runtime: steps 7\r\nshow 1")).toBe(7);
+    expect(steps("show 1")).toBeUndefined();
+    for (const p of PRESETS) {
+      const text = convert("// runtime: steps 7\nshow 1", DEFAULT_SYNTAX, new Syntax(p.options), { frontMatter: true });
+      expect(steps(text), p.id).toBe(7);
+    }
+  });
+
+  it("is a comment: a mistake is a warning, where it is", () => {
+    expect(warnings("// runtime: steps 7\n// runtime: effects heater(room)\nshow 1")).toEqual([]);
+    expect(warnings("---\nsyntax: 4\n---\n  // runtime: steps many\nshow 1")).toEqual([expect.stringMatching(/^4:6: 'steps' is how many calls one call may make/)]);
+    expect(warnings("// runtime: steps 7\n// runtime: steps 8\nshow 1")).toEqual([expect.stringMatching(/^2:4: 'steps' is given twice, and the first one counts/)]);
+    expect(warnings("// runtime: step 7\nshow 1")).toEqual([expect.stringMatching(/^1:4: A comment can't set 'step'. Did you mean steps\?/)]);
+    expect(warnings("// runtime: effects\nshow 1")).toEqual([expect.stringMatching(/^1:4: Name the effects/)]);
+    expect(warnings("// runtime: effects heater(1)\nshow 1")).toEqual([expect.stringMatching(/^1:4: 'heater\(1\)' doesn't name an effect/)]);
+    expect(warnings("show 1\n// runtime: steps 7\nshow 2")).toEqual([expect.stringMatching(/^2:4: This is only read above the program's first line/)]);
+    // and any other comment is only that
+    expect(warnings("// runtime: 3 seconds\n// runtime: about a day\n// The runtime: steps are free\nshow 1")).toEqual([]);
+  });
+
+  it("isn't front matter any more, which says where it went", () => {
+    expect(errors("---\nsyntax: 4\nsteps: 500\n---\nshow 1")).toEqual([expect.stringMatching(/^3:1: 'steps' is about the runtime.*runtime: steps 500$/)]);
+    expect(errors("---\neffects: heater(room)\n---\nshow 1")).toEqual([expect.stringMatching(/runtime: effects heater\(room\)$/)]);
+  });
+});
+
 describe("writing front matter", () => {
   it("names the nearest preset, then what differs from it", () => {
     expect(frontMatterFor(new Syntax(preset("python")))).toBe("---\nsyntax: python\n---\n");

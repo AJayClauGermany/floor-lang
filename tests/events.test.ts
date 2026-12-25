@@ -53,15 +53,17 @@ spawn @hall is Room(20)`;
     expect(problems(() => compile(SRC, { effects: ["print", "heater(1)"] }))).toMatch(/doesn't name an effect/);
   });
 
-  it("are print for a tool, and what the front matter names", () => {
+  it("are print for a tool, and what a comment names", () => {
     expect(problems(() => compile(`emit_ = 1`.replace("emit_ = 1", 'when now(1) { emit prnt("x") }'), { effects: "listed" }))).toBe("1: This runtime has no effect 'prnt'. Did you mean print?");
-    expect(problems(() => compile(SRC, { effects: "listed" }))).toMatch(/It has print. If the program is for a runtime that does, name it in the front matter, effects: heater/);
-    const fm = `---\neffects: heater(power, by), notify(text)\n---\n`;
-    expect(problems(() => compile(fm + SRC))).toBe("");
-    expect(problems(() => compile(fm + SRC.replace("heater", "haeter")))).toMatch(/no effect 'haeter'. Did you mean heater/);
+    expect(problems(() => compile(SRC, { effects: "listed" }))).toMatch(/It has print. If the program is for a runtime that does, name it in a comment at the top, runtime: effects heater/);
+    const fm = `// A greenhouse.\n// runtime: effects heater(power, by)\n\n// runtime: effects notify(text)\n`;
+    expect(problems(() => compile(fm + SRC, { effects: "listed" }))).toBe("");
+    expect(problems(() => compile(fm + SRC.replace("heater", "haeter"), { effects: "listed" }))).toMatch(/no effect 'haeter'. Did you mean heater/);
     // a runtime's word goes first: what a file would like doesn't make it so
     expect(problems(() => compile(fm + SRC, { effects: ["print"] }))).toMatch(/no effect 'heater'. It has print/);
-    expect(problems(() => compile("---\neffects:\n---\nshow 1"))).toMatch(/Name the effects of the runtime/);
+    expect(problems(() => compile("// runtime: effects notify(text)\n" + SRC))).toMatch(/no effect 'heater'. It has print and notify/);
+    // one that can't be read is a warning, and comes with the errors it leads to
+    expect(problems(() => compile("// runtime: effects heater(1)\n" + SRC, { effects: "listed" }))).toMatch(/^1: 'heater\(1\)' doesn't name an effect.*\n3: This runtime has no effect 'heater'/);
   });
 
   it("are all there is for input too", () => {

@@ -172,7 +172,7 @@ export interface CheckOptions {
   most?: number;
   /** The effects the runtime offers (offers.ts), if it says. */
   offers?: ReadonlyMap<string, Offer>;
-  /** They are only a tool's, which shows any effect: a program can name more in its front matter. */
+  /** They are only a tool's, which shows any effect: a program can name more in a comment. */
   listed?: boolean;
   /** This is a program as one of its tests sees it (worlds.ts): `without` leaves out some of its facts. */
   inTest?: {
@@ -197,7 +197,7 @@ export interface CompiledProgram {
   shown: Map<Loc, BodyItem>;
   /** The notation the program was written in: parses console input, prints display text, spells messages. */
   frontend: Frontend | null;
-  /** How many calls one call may make, if the program's front matter says (see RuntimeOptions.stepLimit). */
+  /** How many calls one call may make, if a comment in the program says (see RuntimeOptions.stepLimit). */
   steps?: number;
   interp: Interp;
   rels: Map<string, RelInfo>;

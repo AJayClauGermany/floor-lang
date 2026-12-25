@@ -1,0 +1,9 @@
+// runtime: steps 50000000
+// runtime: effects heater(room, power)
+// runtime: nonsense, which is no reason to refuse a program
+show 1 + 1
+/* expect {
+  "about": "A comment can be for a runtime, and the program is the same without it.",
+  "rules": ["file.comment"],
+  "at": {"0": {"shown": [{"value": 2}]}}
+} */

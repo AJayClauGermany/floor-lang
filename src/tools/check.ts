@@ -6,6 +6,7 @@
 // Floor code, though none of the program's effects reach a host. A program that computes
 // for ever makes this wait for ever. The language server therefore does it in a worker.
 
+import { settingsOf } from "../lang/semantics/settings.ts";
 import { columnTypes, compileModel, CompileErrors, FloorError, printType, resolvePath, runTests, type CompiledProgram, type Loc, type Program, type ReadFile, type Syntax } from "../lang/index.ts";
 import { columnIn, isMarkdown, sourcesIn, type FloorSource } from "./literate.ts";
 import { parseAll } from "./parse.ts";
@@ -52,7 +53,7 @@ export interface CheckFileOptions {
   syntax?: Syntax;
   /** Libraries in scope without an import (default: what the JavaScript runtime has). */
   env?: readonly string[];
-  /** What the runtime it is for offers (default: `print`, and what its front matter names). */
+  /** What the runtime it is for offers (default: `print`, and what its comments name). */
   effects?: readonly string[];
   /** The tick limit of each test run (default 200). */
   maxTicks?: number;
@@ -94,7 +95,7 @@ function compileAndTest(source: FloorSource, path: string | undefined, opts: Che
   if (parsed.errors.length) { for (const e of parsed.errors) add("error", e); return done(); }
   let prog: CompiledProgram;
   try {
-    prog = compileModel(ast, { syntax: source.syntax, file: path, read: opts.read, env: opts.env, effects: opts.effects ?? "listed", needs: source.needs });
+    prog = compileModel(ast, { syntax: source.syntax, file: path, read: opts.read, env: opts.env, effects: opts.effects ?? "listed", needs: settingsOf(source.text, source.syntax) });
   } catch (e) {
     if (e instanceof CompileErrors) { for (const x of e.errors) add("error", x); return done(); }
     if (e instanceof FloorError) { add("error", e); return done(); }

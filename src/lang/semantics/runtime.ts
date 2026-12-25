@@ -133,8 +133,8 @@ export interface RuntimeOptions {
   /**
    * How many calls one function call in a rule, a handler or a query may make before it is
    * stopped, those it makes in turn included (default 10,000,000). It is what stops a
-   * function that never ends. The program can say how many it needs in its front matter
-   * (`steps: 50000000`); what the host says goes first.
+   * function that never ends. The program can say how many it needs in a comment
+   * (`// runtime: steps 50000000`); what the host says goes first.
    */
   stepLimit?: number;
   /**

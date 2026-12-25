@@ -24,6 +24,7 @@ import { runTests, type TestOptions, type TestResult } from "./semantics/testing
 import { FloorError } from "./core/errors.ts";
 import type { Program } from "./core/model.ts";
 import { DEFAULT_SYNTAX, Syntax, readSource, type FrontMatter } from "./syntax/index.ts";
+import { settingsOf, type Settings } from "./semantics/settings.ts";
 import { JS_EFFECTS, readOffer, splitOffers, type Offer } from "./semantics/offers.ts";
 export { JS_EFFECTS } from "./semantics/offers.ts";
 import { link, type ReadFile } from "./modules.ts";
@@ -91,12 +92,12 @@ export interface CompileOptions {
    * The effects the runtime offers: anything else a program emits is an error. A list of
    * them, with what each is given if you like (`["print(text)", "heater(room: String, power)"]`),
    * or the runtime's handlers, by name. `"listed"` is for a tool that only shows effects:
-   * `print`, and those the front matter names. Without it, those if the front matter names
+   * `print`, and those that the program's comments name. Without it, those if the comments name
    * any, and otherwise nothing is checked: a host that takes every effect can't miss one.
    */
   effects?: readonly string[] | Readonly<Record<string, unknown>> | "listed";
-  /** What the front matter says of the program's runtime. `compile` reads it. */
-  needs?: { effects?: string; steps?: number };
+  /** What the program's comments say of its runtime (semantics/settings.ts). `compile` reads it. */
+  needs?: Settings;
   /** For tests: how many facts are too many to list (default: MAX_FACTS; see semantics/demand.ts). */
   most?: number;
 }
@@ -107,7 +108,7 @@ export function compile(src: string, opts: CompileOptions = {}): CompiledProgram
   try {
     const read = readSource(src, opts.syntax ?? DEFAULT_SYNTAX);
     syntax = read.syntax;
-    needs = read.frontMatter ?? undefined;
+    needs = settingsOf(read.body, syntax);
     ast = syntax.parse(read.body);
   } catch (e) {
     if (e instanceof FloorError) throw new CompileErrors([e]);
@@ -127,23 +128,33 @@ export function compileModel(ast: Program, opts: CompileOptions = {}): CompiledP
   if (errors.length) throw new CompileErrors(errors);
   // an imported file's private names, dice/helper, are not how it writes them
   const tidy = (e: FloorError) => { if (e.loc?.file) e.message = linked.clean(e.message); return e; };
+  const about = [...(opts.needs?.problems ?? [])]; // what is wrong in the comments about the runtime
   try {
-    const listed = opts.effects === "listed" || (opts.effects === undefined && !!opts.needs?.effects);
-    const texts = listed ? [...JS_EFFECTS, ...splitOffers(opts.needs?.effects ?? "")]
-      : opts.effects && opts.effects !== "listed" ? (Array.isArray(opts.effects) ? opts.effects as string[] : Object.keys(opts.effects)) : undefined;
+    const listed = opts.effects === "listed" || (opts.effects === undefined && !!opts.needs?.effects.length);
+    const texts = listed ? JS_EFFECTS : opts.effects && opts.effects !== "listed" ? (Array.isArray(opts.effects) ? opts.effects as string[] : Object.keys(opts.effects)) : undefined;
     let offers: Map<string, Offer> | undefined;
     try {
       offers = texts && new Map(texts.map((t) => readOffer(t, parse)).map((o) => [o.name, o]));
     } catch (e) { throw e instanceof FloorError ? new CompileErrors([e]) : e; }
+    for (const { text, loc } of opts.needs?.effects ?? []) for (const t of splitOffers(text)) {
+      try {
+        const o = readOffer(t, parse);
+        if (listed) offers!.set(o.name, o);
+      } catch (e) {
+        if (!(e instanceof FloorError)) throw e;
+        about.push(new FloorError(e.message, loc, "check"));
+      }
+    }
     const prog = compileProgram(linked.ast, syntax, { offers, listed, library: linked.library, builtins: linked.builtins, offer: linked.offer, most: opts.most });
     prog.warnings.forEach(tidy);
+    prog.warnings.unshift(...about);
     prog.hints.forEach(tidy);
     if (opts.needs?.steps !== undefined) prog.steps = opts.needs.steps;
     return prog;
   } catch (e) {
     if (!(e instanceof CompileErrors)) throw e;
     for (const err of e.errors) tidy(err);
-    throw new CompileErrors(e.errors);
+    throw new CompileErrors([...about, ...e.errors]); // it may be why there is an error
   }
 }
 

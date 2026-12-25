@@ -2,7 +2,7 @@
 
 Everything about Floor that is left to decide, in one place. **[A second runtime](#before-a-second-runtime) waits for the ones about it.** The others can wait, and most of them should: each question has a **suggestion**, and some name what they wait for. Sizes are S, M and L.
 
-The reasons are behind the links. When a question is answered, the decision goes there and the question leaves this list. The answers so far are in the roadmap's [decisions](relation-roadmap.md#decisions), the last ones in [28](relation-roadmap.md#28-words-from-mathematics) and [29](relation-roadmap.md#29-what-javascript-had-decided).
+The reasons are behind the links. When a question is answered, the decision goes there and the question leaves this list. The answers so far are in the roadmap's [decisions](relation-roadmap.md#decisions), the last ones in [29](relation-roadmap.md#29-what-javascript-had-decided) and [30](relation-roadmap.md#30-front-matter-is-about-the-notation).
 
 All that the [five examples](core.md#what-the-examples-lack) lacked is there: [actors with tables](language.md#who-may-change-what), tests with [a setup of their own](language.md#a-setup-of-its-own) that can [try many worlds](language.md#other-worlds), and [functions in rows](language.md#functions-in-rows).
 
@@ -28,17 +28,17 @@ All that the [five examples](core.md#what-the-examples-lack) lacked is there: [a
 
 ### Before a second runtime
 
-[The specification](../spec/README.md) is the first description of Floor that isn't about its JavaScript runtime. What JavaScript had decided without anyone noticing is settled, in [decision 29](relation-roadmap.md#29-what-javascript-had-decided). These are left:
+[The specification](../spec/README.md) is the first description of Floor that isn't about its JavaScript runtime. What JavaScript had decided without anyone noticing is settled, in [decision 29](relation-roadmap.md#29-what-javascript-had-decided). One thing is left:
 
 | | What | Suggestion | Size |
 |---|---|---|---|
 | 16 | **What is stable?** Nothing yet. 77 rules are [candidates](../spec/README.md#rules): they look settled, and nobody has gone through them one by one | A chapter at a time, starting with [values](../spec/2-values.md), as the others build on it | M |
-| 17 | **Is front matter part of the language?** `---`, `syntax: 4`, `steps: …` and `effects: …` are read as Floor today. They could also be a comment that a runtime looks into | Split it. The version is about the file, and has to be known before the rest can be read. The limit and the effects are about one run or one runtime, so they could go into a comment, or to the host | S |
 
 ## Not questions
 
 Work that needs no decision, only a reason to do it. None of it changes what a program does:
 
+- `npm run component` fails: the engine it builds with has no `Intl`, which [taking text apart](../src/lang/core/text.ts) needs.
 - `None.map(f)` is read as a field of a class called `None`. It has to be written `(None).map(f)`.
 - The remaining built-ins in [compiled functions](embedding.md#what-isnt-covered-yet). They run in the interpreter today.
 - [Updating](logics.md#what-to-do-next-cheapest-first) a group with undefined facts instead of recomputing it, and less work on [removals from dense graphs](design.md#open-questions-and-next-steps).

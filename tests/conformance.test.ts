@@ -27,7 +27,7 @@ describe("the JavaScript runtime conforms", () => {
 
 describe("the suite", () => {
   /** What a case can't show: options of the host, other notations, and an error that only JavaScript's types find. */
-  const UNTESTED = new Set(["file.limits", "file.looks", "effect.offered", "refuse.annotations"]);
+  const UNTESTED = new Set(["file.looks", "effect.offered", "refuse.annotations"]);
   it("has a case for every rule that isn't open, and one for a candidate that is about nothing less settled", () => {
     const covers = (r: { id: string; status: string }) => suite.cases.some((c) => c.expected.rules.includes(r.id) && (c.level === r.status || c.level === "stable"));
     const missing = [...suite.rules.values()].filter((r) => r.status !== "open" && !r.id.startsWith("law.") && !UNTESTED.has(r.id) && !covers(r));
