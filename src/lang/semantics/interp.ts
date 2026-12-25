@@ -490,19 +490,19 @@ export class Interp {
         return items;
       }
       case "record": {
-        let base: Record<string, Value> = {};
+        const fields = new Map<string, Value>();
         if (e.spread) {
           const s = this.eval(e.spread, env, ctx);
           if (!(s instanceof Rec)) throw new FloorError(`${this.q("spread")} in a record expects a record but got ${show(s)}`, e.spread.loc);
-          base = { ...s.fields };
+          for (const [k, v] of Object.entries(s.fields)) fields.set(k, v);
         }
-        for (const f of e.fields) base[f.name] = this.eval(f.value, env, ctx);
-        return new Rec(base);
+        for (const f of e.fields) fields.set(f.name, this.eval(f.value, env, ctx));
+        return new Rec(Object.fromEntries(fields)); // unlike an assignment, this takes any name, `__proto__` too
       }
       case "field": {
         const o = this.eval(e.obj, env, ctx);
         if (o instanceof Rec) {
-          if (!(e.name in o.fields)) throw new FloorError(`Record ${show(o)} has no field '${e.name}'`, e.loc);
+          if (!Object.hasOwn(o.fields, e.name)) throw new FloorError(`Record ${show(o)} has no field '${e.name}'`, e.loc);
           return o.fields[e.name];
         }
         if (o instanceof Ctor) {

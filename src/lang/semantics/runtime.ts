@@ -293,7 +293,7 @@ export class Runtime {
       for (const r of p.rels.values()) if (r.kind === "derived") this.derived.set(r.name, new TupleSet(r.arity));
     }
     this.tick = 0;
-    const violations = errors.length ? [] : [...this.keyViolations(this.derived, changes), ...this.runChecks(this.view(), this.derived, this.viewErrors, errors)];
+    const violations = errors.length ? [] : [...this.keyViolations(this.derived, changes), ...this.runChecks(0, this.view(), this.derived, this.viewErrors, errors)];
     const effects: Effect[] = [];
     const failure = errors.find(blocks) ?? (work.spent ? errors[errors.length - 1] : undefined);
     this.allow();
@@ -515,7 +515,7 @@ export class Runtime {
     if (attempt) {
       this.prog = attempt.prog;
       const failed = errors.length;
-      violations = [...this.keyViolations(attempt.derived, attempt.changes), ...this.runChecks(this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, errors)];
+      violations = [...this.keyViolations(attempt.derived, attempt.changes), ...this.runChecks(t, this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, errors)];
       if (violations.some((v) => v.level === "never")) rejected = true;
       // a `never` check that fails can't say that nothing is wrong
       for (const e of errors.slice(failed)) if (blocks(e) || work.spent) { rejected = true; e.message += ROLLED_BACK; }
@@ -530,7 +530,7 @@ export class Runtime {
       attempt = this.commit(t, buf, new Map(), again);
       if (!attempt) return this.stop(t, labels, messages, failedViolations, errors, work.tried);
       this.prog = attempt.prog;
-      violations = [...failedViolations, ...this.runChecks(this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, again).filter((v) => v.level === "warn")];
+      violations = [...failedViolations, ...this.runChecks(t, this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, again).filter((v) => v.level === "warn")];
       // what still fails without the tick's changes, once
       for (const e of again) if (!errors.some((x) => x.loc === e.loc && x.from === e.from)) errors.push(e);
       rejected = true;
@@ -700,16 +700,16 @@ export class Runtime {
     return out;
   }
 
-  private runChecks(db: DbView, derived: ReadonlyMap<string, TupleSet>, viewErrors: ReadonlyMap<string, FloorError>, errors: TickRecord["errors"]): Violation[] {
+  private runChecks(now: number, db: DbView, derived: ReadonlyMap<string, TupleSet>, viewErrors: ReadonlyMap<string, FloorError>, errors: TickRecord["errors"]): Violation[] {
     const out: Violation[] = [];
     for (const c of this.prog.checks) {
       try {
-        const sols = this.answers(c, db, derived, viewErrors, { db });
+        const sols = this.answers(c, db, derived, viewErrors, { db, now });
         for (const s of sols) {
           const bindings: [string, Value][] = c.plan.locals.map((n) => [n, s.get(n)!]);
           let message: string;
           try {
-            message = display(this.interp.eval(c.message, s, { db }));
+            message = display(this.interp.eval(c.message, s, { db, now }));
           } catch (e) {
             if (!(e instanceof FloorError)) throw e;
             message = `${c.text} (${e.message})`;

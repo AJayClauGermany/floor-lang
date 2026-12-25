@@ -202,10 +202,10 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
   ["get", [2, 3], ([r, k, d]) => {
     const f = rec(r, "get").fields;
     const name = str(k, "get");
-    if (name in f) return f[name];
+    if (Object.hasOwn(f, name)) return f[name];
     return d === undefined ? fail(`get: record ${show(r)} has no field '${name}'`) : d;
   }],
-  ["has", 2, ([r, k]) => str(k, "has") in rec(r, "has").fields],
+  ["has", 2, ([r, k]) => Object.hasOwn(rec(r, "has").fields, str(k, "has"))],
   // options and results
   ["getOr", 2, ([o, d]) => (!(o instanceof Ctor && o.name in BUILTIN_CTORS) ? fail(`getOr expects an Option or a Result, got ${show(o)}`) : o.name === "Some" || o.name === "Ok" ? o.args[0] : d)],
   ["or_error", 2, ([o, e]) => {

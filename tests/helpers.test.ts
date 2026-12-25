@@ -135,3 +135,9 @@ fn deep(n) is if n = 0 then 0 else 1 + deep(n - 1)
     expect(() => Floor.run(LOOPS).evalExpr("deep(100000)")).toThrow(/Recursion too deep in deep: .* pass the result so far along as an argument/);
   });
 });
+
+it("looks up only the fields a record was given", () => {
+  expect(value('[{a: 1}.has("a"), {a: 1}.has("toString"), {__proto__: 1}.has("__proto__")]')).toBe("[true, false, true]");
+  expect(value('{a: 1}.get("valueOf", "none")')).toBe('"none"');
+  expect(value("{...{__proto__: 1}, b: 2}.keys()")).toBe('["__proto__", "b"]');
+});
