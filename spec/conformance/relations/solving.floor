@@ -1,0 +1,7 @@
+fn square(x) is x * x
+show square(x) = 16
+/* expect {
+  "about": "An equation can be solved for a name inside an expression.",
+  "rules": ["query.solve"],
+  "at": {"0": {"shown": [{"rows": [[-4], [4]]}]}}
+} */

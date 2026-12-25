@@ -1,0 +1,8 @@
+fact friend("ana", "ben"), friend("ana", "cem"), friend("dov", "ben"), person("ana"), person("dov"), person("eva")
+fact knows("ben", "secret")
+rule all_know(p) if person(p), forall friend(p, f) { knows(f, "secret") }
+/* expect {
+  "about": "'forall' holds if every answer does, and if there is none.",
+  "rules": ["query.forall"],
+  "at": {"0": {"facts": {"all_know": [["dov"], ["eva"]]}}}
+} */

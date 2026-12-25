@@ -1,0 +1,8 @@
+fact p(1)
+show p(x)
+show p(x) at x
+/* expect {
+  "about": "Only what a test expects can say when. A query of the program is about the tick it is asked in.",
+  "rules": ["grammar.asked"],
+  "error": {"line": 3, "replace": " at x", "with": ""}
+} */

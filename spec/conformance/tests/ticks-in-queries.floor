@@ -1,0 +1,11 @@
+relation asked(q)
+relation told(q)
+at 1 { insert asked("a") }
+at 3 { insert told("a") }
+test "in time" { expect forall asked(q) at t { told(q) at u, u <= t + 2 } }
+test "too late" { expect forall asked(q) at t { told(q) at u, u <= t + 1 } }
+/* expect {
+  "about": "A query in a test can compare ticks.",
+  "rules": ["test.when"],
+  "tests": {"in time": true, "too late": false}
+} */

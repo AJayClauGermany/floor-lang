@@ -1,0 +1,12 @@
+actor Person(name) {
+  state mood is "calm"
+  pub state age is 3
+}
+spawn @ana is Person("Ana")
+show Person.age(p, a)
+show Person.mood(p, m)
+/* expect {
+  "about": "What isn't 'pub' can't be read from outside.",
+  "rules": ["actor.private"],
+  "error": {"line": 7, "replace": "  state mood", "with": "  pub state mood"}
+} */

@@ -246,7 +246,7 @@ Asked after [74 exercises](exercism.md), and all built. Each is described in the
 |---|---|
 | How is text taken apart? | By helpers with names (`chars digit replace repeat pad_left pad_right`), in the characters a reader sees. A letter with its accent is one. How a runtime does that is its own business. It follows Unicode's tables, so two hosts with different versions can disagree about a new emoji. |
 | One form for failure | `Result(T, E)`, with `Ok` and `Error`. `map` and `and_then` work for it and for `Option`. |
-| Loops | Recursion stays the only one. A tail call is free. What stops a runaway loop is a number of calls, set by the host, or by `steps:` in the front matter. |
+| Loops | Recursion stays the only one. A tail call is free. What stops a runaway loop is a number of calls, set by the host, or by the program in [a comment](#30-front-matter-is-about-the-notation). |
 | Whole numbers | `div(a, b)` rounds down, and `%` goes with it: `-7 % 3` is `2`. It was `-1`. |
 | Two messages that both pass one check | A warning. A handler that looks up a row and inserts one with the same key is told to keep it in the actor's state. |
 | Small notation | `numbered` and `windows`; either patterns; constants; patterns in lambdas; `[Number, String]` for a pair; `1e3`, `\r`, `\u{…}`; `forall [i, x] in …`; constructors in declared order; `now` in rules; `pub from … use`; Floor's own `log` and `exp`. |
@@ -258,7 +258,7 @@ Asked after [74 exercises](exercism.md), and all built. Each is described in the
 
 - **Not declared in the program.** A declaration there would say what the program hopes for. The runtime knows what it can do, and decides how.
 - **A list, or the handlers.** `Floor.start(source, { effects: { print } })` needs nothing more. With signatures, `"heater(room: String, power)"`, the arguments are checked too.
-- **For tools**, which only show effects, the front matter names those of the real runtime. It describes, and grants nothing.
+- **For tools**, which only show effects, [a comment](#30-front-matter-is-about-the-notation) names those of the real runtime. It describes, and grants nothing.
 - **Events.** `received(who, go(_))` and `emitted(print(_))` are relations that hold for one tick. A message is written as it is sent. There is no `event` mark for a program's own relations: nothing has needed one.
 - **`emitted` only from outside.** A tick's effects aren't complete until its reactions have run, so a rule that read them could change them.
 
@@ -369,7 +369,7 @@ Raised by the exercises, and answered as suggested.
 | Should `number("x")` be an error? | No: it gives `Some(n)` or `None`, like `digit`, so text from outside can be read safely. It is also strict now. `""` was 0, and `"0x10"` was 16. | |
 | Should a lookup say what was missing? | Any `Option` can: `price[item].or_error(NoPrice(item))` is `Ok(…)` or `Error(NoPrice(item))`. Lookups have nothing of their own for it. | |
 | Should equal messages in a tick be counted? | No. `received(@b, hit(1))` is one row however often it was sent. A message that has to be told apart can carry what makes it different. | An example can't do that. |
-| Should the tools know more effects than `print`? | No. A longer list would be one that no real runtime has. The [front matter](language.md#what-a-runtime-offers) names those of a program's own runtime. | |
+| Should the tools know more effects than `print`? | No. A longer list would be one that no real runtime has. [A comment](language.md#what-a-runtime-offers) names those of a program's own runtime. | |
 | How deep may a call that isn't a tail call go? | As deep as the host allows. | There is a [second runtime](questions.md#later). |
 
 ### 27. "What if?" in the console
@@ -397,6 +397,39 @@ Raised by the exercises, and answered as suggested.
 - **`ln` and `log` need no import.** They are in `unstable_math`, next to `sqrt` and `pow`: `ln` is the natural one, which `unstable_probability` had as `log`, and `log` is to base ten, as in Typst and at school. Importing the old one is an error that says so, since the same name with another meaning would give wrong numbers without a word.
 - **`x^2` waits** until [equations](equations.md) can be solved backwards through a power.
 - **No `must`, for now.** `must "…" if moving(l) { shut(l) }` would be the check that `never "…" if moving(l), not shut(l)` is already, worded the other way round. It would read better and do nothing new. Look again if checks with a `not` turn out to be hard to read ([more](borrowed-words.md#5-must-and-should)).
+
+### 29. What JavaScript had decided
+
+**Decided:** where writing [the specification](../spec/README.md) down showed that Floor did something only because JavaScript does, it now does what surprises least.
+
+| | Was | Is |
+|---|---|---|
+| Records in order | As they are written, `{a: 10}` before `{a: 9}` | [Field by field](../spec/2-values.md#order), by name and then value |
+| Texts with characters above U+FFFF | By UTF-16 units | By Unicode number, as in UTF-8 |
+| `None` and `Some(x)`, `Error(e)` and `Ok(x)` | By name, so `None` was first | As if declared `Some, None` and `Ok, Error`: what is missing is last |
+| `1e308 * 10` | An infinity, or NaN, which isn't equal to itself | [An error](../spec/2-values.md#kinds), like dividing by zero. A host can't pass one in either |
+| `show(1e21)`, `show("\{x}")` | `1e+21`, `"{x}"` | All digits, and `"\{x}"`: [both can be read back](../spec/2-values.md#written-out) |
+| `@person10` and `@person2` | By name, as texts | The number at the end counts as one, so those of a class are in the order they were made in |
+| A message from an `at` block to an actor it has just made | Lost | Arrives [in the next tick](../spec/5-time.md#actors) |
+| `large(x)` in a query, for `let large is n => n > 2` | Asked whether `large` is `x` | [A call](../spec/4-relations.md#queries), as for `fn large(n)` |
+| `warn` in a rejected tick | About both states | About [the one gone back to](../spec/5-time.md#checks) |
+
+- **The names of actors stay as they are.** They are ordered by name and not by when they were made, so that the order can be told from what is written.
+- **Nothing is stable yet.** A rule has to say so, and none does. The rules that look settled are [candidates](../spec/README.md#rules).
+
+### 30. Front matter is about the notation
+
+**Decided:** front matter says how to read a file, and nothing else. What a program says of its runtime is in comments that the runtime looks into:
+
+```floor
+// runtime: effects heater(room: String, power: Number), notify(text)
+// runtime: steps 50000000
+```
+
+- **`syntax:` stays in front matter**, with the options of [other looks](learn.md#other-looks). It has to be known before anything else can be read, comments included, because each notation has its own.
+- **`effects` and `steps` are about one runtime.** The program means the same without them, so another runtime can pass over them.
+- **A mistake in one is a warning**, where in front matter it was an error. Any other comment that starts with `runtime:` is only a comment.
+- **In front matter they are now an error**, which says what to write instead.
 
 ## Progress
 

@@ -1,0 +1,11 @@
+actor Box() {
+  state n is 1
+  pub on less() { n := if n<-3 then 0 else n+ -1 }
+}
+spawn @b is Box()
+at 1 { @b<-less() }
+/* expect {
+  "about": "The longest punctuation is taken, so '<-' is always the arrow and never 'less than minus'.",
+  "rules": ["word.longest"],
+  "error": {"line": 3, "replace": "n<-3", "with": "n< -3"}
+} */

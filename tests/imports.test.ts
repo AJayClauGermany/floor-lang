@@ -22,6 +22,21 @@ fn first(xs) is "dice's own"
 pub fn lucky(xs) is first(xs)
 pub fn ends(xs) is [last(xs), len(xs)]`;
 
+describe("a constant that holds a function", () => {
+  const files = { "big.floor": `pub let big is x => x > 2\nlet small is x => x < 2\npub fn odd(x) is small(x)\nfact r(1), r(5)\npub rule q(x) if r(x), big(x)\npub rule n(x) if r(x), not big(x)` };
+  it("is called in the file that has it, and in the one that imports it", () => {
+    expect(rows("from \"big.floor\" use q", "q(x)", files)).toEqual(["5"]);
+    expect(rows("from \"big.floor\" use n", "n(x)", files)).toEqual(["1"]);
+    expect(rows("from \"big.floor\" use big as large\nfact p(1), p(3)", "p(x), large(x)", files)).toEqual(["3"]);
+    expect(shows("from \"big.floor\" use odd, big\nshow odd(1)\nshow big(1)", files)).toEqual(["true", "false"]);
+  });
+  it("is hidden by a parameter of the same name, as a function is", () => {
+    for (const f of ["let f is x => x > 2", "fn f(x) is x > 2"]) expect(shows(`${f}\nfn use(f, x) is [y for y in [x], f(y)]\nshow use(y => y < 2, 1)`)).toEqual(["[1]"]);
+    const files = { "a.floor": "let f is x => x > 2\npub fn use(f, x) is [y for y in [x], f(y)]" };
+    expect(shows("from \"a.floor\" use use\nshow use(y => y < 2, 1)", files)).toEqual(["[1]"]);
+  });
+});
+
 describe("import syntax", () => {
   const SRC = `from unstable_random use roll, shuffle as mix
 from "lib/dice.floor" use Throw, Player as Thrower

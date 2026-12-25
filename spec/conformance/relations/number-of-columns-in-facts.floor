@@ -1,0 +1,7 @@
+fact p(1, 2)
+fact p(3)
+/* expect {
+  "about": "All facts of a relation have the same number of columns.",
+  "rules": ["fact.declare"],
+  "error": {"line": 2, "replace": "p(3)", "with": "p(3, 4)"}
+} */

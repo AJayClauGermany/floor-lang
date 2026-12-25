@@ -1,0 +1,10 @@
+show -7 % 3
+show 7 % -3
+show 5.5 % 2
+show 7 / 2
+show 2 - 3
+/* expect {
+  "about": "A remainder has the sign of what is divided by.",
+  "rules": ["math.remainder", "value.number"],
+  "at": {"0": {"shown": [{"value": 2}, {"value": -2}, {"value": 1.5}, {"value": 3.5}, {"value": -1}]}}
+} */

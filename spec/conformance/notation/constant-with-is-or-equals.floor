@@ -1,0 +1,15 @@
+let a is 1
+let b = 2
+fn f(x) = x + 1
+relation p(x)
+fact p(1)
+relation q is p
+relation r = p
+show f(a + b) == 4
+show q(x)
+show r(x)
+/* expect {
+  "about": "'=' can define like 'is', and '==' compares like '='.",
+  "rules": ["grammar.program", "alias.name"],
+  "at": {"0": {"shown": [{"value": true}, {"rows": [[1]]}, {"rows": [[1]]}]}}
+} */

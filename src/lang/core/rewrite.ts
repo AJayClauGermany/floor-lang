@@ -51,6 +51,12 @@ export function isPattern(e: Expr): boolean {
   }
 }
 
+/** `f(x)` or `not f(x)` in a query, where `f` holds a function: a condition that calls it. */
+export function asCall(it: Extract<BodyItem, { k: "atom" | "not" }>, fn: Expr): BodyItem {
+  const call: Expr = { k: "call", fn, args: it.atom.args, loc: it.atom.loc };
+  return { k: "guard", e: it.k === "atom" ? call : { k: "unary", op: "not", e: call, loc: it.loc }, loc: it.loc };
+}
+
 /** Rewrite what a pattern compares with: `limit() + 1`, but not the names it binds. */
 export function rewritePat(p: Expr, shadow: ReadonlySet<string>, f: Rewrite): Expr {
   const go = (x: Expr) => rewritePat(x, shadow, f);

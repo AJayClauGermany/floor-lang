@@ -1,0 +1,10 @@
+fn boom(x) is 1 / x > 0
+show true or boom(0)
+show false and boom(0)
+show if true then 1 else 1 / 0
+show boom(0) or true
+/* expect {
+  "about": "'and', 'or' and 'if' only work out what they need.",
+  "rules": ["expr.logic", "expr.if"],
+  "at": {"0": {"shown": [{"value": true}, {"value": false}, {"value": 1}, {"error": true}]}}
+} */

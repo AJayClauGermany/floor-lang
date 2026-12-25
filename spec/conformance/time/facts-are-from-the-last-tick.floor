@@ -1,0 +1,15 @@
+relation p(x)
+fact p(1)
+actor A() { pub on look() { emit seen([x for p(x)]) } }
+spawn @a is A()
+at 1 {
+  insert p(2)
+  emit at_sees([x for p(x)])
+  @a <- look()
+}
+at 2 { @a <- look() }
+/* expect {
+  "about": "An 'at' block and a handler don't see what was inserted in the same tick.",
+  "rules": ["tick.snapshot"],
+  "at": {"1": {"effects": [["at_sees", [1]], ["seen", [1]]]}, "2": {"effects": [["seen", [1, 2]]]}}
+} */

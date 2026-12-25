@@ -1,0 +1,22 @@
+actor Counter() {
+  pub state n is 0
+  pub relation log(k key, v)
+  pub on add(k) {
+    n := n + 1
+    insert log(k, n)
+    emit own(n, log[k])
+    for Counter.n(self, old) { emit others_see(old, Counter.log[self, k]) }
+  }
+}
+spawn @c is Counter()
+at 1 { @c <- add("a")  @c <- add("a") }
+at 2 { @c <- add("a") }
+/* expect {
+  "about": "A handler sees its actor's own changes at once, also those by messages before it, and by the full name what others see.",
+  "rules": ["tick.own", "actor.assign", "actor.table"],
+  "at": {
+    "1": {"effects": [["own", 1, {"ctor": "Some", "args": [1]}], ["others_see", 0, {"ctor": "None", "args": []}],
+                      ["own", 2, {"ctor": "Some", "args": [2]}], ["others_see", 0, {"ctor": "None", "args": []}]],
+          "facts": {"Counter.n": [[{"actor": "c"}, 2]], "Counter.log": [[{"actor": "c"}, "a", 2]]}},
+    "2": {"effects": [["own", 3, {"ctor": "Some", "args": [3]}], ["others_see", 2, {"ctor": "Some", "args": [2]}]]}}
+} */

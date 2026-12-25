@@ -1,0 +1,12 @@
+fact line("a", 5), line("b", 5), line("c", 2)
+show sum([cost for line(item, cost)])
+show sum([cost for line(_, cost)])
+show [item for line(item, 5)]
+show [cost for line(item, cost)]
+show [1 for line(_, _)]
+show len([c for line(_, c), c > 100])
+/* expect {
+  "about": "A list has an element for each answer, and answers differ if one of the query's names does.",
+  "rules": ["list.distinct", "list.rows"],
+  "at": {"0": {"shown": [{"value": 12}, {"value": 7}, {"value": ["a", "b"]}, {"value": [5, 5, 2]}, {"value": [1]}, {"value": 0}]}}
+} */

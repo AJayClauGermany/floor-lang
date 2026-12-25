@@ -1,0 +1,8 @@
+show "\u{FF5E}" < "\u{1D4B3}"
+show "\u{1D4B3}" < "\u{1D4B4}"
+show "a\u{E000}" < "a\u{10000}"
+/* expect {
+  "about": "Characters above U+FFFF are after all others, as in UTF-8 and not as in UTF-16.",
+  "rules": ["order.text"],
+  "at": {"0": {"shown": [{"value": true}, {"value": true}, {"value": true}]}}
+} */

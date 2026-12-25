@@ -1,0 +1,8 @@
+fact p(1), p(1), p(2)
+fact p(2)
+show [x for p(x)].len()
+/* expect {
+  "about": "A row is there once, however often it is stated.",
+  "rules": ["fact.set"],
+  "at": {"0": {"facts": {"p": [[1], [2]]}, "shown": [{"value": 2}]}}
+} */

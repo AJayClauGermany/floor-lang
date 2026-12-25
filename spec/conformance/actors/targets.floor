@@ -1,0 +1,14 @@
+actor A() { pub on hi(n) { emit hi(self, n) } }
+spawn @a is A()
+spawn @b is A()
+at 1 {
+  [@b, @a] <- hi(1)
+  Some(@a) <- hi(2)
+  (None) <- hi(3)
+  [] <- hi(4)
+}
+/* expect {
+  "about": "A message can go to a list of actors, or to one that may be missing.",
+  "rules": ["message.target", "message.handle"],
+  "at": {"1": {"effects": [["hi", {"actor": "b"}, 1], ["hi", {"actor": "a"}, 1], ["hi", {"actor": "a"}, 2]]}}
+} */

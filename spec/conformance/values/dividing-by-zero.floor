@@ -1,0 +1,9 @@
+fact n(0), n(2)
+show [6 / x for n(x)]
+show [6 % x for n(x)]
+show [6 / x for n(x), x > 0]
+/* expect {
+  "about": "Dividing by zero is an error, and not an infinity.",
+  "rules": ["math.zero"],
+  "at": {"0": {"shown": [{"error": true}, {"error": true}, {"value": [3]}]}}
+} */

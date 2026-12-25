@@ -1,0 +1,7 @@
+show 1 < 2 < 3
+show 1 < 3 > 2
+/* expect {
+  "about": "Comparisons that go different ways can't be chained.",
+  "rules": ["grammar.program", "grammar.chain"],
+  "error": {"line": 2, "replace": "3 > 2", "with": "3 and 3 > 2"}
+} */

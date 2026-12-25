@@ -1,0 +1,9 @@
+fact go(1)
+fn forever(n) is forever(n + 1)
+show [forever(x) for go(x)]
+show 1
+/* expect {
+  "about": "A function that doesn't end is stopped, with an error where it was asked.",
+  "rules": ["limits.error"],
+  "at": {"0": {"shown": [{"error": true}, {"value": 1}]}}
+} */

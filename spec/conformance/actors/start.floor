@@ -1,0 +1,15 @@
+actor Person(pub name, age) {
+  pub state year is 2000 - age
+  pub state label is "{name}, {2000 - age}"
+  state secret is 1
+}
+spawn @ana is Person("Ana", 30)
+spawn @ben is Person("Ben", 5)
+show Person(p)
+show Person.name(p, n)
+/* expect {
+  "about": "An actor starts with its parameters, and each field with its expression.",
+  "rules": ["actor.spawn", "actor.public"],
+  "at": {"0": {"facts": {"Person.label": [[{"actor": "ana"}, "Ana, 1970"], [{"actor": "ben"}, "Ben, 1995"]]},
+    "shown": [{"rows": [[{"actor": "ana"}], [{"actor": "ben"}]]}, {"rows": [[{"actor": "ana"}, "Ana"], [{"actor": "ben"}, "Ben"]]}]}}
+} */

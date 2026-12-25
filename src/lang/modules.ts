@@ -30,7 +30,7 @@ import { EVENT_NAMES } from "./semantics/events.ts";
 import { declaredParams, relationParams, relationRefs } from "./semantics/generics.ts";
 import { editDistance, isPattern, patVars } from "./semantics/interp.ts";
 import { DEFAULT_SYNTAX, Syntax, readSource } from "./syntax/index.ts";
-import { rewriteDecl, rewriteExpr, type Rewrite } from "./core/rewrite.ts";
+import { asCall, rewriteDecl, rewriteExpr, type Rewrite } from "./core/rewrite.ts";
 import { writeOutTables } from "./semantics/owned.ts";
 import { relationsLibrary } from "./std/relations.ts";
 import { JS_ENV, MOVED, PRELUDE, STD } from "./std/index.ts";
@@ -526,7 +526,10 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
       const visit: Rewrite = (e, locals) => {
         if (e.k === "call" && e.fn.k === "var") {
           const n = e.fn.name;
-          const fn = locals.has(n) || own.has(n) ? e.fn : { ...e.fn, name: use(lower(mod, n)) };
+          const r = locals.has(n) || own.has(n) ? undefined : lower(mod, n);
+          const named = r ? { ...e.fn, name: use(r) } : e.fn;
+          // what a constant holds is called, as the checker writes it out for the main file (semantics/lower.ts)
+          const fn: Expr = r?.def?.constant && !mod.root && !e.bare ? { k: "call", fn: named, args: [], bare: true, loc: e.fn.loc } : named;
           return { ...e, fn, args: e.args.map((a) => rewriteExpr(a, locals, visit)) };
         }
         if (e.k !== "var" || locals.has(e.name) || own.has(e.name) || (bound.has(e.name) && !relNames.has(e))) return null;
@@ -539,6 +542,10 @@ export function link(program: Program, opts: LinkOptions, report: (e: FloorError
         return name === e.name ? null : { ...e, name };
       };
       visit.query = (body) => visitor(bindings(body, bound));
+      if (!mod.root) visit.items = (body) => body.map((it) => {
+        if ((it.k !== "atom" && it.k !== "not") || it.prev || it.once || own.has(it.atom.rel)) return it;
+        return lower(mod, it.atom.rel).def?.constant ? asCall(it, { k: "var", name: it.atom.rel, loc: it.atom.loc }) : it;
+      });
       return visit;
     };
     const top = visitor(new Set());

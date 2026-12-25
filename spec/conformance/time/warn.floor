@@ -1,0 +1,9 @@
+relation p(x)
+warn "{x} is large" if p(x), x > 5
+at 1 { insert p(6)  insert p(7) }
+at 2 { delete p(6) }
+/* expect {
+  "about": "A 'warn' only reports, for each answer and in each tick in which there is one.",
+  "rules": ["check.warn", "check.message"],
+  "at": {"0": {"warn": []}, "1": {"rejected": false, "warn": ["6 is large", "7 is large"]}, "2": {"warn": ["7 is large"]}}
+} */

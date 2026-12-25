@@ -3,6 +3,7 @@
 //
 //   let limit is 5                 a function without parameters, called wherever it is named
 //   n < limit                      n < limit()
+//   show p(x), big(x)              … (big())(x): a constant is no relation, so this calls what it holds
 //   xs.map(([x, y]) => x * y)      xs.map(p => let [x, y] is p in x * y)
 //   "UUU" | "UUC" => Phe           two arms, one after the other
 //   on go(Home | Work) { … }       two clauses
@@ -17,7 +18,7 @@ import type { Arm, BodyItem, Decl, Expr, Handler, Program, Stmt } from "../core/
 import { FloorError, type Loc } from "../core/errors.ts";
 import { inMainFile } from "./functions.ts";
 import { eventArgs, eventNames, type EventNames } from "./events.ts";
-import { patNames, rewriteBody, rewriteDecl, rewriteExpr, rewriteStmts, type Rewrite } from "../core/rewrite.ts";
+import { asCall, patNames, rewriteBody, rewriteDecl, rewriteExpr, rewriteStmts, type Rewrite } from "../core/rewrite.ts";
 
 type Report = (e: FloorError) => void;
 type Node = Record<string, unknown>;
@@ -60,9 +61,14 @@ class Lower {
   constructor(private readonly constants: ReadonlySet<string>, private readonly events: EventNames, private readonly report: Report) {}
 
   /** A constant's name, wherever nothing hides it, calls it. */
-  readonly names: Rewrite = (e, hidden) =>
+  readonly names: Rewrite = Object.assign<Rewrite, Pick<Rewrite, "items">>((e, hidden) =>
     e.k === "call" && e.bare ? e
-    : e.k === "var" && this.constants.has(e.name) && !hidden.has(e.name) ? { k: "call", fn: e, args: [], bare: true, loc: e.loc } : null;
+    : e.k === "var" && this.constants.has(e.name) && !hidden.has(e.name) ? { k: "call", fn: e, args: [], bare: true, loc: e.loc } : null, {
+    items: (body) => body.map((it) => {
+      if ((it.k !== "atom" && it.k !== "not") || it.prev || it.once || !this.constants.has(it.atom.rel)) return it;
+      return asCall(it, { k: "var", name: it.atom.rel, loc: it.atom.loc }); // its name is written out with the others, unless a parameter hides it
+    }),
+  });
 
   /** What a declaration is written out as: itself if there is nothing to write out, and several for clauses with alternatives. */
   decl(d: Decl): Decl[] {
@@ -196,7 +202,7 @@ function circular(decls: Decl[], constants: ReadonlySet<string>): [string, Loc][
 
 function mentions(d: Decl, names: ReadonlySet<string>): boolean {
   let found = false;
-  visit(d, (o) => { if (o.k === "var" && names.has(o.name as string)) found = true; });
+  visit(d, (o) => { if ((o.k === "var" && names.has(o.name as string)) || (typeof o.rel === "string" && names.has(o.rel))) found = true; });
   return found;
 }
 

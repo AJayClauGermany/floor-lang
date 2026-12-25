@@ -1,0 +1,7 @@
+fn double(x) is x * 2
+fn emit(x) is x
+/* expect {
+  "about": "A reserved word can't be a name.",
+  "rules": ["word.reserved"],
+  "error": {"line": 2, "replace": "fn emit", "with": "fn emits"}
+} */

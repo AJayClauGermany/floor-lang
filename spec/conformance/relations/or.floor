@@ -1,0 +1,10 @@
+fact p(1), p(2), q(2), q(3)
+show p(x) or q(x)
+show p(x) and q(x)
+show p(x), not (q(x) or x = 1)
+show p(x), (q(x) or x < 2)
+/* expect {
+  "about": "'or', 'and' and 'not' of queries.",
+  "rules": ["query.logic"],
+  "at": {"0": {"shown": [{"rows": [[1], [2], [3]]}, {"rows": [[2]]}, {"rows": []}, {"rows": [[1], [2]]}]}}
+} */

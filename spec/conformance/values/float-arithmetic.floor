@@ -1,0 +1,10 @@
+show 0.1 + 0.2 = 0.3
+show 0.1 + 0.2
+show 9007199254740992 + 1 = 9007199254740992
+show 1 / 3 * 3 = 1
+show 5e-324 / 2 = 0
+/* expect {
+  "about": "Numbers are 64-bit floats.",
+  "rules": ["value.number"],
+  "at": {"0": {"shown": [{"value": false}, {"value": 0.30000000000000004}, {"value": true}, {"value": true}, {"value": true}]}}
+} */

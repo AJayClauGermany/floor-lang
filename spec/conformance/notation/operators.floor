@@ -1,0 +1,13 @@
+show 2 + 3 * 4 - 6 / 2
+show 7 - 2 - 1
+show -2 * 3 + 1
+show 1 + 1 = 2 and not 1 = 2 or false
+show not 1 > 2 and 2 > 1
+show "a" ++ "b" + 1
+show false and false or true
+show 24 / 4 / 2 % 2
+/* expect {
+  "about": "Which operators bind tighter, and that they group from the left.",
+  "rules": ["grammar.left", "grammar.program"],
+  "at": {"0": {"shown": [{"value": 11}, {"value": 4}, {"value": -5}, {"value": true}, {"value": true}, {"value": "ab1"}, {"value": true}, {"value": 1}]}}
+} */

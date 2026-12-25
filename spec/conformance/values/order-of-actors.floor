@@ -1,0 +1,13 @@
+actor T() {}
+spawn @p10 is T()
+spawn @p2 is T()
+spawn @p is T()
+spawn @pa1 is T()
+spawn @ana is T()
+spawn @p1b is T()
+show [x for T(x)]
+/* expect {
+  "about": "A number at the end of an actor's name counts as a number.",
+  "rules": ["order.actor", "list.rows"],
+  "at": {"0": {"shown": [{"value": [{"actor": "ana"}, {"actor": "p"}, {"actor": "p2"}, {"actor": "p10"}, {"actor": "p1b"}, {"actor": "pa1"}]}]}}
+} */

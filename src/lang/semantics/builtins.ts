@@ -1,11 +1,12 @@
 // Built-in pure functions. Every builtin is pure: same inputs, same output.
 
 import { div } from "../core/divide.ts";
+import { finite } from "../core/finite.ts";
 import { exp, log, log10 } from "../core/log.ts";
 import { pow } from "../core/pow.ts";
 import * as text from "../core/text.ts";
 import { FloorError } from "../core/errors.ts";
-import { Builtin, Ctor, Rec, compare, display, equals, isFn, key, ownName, show, typeName, type Value } from "./values.ts";
+import { Builtin, Ctor, Rec, compare, compareTexts, display, equals, isFn, key, ownName, show, typeName, type Value } from "./values.ts";
 
 type Call = (f: Value, args: Value[]) => Value;
 
@@ -85,18 +86,18 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
   ["floor", 1, ([x]) => Math.floor(num(x, "floor"))],
   ["ceil", 1, ([x]) => Math.ceil(num(x, "ceil"))],
   ["round", 1, ([x]) => Math.round(num(x, "round"))],
-  ["sqrt", 1, ([x]) => Math.sqrt(num(x, "sqrt"))],
+  ["sqrt", 1, ([x]) => { const n = num(x, "sqrt"); return n < 0 ? fail(`${show(n)} has no square root: only numbers from 0 up do`) : Math.sqrt(n); }],
   ["ln", 1, ([x]) => log(positive(x, "ln"))],
   ["log", 1, ([x]) => log10(positive(x, "log"))],
-  ["pow", 2, ([x, y]) => pow(num(x, "pow"), num(y, "pow"))],
-  ["div", 2, ([x, y]) => { const a = num(x, "div"), b = num(y, "div"); return b === 0 ? fail("Division by zero") : div(a, b); }],
+  ["pow", 2, ([x, y]) => finite(pow(num(x, "pow"), num(y, "pow")))],
+  ["div", 2, ([x, y]) => { const a = num(x, "div"), b = num(y, "div"); return b === 0 ? fail("Division by zero") : finite(div(a, b)); }],
   ["clamp", 3, ([x, lo, hi]) => Math.min(num(hi, "clamp"), Math.max(num(lo, "clamp"), num(x, "clamp")))],
   ["min", [1, 99], (a) => extremum("min", a, -1)],
   ["max", [1, 99], (a) => extremum("max", a, 1)],
-  ["sum", 1, ([xs]) => list(xs, "sum").reduce((s: number, x) => s + num(x, "sum"), 0)],
+  ["sum", 1, ([xs]) => list(xs, "sum").reduce((s: number, x) => finite(s + num(x, "sum")), 0)],
   ["avg", 1, ([xs]) => {
     const l = list(xs, "avg");
-    return l.length ? l.reduce((s: number, x) => s + num(x, "avg"), 0) / l.length : fail("avg of an empty list");
+    return l.length ? l.reduce((s: number, x) => finite(s + num(x, "avg")), 0) / l.length : fail("avg of an empty list");
   }],
   // a number as a program writes it, and nothing else JavaScript would take for one: "", " 7", "0x10"
   ["number", 1, ([s]) => {
@@ -137,7 +138,7 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
   // what the standard library's random functions are made of (lang/std/random.ts)
   ["%random", 1, ([x]) => hash01(key(seed(x)))],
   // the inverse of ln, for lang/std/probability.ts
-  ["%exp", 1, ([x]) => exp(num(x, "exp"))],
+  ["%exp", 1, ([x]) => finite(exp(num(x, "exp")))],
   ["contains", 2, ([xs, x]) =>
     typeof xs === "string" ? text.contains(xs, str(x, "contains")) : list(xs, "contains").some((y) => equals(x, y))],
   // `x in xs` as a condition. Only for lists, as in a query: a text's parts are found with contains
@@ -198,14 +199,14 @@ const defs: [string, number | [number, number], (a: Value[], call: Call) => Valu
     return Array.from({ length: Math.max(0, l.length - n + 1) }, (_, i) => l.slice(i, i + n));
   }],
   // records
-  ["keys", 1, ([r]) => Object.keys(rec(r, "keys").fields).sort()],
+  ["keys", 1, ([r]) => Object.keys(rec(r, "keys").fields).sort(compareTexts)],
   ["get", [2, 3], ([r, k, d]) => {
     const f = rec(r, "get").fields;
     const name = str(k, "get");
-    if (name in f) return f[name];
+    if (Object.hasOwn(f, name)) return f[name];
     return d === undefined ? fail(`get: record ${show(r)} has no field '${name}'`) : d;
   }],
-  ["has", 2, ([r, k]) => str(k, "has") in rec(r, "has").fields],
+  ["has", 2, ([r, k]) => Object.hasOwn(rec(r, "has").fields, str(k, "has"))],
   // options and results
   ["getOr", 2, ([o, d]) => (!(o instanceof Ctor && o.name in BUILTIN_CTORS) ? fail(`getOr expects an Option or a Result, got ${show(o)}`) : o.name === "Some" || o.name === "Ok" ? o.args[0] : d)],
   ["or_error", 2, ([o, e]) => {
@@ -224,7 +225,7 @@ for (const [n, b] of [...BUILTINS]) if (!n.startsWith("%") && !BUILTINS.has(`%${
 /** Every built-in function a program can be given, by name (std/index.ts says which are where). */
 export const BUILTIN_NAMES: readonly string[] = defs.map(([n]) => n).filter((n) => !n.startsWith("%"));
 
-/** Constructors every program can use without declaring them. */
+/** Constructors every program can use without declaring them. Their places are in values.ts, BUILTIN_PLACES. */
 export const BUILTIN_CTORS: Readonly<Record<string, { type: string; fields: string[] }>> = {
   Some: { type: "Option", fields: ["value"] }, None: { type: "Option", fields: [] },
   Ok: { type: "Result", fields: ["value"] }, Error: { type: "Result", fields: ["error"] },

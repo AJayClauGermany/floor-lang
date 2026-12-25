@@ -1,0 +1,10 @@
+type T is A(x, y,) | B
+fn f(a, b,) is [a, b,]
+show f(1, 2,)
+show {a: 1, b: 2,}
+show match A(1, 2) { A(x, _) => x, B => 0, }
+/* expect {
+  "about": "Lists of things in brackets can end with a comma.",
+  "rules": ["grammar.program"],
+  "at": {"0": {"shown": [{"value": [1, 2]}, {"value": {"record": {"a": 1, "b": 2}}}, {"value": 1}]}}
+} */

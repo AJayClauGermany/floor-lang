@@ -1,0 +1,8 @@
+fn add(a, b) is a + b
+show add(1, 2)
+show add(1)
+/* expect {
+  "about": "A call has as many arguments as the function has parameters.",
+  "rules": ["fn.call", "refuse.before"],
+  "error": {"line": 3, "replace": "add(1)", "with": "add(1, 1)"}
+} */

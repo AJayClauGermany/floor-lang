@@ -1,0 +1,11 @@
+let r is {__proto__: 1, constructor: 2, toString: 3}
+show r
+show r.__proto__ + r.constructor + r.toString
+fact v({a: 1}), v({toString: 2, constructor: 3})
+show [x.toString for v(x)]
+show [x.constructor for v(x)]
+/* expect {
+  "about": "No name of a field is special to the runtime's own language.",
+  "rules": ["expr.record", "expr.field"],
+  "at": {"0": {"shown": [{"value": {"record": {"__proto__": 1, "constructor": 2, "toString": 3}}}, {"value": 6}, {"error": true}, {"error": true}]}}
+} */

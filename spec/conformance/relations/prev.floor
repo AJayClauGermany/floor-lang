@@ -1,0 +1,16 @@
+relation p(x)
+fact p(1)
+rule was(x) if prev p(x)
+rule gone(x) if prev p(x), not p(x)
+rule new(x) if p(x), not prev p(x)
+rule kept(x) if p(x)
+rule kept(x) if prev kept(x)
+at 1 { delete p(1)  insert p(2) }
+at 2 { delete p(2) }
+/* expect {
+  "about": "'prev' reads a relation as it was a tick ago, and a rule can read its own.",
+  "rules": ["query.prev"],
+  "at": {"0": {"facts": {"was": [], "gone": [], "new": [[1]], "kept": [[1]]}},
+    "1": {"facts": {"was": [[1]], "gone": [[1]], "new": [[2]], "kept": [[1], [2]]}},
+    "2": {"facts": {"was": [[2]], "gone": [[2]], "new": [], "kept": [[1], [2]]}}}
+} */

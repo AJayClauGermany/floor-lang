@@ -1,0 +1,9 @@
+fact p([1, 2]), p([3])
+show p(xs), x in xs
+show [a, b] in [[1, 2], [3], [4, 5]]
+show p(xs), 3 in xs
+/* expect {
+  "about": "'in' goes through a list.",
+  "rules": ["query.in"],
+  "at": {"0": {"shown": [{"cols": ["xs", "x"], "rows": [[[1, 2], 1], [[1, 2], 2], [[3], 3]]}, {"rows": [[1, 2], [4, 5]]}, {"rows": [[[3]]]}]}}
+} */

@@ -1,0 +1,7 @@
+fact price("tea", 3)
+fn cost(item) is sum([c for price(item, c)])
+/* expect {
+  "about": "A function that reads facts has to say so.",
+  "rules": ["fn.pure"],
+  "error": {"line": 2, "replace": "cost(item) is", "with": "cost(item) ! reads is"}
+} */

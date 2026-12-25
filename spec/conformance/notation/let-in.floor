@@ -1,0 +1,8 @@
+show let xs is [1, 2] in 2 in xs
+show let b is (1 in [1]) in b
+show let n is [x for x in [1, 2]] in n
+/* expect {
+  "about": "The 'in' of a 'let' ends its value, except inside brackets.",
+  "rules": ["grammar.in", "expr.let"],
+  "at": {"0": {"shown": [{"value": true}, {"value": true}, {"value": [1, 2]}]}}
+} */

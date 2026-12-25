@@ -1,0 +1,13 @@
+fn day("sat" | "sun") is "weekend"
+fn day(_) is "week"
+fn value(o) is match o { Ok(x) | Some(x) => x, Error(_) | None => 0 }
+fn start([1 | 2, ...rest]) is rest
+fn start(_) is []
+show ["sat", "mon"].map(day)
+show [value(Ok(1)), value(Some(2)), value(None)]
+show start([2, 5])
+/* expect {
+  "about": "'p | q' fits what either pattern does.",
+  "rules": ["pattern.either"],
+  "at": {"0": {"shown": [{"value": ["weekend", "week"]}, {"value": [1, 2, 0]}, {"value": [5]}]}}
+} */

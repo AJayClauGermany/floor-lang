@@ -1,0 +1,9 @@
+relation p(x)
+never "small" if p(x), 6 / x < 1
+at 1 { insert p(0) }
+at 2 { insert p(1) }
+/* expect {
+  "about": "A 'never' that fails can't say that all is well, so the tick is rejected.",
+  "rules": ["fail.rule"],
+  "at": {"1": {"rejected": true, "facts": {"p": []}}, "2": {"rejected": false, "facts": {"p": [[1]]}}}
+} */

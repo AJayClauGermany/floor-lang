@@ -1,0 +1,8 @@
+fact p(0), p(2)
+show p(x), y = 6 / x
+show p(x), y = 6 / x, x < 0
+/* expect {
+  "about": "A calculation that fails, where all else holds, makes the query fail.",
+  "rules": ["query.fail"],
+  "at": {"0": {"shown": [{"error": true}, {"rows": []}]}}
+} */

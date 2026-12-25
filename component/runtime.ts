@@ -2,6 +2,7 @@
 // Build it with `npm run component`. This module only adapts the embedding API to the
 // WIT interface: JSON for values, results for errors.
 
+import "./intl.ts"; // first: the engine has no Intl
 // @ts-expect-error: provided by the component host
 import { effect } from "floor:runtime/host@0.1.0";
 import { Floor, CompileErrors, FloorError, formatContract, hostContract, toJS, fromJS, type Runtime, type Value } from "../src/lang/index.ts";

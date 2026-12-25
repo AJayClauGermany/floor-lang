@@ -172,7 +172,7 @@ export interface CheckOptions {
   most?: number;
   /** The effects the runtime offers (offers.ts), if it says. */
   offers?: ReadonlyMap<string, Offer>;
-  /** They are only a tool's, which shows any effect: a program can name more in its front matter. */
+  /** They are only a tool's, which shows any effect: a program can name more in a comment. */
   listed?: boolean;
   /** This is a program as one of its tests sees it (worlds.ts): `without` leaves out some of its facts. */
   inTest?: {
@@ -197,7 +197,7 @@ export interface CompiledProgram {
   shown: Map<Loc, BodyItem>;
   /** The notation the program was written in: parses console input, prints display text, spells messages. */
   frontend: Frontend | null;
-  /** How many calls one call may make, if the program's front matter says (see RuntimeOptions.stepLimit). */
+  /** How many calls one call may make, if a comment in the program says (see RuntimeOptions.stepLimit). */
   steps?: number;
   interp: Interp;
   rels: Map<string, RelInfo>;
@@ -874,9 +874,11 @@ const { name, less } = asNamed(e.rel, e.keys);
   // Each query becomes a hidden derived relation, its view, which the engine keeps up
   // to date like any rule: a check's violations, a reaction's or a watch's answers. A
   // `when` then fires on the rows its view gained. Queries that use the clock as an
-  // expression (`now`) can't be rules, so they are evaluated each tick instead.
+  // expression (`now`, or a function that reads it) can't be rules, so they are evaluated
+  // each tick instead.
+  const clocks = new Set(ast.decls.flatMap((d) => (d.k === "fn" && d.effects?.includes("time") ? [d.name] : [])));
   const makeView = (of: "check" | "when" | "show", id: number, body: BodyItem[], plan: Plan, loc: Loc): string | undefined => {
-    if (bodyHas(body, (e) => e.k === "now")) return undefined;
+    if (readsClock(body, clocks)) return undefined;
     const name = `%${of}${id + 1}`;
     addRel({ name, arity: plan.locals.length, cols: [...plan.locals], kind: "derived", loc, view: { of, id } });
     compileRule({ k: "rule", head: { rel: name, args: plan.locals.map((n) => ({ k: "var", name: n, loc })), loc }, body, loc });
@@ -1180,11 +1182,13 @@ function dedupe(errors: FloorError[]): FloorError[] {
   });
 }
 
-function bodyHas(body: BodyItem[], pred: (e: Expr) => boolean): boolean {
-  return body.some((it) => {
-    const exprs = it.k === "atom" || it.k === "not" ? it.atom.args : it.k === "guard" ? [it.e] : it.k === "forall" ? [] : [it.pat, it.e];
-    return exprs.some((e) => findExpr(e, pred) !== null);
-  });
+/** Whether a query uses `now` as an expression, itself or through one of `clocks`, the functions that say they do. */
+function readsClock(x: unknown, clocks: ReadonlySet<string>): boolean {
+  if (!x || typeof x !== "object") return false;
+  if (Array.isArray(x)) return x.some((y) => readsClock(y, clocks));
+  const o = x as { k?: string; name?: string; rel?: string };
+  return o.k === "now" || (o.k === "var" && clocks.has(o.name!)) || clocks.has(o.rel ?? "") ||
+    Object.entries(x).some(([k, y]) => k !== "loc" && readsClock(y, clocks));
 }
 
 function bodyVars(body: BodyItem[]): Set<string> {

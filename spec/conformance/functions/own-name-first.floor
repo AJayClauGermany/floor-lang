@@ -1,0 +1,7 @@
+fn len(x) is "mine"
+show len([1, 2])
+/* expect {
+  "about": "A program can define a name that the prelude has.",
+  "rules": ["prelude.names"],
+  "at": {"0": {"shown": [{"value": "mine"}]}}
+} */

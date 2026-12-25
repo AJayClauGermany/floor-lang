@@ -1,0 +1,19 @@
+fn half(n) is if n % 2 = 0 then Some(n / 2) else None
+fn check(n) is if n > 0 then Ok(n) else Error("not {n}")
+show [Some(1).map(n => n + 1), (None).map(n => n + 1)]
+show [Ok(1).map(n => n + 1), Error("e").map(n => n + 1)]
+show [Some(8).and_then(half), Some(3).and_then(half), (None).and_then(half)]
+show [Ok(1).and_then(check), Ok(0).and_then(check), Error("e").and_then(check)]
+show [Some(1).getOr(9), (None).getOr(9)]
+show [Some(1).or_error("none"), (None).or_error("none")]
+/* expect {
+  "about": "The prelude's functions for what may be missing or have failed.",
+  "rules": ["prelude.option"],
+  "at": {"0": {"shown": [
+    {"value": [{"ctor": "Some", "args": [2]}, {"ctor": "None", "args": []}]},
+    {"value": [{"ctor": "Ok", "args": [2]}, {"ctor": "Error", "args": ["e"]}]},
+    {"value": [{"ctor": "Some", "args": [4]}, {"ctor": "None", "args": []}, {"ctor": "None", "args": []}]},
+    {"value": [{"ctor": "Ok", "args": [1]}, {"ctor": "Error", "args": ["not 0"]}, {"ctor": "Error", "args": ["e"]}]},
+    {"value": [1, 9]},
+    {"value": [{"ctor": "Ok", "args": [1]}, {"ctor": "Error", "args": ["none"]}]}]}}
+} */

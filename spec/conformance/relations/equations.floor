@@ -1,0 +1,15 @@
+record Pair(a, b)
+fact p(1), p(2)
+show p(x), y = x * 10
+show p(x), y = z + 1, z = x * 10
+show p(x), Pair(a, 2) = Pair(5, x)
+show p(x), x == 2
+show [a, ...rest] = [1, 2, 3]
+fact o(None), o(Some(1))
+show o(x), Some(v) = x
+/* expect {
+  "about": "'=' gives values to names, in any order, and is a condition if both sides are known.",
+  "rules": ["query.equal", "query.order"],
+  "at": {"0": {"shown": [{"cols": ["x", "y"], "rows": [[1, 10], [2, 20]]}, {"cols": ["x", "y", "z"], "rows": [[1, 11, 10], [2, 21, 20]]},
+    {"rows": [[2, 5]]}, {"rows": [[2]]}, {"rows": [[1, [2, 3]]]}, {"rows": [[{"ctor": "Some", "args": [1]}, 1]]}]}}
+} */

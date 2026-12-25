@@ -1,0 +1,12 @@
+fn half(0) is 1 / 0
+fn half(x) if x < 0 is "negative"
+fn half(x) is x / 2
+show half(-4)
+show half(4)
+fact v(0)
+show [half(x) for v(x)]
+/* expect {
+  "about": "An error in the clause that fits isn't a reason to try the next.",
+  "rules": ["fn.clauses"],
+  "at": {"0": {"shown": [{"value": "negative"}, {"value": 2}, {"error": true}]}}
+} */

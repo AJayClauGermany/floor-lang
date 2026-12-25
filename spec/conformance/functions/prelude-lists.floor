@@ -1,0 +1,14 @@
+show [len([1, 2]), count([]), sum([1, 2, 3]), sum([])]
+show [empty([]), empty([0]), contains([1, 2], 2), contains([], 1)]
+show [1, 2, 3].map(x => x * x)
+show [1, 2, 3, 4].filter(x => x > 2)
+show ["a", "b"].fold("", (s, x) => x ++ s)
+show [1, 2, 3].count(x => x > 1)
+show [any([1, 2], x => x > 1), all([1, 2], x => x > 1), any([], x => true), all([], x => false)]
+show [any([false, true]), all([false, true]), any([]), all([])]
+/* expect {
+  "about": "The prelude's functions for lists.",
+  "rules": ["prelude.lists", "prelude.count", "prelude.sum"],
+  "at": {"0": {"shown": [{"value": [2, 0, 6, 0]}, {"value": [true, false, true, false]}, {"value": [1, 4, 9]}, {"value": [3, 4]}, {"value": "ba"}, {"value": 2},
+    {"value": [true, false, false, true]}, {"value": [true, false, false, true]}]}}
+} */

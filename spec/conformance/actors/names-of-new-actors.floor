@@ -1,0 +1,9 @@
+actor Dog() {}
+actor Cat() {}
+spawn @dog2 is Dog()
+at 1 { let a is spawn Dog()  let b is spawn Dog()  let c is spawn Cat() }
+/* expect {
+  "about": "Actors made while running have the name of their class with a number, from one count for all classes.",
+  "rules": ["actor.spawn.name"],
+  "at": {"1": {"facts": {"Dog": [[{"actor": "dog1"}], [{"actor": "dog2"}], [{"actor": "dog3"}]], "Cat": [[{"actor": "cat4"}]]}}}
+} */

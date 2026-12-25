@@ -1,0 +1,10 @@
+fact age("ana", 30), age("ben", 12)
+fn adult(n) is n >= 18
+show age(p, n), adult(n)
+show age(p, n), not adult(n)
+show age(p, n), n > 10 and n < 20
+/* expect {
+  "about": "An expression that is true or false is a condition.",
+  "rules": ["query.condition"],
+  "at": {"0": {"shown": [{"rows": [["ana", 30]]}, {"rows": [["ben", 12]]}, {"rows": [["ben", 12]]}]}}
+} */

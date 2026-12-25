@@ -1,0 +1,14 @@
+type Thing2 is A_b | C
+fn _x1(n) is n
+fn state(test, key) is test + key
+let at is 5
+let is is 7
+show _x1(1)
+show state(2, 3)
+show at + is
+show A_b
+/* expect {
+  "about": "Names have letters, digits and _, and the words that are only special in one place are names elsewhere.",
+  "rules": ["word.name", "word.contextual"],
+  "at": {"0": {"shown": [{"value": 1}, {"value": 5}, {"value": 12}, {"value": {"ctor": "A_b", "args": []}}]}}
+} */

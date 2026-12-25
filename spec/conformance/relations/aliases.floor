@@ -1,0 +1,15 @@
+relation parent(p, c)
+fact parent("ana", "ben")
+relation child_of(c, p) is parent(p, c)
+relation elder is parent
+fact child_of("dov", "cem")
+rule sibling(a, b) if child_of(a, p), child_of(b, p), a != b
+at 1 { insert child_of("eva", "ana") }
+show elder(p, c)
+show sibling(a, b)
+/* expect {
+  "about": "Another name for a relation has the same rows, wherever they come from.",
+  "rules": ["alias.name", "alias.order"],
+  "at": {"0": {"facts": {"parent": [["ana", "ben"], ["cem", "dov"]]}, "shown": [{"rows": [["ana", "ben"], ["cem", "dov"]]}, {"rows": []}]},
+    "1": {"shown": [{"rows": [["ana", "ben"], ["cem", "dov"], ["ana", "eva"]]}, {"rows": [["ben", "eva"], ["eva", "ben"]]}]}}
+} */

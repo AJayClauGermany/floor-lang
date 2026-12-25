@@ -1,0 +1,8 @@
+actor Person(name) {}
+spawn @ana is Person("Ana")
+rule named(n) if Person.name(_, n)
+/* expect {
+  "about": "A parameter is private too.",
+  "rules": ["actor.private"],
+  "error": {"line": 3, "replace": "Person(name) {}", "with": "Person(pub name) {}"}
+} */

@@ -1,6 +1,8 @@
 # Floor language reference
 
-A file is in the latest version of Floor unless it starts with [front matter](learn.md#front-matter) that says otherwise: `syntax: 4` pins this version, and `syntax: 3` is the last one with [the older forms](#older-forms). Front matter can also [name its runtime's effects](#what-a-runtime-offers) and [raise the limit on steps](#loops). [Learn X in Y minutes](learn.md) has the whole language at a glance, as one program.
+A file is in the latest version of Floor unless it starts with [front matter](learn.md#front-matter) that says otherwise: `syntax: 4` pins this version, and `syntax: 3` is the last one with [the older forms](#older-forms). What a program needs of its runtime is said in [comments](#comments-for-the-runtime). [Learn X in Y minutes](learn.md) has the whole language at a glance, as one program.
+
+This reference describes the JavaScript runtime, with everything that is being tried out. [The specification](../spec/README.md) says how settled each part is, and is what any other runtime goes by. Nothing is final yet.
 
 What a program means doesn't depend on how it is written, so Floor can show one in [other looks](learn.md#other-looks) too. This reference has only its own.
 
@@ -25,7 +27,7 @@ When migrating queries from version 2, parenthesize a comparison or Boolean expr
 
 | Value | Examples | Notes |
 |---|---|---|
-| Number | `3`, `2.5`, `1e3` | 64-bit floats |
+| Number | `3`, `2.5`, `1e3` | 64-bit floats, and always finite: a calculation that is too large is an error |
 | String | `"hi"`, `"total: {a + b}"` | `{expr}` interpolates; `\{` for a literal brace, `\n`, `\r`, `\t`, `\u{e9}` for other characters. [Made of characters](#text) as a reader sees them |
 | Boolean | `true`, `false` | Conditions must be booleans: there is no truthiness |
 | List | `[1, 2, 3]`, `[x, ...rest]` | |
@@ -113,7 +115,7 @@ show count_up(100000, 0)
 
 A call that still has work to do afterwards, as in `1 + length(rest)`, has to be remembered. Several hundred to 3,000 can wait at once, depending on the host. Past that the error says to pass the result so far along, as above.
 
-**A runaway loop is stopped, not waited for.** That is up to whoever runs the program: 10 million calls for one evaluation, unless the host says otherwise (`stepLimit`, or `--step-limit` on the command line). A program that needs more can say so in its front matter, `steps: 50000000`, where the host's own limit still goes first.
+**A runaway loop is stopped, not waited for.** That is up to whoever runs the program: 10 million calls for one evaluation, unless the host says otherwise (`stepLimit`, or `--step-limit` on the command line). A program that needs more can say so in [a comment](#comments-for-the-runtime), `// runtime: steps 50000000`. The host's own limit still goes first.
 
 ### A value, or what went wrong
 
@@ -181,7 +183,7 @@ fn weekday(_) is false
 
 ### Order
 
-Numbers, texts, booleans and lists can be compared with `<` and sorted. So can the constructors of a type without fields, in the order it declares them: with `type Level is Low | Medium | High`, `Low < High`.
+Numbers, texts, booleans and lists can be compared with `<` and sorted. So can the constructors of a type without fields, in the order it declares them: with `type Level is Low | Medium | High`, `Low < High`. In a sorted list `None` is after every `Some(x)`, records go field by field, and actors by name, with `@person2` before `@person10`.
 
 ### Built-in functions
 
@@ -773,7 +775,7 @@ spawn @bob is Checking("Bob")
 
   An `on` handler is an event, not a method: sending it returns nothing and it runs on the next tick. To compute a value from an actor, use a function or a rule. Messages an actor handles for an interface are public without `pub`. A private message from anyone else, even another actor of the class, is *refused*; the checker warns where that is certain.
 - Public state and parameters are relations keyed by actor identity. `Character.mood(c, m)` enumerates matching rows; `Character.mood[@ana]` returns `Some(m)` or `None` if no matching actor exists. Both read the same snapshot, including inside a handler. Private fields have neither form. No other code can write an actor's state, and `@ana.mood` is an error.
-- `spawn @name is Class(args)` creates an actor at tick 0. Inside handlers, `let x is spawn Class(args)` creates one at the end of the tick.
+- `spawn @name is Class(args)` creates an actor at tick 0. Inside handlers, `let x is spawn Class(args)` creates one at the end of the tick. It can be sent a message at once, which arrives in the next tick.
 - **Clauses.** Several handlers for one message are clauses, tried in order as in Erlang: the first whose patterns match the arguments and whose guard holds runs.
 
   <!--
@@ -1268,18 +1270,27 @@ actor Desk() {
 
 A host's handlers are its list: `Floor.start(source, { effects: { print, heater } })`. It can also say what each is given, `compile(source, { effects: ["print(text)", "heater(room: String, power)"] })`, and then the arguments are checked. A host with one handler for everything (`onEffect`) can't miss one, so nothing is checked.
 
-The command line, the editor and the playground only show effects. They have `print`, and whatever the file's front matter says its real runtime has:
+The command line, the editor and the playground only show effects. They have `print`, and whatever [a comment](#comments-for-the-runtime) says its real runtime has:
 
 ```floor
----
-effects: heater(room: String, power: Number), notify(text)
----
+// runtime: effects heater(room: String, power: Number), notify(text)
 when cold(room) { emit heater(room, 50) }
 rule cold(room) if reading(room, c), c < 18
 fact reading("hall", 16)
 ```
 
 This describes the runtime a program is for. It doesn't give a runtime effects it hasn't got.
+
+### Comments for the runtime
+
+A program can say what it needs of its runtime in the comments above its first line:
+
+| | |
+|---|---|
+| `// runtime: effects heater(room, power), notify(text)` | The [effects](#what-a-runtime-offers) its runtime has, besides `print`. A long list can take several comments |
+| `// runtime: steps 50000000` | How many calls one evaluation may make, for [a long loop](#loops) |
+
+What the host says goes first. The program means the same without these comments, and another runtime can pass over them, so a mistake in one is only a warning.
 
 ### Events
 

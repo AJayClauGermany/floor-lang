@@ -1,0 +1,11 @@
+relation age(who key, n)
+fact age("ana", 30)
+let xs is [age["ana"], None]
+relation both(a)
+rule both(x) if age(x, _), [y] = [x]
+show xs.len()
+/* expect {
+  "about": "A bracket that touches a name is a lookup, and one that doesn't is a list.",
+  "rules": ["grammar.program"],
+  "error": {"line": 3, "replace": "age[\"ana\"]", "with": "\"ana\""}
+} */

@@ -1,0 +1,9 @@
+fact v(1), v("a"), v([1])
+show [x + 1 for v(x)]
+show [x + 1 for v(x), x != [1]]
+show [x + "b" for v(x)]
+/* expect {
+  "about": "'+' takes two numbers, or a text and anything.",
+  "rules": ["text.plus"],
+  "at": {"0": {"shown": [{"error": true}, {"value": [2, "a1"]}, {"value": ["1b", "ab", "[1]b"]}]}}
+} */

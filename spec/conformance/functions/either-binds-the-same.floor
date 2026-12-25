@@ -1,0 +1,9 @@
+fn value(o) is match o {
+  Ok(x) | Error(y) => 1,
+  _ => 0,
+}
+/* expect {
+  "about": "Both sides of 'p | q' give values to the same names.",
+  "rules": ["pattern.either"],
+  "error": {"line": 2, "replace": "Error(y)", "with": "Error(x)"}
+} */

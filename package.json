@@ -18,12 +18,14 @@
     "extension": "node --experimental-transform-types --no-warnings scripts/extension.ts",
     "bench": "node --experimental-transform-types --no-warnings scripts/bench.ts",
     "component": "node --experimental-transform-types --no-warnings scripts/component.ts",
+    "conform": "node --experimental-transform-types --no-warnings scripts/conform.ts",
     "learn": "node --experimental-transform-types --no-warnings scripts/learn.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/vscode": "~1.91.0",
     "typescript": "^7.0.2",
+    "unicode-segmenter": "^0.17.3",
     "vite": "^8.4.2",
     "vite-plugin-singlefile": "^2.3.4",
     "vitest": "^5.1.2",

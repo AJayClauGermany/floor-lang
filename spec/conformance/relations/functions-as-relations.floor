@@ -1,0 +1,8 @@
+fn double(x) is x * 2
+fact p(1), p(2)
+show p(x), double(x, y)
+/* expect {
+  "about": "A function can be asked like a relation, with its result last.",
+  "rules": ["query.graph"],
+  "at": {"0": {"shown": [{"rows": [[1, 2], [2, 4]]}]}}
+} */

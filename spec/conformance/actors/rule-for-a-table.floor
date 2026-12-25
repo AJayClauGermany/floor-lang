@@ -1,0 +1,9 @@
+actor A() { pub relation own(x) }
+fact p(@a, 1)
+spawn @a is A()
+rule A.own(a, x) if p(a, x)
+/* expect {
+  "about": "A rule can't add to an actor's table.",
+  "rules": ["actor.write"],
+  "error": {"line": 4, "replace": "rule A.own(a, x)", "with": "rule theirs(a, x)"}
+} */

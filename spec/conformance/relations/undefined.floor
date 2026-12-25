@@ -1,0 +1,8 @@
+fact move(1, 2), move(2, 1), move(3, 4)
+rule win(x) if move(x, y), not win(y)
+show win(x)
+/* expect {
+  "about": "Two that depend on not being the other are neither true nor false.",
+  "rules": ["strata.undefined"],
+  "at": {"0": {"facts": {"win": [[3]]}, "undefined": {"win": [[1], [2]]}, "shown": [{"rows": [[3]]}]}}
+} */

@@ -1,0 +1,10 @@
+// fact p(1)
+fact p(2) // fact p(3)
+/* fact p(4)
+   // fact p(5) */ fact p(6)
+show "// not a comment, /* nor this */"
+/* expect {
+  "about": "Comments go to the end of the line or to the next */, and don't start in a text.",
+  "rules": ["file.comment"],
+  "at": {"0": {"facts": {"p": [[2], [6]]}, "shown": [{"value": "// not a comment, /* nor this */"}]}}
+} */

@@ -1,0 +1,8 @@
+fact person("ana"), knows("ana", "ben")
+rule a(p) if person(p), not knows(p, "cem")
+rule b(q) if person(p), not knows(p, q)
+/* expect {
+  "about": "A name under 'not' gets its value from another item.",
+  "rules": ["query.not", "query.bound"],
+  "error": {"line": 3, "replace": "not knows(p, q)", "with": "not knows(p, _), q = p"}
+} */

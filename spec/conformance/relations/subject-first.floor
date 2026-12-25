@@ -1,0 +1,10 @@
+fact "ana".knows("ben"), "ben".knows("cem")
+rule a.reaches(b) if a.knows(b)
+rule a.reaches(c) if a.knows(b), b.reaches(c)
+show "ana".reaches(x)
+show not "cem".knows(_)
+/* expect {
+  "about": "A relation can be written with its first column in front.",
+  "rules": ["query.subject"],
+  "at": {"0": {"facts": {"knows": [["ana", "ben"], ["ben", "cem"]]}, "shown": [{"rows": [["ben"], ["cem"]]}, {"rows": [[]]}]}}
+} */

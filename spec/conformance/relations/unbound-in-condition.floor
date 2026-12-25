@@ -1,0 +1,7 @@
+fact p(1)
+rule q(x) if p(x), y > x
+/* expect {
+  "about": "A condition doesn't give a value to a name.",
+  "rules": ["query.bound"],
+  "error": {"line": 2, "replace": "y > x", "with": "y = x"}
+} */

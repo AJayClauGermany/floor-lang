@@ -1,0 +1,15 @@
+type Shape is Rect(w, h) | Dot
+actor T() {}
+spawn @ana is T()
+show str("a\"b")
+show show("a\"b\n\t\\")
+show show("\u{1}é")
+show str(["a", 1, true, Rect(1, "x"), Dot, @ana, {b: 1, a: "y"}, []])
+show "x: " + Some("a") + [1]
+show "{1.50}, {"t"}"
+/* expect {
+  "about": "The display form of a text is itself, and everything else is written as in a program.",
+  "rules": ["show.display", "show.source", "text.plus"],
+  "at": {"0": {"shown": [{"value": "a\"b"}, {"value": "\"a\\\"b\\n\\t\\\\\""}, {"value": "\"\\u{1}é\""},
+    {"value": "[\"a\", 1, true, Rect(1, \"x\"), Dot, @ana, {b: 1, a: \"y\"}, []]"}, {"value": "x: Some(\"a\")[1]"}, {"value": "1.5, t"}]}}
+} */

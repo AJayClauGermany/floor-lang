@@ -1,0 +1,15 @@
+actor A() {
+  pub on ask() { emit asked(sender)  sender <- reply() }
+  pub on start(other) { other <- ask() }
+  pub on reply() { emit reply(sender) }
+}
+spawn @a is A()
+spawn @b is A()
+at 1 { @a <- start(@b)  @b <- ask() }
+/* expect {
+  "about": "A handler knows which actor sent a message, if one did, and can answer.",
+  "rules": ["message.sender", "message.target"],
+  "last": 3,
+  "at": {"1": {"effects": [["asked", {"ctor": "None", "args": []}]]}, "2": {"effects": [["asked", {"ctor": "Some", "args": [{"actor": "a"}]}]]},
+    "3": {"effects": [["reply", {"ctor": "Some", "args": [{"actor": "b"}]}]]}}
+} */

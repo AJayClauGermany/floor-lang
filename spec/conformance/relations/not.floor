@@ -1,0 +1,10 @@
+fact person("ana"), person("ben"), knows("ana", "ben")
+rule lonely(p) if person(p), not knows(p, _)
+rule lonely2(p) if not knows(p, _), person(p)
+show lonely(p)
+show lonely2(p)
+/* expect {
+  "about": "'not' holds if no row fits, wherever in the query it is.",
+  "rules": ["query.not", "query.order"],
+  "at": {"0": {"shown": [{"rows": [["ben"]]}, {"rows": [["ben"]]}]}}
+} */

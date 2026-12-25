@@ -1,0 +1,9 @@
+relation p(x)
+rule total(sum([x for p(x)])) if now(_)
+when p(x) { for total(t) { emit total(x, t) }  emit all([y for p(y)], now) }
+at 1 { insert p(1)  insert p(2) }
+/* expect {
+  "about": "A 'when' block sees the facts after the tick's changes.",
+  "rules": ["when.edge", "stmt.when"],
+  "at": {"1": {"effects": [["total", 1, 3], ["all", [1, 2], 1], ["total", 2, 3], ["all", [1, 2], 1]]}}
+} */

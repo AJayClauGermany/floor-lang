@@ -1,0 +1,16 @@
+fn late(due) ! time is now > due
+fact task("a", 0), task("b", 1)
+show task(t, d), late(d)
+show forall task(_, d) { late(d) }
+warn "{t} is late" if task(t, d), late(d)
+when task(t, d), late(d) { emit remind(t) }
+at 2 {}
+/* expect {
+  "about": "Checks, reactions and 'show' can call a function that uses the clock.",
+  "rules": ["fn.effects"],
+  "last": 2,
+  "at": {
+    "0": {"warn": [], "effects": [], "shown": [{"rows": []}, {"value": false}]},
+    "1": {"warn": ["a is late"], "effects": [["remind", "a"]], "shown": [{"rows": [["a", 0]]}, {"value": false}]},
+    "2": {"warn": ["a is late", "b is late"], "effects": [["remind", "b"]], "shown": [{"rows": [["a", 0], ["b", 1]]}, {"value": true}]}}
+} */

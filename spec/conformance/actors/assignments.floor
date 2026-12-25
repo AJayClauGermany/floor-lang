@@ -1,0 +1,12 @@
+actor A() {
+  pub state a is 1
+  pub state b is 2
+  pub on go() { a := a + 10  b := a * 2  a := b + 1 }
+}
+spawn @x is A()
+at 1 { @x <- go() }
+/* expect {
+  "about": "Each assignment sees those before it.",
+  "rules": ["actor.assign"],
+  "at": {"1": {"facts": {"A.a": [[{"actor": "x"}, 23]], "A.b": [[{"actor": "x"}, 22]]}}}
+} */

@@ -1,0 +1,13 @@
+relation p(x)
+fact p(0)
+when p(x) { emit on(x) }
+when not p(_) { emit empty() }
+at 1 { insert p(1) }
+at 2 { delete p(1)  insert p(1) }
+at 3 { delete p(_) }
+at 4 { insert p(1) }
+/* expect {
+  "about": "A 'when' runs for an answer that is new, and again if it went away and came back.",
+  "rules": ["when.edge"],
+  "at": {"0": {"effects": [["on", 0]]}, "1": {"effects": [["on", 1]]}, "2": {"effects": []}, "3": {"effects": [["empty"]]}, "4": {"effects": [["on", 1]]}}
+} */

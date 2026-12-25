@@ -1,0 +1,13 @@
+fn same(x, x) is true
+fn same(_, _) is false
+fn twice([x, x]) is x
+fn twice(_) is 0
+show same([1], [1])
+show same(1, 2)
+show twice([3, 3])
+show twice([3, 4])
+/* expect {
+  "about": "A name that is twice in a pattern stands for equal values.",
+  "rules": ["pattern.repeat"],
+  "at": {"0": {"shown": [{"value": true}, {"value": false}, {"value": 3}, {"value": 0}]}}
+} */

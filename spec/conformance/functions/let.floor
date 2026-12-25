@@ -1,0 +1,10 @@
+show let [a, b] is [1, 2] in a + b
+show let a is 1 in let a is a + 1 in a
+show let Some(x) is Some(3) in x
+fact v(None), v(Some(1))
+show [let Some(x) is o in x for v(o)]
+/* expect {
+  "about": "'let' takes a value apart, and it is an error if the value doesn't fit.",
+  "rules": ["expr.let"],
+  "at": {"0": {"shown": [{"value": 3}, {"value": 2}, {"value": 3}, {"error": true}]}}
+} */

@@ -1,0 +1,20 @@
+type Shape is Rect(w, h) | Dot
+fn f(1) is "one"
+fn f(-1) is "minus one"
+fn f("a") is "a text"
+fn f(true) is "yes"
+fn f(@ana) is "ana"
+fn f([]) is "empty"
+fn f([x]) is "one: {x}"
+fn f([x, y, ...rest]) is "{x} {y} {rest}"
+fn f(Rect(w, Some(h))) is "{w} by {h}"
+fn f(Dot) is "dot"
+fn f(_) is "?"
+actor T() {}
+spawn @ana is T()
+show [1, -1, "a", true, @ana, [], [5], [5, 6], [5, 6, 7, 8], Rect(1, Some(2)), Rect(1, None), Dot, false].map(f)
+/* expect {
+  "about": "What each pattern fits.",
+  "rules": ["pattern.fit", "fn.clauses"],
+  "at": {"0": {"shown": [{"value": ["one", "minus one", "a text", "yes", "ana", "empty", "one: 5", "5 6 []", "5 6 [7, 8]", "1 by 2", "?", "dot", "?"]}]}}
+} */

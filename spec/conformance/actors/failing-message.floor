@@ -1,0 +1,18 @@
+actor A() {
+  pub state n is 0
+  pub relation log(x)
+  pub on go(d) { n := n + 1  insert log(d)  emit did(d)  self <- go(5)  emit share(10 / d) }
+}
+spawn @a is A()
+relation p(x)
+at 1 { @a <- go(2)  @a <- go(0)  insert p(1) }
+at 1 { insert p(2)  insert p(1 / len([x for p(x)])) }
+at 1 { insert p(3) }
+/* expect {
+  "about": "What fails is taken back as a whole, a message or an 'at' block, and the rest of the tick goes on.",
+  "rules": ["fail.handler", "law.atomic"],
+  "ticks": 2,
+  "at": {"1": {"rejected": false, "facts": {"A.n": [[{"actor": "a"}, 1]], "A.log": [[{"actor": "a"}, 2]], "p": [[1], [3]]}, "effects": [["did", 2], ["share", 5]],
+      "messages": [{"outcome": "handled"}, {"outcome": "failed"}]},
+    "2": {"messages": [{"args": [5]}]}}
+} */

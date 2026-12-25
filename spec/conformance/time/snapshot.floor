@@ -1,0 +1,14 @@
+actor Swap(other) {
+  pub state n is 0
+  pub on set(v) { n := v }
+  pub on take() { for Swap.n(other, v) { n := v } }
+}
+spawn @a is Swap(@b)
+spawn @b is Swap(@a)
+at 1 { @a <- set(1)  @b <- set(2) }
+at 2 { @a <- take()  @b <- take() }
+/* expect {
+  "about": "Two actors that take each other's value in one tick swap: both read how it was.",
+  "rules": ["tick.snapshot", "law.commute", "law.delay"],
+  "at": {"2": {"facts": {"Swap.n": [[{"actor": "a"}, 2], [{"actor": "b"}, 1]]}}}
+} */

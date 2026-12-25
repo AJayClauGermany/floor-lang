@@ -1,0 +1,9 @@
+relation tock(n)
+rule tock(t) if now(t), t % 2 = 1
+rule age(now * 10) if now > 0
+at 3 {}
+/* expect {
+  "about": "'now' is the number of the tick, as a value and as a relation.",
+  "rules": ["query.now"],
+  "at": {"0": {"facts": {"tock": [], "age": []}}, "1": {"facts": {"tock": [[1]], "age": [[10]]}}, "2": {"facts": {"tock": [], "age": [[20]]}}, "3": {"facts": {"tock": [[3]]}}}
+} */

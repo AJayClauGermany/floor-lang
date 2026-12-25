@@ -1,0 +1,11 @@
+relation p(x)
+fact p(1)
+never "p {x}" if p(x)
+at 1 { insert p(2) }
+at 2 { delete p(1) }
+/* expect {
+  "about": "A 'never' that is broken at the start is reported. Later, a tick has to leave it whole.",
+  "rules": ["check.start", "check.never"],
+  "last": 2,
+  "at": {"0": {"rejected": false, "never": ["p 1"], "facts": {"p": [[1]]}}, "1": {"rejected": true, "never": ["p 1", "p 2"], "facts": {"p": [[1]]}}, "2": {"rejected": false, "never": [], "facts": {"p": []}}}
+} */

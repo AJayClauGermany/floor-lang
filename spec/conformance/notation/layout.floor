@@ -1,0 +1,12 @@
+fact p(1)fact p(2);fact p(3)
+;;
+rule
+  q(
+    x) if p(x)
+, x >
+1
+/* expect {
+  "about": "The ends of lines mean nothing, and ';' between declarations is allowed.",
+  "rules": ["file.text", "grammar.program"],
+  "at": {"0": {"facts": {"q": [[2], [3]]}}}
+} */

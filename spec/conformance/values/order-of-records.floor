@@ -1,0 +1,7 @@
+fact p({b: 1}), p({a: 10}), p({a: 9, c: 0}), p({a: 9, b: 5}), p({a: 9})
+show [x for p(x)]
+/* expect {
+  "about": "Records are in the order of their fields, by name and then by value.",
+  "rules": ["order.record", "list.rows"],
+  "at": {"0": {"shown": [{"value": [{"record": {"a": 9}}, {"record": {"a": 9, "b": 5}}, {"record": {"a": 9, "c": 0}}, {"record": {"a": 10}}, {"record": {"b": 1}}]}]}}
+} */

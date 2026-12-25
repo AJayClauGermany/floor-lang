@@ -10,6 +10,7 @@ import { isIn } from "../core/model.ts";
 import type { Atom, BinOp, BodyItem, Expr, TypeExpr } from "../core/model.ts";
 import { BUILTINS, BUILTIN_CTORS } from "./builtins.ts";
 import { mod } from "../core/divide.ts";
+import { finite } from "../core/finite.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import type { Demand } from "./demand.ts";
@@ -490,19 +491,19 @@ export class Interp {
         return items;
       }
       case "record": {
-        let base: Record<string, Value> = {};
+        const fields = new Map<string, Value>();
         if (e.spread) {
           const s = this.eval(e.spread, env, ctx);
           if (!(s instanceof Rec)) throw new FloorError(`${this.q("spread")} in a record expects a record but got ${show(s)}`, e.spread.loc);
-          base = { ...s.fields };
+          for (const [k, v] of Object.entries(s.fields)) fields.set(k, v);
         }
-        for (const f of e.fields) base[f.name] = this.eval(f.value, env, ctx);
-        return new Rec(base);
+        for (const f of e.fields) fields.set(f.name, this.eval(f.value, env, ctx));
+        return new Rec(Object.fromEntries(fields)); // unlike an assignment, this takes any name, `__proto__` too
       }
       case "field": {
         const o = this.eval(e.obj, env, ctx);
         if (o instanceof Rec) {
-          if (!(e.name in o.fields)) throw new FloorError(`Record ${show(o)} has no field '${e.name}'`, e.loc);
+          if (!Object.hasOwn(o.fields, e.name)) throw new FloorError(`Record ${show(o)} has no field '${e.name}'`, e.loc);
           return o.fields[e.name];
         }
         if (o instanceof Ctor) {
@@ -636,7 +637,7 @@ export class Interp {
     switch (op) {
       case "==": return equals(a, b);
       case "+":
-        if (typeof a === "number" && typeof b === "number") return a + b;
+        if (typeof a === "number" && typeof b === "number") return finite(a + b, loc);
         if (typeof a === "string" || typeof b === "string") return display(a) + display(b);
         throw new FloorError(`Can't add ${typeName(a)} and ${typeName(b)}`, loc);
       case "++":
@@ -646,7 +647,7 @@ export class Interp {
       case "-": case "*": case "/": case "%": {
         if (typeof a !== "number" || typeof b !== "number") throw new FloorError(`'${op}' needs numbers, not ${typeName(a)} and ${typeName(b)}`, loc);
         if ((op === "/" || op === "%") && b === 0) throw new FloorError("Division by zero", loc);
-        return op === "-" ? a - b : op === "*" ? a * b : op === "/" ? a / b : mod(a, b);
+        return finite(op === "-" ? a - b : op === "*" ? a * b : op === "/" ? a / b : mod(a, b), loc);
       }
       case "<": case ">": {
         // <=, >= and != are notation: the parser writes a <= b as not (a > b).

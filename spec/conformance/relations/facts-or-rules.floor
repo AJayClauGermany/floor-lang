@@ -1,0 +1,10 @@
+fact likes("ana", "ben")
+relation friend(a, b)
+fact friend("ana", "cem")
+rule knows(a, b) if friend(a, b)
+rule friend(a, b) if likes(a, b), likes(b, a)
+/* expect {
+  "about": "A relation has facts or rules, and not both.",
+  "rules": ["rule.separate"],
+  "error": {"line": [3, 5], "replace": "rule friend(a, b) if", "with": "rule pal(a, b) if"}
+} */

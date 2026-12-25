@@ -1,0 +1,8 @@
+relation road(a, b, km)
+relation linked(a, b, km) is road(b, a, km)
+relation twice(a, b, km) is road(a, a, km)
+/* expect {
+  "about": "The right side of an alias has each column once.",
+  "rules": ["alias.order"],
+  "error": {"line": 3, "replace": "road(a, a, km)", "with": "road(a, b, km)"}
+} */

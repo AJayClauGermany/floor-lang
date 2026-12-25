@@ -1,0 +1,16 @@
+type Size is Small | Large | Huge(n)
+show 2 < 10
+show "10" < "2"
+show "Z" < "a"
+show "a" < "ab"
+show false < true
+show [1, 9] < [2]
+show [1] < [1, 0]
+show min([Large, Small])
+show max([Huge(1), Huge(2), Large])
+/* expect {
+  "about": "The order of values of the same kind.",
+  "rules": ["order.number", "order.text", "order.list", "order.constructor"],
+  "at": {"0": {"shown": [{"value": true}, {"value": true}, {"value": true}, {"value": true}, {"value": true}, {"value": true}, {"value": true},
+    {"value": {"ctor": "Small", "args": []}}, {"value": {"ctor": "Huge", "args": [2]}}]}}
+} */

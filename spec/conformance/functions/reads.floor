@@ -1,0 +1,12 @@
+fact price("tea", 3), price("tea", 4)
+fn cost(item) ! reads is sum([c for price(item, c)])
+fn clock() ! time is now * 10
+at 2 { insert price("tea", 5) }
+show cost("tea")
+show clock()
+/* expect {
+  "about": "A function reads the facts and the clock of the tick it is called in.",
+  "rules": ["fn.effects", "show.value"],
+  "last": 2,
+  "at": {"0": {"shown": [{"value": 7}, {"value": 0}]}, "1": {"shown": [{"value": 7}, {"value": 10}]}, "2": {"shown": [{"value": 12}, {"value": 20}]}}
+} */

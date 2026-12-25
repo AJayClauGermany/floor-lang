@@ -1,0 +1,7 @@
+relation p(x)
+at 0 { insert p(1) }
+/* expect {
+  "about": "Tick 0 is the program's facts, and no 'at' block is for it.",
+  "rules": ["at.number"],
+  "error": {"line": 2, "replace": "at 0", "with": "at 1"}
+} */
