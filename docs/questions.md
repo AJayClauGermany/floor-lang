@@ -38,7 +38,6 @@ All that the [five examples](core.md#what-the-examples-lack) lacked is there: [a
 
 Work that needs no decision, only a reason to do it. None of it changes what a program does:
 
-- `npm run component` fails: the engine it builds with has no `Intl`, which [taking text apart](../src/lang/core/text.ts) needs.
 - `None.map(f)` is read as a field of a class called `None`. It has to be written `(None).map(f)`.
 - The remaining built-ins in [compiled functions](embedding.md#what-isnt-covered-yet). They run in the interpreter today.
 - [Updating](logics.md#what-to-do-next-cheapest-first) a group with undefined facts instead of recomputing it, and less work on [removals from dense graphs](design.md#open-questions-and-next-steps).

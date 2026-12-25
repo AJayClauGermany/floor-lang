@@ -369,6 +369,7 @@ interface functions { fahrenheit: func(c: f64) -> result<f64, string>; band: fun
 ```
 
 - **One plan, two outputs.** `witPlan` lists every function of the world with what it stands for in the program (an effect, a class's message, a shown query, a function) and its WIT types. `toWit` prints it; `host/typed.ts` implements it over the runtime. The build bundles that with the program, compiled while the component is made, so a host never waits for the compiler.
+- **It brings its own characters.** The engine has no `Intl`, which Floor [takes text apart](language.md#text) with, so `component/intl.ts` puts `unicode-segmenter` in its place. `tests/component.test.ts` runs the component's code without `Intl`, and compares the two.
 - **Nothing reaches the host before it asks.** The runtime starts at the first `clock.step()`, which runs tick 0, so the component makes no calls to its host while it is being made (componentize-js snapshots initialisation) or loaded.
 - **Declared types are the host's types.** `emit heater(room, On(pct))` reaches a JavaScript host as `{ tag: "on", val: 50 }` and a Python one as `50.0` (or `None` for `Off`); `band(22)` returns the enum case `"comfortable"`, and `advice(18, 21)` the record `{ band: "cool", power: { tag: "on", val: 75 } }` (in Python, an object with `.band` and `.power`). A value going out that doesn't fit its type is an error, not a guess, and a case the host sends that the type doesn't have is refused by name.
 - **Inputs are checked at the boundary.** A message's argument types are its handler's declared types, so a Rust or Python host can't send a string where a Number is declared. An actor that doesn't exist, or is of another class, is the input's `result` error.
@@ -411,7 +412,7 @@ The Python file knows nothing about Floor, and the component nothing about Pytho
   - **Strings and actors**: the story with both its functions compiled and no fallbacks; 30,000 calls on random strings (escapes, emoji, lone surrogates), awkward numbers, actors and nested values through interpolation, `++`, `+`, `len`, `<`, `==`, string and actor patterns, each answer equal to the interpreter's.
   - Fuel, the recursion limit at the same depth, contexts without a clock or facts, and the reasons for skipping.
 - `tests/host.test.ts`: the contract of two examples, WIT names and output, batching and settling in `onInput`, the loop cap, `every` with fake timers, the same history whichever driver is used, and the typed world in-process: its plan, tick 0 at the first step, typed and checked inputs, signals, functions and their errors; declared types as enums and variants in both directions, actors as ids, lists and options; records as WIT records, named and shared by shape, with exactly their fields; and JSON for recursive types, open records and values of several kinds.
-- `npm run component -- --check` (with or without a program): the components themselves, as described above. Not part of `npm test`, since it fetches and runs componentize-js.
+- `npm run component -- --check` (with or without a program): the components themselves, as described above. Not part of `npm test`, since it fetches and runs componentize-js. There, `tests/component.test.ts` only runs the code that goes into one.
 
 ## What the prototype exposed
 
