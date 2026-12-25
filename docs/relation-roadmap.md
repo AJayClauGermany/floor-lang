@@ -398,6 +398,25 @@ Raised by the exercises, and answered as suggested.
 - **`x^2` waits** until [equations](equations.md) can be solved backwards through a power.
 - **No `must`, for now.** `must "…" if moving(l) { shut(l) }` would be the check that `never "…" if moving(l), not shut(l)` is already, worded the other way round. It would read better and do nothing new. Look again if checks with a `not` turn out to be hard to read ([more](borrowed-words.md#5-must-and-should)).
 
+### 29. What JavaScript had decided
+
+**Decided:** where writing [the specification](../spec/README.md) down showed that Floor did something only because JavaScript does, it now does what surprises least.
+
+| | Was | Is |
+|---|---|---|
+| Records in order | As they are written, `{a: 10}` before `{a: 9}` | [Field by field](../spec/2-values.md#order), by name and then value |
+| Texts with characters above U+FFFF | By UTF-16 units | By Unicode number, as in UTF-8 |
+| `None` and `Some(x)`, `Error(e)` and `Ok(x)` | By name, so `None` was first | As if declared `Some, None` and `Ok, Error`: what is missing is last |
+| `1e308 * 10` | An infinity, or NaN, which isn't equal to itself | [An error](../spec/2-values.md#kinds), like dividing by zero. A host can't pass one in either |
+| `show(1e21)`, `show("\{x}")` | `1e+21`, `"{x}"` | All digits, and `"\{x}"`: [both can be read back](../spec/2-values.md#written-out) |
+| `@person10` and `@person2` | By name, as texts | The number at the end counts as one, so those of a class are in the order they were made in |
+| A message from an `at` block to an actor it has just made | Lost | Arrives [in the next tick](../spec/5-time.md#actors) |
+| `large(x)` in a query, for `let large is n => n > 2` | Asked whether `large` is `x` | [A call](../spec/4-relations.md#queries), as for `fn large(n)` |
+| `warn` in a rejected tick | About both states | About [the one gone back to](../spec/5-time.md#checks) |
+
+- **The names of actors stay as they are.** They are ordered by name and not by when they were made, so that the order can be told from what is written.
+- **Nothing is stable yet.** A rule has to say so, and none does. The rules that look settled are [candidates](../spec/README.md#rules).
+
 ## Progress
 
 `npm test` covers the implemented examples and the stage 3a prototype.

@@ -11,7 +11,7 @@
 // Rows hold functions that have a name (values.ts, `unstorable`), so these can be asked about.
 
 import type { BodyItem, Decl, Expr, Program, Stmt, TestQuery } from "../core/model.ts";
-import { isPattern, patNames, rewriteBody, rewriteDecl, rewriteExpr, rewriteStmts, type Rewrite } from "../core/rewrite.ts";
+import { asCall, isPattern, patNames, rewriteBody, rewriteDecl, rewriteExpr, rewriteStmts, type Rewrite } from "../core/rewrite.ts";
 
 /**
  * Whether a declaration is the main file's, where every name of the linked program is one it
@@ -67,11 +67,11 @@ class Queries {
 
   private item(it: TestQuery, bound: ReadonlySet<string>, hidden: ReadonlySet<string>): TestQuery {
     if ((it.k !== "atom" && it.k !== "not") || it.prev || it.once) return it;
-    const { rel, args, loc } = it.atom;
-    if ((!bound.has(rel) && !hidden.has(rel)) || this.defined(rel)) return it;
+    const { rel, loc } = it.atom;
+    // a parameter hides a function of its name, and not a relation
+    if (!(hidden.has(rel) && this.functions.has(rel)) && ((!bound.has(rel) && !hidden.has(rel)) || this.defined(rel))) return it;
     this.changed = true;
-    const call: Expr = { k: "call", fn: { k: "var", name: rel, loc }, args, loc };
-    return { k: "guard", e: it.k === "atom" ? call : { k: "unary", op: "not", e: call, loc: it.loc }, loc: it.loc };
+    return asCall(it, { k: "var", name: rel, loc });
   }
 
   private binds(body: TestQuery[], out: Set<string>): Set<string> {

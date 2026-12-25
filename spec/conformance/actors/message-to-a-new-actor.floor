@@ -1,0 +1,9 @@
+actor Child() { pub on hi(n) { emit got(n) } }
+spawn @ana is Child()
+at 1 { let c is spawn Child()  c <- hi(1)  @ana <- hi(2) }
+at 2 { @ana <- hi(3) }
+/* expect {
+  "about": "A message from an at block arrives in the same tick, but at an actor that the block has just made in the next.",
+  "rules": ["actor.spawn.at", "tick.order"],
+  "at": {"1": {"effects": [["got", 2]]}, "2": {"effects": [["got", 1], ["got", 3]]}}
+} */

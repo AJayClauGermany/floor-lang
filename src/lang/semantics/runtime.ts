@@ -37,6 +37,7 @@ import { worldsOf } from "./worlds.ts";
 import { hasGiven, saysWhen } from "../core/rewrite.ts";
 import { Explainer, type ExplainLimits, type Why, type WhyNot } from "./explain.ts";
 import { FloorError, NOWHERE, type Loc } from "../core/errors.ts";
+import { finite } from "../core/finite.ts";
 import type { Frontend } from "../core/frontend.ts";
 import { CompileErrors, type ActorClass, type CompiledProgram } from "./checker.ts";
 import type { Relation } from "./relations.ts";
@@ -162,6 +163,7 @@ const newBuffer = (spawnCount = 0): Buffer => ({ spawnCount, ops: [], sends: [],
 // JS callers can reuse mutable arrays and records. Copy data only where it
 // crosses the host boundary, retaining Floor's tags and callable identities.
 function copyData(v: Value): Value {
+  if (typeof v === "number") return finite(v);
   if (Array.isArray(v)) return v.map(copyData);
   if (v instanceof Ref) return new Ref(v.id);
   if (v instanceof Ctor) return new Ctor(v.name, v.args.map(copyData), v.place);
@@ -435,8 +437,9 @@ export class Runtime {
       // Console sends are incoming, not replies. Its effects still belong to
       // the transaction. Don't consume pending messages if input fails.
       this.exec(input, new Env(new Map()), { db: snapshot, now: t }, buf, "console", null);
-      for (const { at: _, ...m } of buf.sends) inbox.push(m);
-      buf.sends = [];
+      const [now, later] = this.arriving(buf.sends, buf.spawns);
+      for (const { at: _, ...m } of now) inbox.push(m);
+      buf.sends = later;
     }
     this.pending = [];
 
@@ -449,7 +452,9 @@ export class Runtime {
       try {
         this.exec(a.block, new Env(new Map()), { db: snapshot, now: t }, local, `at ${t}`, null);
         collect(local, { from: `at ${t}` });
-        atSends.push(...local.sends);
+        const [now, later] = this.arriving(local.sends, local.spawns);
+        atSends.push(...now);
+        buf.sends.push(...later);
       } catch (e) {
         if (!(e instanceof FloorError)) throw e;
         errors.push({ message: e.message, loc: e.loc, from: `at ${t}` });
@@ -530,7 +535,9 @@ export class Runtime {
       attempt = this.commit(t, buf, new Map(), again);
       if (!attempt) return this.stop(t, labels, messages, failedViolations, errors, work.tried);
       this.prog = attempt.prog;
-      violations = [...failedViolations, ...this.runChecks(t, this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, again).filter((v) => v.level === "warn")];
+      // a `never` says why the tick was rejected, and a `warn` is about the state there is now
+      const now = this.runChecks(t, this.view(attempt.base, attempt.derived), attempt.derived, attempt.viewErrors, again);
+      violations = [...failedViolations.filter((v) => v.level === "never"), ...now.filter((v) => v.level === "warn")];
       // what still fails without the tick's changes, once
       for (const e of again) if (!errors.some((x) => x.loc === e.loc && x.from === e.from)) errors.push(e);
       rejected = true;
@@ -556,6 +563,12 @@ export class Runtime {
     };
     this.finish(rec);
     return rec;
+  }
+
+  /** What an `at` block sends arrives at once, except at an actor it has just made, which is there from the next tick on. */
+  private arriving(sends: Message[], spawns: Buffer["spawns"]): [now: Message[], later: Message[]] {
+    const made = new Set(spawns.map((s) => s.id));
+    return [sends.filter((m) => !made.has(m.to.id)), sends.filter((m) => made.has(m.to.id))];
   }
 
   /** Time passing made a rule fail, with or without this tick's changes: keep the last state, and stop. */

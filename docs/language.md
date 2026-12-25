@@ -2,7 +2,7 @@
 
 A file is in the latest version of Floor unless it starts with [front matter](learn.md#front-matter) that says otherwise: `syntax: 4` pins this version, and `syntax: 3` is the last one with [the older forms](#older-forms). Front matter can also [name its runtime's effects](#what-a-runtime-offers) and [raise the limit on steps](#loops). [Learn X in Y minutes](learn.md) has the whole language at a glance, as one program.
 
-This reference describes the JavaScript runtime, with everything that is being tried out. [The specification](../spec/README.md) says which of it is stable, and is what any other runtime goes by.
+This reference describes the JavaScript runtime, with everything that is being tried out. [The specification](../spec/README.md) says how settled each part is, and is what any other runtime goes by. Nothing is final yet.
 
 What a program means doesn't depend on how it is written, so Floor can show one in [other looks](learn.md#other-looks) too. This reference has only its own.
 
@@ -27,7 +27,7 @@ When migrating queries from version 2, parenthesize a comparison or Boolean expr
 
 | Value | Examples | Notes |
 |---|---|---|
-| Number | `3`, `2.5`, `1e3` | 64-bit floats |
+| Number | `3`, `2.5`, `1e3` | 64-bit floats, and always finite: a calculation that is too large is an error |
 | String | `"hi"`, `"total: {a + b}"` | `{expr}` interpolates; `\{` for a literal brace, `\n`, `\r`, `\t`, `\u{e9}` for other characters. [Made of characters](#text) as a reader sees them |
 | Boolean | `true`, `false` | Conditions must be booleans: there is no truthiness |
 | List | `[1, 2, 3]`, `[x, ...rest]` | |
@@ -183,7 +183,7 @@ fn weekday(_) is false
 
 ### Order
 
-Numbers, texts, booleans and lists can be compared with `<` and sorted. So can the constructors of a type without fields, in the order it declares them: with `type Level is Low | Medium | High`, `Low < High`.
+Numbers, texts, booleans and lists can be compared with `<` and sorted. So can the constructors of a type without fields, in the order it declares them: with `type Level is Low | Medium | High`, `Low < High`. In a sorted list `None` is after every `Some(x)`, records go field by field, and actors by name, with `@person2` before `@person10`.
 
 ### Built-in functions
 
@@ -775,7 +775,7 @@ spawn @bob is Checking("Bob")
 
   An `on` handler is an event, not a method: sending it returns nothing and it runs on the next tick. To compute a value from an actor, use a function or a rule. Messages an actor handles for an interface are public without `pub`. A private message from anyone else, even another actor of the class, is *refused*; the checker warns where that is certain.
 - Public state and parameters are relations keyed by actor identity. `Character.mood(c, m)` enumerates matching rows; `Character.mood[@ana]` returns `Some(m)` or `None` if no matching actor exists. Both read the same snapshot, including inside a handler. Private fields have neither form. No other code can write an actor's state, and `@ana.mood` is an error.
-- `spawn @name is Class(args)` creates an actor at tick 0. Inside handlers, `let x is spawn Class(args)` creates one at the end of the tick.
+- `spawn @name is Class(args)` creates an actor at tick 0. Inside handlers, `let x is spawn Class(args)` creates one at the end of the tick. It can be sent a message at once, which arrives in the next tick.
 - **Clauses.** Several handlers for one message are clauses, tried in order as in Erlang: the first whose patterns match the arguments and whose guard holds runs.
 
   <!--

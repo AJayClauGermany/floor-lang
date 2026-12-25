@@ -11,7 +11,7 @@ Floor combines **functional**, **logic**, **object-oriented** and **reactive** p
 | Object-oriented | Boundaries and side effects | Actors with encapsulated state, message passing, interfaces, polymorphism | Shared mutable fields, inheritance, object graphs as the data model |
 | Reactive | Time | Ticks, automatic re-derivation, edge-triggered `when` reactions, live queries as signals | Callbacks and observers that run mid-update |
 
-[Floor defines observable behaviour, not a runtime architecture](docs/purpose.md#language-and-runtime). A runtime chooses how to store tables, schedule actors and track dependencies. The prototype uses an incremental reactive core. [The specification](spec/README.md) has the rules that every runtime goes by, which of them are stable, and cases to test one with.
+[Floor defines observable behaviour, not a runtime architecture](docs/purpose.md#language-and-runtime). A runtime chooses how to store tables, schedule actors and track dependencies. The prototype uses an incremental reactive core. [The specification](spec/README.md) has the rules that every runtime goes by, how settled each one is, and cases to test one with.
 
 ```
   Outside world ──events──▶      Actors       ──effects──▶ Outside world

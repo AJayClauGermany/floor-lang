@@ -2,7 +2,7 @@
 
 Everything about Floor that is left to decide, in one place. **[A second runtime](#before-a-second-runtime) waits for the ones about it.** The others can wait, and most of them should: each question has a **suggestion**, and some name what they wait for. Sizes are S, M and L.
 
-The reasons are behind the links. When a question is answered, the decision goes there and the question leaves this list. The answers so far are in the roadmap's [decisions](relation-roadmap.md#decisions), the last ones in [27](relation-roadmap.md#27-what-if-in-the-console) and [28](relation-roadmap.md#28-words-from-mathematics).
+The reasons are behind the links. When a question is answered, the decision goes there and the question leaves this list. The answers so far are in the roadmap's [decisions](relation-roadmap.md#decisions), the last ones in [28](relation-roadmap.md#28-words-from-mathematics) and [29](relation-roadmap.md#29-what-javascript-had-decided).
 
 All that the [five examples](core.md#what-the-examples-lack) lacked is there: [actors with tables](language.md#who-may-change-what), tests with [a setup of their own](language.md#a-setup-of-its-own) that can [try many worlds](language.md#other-worlds), and [functions in rows](language.md#functions-in-rows).
 
@@ -28,20 +28,12 @@ All that the [five examples](core.md#what-the-examples-lack) lacked is there: [a
 
 ### Before a second runtime
 
-Writing [the specification](../spec/README.md) down brought up what JavaScript decided and Floor didn't. In the specification these are *(open)*, so a program can't rely on them. Each has to be settled before what it is about can be called stable without a footnote.
+[The specification](../spec/README.md) is the first description of Floor that isn't about its JavaScript runtime. What JavaScript had decided without anyone noticing is settled, in [decision 29](relation-roadmap.md#29-what-javascript-had-decided). These are left:
 
-| | What | Today, in JavaScript | Suggestion | Size |
-|---|---|---|---|---|
-| 16 | **Is the stable part the right one?** The marks in [spec/](../spec/README.md#rules) are a proposal | What the language reference has without a caveat is stable. Libraries, imports, relations given to relations, `min` and `max` columns, undefined facts, solving equations, events and tests with a setup are experimental | Go through the marks once. Taking one away later is easy, and putting one back breaks programs | S |
-| 17 | [The order of records](../spec/2-values.md#order) | As they are written, so `{a: 10}` is before `{a: 9}` | Field by field, in the order of their names | S |
-| 18 | [The order of texts](../spec/2-values.md#order) with characters above U+FFFF | By UTF-16 units | By Unicode number, which is also the order of UTF-8 | S |
-| 19 | [The order of `None` and `Some`](../spec/2-values.md#order), and of constructors of different types | By name | The prelude's as if it declared `Some, None` and `Ok, Error` | S |
-| 20 | [A calculation that is too large](../spec/2-values.md#kinds), or has no answer | An infinity or NaN, which isn't equal to itself | An error, as for dividing by zero | S |
-| 21 | [Writing out](../spec/2-values.md#written-out) numbers from 1e21, and braces in a text | `1e+21`, and `"{x}"` for `"\{x}"` | All digits, and an escaped brace | S |
-| 22 | [The name of an actor made while running](../spec/5-time.md#actors) | `@person1`, with one count for all classes, so `@person10` is before `@person2` | Keep the name, and order such actors by when they were made | S |
-| 23 | [A message from an `at` block to an actor it has just made](../spec/5-time.md#actors) | Lost | Arrives in the next tick, as from a handler | S |
-| 24 | [`f(x)` in a query, where `f` is a constant](../spec/4-relations.md#queries) that holds a function | Asks whether `f` is `x` | A call | S |
-| 25 | [What `warn` says in a rejected tick](../spec/5-time.md#checks) | It reports both the rejected state and the one gone back to | Only the one gone back to | S |
+| | What | Suggestion | Size |
+|---|---|---|---|
+| 16 | **What is stable?** Nothing yet. 77 rules are [candidates](../spec/README.md#rules): they look settled, and nobody has gone through them one by one | A chapter at a time, starting with [values](../spec/2-values.md), as the others build on it | M |
+| 17 | **Is front matter part of the language?** `---`, `syntax: 4`, `steps: …` and `effects: …` are read as Floor today. They could also be a comment that a runtime looks into | Split it. The version is about the file, and has to be known before the rest can be read. The limit and the effects are about one run or one runtime, so they could go into a comment, or to the host | S |
 
 ## Not questions
 

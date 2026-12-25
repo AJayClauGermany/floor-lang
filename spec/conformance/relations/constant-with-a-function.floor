@@ -1,0 +1,10 @@
+let large is x => x > 2
+fact p(1), p(3)
+show p(x), large(x)
+show p(x), not large(x)
+rule q(x) if p(x), large(x + 1)
+/* expect {
+  "about": "If a constant holds a function, a query can call it.",
+  "rules": ["query.constant"],
+  "at": {"0": {"shown": [{"rows": [[3]]}, {"rows": [[1]]}], "facts": {"q": [[3]]}}}
+} */

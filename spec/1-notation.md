@@ -1,12 +1,14 @@
 # Notation
 
+How a program is written is what has changed most in Floor, so nothing here is a [candidate](README.md#rules) yet. A second runtime still has to read some notation, and that is this one: the cases are written in it. What a program means doesn't depend on it. If the notation changes, the cases are rewritten and say the same.
+
 ## Files
 
 - **[file.text]** A program is Unicode text. Space, tab and the ends of lines separate words and mean nothing else.
 - **[file.comment]** `//` starts a comment that goes to the end of the line, and `/*` one that goes to the next `*/`. Neither starts inside a text.
 - **[file.version]** A file can start with front matter: a line `---`, lines of `key: value`, and another `---`. `syntax: 4` says that the file is in the version described here. Without front matter, a file is in the latest version, which is this one.
-- **[file.limits]** *(experimental)* `steps: 50000000` in the front matter raises the limit on calls, and `effects: { … }` says which effects the program's runtime has.
-- **[file.looks]** *(experimental)* Other values of `syntax:` choose an older version or [another look](../docs/learn.md#other-looks). A runtime that has them turns a file into the same program that this notation would give.
+- **[file.limits]** `steps: 50000000` in the front matter raises the limit on calls, and `effects: { … }` says which effects the program's runtime has.
+- **[file.looks]** Other values of `syntax:` choose an older version or [another look](../docs/learn.md#other-looks). A runtime that has them turns a file into the same program that this notation would give.
 
 ## Words
 
@@ -34,14 +36,14 @@ It is a [parsing expression grammar](https://en.wikipedia.org/wiki/Parsing_expre
 | `X;*` | Any number of `X`. Between, before and after them can be any number of `;` and `,` |
 | `&X` and `!X` | What follows is, or isn't, `X`. It isn't read yet |
 | `~X` | `X`, with nothing between it and the word before |
-| `# experimental` | This line is only in [experimental](README.md#rules) Floor. Without these lines, it is the stable grammar |
+| `# extra` | Only for what a conservative runtime can leave out: libraries, relations given to relations, tests with a setup and so on. No case of a candidate uses these lines |
 
 ```peg
 Program     <- (Decl ";"*)* End
 
 Decl        <- "pub" !"is" !"=" Definition
-             / "pub" Import                                               # experimental
-             / Import                                                     # experimental
+             / "pub" Import                                               # extra
+             / Import                                                     # extra
              / Definition
              / ("never" / "warn") text "if" Query
              / "when" !"(" Query Block
@@ -57,9 +59,9 @@ Definition  <- "record" Name Params
              / "fn" name "(" Parameter,* ")" (":" Type)? Effects? ("if" Or)? Is Expr
              / "let" name (":" Type)? Is Expr
              / "relation" name Is Table !"("
-             / "relation" name Is Table "(" Given,* ")"                   # experimental
+             / "relation" name Is Table "(" Given,* ")"                   # extra
              / "relation" name "(" name,* ")" Is Table "(" name,* ")"
-             / "relation" name "(" name,* ")" Is Table "(" Given,* ")"    # experimental
+             / "relation" name "(" name,* ")" Is Table "(" Given,* ")"    # extra
              / "relation" name "(" Column,* ")"
              / "fact" Atom,+
              / "rule" Head "if" Query
@@ -67,20 +69,20 @@ Definition  <- "record" Name Params
              / "actor" Name ("(" ActorParam,* ")")? (":" Name,+)? "{" Member;* "}"
 Is          <- "is" / "="
 
-Import      <- "from" Source "use" Use,+                                  # experimental
-             / "use" Use,+ "from" Source                                  # experimental
-Source      <- text / name                                                # experimental
-Use         <- (name / Name) ("as" (name / Name))?                        # experimental
+Import      <- "from" Source "use" Use,+                                  # extra
+             / "use" Use,+ "from" Source                                  # extra
+Source      <- text / name                                                # extra
+Use         <- (name / Name) ("as" (name / Name))?                        # extra
 
 Constructor <- Name Params?
 Params      <- "(" Param,* ")"
 Param       <- name (":" Type)?
 Parameter   <- name ":" Type / Either
 ActorParam  <- "pub" Param / Param
-Column      <- name ":" ("min" / "max") "key"?                            # experimental
+Column      <- name ":" ("min" / "max") "key"?                            # extra
              / name (":" Type)? "key"?
 Table       <- Name "." name / name
-Given       <- Name "." name / Name / name                                # experimental
+Given       <- Name "." name / Name / name                                # extra
 Signature   <- name Params
 Effects     <- "!" Effect,+
 Effect      <- "reads" / "time" / "state" / "writes" / "spawns" / "sends" / "emits"
@@ -93,7 +95,7 @@ Member      <- "pub" (State / Relation / Handler) / State / Relation / Handler
 State       <- "state" name (":" Type)? Is Expr
 Relation    <- "relation" name "(" Column,* ")"
 Handler     <- "on" name ("(" Parameter,* ")")? ("if" Or)? Block
-             / "on" name ("(" Parameter,* ")")? Effects ("if" Or)? Block  # experimental
+             / "on" name ("(" Parameter,* ")")? Effects ("if" Or)? Block  # extra
 
 Block       <- "{" Stmt;* "}"
 Stmt        <- "let" name Is "spawn" Name "(" Expr,* ")"
@@ -110,28 +112,28 @@ If          <- "if" Expr Block ("else" (If / Block))?
 StmtArm     <- Either ("if" Or)? "=>" (Block / Stmt)
 
 Query       <- Item ("," Item)*
-Item        <- Plain "given" "{" (Without / Setup);* "}"                  # experimental
-             / Plain When "given" "{" (Without / Setup);* "}"             # experimental
-             / Plain When                                                 # experimental
+Item        <- Plain "given" "{" (Without / Setup);* "}"                  # extra
+             / Plain When "given" "{" (Without / Setup);* "}"             # extra
+             / Plain When                                                 # extra
              / Plain
 Plain       <- "forall" !"(" Query "{" Query "}"
-             / "forall" !"(" Query "at" (number / text) "{" Query "}"     # experimental
+             / "forall" !"(" Query "at" (number / text) "{" Query "}"     # extra
              / "not"? ("prev" / "once") !"(" Postfix
              / Expr
-When        <- !Setup "at" (text / Join)                                  # experimental
+When        <- !Setup "at" (text / Join)                                  # extra
 Atom        <- (Table / "now") "(" Expr,* ")" / Subject
 Subject     <- !Name Primary (Suffix &Suffix)* "." name "(" Expr,* ")"
 Head        <- Atom &"if"
-             / name "(" (name ":" Type / Expr),* ")"                      # experimental
+             / name "(" (name ":" Type / Expr),* ")"                      # extra
 
 TestItem    <- "expect" ("always" !"(" / "eventually" !"(")? "not"? Query ("at" (number / text) !"{" !(text "{"))? !","
-             / Without                                                    # experimental
-             / Setup                                                      # experimental
-Without     <- "without" (text / "at" number / Atom,+ !",")               # experimental
-Setup       <- "fact" Atom,+ !","                                         # experimental
-             / "spawn" ref Is Name "(" Expr,* ")"                         # experimental
-             / "at" number text? Block                                    # experimental
-             / "at" text Block                                            # experimental
+             / Without                                                    # extra
+             / Setup                                                      # extra
+Without     <- "without" (text / "at" number / Atom,+ !",")               # extra
+Setup       <- "fact" Atom,+ !","                                         # extra
+             / "spawn" ref Is Name "(" Expr,* ")"                         # extra
+             / "at" number text? Block                                    # extra
+             / "at" text Block                                            # extra
 
 Expr        <- (name / "_") "=>" Expr
              / "(" Pattern,* ")" "=>" Expr
@@ -183,4 +185,4 @@ Pattern     <- "_" / "-"? number / text / ref / "true" / "false"
 
 What the grammar allows still has to make sense. `_` and `[a, ...rest]` are only for where [patterns](3-functions.md#patterns) are: in the arguments of a relation, and on one side of `=` or before `in` in a query. `|` between patterns is only for the arms of a `match` and the parameters of functions and handlers. What follows `prev` and `once` ends in a call.
 
-- **[grammar.open]** *(open)* Forms that JavaScript reads and that aren't above, such as `if x is Some(n) then …`.
+- **[grammar.open]** *(open)* Forms that JavaScript reads and that aren't above, such as `if x is Some(n) then …`, and a calculation where a pattern belongs, `fn f(n + 1) is n`, which fails when it is called.

@@ -5,7 +5,7 @@ at 1 { insert place("ana", "work")  insert place("ben", "home")  insert seat(1, 
 at 2 { insert place("ben", "a")  insert place("ben", "b") }
 /* expect {
   "about": "There is one row for each key, and the last that is inserted stays.",
-  "rules": ["key.upsert", "tick.together"],
+  "rules": ["key.upsert"],
   "at": {"0": {"facts": {"place": [["ana", "home"]]}}, "1": {"facts": {"place": [["ana", "work"], ["ben", "home"]], "seat": [[1, 1, "ana"], [1, 2, "cem"]]}},
     "2": {"facts": {"place": [["ana", "work"], ["ben", "b"]]}}}
 } */

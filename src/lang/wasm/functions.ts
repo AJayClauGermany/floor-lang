@@ -757,6 +757,11 @@ class Gen {
     this.callFixup(c, "floor:display");
   }
 
+  /** Trap if the number on the stack isn't finite: x - x is 0 for all others. The interpreter says why. */
+  private finite(c: Code, l: number) {
+    c.tee(l).get(l).op(OP.f64Sub).f64(0).op(OP.f64Ne).begin("if").op(OP.unreachable, OP.end).get(l);
+  }
+
   private callFixup(c: Code, name: string) {
     c.op(OP.call);
     this.fixups.push({ code: c, at: c.bytes.length, name });
@@ -812,13 +817,15 @@ class Gen {
     teq.i32(1);
     add("floor:text-eq", [S, S], "i32", teq, ["i32"]);
 
-    // floor:text-cmp(a, b): -1, 0 or 1, by code units, as JavaScript's < on strings
+    // floor:text-cmp(a, b): -1, 0 or 1, by Unicode number: `compareTexts` in values.ts
     const cmp = new Code();
     cmp.get(0); len(cmp); cmp.get(1); len(cmp); cmp.get(0); len(cmp); cmp.get(1); len(cmp); cmp.op(OP.i32LtS, OP.select).set(3);
     loop(cmp, 2, () => cmp.get(3), () => {
       cmp.get(0).get(2).gc(GC.arrayGetU, T_STR).set(4).get(1).get(2).gc(GC.arrayGetU, T_STR).set(5);
       cmp.get(4).get(5).op(OP.i32Ne);
-      answer(cmp, () => cmp.i32(-1).i32(1).get(4).get(5).op(OP.i32LtU, OP.select));
+      // half of a character above U+FFFF is after all whole ones
+      const place = (l: number) => cmp.get(l).i32(0x10000).i32(0).get(l).i32(0xf800).op(OP.i32And).i32(0xd800).op(OP.i32Eq, OP.select, OP.i32Add);
+      answer(cmp, () => { cmp.i32(-1).i32(1); place(4); place(5); cmp.op(OP.i32LtU, OP.select); });
     });
     cmp.get(0); len(cmp); cmp.get(1); len(cmp); cmp.op(OP.i32GtS);
     cmp.get(0); len(cmp); cmp.get(1); len(cmp); cmp.op(OP.i32LtS, OP.i32Sub);
@@ -895,7 +902,7 @@ class Gen {
     nt.get(9);
     add("floor:num-text", ["f64"], S, nt, ["i64", "i32", S, "i32", "i32", "i32", "i32", "f64", S, "i32"]);
 
-    // floor:quote(s): s as JSON.stringify writes it
+    // floor:quote(s): s as JSON.stringify writes it, with { escaped too
     const q = new Code();
     const qput = (code: () => void) => { q.get(1).get(2); code(); q.gc(GC.arraySet, T_STR); q.get(2).i32(1).op(OP.i32Add).set(2); };
     const qchar = (ch: string) => qput(() => q.i32(ch.charCodeAt(0)));
@@ -914,7 +921,7 @@ class Gen {
     loop(q, 3, () => { q.get(0); len(q); }, () => {
       q.get(0).get(3).gc(GC.arrayGetU, T_STR).set(4);
       let open = 0;
-      for (const [code, esc] of [[0x22, '"'], [0x5c, "\\"], [0x08, "b"], [0x0c, "f"], [0x0a, "n"], [0x0d, "r"], [0x09, "t"]] as const) { escape(code, esc); open++; }
+      for (const [code, esc] of [[0x22, '"'], [0x5c, "\\"], [0x7b, "{"], [0x08, "b"], [0x0c, "f"], [0x0a, "n"], [0x0d, "r"], [0x09, "t"]] as const) { escape(code, esc); open++; }
       // another control character, or a lone surrogate: \u and four hex digits
       q.get(4).i32(0x20).op(OP.i32LtU).begin("if"); qchar("\\"); qchar("u"); hex4(); q.op(OP.else); open++;
       // a surrogate pair stays as it is
@@ -1088,9 +1095,8 @@ class Gen {
     rk.i32(7);
     add("floor:rank", ["anyref"], "i32", rk);
 
-    // floor:compare(a, b): below 0, 0 or above 0. Records are ordered by their keys, whose
-    // numbers JavaScript formats (`key` in values.ts), so two records trap, as two values
-    // of the host's do; the interpreter orders them.
+    // floor:compare(a, b): below 0, 0 or above 0. Two records trap, as do two values of the
+    // host's and actors whose names end in a number: the interpreter orders them.
     const co = new Code();
     const rank = (k: number, body: () => void) => { co.get(2).i32(k).op(OP.i32Eq).begin("if"); body(); co.op(OP.end); };
     co.get(0); call(co, "floor:rank"); co.set(2); co.get(1); call(co, "floor:rank"); co.set(3);
@@ -1106,7 +1112,13 @@ class Gen {
       co.i32(1).op(OP.return);
     });
     rank(2, () => { cast(co, 0, T_STR); cast(co, 1, T_STR); call(co, "floor:text-cmp"); co.op(OP.return); });
-    rank(3, () => { cast(co, 0, T_ACTOR).gc(GC.structGet, T_ACTOR, 0); cast(co, 1, T_ACTOR).gc(GC.structGet, T_ACTOR, 0); call(co, "floor:text-cmp"); co.op(OP.return); });
+    rank(3, () => {
+      for (const l of [0, 1]) {
+        const name = () => cast(co, l, T_ACTOR).gc(GC.structGet, T_ACTOR, 0);
+        name(); name(); len(co); co.i32(1).op(OP.i32Sub).gc(GC.arrayGetU, T_STR).i32(48).op(OP.i32Sub).i32(10).op(OP.i32LtU).begin("if").op(OP.unreachable, OP.end);
+      }
+      cast(co, 0, T_ACTOR).gc(GC.structGet, T_ACTOR, 0); cast(co, 1, T_ACTOR).gc(GC.structGet, T_ACTOR, 0); call(co, "floor:text-cmp"); co.op(OP.return);
+    });
     rank(4, () => {
       // tags are numbered in the order of the constructors
       const tagOf = (l: number) => cast(co, l, T_CTOR).gc(GC.structGet, T_CTOR, 0);
@@ -1540,17 +1552,27 @@ class Gen {
           this.callFixup(c, "floor:text-cat");
           return;
         }
+        if (op === "+" || op === "-" || op === "*") {
+          // what is too large stays so through all of these, so one look at the end is enough
+          const sums = (x: Expr) => {
+            if (x.k !== "binary" || (x.op !== "+" && x.op !== "-" && x.op !== "*")) { go(x); return; }
+            sums(x.l); sums(x.r);
+            c.op(x.op === "+" ? OP.f64Add : x.op === "-" ? OP.f64Sub : OP.f64Mul);
+          };
+          sums(e);
+          this.finite(c, local("num"));
+          return;
+        }
         go(e.l); go(e.r);
         if (op === "++") { this.callFixup(c, this.kind(e) === "str" ? "floor:text-cat" : "floor:concat"); return; }
         if (op === "/" || op === "%") {
           const b = local("num");
           c.tee(b).f64(0).op(OP.f64Eq).begin("if").op(OP.unreachable, OP.end).get(b);
-          if (op === "/") c.op(OP.f64Div);
+          if (op === "/") { c.op(OP.f64Div); this.finite(c, b); }
           else this.callFixup(c, "floor:rem");
           return;
         }
-        c.op(op === "+" ? OP.f64Add : op === "-" ? OP.f64Sub : OP.f64Mul);
-        return;
+        throw new Error(`no code for ${op}`);
       }
       case "if":
         go(e.cond);
@@ -1742,7 +1764,7 @@ class Gen {
       case "abs": go(args[0]); c.op(OP.f64Abs); return;
       case "floor": go(args[0]); c.op(OP.f64Floor); return;
       case "ceil": go(args[0]); c.op(OP.f64Ceil); return;
-      case "sqrt": go(args[0]); c.op(OP.f64Sqrt); return;
+      case "sqrt": go(args[0]); c.op(OP.f64Sqrt); this.finite(c, local("num")); return;
       case "round": {
         // Math.round: halves round up, and the result keeps x's sign (-0.4 gives -0)
         const x = local("num"), r = local("num");
@@ -1756,6 +1778,7 @@ class Gen {
       case "pow":
         go(args[0]); go(args[1]);
         this.callFixup(c, "floor:pow");
+        this.finite(c, local("num"));
         return;
       case "div": {
         // as core/divide.ts, where the steps are explained
@@ -1764,6 +1787,7 @@ class Gen {
         c.tee(b).f64(0).op(OP.f64Eq).begin("if").op(OP.unreachable, OP.end);
         c.get(a).get(b); this.callFixup(c, "floor:rem"); c.set(r);
         c.get(a).get(r).op(OP.f64Sub).get(b).op(OP.f64Div, OP.f64Nearest).f64(0).op(OP.f64Add);
+        this.finite(c, r);
         return;
       }
       case "clamp": {

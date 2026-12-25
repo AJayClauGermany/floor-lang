@@ -1,0 +1,10 @@
+show show(1e21)
+show show(0 - 1.5e22)
+show show(1e20)
+show show(1.25e25)
+show "{1e30}"
+/* expect {
+  "about": "A whole number is written with all its digits.",
+  "rules": ["show.number.large"],
+  "at": {"0": {"shown": [{"value": "1000000000000000000000"}, {"value": "-15000000000000000000000"}, {"value": "100000000000000000000"}, {"value": "12500000000000000000000000"}, {"value": "1000000000000000000000000000000"}]}}
+} */

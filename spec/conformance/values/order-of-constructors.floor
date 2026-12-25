@@ -1,0 +1,10 @@
+type Zone is Near | Far
+type Area is Wood | Lake
+fact p(None), p(Some(2)), p(Some(1)), p(Error(0)), p(Ok(3)), p(Near), p(Lake), p(Wood)
+show [x for p(x)]
+/* expect {
+  "about": "What is missing is after what is there, and constructors of different types go by the name of the type.",
+  "rules": ["order.constructor.types", "list.rows"],
+  "at": {"0": {"shown": [{"value": [{"ctor": "Wood", "args": []}, {"ctor": "Lake", "args": []}, {"ctor": "Some", "args": [1]}, {"ctor": "Some", "args": [2]}, {"ctor": "None", "args": []},
+    {"ctor": "Ok", "args": [3]}, {"ctor": "Error", "args": [0]}, {"ctor": "Near", "args": []}]}]}}
+} */

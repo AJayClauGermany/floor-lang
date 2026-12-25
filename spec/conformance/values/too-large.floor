@@ -1,0 +1,17 @@
+relation n(x)
+at 1 { insert n(1e308) }
+at 2 { delete n(_)  insert n(2) }
+rule twice(x * 10) if n(x)
+show 1e308 * 10
+show 1e308 + 1e308
+show 0 - 1e308 - 1e308
+show 1e308 / 0.1
+show 1 / 1e308 < 1
+/* expect {
+  "about": "A calculation that is too large is an error, like dividing by zero, and never an infinity.",
+  "rules": ["value.number.finite", "fail.rule"],
+  "at": {
+    "0": {"shown": [{"error": true}, {"error": true}, {"error": true}, {"error": true}, {"value": true}]},
+    "1": {"rejected": true, "facts": {"n": [], "twice": []}},
+    "2": {"rejected": false, "facts": {"twice": [[20]]}}}
+} */

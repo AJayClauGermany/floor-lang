@@ -26,6 +26,7 @@
 
 import type { Expr } from "../core/model.ts";
 import { FloorError } from "../core/errors.ts";
+import { finite } from "../core/finite.ts";
 import { BUILTINS } from "./builtins.ts";
 import { Closure, Ctor, Env, Rec, equals, show, type Value } from "./values.ts";
 import { patVars, refs, type Ctx, type Interp } from "./interp.ts";
@@ -364,14 +365,14 @@ export class Solver {
                 target = v * k;
               }
           }
-          return this.go(other, target, env, ctx);
+          return Number.isFinite(target) ? this.go(other, target, env, ctx) : []; // no number is that large
         }
         const u = [...refs(e)].filter((n) => !env.has(n) && !this.interp.globals.has(n));
         if (u.length !== 1) throw this.stuck(e, `it has more than one unknown (${u.join(", ")})`);
         const c = this.poly(e, u[0], env, ctx);
         if (!c) throw this.stuck(e, "it is not a polynomial Floor can solve");
         c[0] -= v;
-        return roots(c, () => this.stuck(e, `every value of ${u[0]} works`)).map((x) => env.with(u[0], x));
+        return roots(c, () => this.stuck(e, `every value of ${u[0]} works`)).filter(Number.isFinite).map((x) => env.with(u[0], x));
       }
       case "==":
         if (typeof v !== "boolean") return [];
@@ -471,7 +472,7 @@ function roots(c: number[], infinite: () => Error): number[] {
   if (c.length === 1) { if (c[0] === 0) throw infinite(); return []; }
   if (c.length === 2) return [-c[0] / c[1]];
   const [k, b, a] = c;
-  const d = b * b - 4 * a * k;
+  const d = finite(b * b - 4 * a * k); // too large to say whether there are answers
   if (d < 0) return [];
   if (d === 0) return [-b / (2 * a)];
   const s = Math.sqrt(d);

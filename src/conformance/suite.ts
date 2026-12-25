@@ -7,7 +7,10 @@ import { join, relative } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Answer, Ended, Input, Json, Request, Run } from "./protocol.ts";
 
-export type Status = "stable" | "experimental" | "open";
+/** From the most settled to the least. A rule without a mark is experimental, so that forgetting one promises nothing. */
+export const LEVELS = ["stable", "candidate", "experimental"] as const;
+export type Level = (typeof LEVELS)[number];
+export type Status = Level | "open";
 export interface Rule { id: string; status: Status; file: string; line: number }
 
 /** Part of what a tick can show. What a case leaves out isn't compared. */
@@ -38,13 +41,13 @@ export interface Expected {
   tests?: { [name: string]: boolean };
 }
 
-export interface Case { name: string; program: string; expected: Expected; status: "stable" | "experimental" }
+export interface Case { name: string; program: string; expected: Expected; level: Level }
 export interface Suite { rules: Map<string, Rule>; cases: Case[] }
 
 /** The last tick that may run, unless the case says. */
 export const TICKS = 50;
 
-const RULE = /^- \*\*\[([a-z0-9.-]+)\]\*\*(?: \*\((experimental|open)\)\*)? /;
+const RULE = /^- \*\*\[([a-z0-9.-]+)\]\*\*(?: \*\((stable|candidate|open)\)\*)? /;
 const MARKER = "/* expect";
 const KEYS = new Set(["about", "rules", "files", "input", "ticks", "error", "at", "last", "ended", "tests"]);
 const TICK_KEYS = new Set(["rejected", "facts", "undefined", "messages", "effects", "never", "warn", "shown"]);
@@ -53,7 +56,7 @@ const TICK_KEYS = new Set(["rejected", "facts", "undefined", "messages", "effect
 export function rulesIn(text: string, file: string): Rule[] {
   return text.split("\n").flatMap((line, i) => {
     const m = RULE.exec(line);
-    return m ? [{ id: m[1], status: (m[2] ?? "stable") as Status, file, line: i + 1 }] : [];
+    return m ? [{ id: m[1], status: (m[2] ?? "experimental") as Status, file, line: i + 1 }] : [];
   });
 }
 
@@ -77,7 +80,7 @@ export function readCase(text: string, name: string, rules: ReadonlyMap<string, 
   if (!expected.error === !observes) wrong("it expects an error, or something of a run");
   const program = text.slice(0, at);
   if (expected.error && program.split(expected.error.replace).length !== 2) wrong(`its program has to have '${expected.error.replace}' once`);
-  return { name, program, expected, status: mine.some((r) => r.status === "experimental") ? "experimental" : "stable" };
+  return { name, program, expected, level: LEVELS[Math.max(...mine.map((r) => LEVELS.indexOf(r.status as Level)))] };
 }
 
 const filesIn = (dir: string, end: string): string[] =>

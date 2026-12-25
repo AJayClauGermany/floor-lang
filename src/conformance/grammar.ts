@@ -69,12 +69,12 @@ type Peg =
 export class Grammar {
   private rules = new Map<string, Peg>();
 
-  /** `text`: the chapter. Without `experimental`, the lines marked so are left out. */
-  constructor(text: string, experimental = true) {
+  /** `text`: the chapter. Without `extra`, the lines marked so are left out. */
+  constructor(text: string, extra = true) {
     const peg = /```peg\n([^]*?)```/.exec(text)![1].split("\n")
-      .map((l) => (!experimental && /# experimental$/.test(l) ? /^\w+ +<-|/.exec(l)![0] : l.replace(/\s+#.*$/, ""))).join("\n");
+      .map((l) => (!extra && /# extra$/.test(l) ? /^\w+ +<-|/.exec(l)![0] : l.replace(/\s+#.*$/, ""))).join("\n");
     for (const [, name, body] of peg.matchAll(/^(\w+) +<-([^]*?)(?=^\w+ +<-|(?![^]))/gm)) {
-      const rest = body.trim().replace(/^\/\s*/, ""); // its first lines can be experimental, or all of them
+      const rest = body.trim().replace(/^\/\s*/, ""); // its first lines can be extra, or all of them
       if (rest) this.rules.set(name, this.read(rest));
     }
     for (const r of this.used) if (!this.rules.has(r) && !["name", "Name", "number", "text", "ref", "End", "ExprBeforeIn"].includes(r)) throw new Error(`the grammar uses ${r}, and doesn't say what it is`);

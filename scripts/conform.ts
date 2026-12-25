@@ -1,19 +1,19 @@
 // Tests a runtime against the specification (spec/README.md):
 //
 //   npm run conform                                 the JavaScript runtime
-//   npm run conform -- --stable ticks/ values/      the stable rules only, and only these cases
-//   npm run conform -- --stable -- ./floor-rs conform     any other runtime, by its command
+//   npm run conform -- --candidate time/ values/   candidates and what is stable, and only these cases
+//   npm run conform -- --candidate -- ./floor-rs conform  any other runtime, by its command
 //   npm run conform -- --rules                      the rules, and the cases there are for each
 //
 // The runtime is started once. It gets a request on each line and writes its answer to it on
 // one line (spec/conformance/README.md). Exits with 1 if a case fails, and also if a runtime
-// doesn't have something that a stable rule asks for.
+// doesn't have something that isn't experimental.
 
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { Answer, Request } from "../src/conformance/protocol.ts";
-import { judge, loadSuite, requestsOf, type Verdict } from "../src/conformance/suite.ts";
+import { LEVELS, judge, loadSuite, requestsOf, type Verdict } from "../src/conformance/suite.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const JAVASCRIPT = [process.execPath, "--experimental-transform-types", "--no-warnings", `${root}src/conformance/javascript.ts`];
@@ -55,21 +55,22 @@ class Subject {
 
 const args = process.argv.slice(2), split = args.indexOf("--");
 const command = split < 0 ? JAVASCRIPT : args.slice(split + 1), own = split < 0 ? args : args.slice(0, split);
-const unknown = own.find((a) => a.startsWith("--") && a !== "--stable" && a !== "--rules");
+const unknown = own.find((a) => a.startsWith("--") && !["--stable", "--candidate", "--rules"].includes(a));
 if (unknown || !command.length) {
-  console.error(`${unknown ? `unknown option ${unknown}\n` : ""}usage: npm run conform -- [--stable] [--rules] [start of a case's name ...] [-- <command of a runtime>]`);
+  console.error(`${unknown ? `unknown option ${unknown}\n` : ""}usage: npm run conform -- [--candidate | --stable] [--rules] [start of a case's name ...] [-- <command of a runtime>]`);
   process.exit(2);
 }
 const suite = loadSuite(`${root}spec`);
 if (own.includes("--rules")) {
   for (const r of suite.rules.values()) {
     const cases = suite.cases.filter((c) => c.expected.rules.includes(r.id)).map((c) => c.name);
-    console.log(`${r.id}${r.status === "stable" ? "" : ` (${r.status})`}  spec/${r.file}:${r.line}${cases.length ? `\n    ${cases.join(", ")}` : ""}`);
+    console.log(`${r.id} (${r.status})  spec/${r.file}:${r.line}${cases.length ? `\n    ${cases.join(", ")}` : ""}`);
   }
   process.exit(0);
 }
 const names = own.filter((a) => !a.startsWith("--"));
-const cases = suite.cases.filter((c) => (!own.includes("--stable") || c.status === "stable") && (!names.length || names.some((n) => c.name.startsWith(n))));
+const least = LEVELS.indexOf(own.includes("--stable") ? "stable" : own.includes("--candidate") ? "candidate" : "experimental");
+const cases = suite.cases.filter((c) => LEVELS.indexOf(c.level) <= least && (!names.length || names.some((n) => c.name.startsWith(n))));
 if (!cases.length) { console.error("There are no such cases"); process.exit(2); }
 
 const subject = new Subject(command);
@@ -85,11 +86,11 @@ for (const c of cases) {
   }
   verdict ??= judge(c, answers);
   count[verdict.result]++;
-  if (verdict.result === "unsupported" && c.status === "stable") missing++;
+  if (verdict.result === "unsupported" && c.level !== "experimental") missing++;
   if (verdict.result === "passed") continue;
   console.log(`${verdict.result === "failed" ? "✗" : "–"} ${c.name}: ${c.expected.about} [${c.expected.rules.join(", ")}]`);
   for (const w of verdict.result === "failed" ? verdict.why : [`not supported: ${verdict.why}`]) console.log(`    ${w}`);
 }
 subject.stop();
-console.log(`${count.passed} of ${cases.length} cases passed${count.failed ? `, ${count.failed} failed` : ""}${count.unsupported ? `, ${count.unsupported} not supported (${missing} of them stable)` : ""}`);
+console.log(`${count.passed} of ${cases.length} cases passed${count.failed ? `, ${count.failed} failed` : ""}${count.unsupported ? `, ${count.unsupported} not supported (${count.unsupported - missing} of them experimental)` : ""}`);
 process.exit(count.failed || missing ? 1 : 0);

@@ -1,0 +1,8 @@
+show show("\{x}")
+show show(["\{", "}"])
+show "\{x}"
+/* expect {
+  "about": "The source form of a text can be read back, also if it has a brace.",
+  "rules": ["show.source"],
+  "at": {"0": {"shown": [{"value": "\"\\{x}\""}, {"value": "[\"\\{\", \"}\"]"}, {"value": "{x}"}]}}
+} */

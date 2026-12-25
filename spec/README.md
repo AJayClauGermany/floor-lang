@@ -8,23 +8,28 @@ To learn Floor, read [Learn X in Y minutes](../docs/learn.md) or the [reference]
 
 | | JavaScript, in [src/lang](../src/lang) | Rust, not started yet |
 |---|---|---|
-| **For** | Trying out what Floor could be | Programs in production |
-| **Has** | Everything, experiments too | What is stable |
-| **May break a program** | In what is experimental | Only with a new version of Floor |
+| **For** | Trying out what Floor could be | Programs in production, later |
+| **Has** | Everything, experiments too | What is stable, and the candidates |
+| **May break a program** | At any time | When a candidate changes. Once a rule is stable, only with a new version of Floor |
 
-Neither is the definition. **Where a runtime and a stable rule disagree, the runtime is wrong.**
+Neither is the definition. **Where a runtime and a rule that isn't experimental disagree, the runtime is wrong.**
+
+The Rust runtime starts as an experiment as well. It is conservative in what it takes on, not finished.
 
 ## Rules
 
-A rule has a name, such as **[tick.send]**, and one of three statuses:
+A rule has a name, such as **[tick.send]**, and says how settled it is:
 
 | | Means | A conservative runtime |
 |---|---|---|
-| *(no mark)* | **Stable.** Every runtime does this | Has it |
-| *(experimental)* | The JavaScript runtime does this, and it can change or go | Refuses a program that uses it, and says so. It never runs one with another meaning |
-| *(open)* | Runtimes may differ here, because nothing is decided. The rule says what JavaScript does today | Does what it likes. A program shouldn't depend on it |
+| *(stable)* | Decided. **No rule is stable yet** | Has it |
+| *(candidate)* | It looks settled: it is simple, or it is what Floor is about, and nothing open is in its way. Nobody has gone through it to decide, so it may still change | Has it |
+| *(no mark)* | **Experimental.** The JavaScript runtime does this, and it can change or go | Can leave it out. It then refuses a program that uses it, and says so. It never runs one with another meaning |
+| *(open)* | Nothing is decided. The rule says what JavaScript does today | Does what it likes. A program shouldn't depend on it |
 
-What no rule mentions is open too. If the reference has it, it is probably experimental, and a rule for it is missing.
+What no rule mentions is open too. If the reference has it, a rule for it is missing.
+
+A case is as settled as the least settled of its rules. The cases of candidates are also written with a few things that aren't candidates themselves, so a runtime needs those to be tested: the [notation](1-notation.md), `show` and `at`, and `len`, `sum` and `map` of the prelude.
 
 | Chapter | |
 |---|---|
@@ -38,18 +43,18 @@ What no rule mentions is open too. If the reference has it, it is probably exper
 ## From an experiment to a stable rule
 
 1. **Try it** in the JavaScript runtime. Nothing has to be written here yet.
-2. **Write it down** as an *(experimental)* rule, with cases. Often this is where it turns out that something was never decided.
-3. **Make it stable** by taking the mark away, in a change of its own. By then:
-   - each case passes in JavaScript,
-   - no *(open)* rule is about something a program using it would run into,
-   - and it has cases for what goes wrong, not only for what goes right.
-4. **Add it to the Rust runtime.** Its cases are there already, and fail until it is done.
+2. **Write it down** as a rule without a mark, with cases. Often this is where it turns out that something was never decided.
+3. **Make it a candidate** once it has stopped changing. By then:
+   - it has a case that is about candidates only, also for what goes wrong,
+   - and no *(open)* rule is about something a program using it would run into.
+4. **Add it to the Rust runtime.** Its cases are there already, and fail until it is done. A second implementation is a good test of a rule.
+5. **Make it stable** by a decision about that rule, with a line in [the roadmap's decisions](../docs/relation-roadmap.md#decisions).
 
-A stable rule can be made clearer at any time, and get more cases. To change what it says is to break programs, so that takes a new `syntax:` version or a very good reason, and a line in [the roadmap's decisions](../docs/relation-roadmap.md#decisions).
+A candidate can go back to being an experiment. A stable rule can only be made clearer, and get more cases: to change what it says is to break programs, and takes a new version of Floor.
 
 ## What a runtime has to do
 
-**It conforms if it does what the stable rules say, for every program.** The cases are examples of that. Passing them all is needed, and isn't proof.
+**It conforms if it does what the stable rules and the candidates say, for every program.** The cases are examples of that. Passing them all is needed, and isn't proof.
 
 What it can choose:
 
@@ -62,16 +67,16 @@ What it can choose:
 
 These follow from the rules together, and hold for every program and every runtime. [foundations.md](../docs/foundations.md#part-5-laws) says where they come from. A runtime with a clever engine should test them with random programs, which finds what cases don't.
 
-- **[law.determinism]** The same program with the same input at the same ticks has the same history.
-- **[law.model]** What rules derive at a tick depends only on the facts of that tick and the one before, not on how the runtime got there.
-- **[law.atomic]** A tick happens as a whole or not at all.
-- **[law.commute]** Messages to different actors can be handled in any order, or at the same time: the facts after the tick are the same. Effects and new messages are put in the order of [tick.order](5-time.md#one-tick) afterwards.
-- **[law.delay]** Nothing that happens in a tick changes what another actor sees in that tick.
+- **[law.determinism]** *(candidate)* The same program with the same input at the same ticks has the same history.
+- **[law.model]** *(candidate)* What rules derive at a tick depends only on the facts of that tick and the one before, not on how the runtime got there.
+- **[law.atomic]** *(candidate)* A tick happens as a whole or not at all.
+- **[law.commute]** *(candidate)* Messages to different actors can be handled in any order, or at the same time: the facts after the tick are the same. Effects and new messages are put in the order of [tick.order](5-time.md#one-tick) afterwards.
+- **[law.delay]** *(candidate)* Nothing that happens in a tick changes what another actor sees in that tick.
 
 ## Limits
 
-- **[limits.error]** A runtime that reaches one of its limits, or finds that a function doesn't end, reports an error where a failed calculation would ([fail](5-time.md#when-something-fails)). It never takes an unfinished search for "there is none".
-- **[limits.tail]** A tail call takes no space. So a loop written as a function that ends by calling itself can go round any number of times that the limit on calls allows, and that limit is at least a million.
+- **[limits.error]** *(candidate)* A runtime that reaches one of its limits, or finds that a function doesn't end, reports an error where a failed calculation would ([fail](5-time.md#when-something-fails)). It never takes an unfinished search for "there is none".
+- **[limits.tail]** *(candidate)* A tail call takes no space. So a loop written as a function that ends by calling itself can go round any number of times that the limit on calls allows, and that limit is at least a million.
 - **[limits.depth]** *(open)* How many calls that aren't tail calls can wait at once. In JavaScript it is several hundred to 3,000, depending on where it runs.
 
 ## Running the cases
@@ -80,10 +85,10 @@ These follow from the rules together, and hold for every program and every runti
 npm run conform
 ```
 
-This tests the JavaScript runtime. `--stable` leaves out what is experimental, and a command after `--` tests another runtime:
+This tests the JavaScript runtime. `--candidate` leaves out what is experimental, `--stable` also the candidates, and a command after `--` tests another runtime:
 
 ```bash
-npm run conform -- --stable -- ./target/release/floor conform
+npm run conform -- --candidate -- ./target/release/floor conform
 ```
 
 [conformance/README.md](conformance/README.md) says what that command has to do, and how to write a case.

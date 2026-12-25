@@ -1,0 +1,9 @@
+actor A(n) { pub on hi(x) { emit hi(n, x) } }
+spawn @a is A(1)
+spawn @b is A(2)
+at 1 { @b <- hi("one")  @a <- hi("two")  @nobody <- hi("three")  @a <- bye() }
+/* expect {
+  "about": "A message runs the handler of its target, and one that nobody can take does nothing.",
+  "rules": ["message.handle", "message.lost"],
+  "at": {"1": {"rejected": false, "effects": [["hi", 2, "one"], ["hi", 1, "two"]]}}
+} */

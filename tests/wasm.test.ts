@@ -731,6 +731,29 @@ fn who(x) = match x { One(@ana) => "ana", One(@ben) => "ben", One(a) => "{a}", _
     expect(w.call("say", [["a\"\\\u0001\ud83d"]], {})).toBe('["a\\"\\\\\\u0001\\ud83d"]'); // inside a list, quoted
   });
 
+  it("on what JavaScript would do otherwise: characters above U+FFFF, braces, actors' numbers and what is too large", () => {
+    const src = "fn less(a: String, b: String) is a < b\nfn shown(a) is \"{[a]}\"\nfn ordered(xs) is sortBy(xs, x => x)\nfn formula(a: Number, b: Number) is (a * b - a) * 0\nfn root(a: Number) is sqrt(a)";
+    const prog = compile(src), plain = compile(src).interp, w = new WasmFunctions(compileFunctions(prog));
+    expect(Object.fromEntries(w.build.skipped)).toEqual({});
+    const texts = ["a", "", "\u{D7FF}", "\u{E000}", "\u{FFFF}", "\u{10000}", "\u{1D4B3}", "\u{1D4B3}b", "\u{1D4B4}", "a\u{FF5E}", "a\u{1D4B3}"];
+    const byNumber = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b));
+    for (const a of texts) for (const b of texts) {
+      expect(w.call("less", [a, b], {})).toBe(byNumber(a, b) < 0);
+      expect(plain.call(plain.globals.get("less")!, [a, b])).toBe(byNumber(a, b) < 0);
+    }
+    expect(w.call("shown", ["{x}"], {})).toBe('["\\{x}"]');
+    expect(plain.call(plain.globals.get("shown")!, ["{x}"])).toBe('["\\{x}"]');
+    expect(w.call("ordered", [[new Ref("cy"), new Ref("ana")]], {})).toEqual([new Ref("ana"), new Ref("cy")]);
+    expect(w.call("ordered", [[new Ref("p10"), new Ref("p2")]], {})).toBeUndefined(); // the interpreter orders them
+    expect(plain.call(plain.globals.get("ordered")!, [[new Ref("p10"), new Ref("p2")]])).toEqual([new Ref("p2"), new Ref("p10")]);
+    // an infinity in the middle of a formula isn't lost in it
+    for (const [f, ...args] of [["formula", 1e200, 1e200], ["root", -1]] as const) {
+      expect(w.call(f, args, {})).toBeUndefined();
+      expect(() => plain.call(plain.globals.get(f)!, [...args])).toThrow(/too large|no square root/);
+    }
+    expect(w.call("formula", [2, 3], {})).toBe(0);
+  });
+
   it("a module with no constructors uses nothing beyond WebAssembly 1.0", () => {
     const b = compileFunctions(compile("fn sq(x) = x * x"));
     expect(b.ctors).toEqual([]);

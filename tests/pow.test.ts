@@ -10,8 +10,8 @@ import { ABI_VERSION, compileFunctions, useWasm } from "../src/lang/wasm/functio
 
 const SRC = "fn p(x: Number, y: Number) is pow(x, y)\nfn r(x: Number, y: Number) is x % y\nfn d(x: Number, y: Number) is div(x, y)";
 const build = compileFunctions(compile(SRC));
-const ex = new WebAssembly.Instance(new WebAssembly.Module(build.bytes as BufferSource), {}).exports as Record<string, (...a: number[]) => number> & { "floor:abi": { value: number }; "floor:fuel": { value: bigint } };
-const wasm = (f: string, x: number, y: number) => { ex["floor:fuel"].value = 10n; return ex[f](x, y); };
+const ex = new WebAssembly.Instance(new WebAssembly.Module(build.bytes as BufferSource), {}).exports as Record<string, (...a: number[]) => number> & { "floor:abi": { value: number }; "floor:fuel": { value: bigint }; "floor:depth": { value: number } };
+const wasm = (f: string, x: number, y: number) => { ex["floor:fuel"].value = 10n; ex["floor:depth"].value = 0; return ex[f](x, y); };
 
 /** Repeatable random numbers. */
 function random(seed: number) {
@@ -30,13 +30,23 @@ function pairs(n: number): [number, number][] {
   }
   return out;
 }
-const differ = (ps: [number, number][], f: (x: number, y: number) => number, g: (x: number, y: number) => number) => ps.filter(([x, y]) => !Object.is(f(x, y), g(x, y)));
+/** What a program sees of it: a result that isn't finite is an error, for which the module traps. */
+const seen = (f: (x: number, y: number) => number) => (x: number, y: number) => {
+  try { const z = f(x, y); return Number.isFinite(z) ? z : "error"; } catch (e) { if (e instanceof WebAssembly.RuntimeError) return "error"; throw e; }
+};
+const differ = (ps: [number, number][], f: (x: number, y: number) => unknown, g: (x: number, y: number) => unknown) => ps.filter(([x, y]) => !Object.is(f(x, y), g(x, y)));
 
 describe("pow", () => {
   const ps = pairs(Number(process.env.FLOOR_POWS ?? 5000));
 
   it("is the same, bit for bit, in the module and in the interpreter", () => {
-    expect(differ(ps, pow, (x, y) => wasm("p", x, y))).toEqual([]);
+    expect(differ(ps, seen(pow), seen((x, y) => wasm("p", x, y)))).toEqual([]);
+  });
+
+  it("never gives the module's caller an infinity or NaN", () => {
+    expect(() => wasm("p", 10, 309)).toThrow(WebAssembly.RuntimeError);
+    expect(() => wasm("p", -8, 1 / 3)).toThrow(WebAssembly.RuntimeError);
+    expect(() => wasm("d", 1e308, 0.1)).toThrow(WebAssembly.RuntimeError);
   });
 
   it("agrees with the engine's to the last place or so, and wherever ECMAScript says what it is", () => {
@@ -75,7 +85,7 @@ describe("%", () => {
   const ps = pairs(1500).filter(([, y]) => y !== 0);
   it("is the same, bit for bit, in the module and in the interpreter, and so is div", () => {
     expect(differ(ps, mod, (x, y) => wasm("r", x, y))).toEqual([]);
-    expect(differ(ps, div, (x, y) => wasm("d", x, y))).toEqual([]);
+    expect(differ(ps, seen(div), seen((x, y) => wasm("d", x, y)))).toEqual([]);
   });
 
   it("is the engine's, which is exact, on the side of 0 where the divisor is", () => {

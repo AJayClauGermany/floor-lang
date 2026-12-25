@@ -25,7 +25,7 @@ at 2 { insert p(1) }
 | | |
 |---|---|
 | `about` | What it shows, in a sentence |
-| `rules` | The [rules](../README.md#rules) it is for. If one is experimental, so is the case. None can be open |
+| `rules` | The [rules](../README.md#rules) it is for. The case is as settled as the least settled of them. None can be open |
 | `at` | What to observe of a tick, by its number, or `last` |
 | `last` | The number of the last tick |
 | `ended` | `idle` if nothing is left to happen, `stopped` if there was no good state to go on from, `limit` if it reached the last tick it may run |
@@ -57,7 +57,7 @@ Numbers, texts, booleans and lists are as in JSON. The others are objects with o
 | `{a: 1}` | `{"record": {"a": 1}}` |
 | `@ana` | `{"actor": "ana"}` |
 | A function with a name | `{"fn": "double"}` |
-| What JSON has no number for | `{"number": "Infinity"}`, `"-Infinity"` or `"NaN"` |
+| What JSON has no number for, which a rule about numbers forbids | `{"number": "Infinity"}`, `"-Infinity"` or `"NaN"` |
 
 ### Programs that are refused
 
@@ -104,7 +104,7 @@ To be tested, a runtime needs a command that answers requests:
 ```
 
 - **It always tells all it can observe**, since it doesn't know what the case is about: every tick from 0, and in each the facts of every relation the program can name from outside its actors.
-- **`unsupported`** is for what it doesn't have. For an experimental case that is a good answer, and counts as neither passed nor failed. For a stable one it means that the runtime isn't finished.
+- **`unsupported`** is for what it doesn't have. For an experimental case that is a good answer, and counts as neither passed nor failed. For any other it means that the runtime isn't finished.
 - `message` in an error is for people.
 
 [javascript.ts](../../src/conformance/javascript.ts) is an example, in some 130 lines.
@@ -116,18 +116,18 @@ npm run conform
 ```
 
 ```bash
-npm run conform -- --stable time/ actors/
+npm run conform -- --candidate time/ actors/
 ```
 
 ```bash
-npm run conform -- --stable -- ./target/release/floor conform
+npm run conform -- --candidate -- ./target/release/floor conform
 ```
 
-The first tests the JavaScript runtime with all cases. The second takes only the stable ones whose names start so, and the last tests another runtime. It exits with 1 if a case fails, or if something stable is unsupported. `--rules` lists the rules and the cases of each.
+The first tests the JavaScript runtime with all cases. The second takes only those whose names start so and that aren't experimental, and the last tests another runtime. It exits with 1 if a case fails, or if something that isn't experimental is unsupported. `--stable` leaves out the candidates too. `--rules` lists the rules and the cases of each.
 
 ## Adding a case
 
 - Put it in the folder of its chapter, under a name that says what it is about.
 - Expect only what its rules say. If the rules don't say it, the rule is missing.
 - Don't rely on anything open. A program that is certain to fail can be [refused before it runs](../5-time.md#before-it-runs), so to show that `x - 1` fails for a text, give the relation a number too.
-- Every stable rule has at least one case, which `npm test` checks. The [laws](../README.md#laws) don't need one: they are for random programs.
+- Every rule that isn't open has a case, and a candidate has one that is about nothing less settled. `npm test` checks both. The [laws](../README.md#laws) don't need one: they are for random programs.

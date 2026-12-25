@@ -1,5 +1,6 @@
 // Runtime values. All values are immutable.
 
+import { finite } from "../core/finite.ts";
 import { isEvent } from "../core/rewrite.ts";
 import type { Expr } from "../core/model.ts";
 
@@ -134,6 +135,41 @@ const RANK = (v: Value): number => {
   return 7;
 };
 
+/**
+ * Texts by the Unicode numbers of their characters, as UTF-8 orders them too. JavaScript
+ * compares halves of characters above U+FFFF, which would be before U+E000 to U+FFFF.
+ */
+export function compareTexts(a: string, b: string): number {
+  if (a === b) return 0;
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    const x = a.charCodeAt(i), y = b.charCodeAt(i);
+    if (x !== y) return placeOf(x) - placeOf(y);
+  }
+  return a.length - b.length;
+}
+
+/** Half of a character above U+FFFF is after all whole ones. */
+const placeOf = (unit: number) => ((unit & 0xf800) === 0xd800 ? unit + 0x10000 : unit);
+
+/**
+ * Actors by their names, with a number at the end as a number: @person2 is before @person10.
+ * So those of a class that were made while running are in the order they were made in.
+ */
+export function compareActors(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!DIGIT.test(a) && !DIGIT.test(b)) return compareTexts(a, b);
+  const [, x, m] = NUMBERED.exec(a)!, [, y, n] = NUMBERED.exec(b)!;
+  return compareTexts(x, y) || m.length - n.length || compareTexts(m, n) || a.length - b.length;
+}
+const DIGIT = /\d$/, NUMBERED = /^([^]*?)0*(\d*)$/;
+
+/** Where the prelude's types would declare their constructors. */
+const BUILTIN_PLACES: ReadonlyMap<string, CtorPlace> = new Map([
+  ["Some", { type: "Option", at: 0 }], ["None", { type: "Option", at: 1 }],
+  ["Ok", { type: "Result", at: 0 }], ["Error", { type: "Result", at: 1 }],
+]);
+
 /** Total order over values, used for deterministic output and for min/max/sort. */
 export function compare(a: Value, b: Value): number {
   const ra = RANK(a), rb = RANK(b);
@@ -143,29 +179,38 @@ export function compare(a: Value, b: Value): number {
     const x = a, y = b as number;
     return x < y ? -1 : x > y ? 1 : x === y ? 0 : Number.isNaN(x) ? (Number.isNaN(y) ? 0 : -1) : 1;
   }
-  if (typeof a === "string") return a < (b as string) ? -1 : a > (b as string) ? 1 : 0;
+  if (typeof a === "string") return compareTexts(a, b as string);
   if (typeof a === "boolean") return Number(a) - Number(b);
-  if (a instanceof Ref) return a.id < (b as Ref).id ? -1 : a.id > (b as Ref).id ? 1 : 0;
+  if (a instanceof Ref) return compareActors(a.id, (b as Ref).id);
   if (a instanceof Ctor) {
     const B = b as Ctor;
     if (a.name === B.name) return compareLists(a.args, B.args);
     // in the order the type declares them, and one type's before another's
-    const p = a.place, q = B.place;
+    const p = a.place ?? BUILTIN_PLACES.get(a.name), q = B.place ?? BUILTIN_PLACES.get(B.name);
     if (p && q && p.type === q.type) return p.at - q.at;
     const s = p?.type ?? a.name, t = q?.type ?? B.name;
     return s !== t ? (s < t ? -1 : 1) : a.name < B.name ? -1 : 1;
   }
   if (Array.isArray(a)) return compareLists(a, b as Value[]);
   if (isFn(a)) return compareFns(a, b as Closure | Builtin);
-  const ka = key(a), kb = key(b);
-  return ka < kb ? -1 : ka > kb ? 1 : 0;
+  return compareRecords(a as Rec, b as Rec);
+}
+
+/** Records field by field, in the order of the fields' names: a name counts before its value. */
+function compareRecords(a: Rec, b: Rec): number {
+  const xs = Object.keys(a.fields).sort(compareTexts), ys = Object.keys(b.fields).sort(compareTexts);
+  for (let i = 0; i < Math.min(xs.length, ys.length); i++) {
+    const c = compareTexts(xs[i], ys[i]) || compare(a.fields[xs[i]], b.fields[ys[i]]);
+    if (c) return c;
+  }
+  return xs.length - ys.length;
 }
 
 /** Functions in order: the built-in ones, then the program's, both by name, then lambdas, by how they are written and what they hold. */
 function compareFns(a: Closure | Builtin, b: Closure | Builtin): number {
   const parts = (f: Closure | Builtin) => (f instanceof Builtin ? { rank: 0, text: f.name, held: [] } : f.source ? { rank: 2, ...lambdaParts(f, f.source) } : { rank: 1, text: f.name, held: [] });
   const x = parts(a), y = parts(b);
-  return x.rank !== y.rank ? x.rank - y.rank : x.text !== y.text ? (x.text < y.text ? -1 : 1) : compareLists(x.held, y.held);
+  return x.rank !== y.rank ? x.rank - y.rank : compareTexts(x.text, y.text) || compareLists(x.held, y.held);
 }
 
 /**
@@ -190,13 +235,19 @@ export function compareLists(a: readonly Value[], b: readonly Value[]): number {
 }
 
 /** Text in quotes, with escapes as Floor writes them. */
-const showText = (s: string) => JSON.stringify(s).replace(/\\(\\|"|b|f|u[0-9a-f]{4})/g, (m, e: string) =>
-  e === "b" ? "\\u{8}" : e === "f" ? "\\u{c}" : e[0] === "u" ? `\\u{${parseInt(e.slice(1), 16).toString(16)}}` : m);
+const showText = (s: string) => JSON.stringify(s).replace(/\{|\\(\\|"|b|f|u[0-9a-f]{4})/g, (m, e?: string) =>
+  !e ? "\\{" : e === "b" ? "\\u{8}" : e === "f" ? "\\u{c}" : e[0] === "u" ? `\\u{${parseInt(e.slice(1), 16).toString(16)}}` : m);
+
+/** All the digits of a whole number: the fewest that say which one it is, then zeros. JavaScript has an exponent from 1e21. */
+function showWhole(n: number): string {
+  const s = String(n), m = /^(-?\d)(?:\.(\d+))?e\+(\d+)$/.exec(s);
+  return m ? m[1] + (m[2] ?? "").padEnd(Number(m[3]), "0") : s;
+}
 
 /** Human-readable rendering, in Floor syntax. */
 export function show(v: Value): string {
   switch (typeof v) {
-    case "number": return Number.isInteger(v) ? String(v) : String(Math.round(v * 1e6) / 1e6);
+    case "number": return Number.isInteger(v) ? showWhole(v) : String(Math.round(v * 1e6) / 1e6);
     case "string": return showText(v);
     case "boolean": return String(v);
   }
@@ -245,7 +296,8 @@ export function toJS(v: Value): unknown {
 
 /** Convert a plain JS value to a Floor value (for hosts embedding Floor). */
 export function fromJS(x: unknown): Value {
-  if (typeof x === "number" || typeof x === "string" || typeof x === "boolean") return x;
+  if (typeof x === "number") return finite(x);
+  if (typeof x === "string" || typeof x === "boolean") return x;
   if (Array.isArray(x)) return x.map(fromJS);
   if (x instanceof Ctor || x instanceof Ref || x instanceof Rec || x instanceof Closure || x instanceof Builtin) return x;
   if (x && typeof x === "object") {

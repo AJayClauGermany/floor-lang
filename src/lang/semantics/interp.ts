@@ -10,6 +10,7 @@ import { isIn } from "../core/model.ts";
 import type { Atom, BinOp, BodyItem, Expr, TypeExpr } from "../core/model.ts";
 import { BUILTINS, BUILTIN_CTORS } from "./builtins.ts";
 import { mod } from "../core/divide.ts";
+import { finite } from "../core/finite.ts";
 import { FloorError, type Loc } from "../core/errors.ts";
 import { quoteWord, type Concept, type Frontend } from "../core/frontend.ts";
 import type { Demand } from "./demand.ts";
@@ -636,7 +637,7 @@ export class Interp {
     switch (op) {
       case "==": return equals(a, b);
       case "+":
-        if (typeof a === "number" && typeof b === "number") return a + b;
+        if (typeof a === "number" && typeof b === "number") return finite(a + b, loc);
         if (typeof a === "string" || typeof b === "string") return display(a) + display(b);
         throw new FloorError(`Can't add ${typeName(a)} and ${typeName(b)}`, loc);
       case "++":
@@ -646,7 +647,7 @@ export class Interp {
       case "-": case "*": case "/": case "%": {
         if (typeof a !== "number" || typeof b !== "number") throw new FloorError(`'${op}' needs numbers, not ${typeName(a)} and ${typeName(b)}`, loc);
         if ((op === "/" || op === "%") && b === 0) throw new FloorError("Division by zero", loc);
-        return op === "-" ? a - b : op === "*" ? a * b : op === "/" ? a / b : mod(a, b);
+        return finite(op === "-" ? a - b : op === "*" ? a * b : op === "/" ? a / b : mod(a, b), loc);
       }
       case "<": case ">": {
         // <=, >= and != are notation: the parser writes a <= b as not (a > b).

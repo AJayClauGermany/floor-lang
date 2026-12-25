@@ -1,0 +1,10 @@
+relation p(x)
+fact p(1)
+warn "p({x})" if p(x)
+never "2 is too large" if p(2)
+at 1 { insert p(2) }
+/* expect {
+  "about": "In a rejected tick, 'warn' says nothing about the state that was rejected.",
+  "rules": ["check.warn.rejected"],
+  "at": {"1": {"rejected": true, "never": ["2 is too large"], "warn": ["p(1)"]}}
+} */

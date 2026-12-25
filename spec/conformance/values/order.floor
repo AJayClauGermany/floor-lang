@@ -10,7 +10,7 @@ show min([Large, Small])
 show max([Huge(1), Huge(2), Large])
 /* expect {
   "about": "The order of values of the same kind.",
-  "rules": ["order.number", "order.text", "order.list", "order.constructor", "order.same-kind"],
+  "rules": ["order.number", "order.text", "order.list", "order.constructor"],
   "at": {"0": {"shown": [{"value": true}, {"value": true}, {"value": true}, {"value": true}, {"value": true}, {"value": true}, {"value": true},
     {"value": {"ctor": "Small", "args": []}}, {"value": {"ctor": "Huge", "args": [2]}}]}}
 } */
