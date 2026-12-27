@@ -1,0 +1,12 @@
+// 0.09 has two square roots. 0.01 has none.
+// Floor finds an x and checks it. 0.1 * 0.1 is 0.010000000000000002, so 0.1 isn't one.
+
+rule root(n, x) if n in [16, 0.09, 0.01, 2], x * x = n
+show root(n, x)
+
+test "some numbers are out of luck" {
+  expect [x for root(16, x)] = [-4, 4]
+  expect [x for root(0.09, x)] = [-0.3, 0.3]
+  expect not root(0.01, _)
+  expect not root(2, _)
+}

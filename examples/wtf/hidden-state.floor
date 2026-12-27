@@ -1,0 +1,18 @@
+// The count is 10. Add 1, and it is 2.
+// On the left of ':=' stands the actor's field. On the right, the parameter hides it.
+
+actor Counter() {
+  pub state n is 10
+  pub on add(n) {
+    n := n + n
+    emit print("now it is {n}")        // still the parameter: 1
+  }
+}
+spawn @c is Counter()
+at 1 { @c <- add(1) }
+show Counter.n(@c, n)         // 2
+
+test "one name for two things" {
+  expect Counter.n(@c, 2)
+  expect emitted(print("now it is 1")) at 1
+}

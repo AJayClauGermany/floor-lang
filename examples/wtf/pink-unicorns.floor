@@ -1,0 +1,16 @@
+// All unicorns are pink, and no unicorn is.
+// 'forall' looks for a counterexample. Without unicorns there isn't one.
+
+relation unicorn(name)
+relation pink(name)
+
+rule all_pink() if forall unicorn(u) { pink(u) }
+rule none_pink() if forall unicorn(u) { not pink(u) }
+rule nonsense() if forall unicorn(_) { 1 = 2 }
+show all_pink()
+show none_pink()
+show nonsense()
+
+test "everything is true of nothing" {
+  expect all_pink(), none_pink(), nonsense()
+}

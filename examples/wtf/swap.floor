@@ -1,0 +1,23 @@
+// An actor can't swap two values like this. Two actors can.
+// An actor sees its own changes at once, and everyone else's after the tick.
+
+actor Alone() {
+  pub state a is 1
+  pub state b is 2
+  pub on swap() { a := b, b := a }
+}
+actor Half(value) {
+  pub state has is value
+  pub on take_from(other) { has := Half.has[other].getOr(0) }
+}
+spawn @one is Alone()
+spawn @x is Half(1)
+spawn @y is Half(2)
+at 1 { @one <- swap(), @x <- take_from(@y), @y <- take_from(@x) }
+show Alone.a(@one, a), Alone.b(@one, b)              // 2 and 2
+show Half.has(who, n)                                // 2 and 1
+
+test "who sees what" {
+  expect Alone.a(@one, 2), Alone.b(@one, 2)
+  expect Half.has(@x, 2), Half.has(@y, 1)
+}

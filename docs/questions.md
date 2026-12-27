@@ -34,6 +34,10 @@ All that the [five examples](core.md#what-the-examples-lack) lacked is there: [a
 |---|---|---|---|
 | 16 | **What is stable?** Nothing yet. 77 rules are [candidates](../spec/README.md#rules): they look settled, and nobody has gone through them one by one | A chapter at a time, starting with [values](../spec/2-values.md), as the others build on it | M |
 
+### Surprises
+
+[31 small programs](../examples/wtf/README.md) run without an error and do something else than they seem to. For each: is that right, should Floor say something, or should it change? 17 have a suggestion, and the other 14 are probably right.
+
 ## Not questions
 
 Work that needs no decision, only a reason to do it. None of it changes what a program does:

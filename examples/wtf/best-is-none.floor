@@ -1,0 +1,15 @@
+// The best result is none at all.
+// What is missing comes last in order, so it is also the largest.
+
+show max([Some(9), Some(4), None])     // None
+show min([Some(9), Some(4), None])     // Some(4)
+show max([Ok(100), Error("broken")])   // Error("broken")
+show max([3, "a", [0]])                // [0]: 'max' compares anything
+
+// Yet Some(9) < None is an error, and so is 3 < "a".
+
+test "the largest is what isn't there" {
+  expect max([Some(9), Some(4), None]) = None
+  expect max([Ok(100), Error("broken")]) = Error("broken")
+  expect max([3, "a", [0]]) = [0]
+}

@@ -1,0 +1,20 @@
+// Everyone has at most one boss. Ana has two, and life goes on.
+// A key that is broken at tick 0 is reported then, and not again until somebody touches it.
+
+relation works_for(who, boss)
+fact works_for("Ana", "Ben"), works_for("Ana", "Cy")
+
+relation boss(who key, name)
+rule boss(who, name) if works_for(who, name)
+
+at 1 { insert works_for("Dov", "Ben") }      // fine
+at 2 { insert works_for("Ana", "Eve") }      // rejected: now it is about Ana again
+show boss(who, name)
+
+// A 'never' that is broken at tick 0 rejects every tick after it: see bad-start.floor.
+
+test "a key with two rows" {
+  expect boss("Ana", "Ben") at 1, boss("Ana", "Cy") at 1
+  expect not rejected(_) at 1
+  expect rejected(_) at 2
+}

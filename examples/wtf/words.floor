@@ -1,0 +1,19 @@
+// The key to 'key' is "key", and the state of 'state' becomes "state".
+// Most words of Floor are only special where the grammar looks for them.
+
+relation key(key key, test)
+fact key("key", "test")
+show key(key, test)
+
+actor State(key) {
+  pub state state is key
+  pub on expect(test) { state := test }
+}
+spawn @state is State("key")
+at 1 { @state <- expect("state") }
+
+test "test" {
+  expect key("key", "test")
+  expect State.state(@state, "key") at 0
+  expect State.state(@state, "state") at 1
+}

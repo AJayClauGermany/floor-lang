@@ -1,0 +1,15 @@
+// Tea costs 300, and is on the list of what doesn't.
+// price["tea"] is Some(300), which is never equal to 300. So '!=' is always true.
+
+relation price(item key, cents)
+fact price("tea", 300), price("jam", 450)
+
+rule other_price(item) if price(item, _), price[item] != 300
+show other_price(item)        // tea too
+
+// With '=' in place of '!=', the checker sees it: "This query can never match".
+
+test "Some(300) isn't 300" {
+  expect other_price("tea"), other_price("jam")
+  expect price["tea"] = Some(300)
+}

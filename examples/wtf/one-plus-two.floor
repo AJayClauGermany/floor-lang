@@ -1,0 +1,13 @@
+// 1 + 2 + "3" is "33", and "1" + 2 + 3 is "123".
+// '+' adds numbers until it meets a text. From there on it joins, whatever comes.
+
+show 1 + 2 + "3"              // "33"
+show "1" + 2 + 3              // "123"
+show "Total: " + 1 + 2        // "Total: 12"
+show "Best: " + None          // "Best: None"
+
+test "plus changes its mind" {
+  expect 1 + 2 + "3" = "33"
+  expect "1" + 2 + 3 = "123"
+  expect "Best: " + None = "Best: None"
+}

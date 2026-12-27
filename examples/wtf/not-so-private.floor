@@ -1,0 +1,14 @@
+// Nothing here is 'pub', and anyone can open the safe.
+// Handling an interface's message makes it public. On this handler, nothing says so.
+
+interface Openable { open() }
+
+actor Safe() : Openable {
+  on open() { emit print("the safe is open") }
+}
+spawn @safe is Safe()
+at 1 { @safe <- open() }
+
+test "a private handler that isn't" {
+  expect emitted(print("the safe is open")) at 1
+}

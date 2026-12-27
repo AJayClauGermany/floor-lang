@@ -1,0 +1,19 @@
+// "I have the map. Nobody has the map."
+// By its own name, an actor reads its table as it is now. A rule reads it as it was before.
+
+actor Person() {
+  pub relation has(thing)
+  pub on get(thing) {
+    insert has(thing)
+    if has(thing) { emit print("I have the {thing}") }
+    if not somebody_has(thing) { emit print("Nobody has the {thing}") }
+  }
+}
+rule somebody_has(thing) if Person.has(_, thing)
+spawn @ana is Person()
+at 1 { @ana <- get("map") }
+
+test "both at once" {
+  expect emitted(print("I have the map")) at 1
+  expect emitted(print("Nobody has the map")) at 1
+}

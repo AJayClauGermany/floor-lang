@@ -1,0 +1,17 @@
+// Count up while n is below 3: 10.
+// All answers of a 'for' are found before its block runs. The condition is asked at n = 0.
+
+actor Counter() {
+  pub state n is 0
+  pub on count() { for i in range(0, 10), n < 3 { n := n + 1 } }
+  pub on careful() { for i in range(0, 10) { if n < 3 { n := n + 1 } } }
+}
+spawn @a is Counter()
+spawn @b is Counter()
+at 1 { @a <- count(), @b <- careful() }
+show Counter.n(who, n)
+
+test "a condition isn't a stop" {
+  expect Counter.n(@a, 10)
+  expect Counter.n(@b, 3)
+}

@@ -1,0 +1,14 @@
+// Pi to two decimals is false.
+// 'round' takes one argument. With one more, it is asked whether the result is that.
+
+fn add(a, b) is a + b
+
+show round(3.14159, 2)        // false: it isn't 2
+show round(3.14159, 3)        // true: it is 3
+show add(1, 2, 3)             // true, and not 6
+
+test "one argument too many is a question" {
+  expect not round(3.14159, 2)
+  expect round(3.14159, 3)
+  expect add(1, 2, 3)
+}

@@ -1,0 +1,20 @@
+// Ben breaks a rule, and Ana's message is gone.
+// A rejected tick undoes all that happened in it, but its messages have been used up.
+
+actor Account(pub name) {
+  pub state money is 10
+  pub on pay(n) { money := money - n }
+  pub on get(n) { money := money + n }
+}
+spawn @ana is Account("Ana")
+spawn @ben is Account("Ben")
+never "{name} has no money left" if Account.money(a, m), m < 0, Account.name(a, name)
+
+at 1 { @ana <- get(5), @ben <- pay(100) }
+at 3 {}
+show Account.money(who, m)    // 10 and 10
+
+test "Ana never gets her 5" {
+  expect rejected("Ben has no money left") at 1
+  expect always Account.money(@ana, 10)
+}

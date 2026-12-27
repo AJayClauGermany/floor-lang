@@ -1,0 +1,15 @@
+// Off and on again, and nobody noticed.
+// Only the end of the tick counts. And the two the other way round leave it off.
+
+relation light(state)
+fact light("on")
+when light("on") { emit print("it went on") }
+
+at 1 { delete light("on"), insert light("on") }      // nothing happened
+at 2 { insert light("on"), delete light("on") }      // off
+show light(state)
+
+test "it depends on the last one" {
+  expect light("on") at 1, not emitted(_) at 1
+  expect not light(_) at 2
+}

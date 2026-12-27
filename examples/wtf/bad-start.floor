@@ -1,0 +1,19 @@
+// The tea is wrong, so nobody may buy jam.
+// 'never' can't undo tick 0. It lets it stand, and then refuses every tick that keeps it.
+
+relation stock(item, n)
+fact stock("tea", -1)
+never "{item} can't be negative" if stock(item, n), n < 0
+
+at 1 { insert stock("jam", 5) }
+at 2 { insert stock("milk", 5) }
+at 3 { delete stock("tea", _) }
+at 4 { insert stock("salt", 5) }
+show stock(item, n)           // only the salt
+
+test "a rule that was never kept" {
+  expect stock("tea", -1) at 0
+  expect rejected("tea can't be negative") at 1
+  expect rejected("tea can't be negative") at 2
+  expect [item for stock(item, _)] = ["salt"]
+}
