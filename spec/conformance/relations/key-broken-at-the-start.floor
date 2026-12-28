@@ -1,0 +1,13 @@
+relation likes(a, b)
+relation other(x)
+relation best(who key, friend)
+rule best(a, b) if likes(a, b)
+fact likes("ana", "ben"), likes("ana", "cem")
+at 1 { insert other(1) }
+at 2 { delete likes("ana", "cem") }
+at 3 { insert other(3) }
+/* expect {
+  "about": "Two derived rows with one key are a violation at every tick until one of them is gone, also at a tick that doesn't touch them.",
+  "rules": ["key.derived"],
+  "at": {"0": {"rejected": false}, "1": {"rejected": true, "facts": {"other": []}}, "2": {"rejected": false, "facts": {"best": [["ana", "ben"]]}}, "3": {"rejected": false, "facts": {"other": [[3]]}}}
+} */

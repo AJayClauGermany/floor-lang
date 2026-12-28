@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compile, CompileErrors, Floor, show, type Runtime } from "../src/lang/index.ts";
+import { compile, CompileErrors, Floor, runTests, show, type Runtime } from "../src/lang/index.ts";
 
 // Other logics, written in Floor: which ones it can express, and exactly where it breaks
 // down. docs/logics.md walks through each. A test in the second group that starts
@@ -245,6 +245,22 @@ describe("logics Floor expresses", () => {
         show pacifist(x)`);
       expect(rt.history[0].violations).toEqual([]);
       expect(rt.watchRows(rt.prog.watches[0]).undef?.map((r) => r.map(show).join(" "))).toEqual(['"nixon"']);
+    });
+
+    it("queries read `not` of undefined as rules do, and say what is undefined", () => {
+      const src = `
+        rule p() if not p()
+        rule either() if p() or not p()
+        fact q(1)
+        test "rule" { expect either() }
+        test "in full" { expect p() or not p() }
+        test "after another" { expect q(x), not p() }`;
+      const rt = Floor.run(src);
+      expect(rows(rt, "q(x), not p()")).toEqual([]);
+      expect(rows(rt, "p() or not p()")).toEqual([]);
+      const results = runTests(compile(src));
+      expect(results.map((t) => t.passed)).toEqual([false, false, false]);
+      expect(results[2].expects[0].detail).toBe("it doesn't hold at tick 0: not p() — p() is undefined");
     });
 
     it("updates as facts change, and stays as it was where it is stratified", () => {

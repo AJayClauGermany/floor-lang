@@ -12,8 +12,8 @@ test "neither one nor the other" {
   expect not honest()
 }
 
-// 'either' is undefined as well. Asked in full instead of by its name, it is true.
-test "the same question twice" {
+// So is what is made of them: not even "it lies, or it doesn't" holds.
+test "one or the other" {
   expect not either()
-  expect liar() or not liar()
+  expect not (liar() or not liar())
 }

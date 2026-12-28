@@ -22,23 +22,29 @@ export function comprehensionHints(ast: Program, frontend: Frontend | null): Flo
     if (!x || typeof x !== "object") return;
     if (Array.isArray(x)) { x.forEach(visit); return; }
     const o = x as Record<string, unknown>;
-    if (o.k === "call" && (o.fn as Expr).k === "var") {
-      const name = (o.fn as Extract<Expr, { k: "var" }>).name;
-      if (COMBINE.has(name) || own.has(name)) {
-        for (const a of o.args as Expr[]) {
-          if (a.k !== "comp") continue;
-          const atom = a.body.find((it): it is Extract<BodyItem, { k: "atom" }> => it.k === "atom" && it.atom.args.some(hasWild));
-          if (!atom) continue;
-          out.push(new FloorError(
-            `In ${print(a)}, rows of '${atom.atom.rel}' that differ only at '_' give one element, so ${name} combines equal values once. ` +
-              `If each row should count, name that column: ${suggest(atom.atom, frontend)}`, a.loc, "check"));
-        }
+    const { name, args } = callOf(o);
+    if (name !== undefined && (COMBINE.has(name) || own.has(name))) {
+      for (const a of args) {
+        if (a.k !== "comp") continue;
+        const atom = a.body.find((it): it is Extract<BodyItem, { k: "atom" }> => it.k === "atom" && it.atom.args.some(hasWild));
+        if (!atom) continue;
+        out.push(new FloorError(
+          `In ${print(a)}, rows of '${atom.atom.rel}' that differ only at '_' give one element, so ${name} combines equal values once. ` +
+            `If each row should count, name that column: ${suggest(atom.atom, frontend)}. ` +
+            `If each value should, say so: ${print({ k: "call", fn: { k: "var", name: "unique", loc: a.loc }, args: [a], loc: a.loc })}`, a.loc, "check"));
       }
     }
     for (const [k, v] of Object.entries(o)) if (k !== "loc" && k !== "c") visit(v);
   };
   visit(ast.decls);
   return out;
+}
+
+/** The function a node calls by name. On its own in a query, as in `show sum([…])`, a call is still read as an atom. */
+function callOf(o: Record<string, unknown>): { name?: string; args: Expr[] } {
+  if (o.k === "call" && (o.fn as Expr).k === "var") return { name: (o.fn as Extract<Expr, { k: "var" }>).name, args: o.args as Expr[] };
+  if (o.k === "atom" && o.atom) return { name: (o.atom as Atom).rel, args: (o.atom as Atom).args };
+  return { args: [] };
 }
 
 function hasWild(e: Expr): boolean {

@@ -49,14 +49,14 @@ A query is a list of items separated by commas. An answer gives a value to each 
 
 - **[strata.not]** *(candidate)* What a rule uses under `not`, `forall` or a comprehension is worked out completely before the rule. That gives one answer whenever no relation depends on itself through one of them.
 - **[strata.aggregate]** *(candidate)* A program where a relation depends on itself through a comprehension is refused.
-- **[strata.undefined]** A relation that depends on itself through a plain `not` has the well-founded answer: each fact is true, false or undefined. An undefined one counts as not holding in `show`, checks, reactions and tests.
+- **[strata.undefined]** A relation that depends on itself through a plain `not` has the well-founded answer: each fact is true, false or undefined. `not` of an undefined one is undefined too, whoever asks. In `show`, checks, reactions, tests and queries from outside, undefined counts as not holding. `expect not q` says that `q` doesn't hold, so it passes for an undefined `q`.
 
 ## Keys
 
 - **[key.upsert]** *(candidate)* With `relation r(k key, v)` there is at most one row for each `k`. Inserting another replaces it. Several columns can be keys together.
 - **[key.lookup]** *(candidate)* `r[k]` is `Some(v)` if there is a row with that key, and `None` if not. With more than one other column, `v` is a record of them.
 - **[key.fact]** *(candidate)* Two facts in the program with the same key, and different rows, are an error.
-- **[key.derived]** If rules give a keyed relation two rows with one key, it is a violation, as if a [`never`](5-time.md#checks) had found it.
+- **[key.derived]** If rules give a keyed relation two rows with one key, it is a violation, as if a [`never`](5-time.md#checks) had found it: at every tick that leaves them there, whether or not it touches them.
 - **[key.best]** A `min` or `max` column, `relation trip(to, d: min)`, keeps for each value of the other columns the row with the smallest or largest, also where the rules depend on themselves.
 
 ## Relations given to relations

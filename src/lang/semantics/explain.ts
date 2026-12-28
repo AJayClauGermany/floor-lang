@@ -470,6 +470,12 @@ export class Explainer {
     if (s.k === "not") {
       const pattern = this.pattern(s.args, e, db);
       const row = this.matched(s, e, db);
+      // `not` of an undefined fact doesn't hold either
+      const maybe = row || !db.flipped ? null : this.matched(s, e, db.flipped);
+      if (maybe) {
+        const text = this.factText(s.rel, maybe);
+        return { reason: `${text} is undefined${many}`, next: { k: "whyNot", rel: s.rel, pattern: maybe, text } };
+      }
       return {
         reason: `${row ? this.factText(s.rel, row) : this.factText(s.rel, pattern)} holds${many}`,
         next: row && this.prog.rels.get(s.rel)?.kind === "derived" ? { k: "why", rel: s.rel, tuple: row, text: this.factText(s.rel, row) } : undefined,

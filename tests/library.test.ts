@@ -476,8 +476,10 @@ describe("comprehensions over evidence", () => {
   it("get a hint where '_' merges rows that are then added or multiplied", () => {
     const hints = compile(src).hints;
     expect(hints.map((h) => h.loc?.line)).toEqual([4, 6]);
-    expect(hints[0].message).toBe("In [1 - q for cause(_, q)], rows of 'cause' that differ only at '_' give one element, so product combines equal values once. If each row should count, name that column: cause(source, q)");
+    expect(hints[0].message).toBe("In [1 - q for cause(_, q)], rows of 'cause' that differ only at '_' give one element, so product combines equal values once. If each row should count, name that column: cause(source, q). If each value should, say so: [1 - q for cause(_, q)].unique()");
     expect(hints[1].message).toMatch(/so sum combines equal values once/);
+    // also on its own in a `show`, and not once the program says which it means
+    expect(compile(`fact cause("a", 1)\nshow sum([q for cause(_, q)])\nshow [q for cause(_, q)].sum()\nshow sum([q for cause(s, q)])\nshow [q for cause(_, q)].unique().sum()`).hints.map((h) => h.loc?.line)).toEqual([2, 3]);
     // max, min and a count of distinct names don't depend on how many rows there are
     expect(compile(`fact cause("a", 1)\nrule t(x) if x = max([q for cause(_, q)])\nrule n(k) if k = len([s for cause(s, _)])`).hints).toEqual([]);
   });

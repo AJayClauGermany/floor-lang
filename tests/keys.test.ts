@@ -191,6 +191,23 @@ describe("keys", () => {
     expect(rows(rt, "best")).toEqual([`"a", 1`, `"b", 2`]);
   });
 
+  it("rejects every tick that leaves a key with two rows as it was at the start", () => {
+    const rt = Floor.run(`
+      relation other(x)
+      relation boss(who key, name)
+      rule boss(w, n) if says(w, n)
+      fact says("a", "x"), says("a", "y")
+      at 1 { insert other(1) }
+      at 2 { delete says("a", "y") }
+      at 3 { insert other(3) }
+      at 4 { insert says("a", "z") }
+      at 5 { insert other(5) }
+    `);
+    expect(rt.history.map((r) => r.rejected)).toEqual([false, true, false, false, true, false]);
+    expect(rt.history.map((r) => r.violations.length)).toEqual([1, 1, 0, 0, 1, 0]);
+    expect(rows(rt, "other")).toEqual(["3", "5"]);
+  });
+
   it("keeps incremental evaluation exact with lookups in rules", () => {
     const rt = Floor.run(annotated);
     for (const rec of rt.history) {

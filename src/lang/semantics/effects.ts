@@ -329,7 +329,7 @@ class Ctxt {
           if (it.k === "atom") it.atom.args.forEach((a) => patVars(a, bound));
           break;
         case "bind": case "in":
-          out.push(...this.expr(it.e, bound));
+          out.push(...this.expr(it.pat, bound), ...this.expr(it.e, bound));
           patVars(it.pat, bound);
           break;
         case "guard": out.push(...this.expr(it.e, bound)); break;
