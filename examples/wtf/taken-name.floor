@@ -1,0 +1,17 @@
+// A copy of a list loses most of it.
+// In [x for x in xs], an 'x' from outside isn't hidden. It says which x to look for.
+
+let x is 2
+show [x for x in [1, 2, 3]]   // [2]
+show [y for y in [1, 2, 3]]   // [1, 2, 3]
+
+fn copy(n) is [n for n in [1, 2, 3]]
+show copy(9)                  // []
+
+fn mapped(n) is [1, 2, 3].map(n => n)
+show mapped(9)                // [1, 2, 3]: a lambda does hide it
+
+test "the name was taken" {
+  expect [x for x in [1, 2, 3]] = [2]
+  expect copy(9) = [], mapped(9) = [1, 2, 3]
+}

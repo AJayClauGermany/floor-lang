@@ -1,0 +1,16 @@
+// This test says that nobody has the key. Ana has it, and the test passes.
+// 'expect not' is about all that follows: not (the key and the map).
+
+fact has("Ana", "key")
+relation lost(thing)
+
+test "nobody has the key, and the map is lost" {
+  expect not has(_, "key"), lost("map")
+}
+
+// The other way round, 'not' is only about the key, and this would fail:
+//   expect lost("map"), not has(_, "key")
+test "what it says with brackets" {
+  expect not (has(_, "key") and lost("map"))
+  expect has(_, "key"), not lost("map")
+}

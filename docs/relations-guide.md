@@ -275,7 +275,7 @@ test "name what makes rows different" {
 A comprehension keeps one element per distinct binding of its *named* variables. With `_`, the two causes of `0.5` collapse into one, and the answer is `0.5` instead of `0.75`. Naming the source fixes it, and the library's `noisy_or(cause, p)` names it for you. This stays the rule ([decision 5](relation-roadmap.md#5-comprehensions-aggregation-and-evidence-identity)), and Floor now gives a hint at `merged`:
 
 ```text
-In [1 - q for cause(_, q)], rows of 'cause' that differ only at '_' give one element, so product combines equal values once. If each row should count, name that column: cause(source, q)
+In [1 - q for cause(_, q)], rows of 'cause' that differ only at '_' give one element, so product combines equal values once. If each row should count, name that column: cause(source, q). If each value should, say so: [1 - q for cause(_, q)].unique()
 ```
 
 ## The worked example

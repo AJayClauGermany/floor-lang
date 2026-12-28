@@ -1,0 +1,12 @@
+// Two conditions, and which one is first changes the answer.
+// The order of a query's items never matters, except here: which one gives 'x' its value?
+
+fact good(1), good(2)
+
+show [x for x in [2, 1, 2], good(x)]   // [2, 1, 2]: from the list
+show [x for good(x), x in [2, 1, 2]]   // [1, 2]: from the facts
+
+test "the first one decides" {
+  expect [x for x in [2, 1, 2], good(x)] = [2, 1, 2]
+  expect [x for good(x), x in [2, 1, 2]] = [1, 2]
+}

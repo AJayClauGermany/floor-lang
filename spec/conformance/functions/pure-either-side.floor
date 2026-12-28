@@ -1,0 +1,8 @@
+relation price(item key, cents)
+fact price("tea", 3)
+fn threes() is [1 for price["tea"] = Some(3)]
+/* expect {
+  "about": "A function that reads facts has to say so, whichever side of '=' it reads them on.",
+  "rules": ["fn.pure"],
+  "error": {"line": 3, "replace": "threes() is", "with": "threes() ! reads is"}
+} */

@@ -1,0 +1,11 @@
+// This program needs the next line, which is a comment.
+// runtime: effects heater(room, power)
+//
+// Delete it, and the program is refused: "This runtime has no effect 'heater'".
+
+fact cold("hall")
+when cold(room) { emit heater(room, 50) }
+
+test "a comment that holds up the roof" {
+  expect emitted(heater("hall", 50)) at 0
+}

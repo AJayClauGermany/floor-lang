@@ -1,0 +1,12 @@
+// The absolute value of -5 is -5.
+// A call with a dot goes before the minus: this is -(5.abs()).
+
+show -5.abs()                 // -5
+show abs(-5)                  // 5
+show -2.pow(2)                // -4
+show pow(-2, 2)               // 4
+
+test "the dot goes first" {
+  expect -5.abs() = -5, abs(-5) = 5
+  expect -2.pow(2) = -4, pow(-2, 2) = 4
+}

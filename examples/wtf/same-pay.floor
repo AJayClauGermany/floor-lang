@@ -1,0 +1,20 @@
+// Give Ben the same pay as Ana, and the total goes down.
+// A list from facts has one element for each different answer, and '_' isn't part of one.
+
+fact pay("Ana", 50), pay("Ben", 50), pay("Cy", 20)
+
+show sum([p for pay(_, p)])            // 70
+show sum([p for pay(who, p)])          // 120
+show len([p for pay(_, p)])            // 2 people
+show len([1 for pay(_, _)])            // 1
+show len([1 for pay(_who, _p)])        // 3: '_who' isn't '_'
+
+test "equal pay counts once" {
+  expect sum([p for pay(_, p)]) = 70, sum([p for pay(who, p)]) = 120
+  expect len([1 for pay(_, _)]) = 1, len([1 for pay(_who, _p)]) = 3
+}
+test "a raise makes it more" {
+  without pay("Ben", _)
+  fact pay("Ben", 40)
+  expect sum([p for pay(_, p)]) = 110
+}

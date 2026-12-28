@@ -1,0 +1,16 @@
+// 0.3 isn't 0.3.
+// Numbers are shown with six decimals and compared with all of them.
+
+show 0.1 + 0.2                // 0.3
+show 0.1 + 0.2 = 0.3          // false
+show 1.0000001                // 1
+
+relation costs(price key, item)
+fact costs(0.1 + 0.2, "tea"), costs(0.3, "jam")
+show costs(price, item)       // two rows, and both have the key 0.3
+
+test "0.3 isn't 0.3" {
+  expect show(0.1 + 0.2) = "0.3", 0.1 + 0.2 != 0.3
+  expect costs(a, "tea"), costs(b, "jam"), show(a) = show(b), a != b
+  expect not costs(0.3, "tea")
+}

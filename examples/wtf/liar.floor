@@ -1,0 +1,19 @@
+// The liar isn't lying, and isn't honest either.
+// Both are undefined: neither true nor false. A test takes that for "it doesn't hold".
+
+rule liar() if not liar()
+rule honest() if not liar()
+rule either() if liar() or not liar()
+show liar()                   // (undefined)
+show honest()                 // (undefined)
+
+test "neither one nor the other" {
+  expect not liar()
+  expect not honest()
+}
+
+// So is what is made of them: not even "it lies, or it doesn't" holds.
+test "one or the other" {
+  expect not either()
+  expect not (liar() or not liar())
+}

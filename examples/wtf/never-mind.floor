@@ -1,0 +1,17 @@
+// The balance must never be below 0. It was -90, and that is fine.
+// 'never' looks at the end of each tick, and not at what happens in between.
+
+actor Account() {
+  pub state money is 10
+  pub on pay(n) { money := money - n  emit print("{money} left") }
+  pub on get(n) { money := money + n }
+}
+spawn @ana is Account()
+never "below 0" if Account.money(_, m), m < 0
+
+at 1 { @ana <- pay(100), @ana <- get(100) }
+
+test "never, or hardly ever" {
+  expect emitted(print("-90 left")) at 1
+  expect always not rejected(_)
+}

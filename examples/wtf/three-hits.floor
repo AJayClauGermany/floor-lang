@@ -1,0 +1,17 @@
+// Three hits land, and one is on record.
+// 'received' is a relation, and a relation has each row once.
+
+actor Boxer() {
+  pub state hurt is 0
+  pub on hit() { hurt := hurt + 1 }
+}
+spawn @rocky is Boxer()
+at 1 { @rocky <- hit(), @rocky <- hit(), @rocky <- hit() }
+
+show Boxer.hurt(@rocky, n)                           // 3
+rule hits(who, len([m for received(who, m)])) if Boxer(who)
+
+test "equal messages are one row" {
+  expect Boxer.hurt(@rocky, 3)
+  expect hits(@rocky, 1) at 1
+}

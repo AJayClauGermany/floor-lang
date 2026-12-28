@@ -1,0 +1,15 @@
+rule p() if not p()
+rule either() if p() or not p()
+fact q(1)
+show either()
+test "in a rule" { expect either() }
+test "in full" { expect p() or not p() }
+test "after another item" { expect q(x), not p() }
+test "in a list" { expect len([x for q(x), not p()]) = 0 }
+test "no answer" { expect not p() }
+/* expect {
+  "about": "What asks for 'not' of an undefined fact is undefined too, whether a rule asks or a test. 'expect not' says that there is no answer.",
+  "rules": ["strata.undefined"],
+  "at": {"0": {"undefined": {"p": [[]], "either": [[]]}, "shown": [{"rows": []}]}},
+  "tests": {"in a rule": false, "in full": false, "after another item": false, "in a list": true, "no answer": true}
+} */

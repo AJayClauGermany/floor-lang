@@ -1,0 +1,17 @@
+// The end of a line doesn't end anything.
+// What starts the next line can still belong to this one, if it is a '-' or a '('.
+
+let debt is 5
+let owed is debt
+-3
+show owed                     // 2
+
+fn double(n) is n * 2
+let f is double
+(4)
+show f                        // 8, and not a function
+
+test "the next line counts" {
+  expect owed = 2
+  expect f = 8
+}

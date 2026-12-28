@@ -283,6 +283,7 @@ npm test
 | `src/playground/` | The web playground (`lessons.ts` is the tutorial's content and checks, `tutorial.ts` its pane, `layout.ts` the resizable panels) |
 | `examples/` | The whole language in one program (`00-learn.floor`), then tutorial programs, one per paradigm, then all four together, then effects, then a program driven by its host, then other logics written in Floor's rules, equations, a round-trip story, and rules that take relations (`11-relations.floor`), replayable randomness (`13-random.floor`), a game in three files (`14-imports/`), and probability models (`15-probability.floor`) |
 | `examples/exercism/`, [docs/exercism.md](docs/exercism.md) | 74 [Exercism](https://github.com/exercism/problem-specifications) exercises solved in Floor, to see how ordinary programs read, and what that showed about the language: what reads well, what gets in the way, and idioms to decide on |
+| [`examples/wtf/`](examples/wtf/README.md) | Small programs that run without an error and surprise, to decide what Floor should do about each |
 | `docs/learn.md` | Learn X in Y minutes, where X = Floor: the whole language at a glance, and front matter. `scripts/learn.ts` (`npm run learn`) writes it from `examples/00-learn.floor` |
 | `docs/language.md` | Language reference |
 | `docs/design.md` | Design notes: semantics, trade-offs, prior art, open questions |

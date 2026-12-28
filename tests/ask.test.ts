@@ -171,6 +171,11 @@ it("knows imported names, and those of definitions", () => {
   expect(text(rt, "closure(road, 7, x) given { fact road(2, 3) }")).toBe("none");
 });
 
+it("shows a yes on the command line", () => {
+  const out = execFileSync("node", ["--experimental-transform-types", "--no-warnings", "src/cli.ts", "examples/wtf/pink-unicorns.floor"], { encoding: "utf8" });
+  expect(out).toMatch(/show all_pink\(\)\n {2}true\n/);
+});
+
 it("can be asked on the command line", () => {
   const run = (...args: string[]) => execFileSync("node", ["--experimental-transform-types", "--no-warnings", "src/cli.ts", "examples/05-story.floor", ...args], { encoding: "utf8" });
   const out = run("--ask", "knows(@dov, s) given { without at 3 }", "--why", "knows(@dov, _) given { without at 3 }");

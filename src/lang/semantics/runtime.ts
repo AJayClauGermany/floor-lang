@@ -25,7 +25,7 @@ import { instanceNamed, resolveInstances } from "./generics.ts";
 import { resolvePast } from "./temporal.ts";
 import { resolveFormulas } from "./formulas.ts";
 import type { Decl, Atom, BodyItem, Expr, Stmt, TestQuery } from "../core/model.ts";
-import { evaluate, type StratumStat } from "./engine.ts";
+import { evaluate, polarView, possibleOf, type StratumStat } from "./engine.ts";
 import type { AggState } from "./aggregates.ts";
 import { eventRows, handled, ROLLED_BACK } from "./events.ts";
 import { checkOffers } from "./offers.ts";
@@ -230,13 +230,18 @@ export class Runtime {
     if (wrong) throw wrong;
   }
 
+  /** The program started with two rows for one key, and no tick has mended it. */
+  private brokenKeys = false;
+
   private view(base = this.base, derived = this.derived): DbView {
     return { get: (rel) => derived.get(rel) ?? base.get(rel) };
   }
 
   /** A finished tick, with what happened in it (events.ts). */
   private viewOf(r: TickRecord): DbView {
-    return { get: (rel) => (this.prog.rels.get(rel)?.kind === "event" ? eventRows(r, rel) : r.derived.get(rel) ?? r.base.get(rel)) };
+    const get = (rel: string) => (this.prog.rels.get(rel)?.kind === "event" ? eventRows(r, rel) : r.derived.get(rel) ?? r.base.get(rel));
+    // with undefined facts, `not` holds only of what is certainly false
+    return r.undef.size ? polarView(get, possibleOf(get, r.undef)) : { get };
   }
 
   // ---------------- tick 0 ----------------
@@ -295,7 +300,9 @@ export class Runtime {
       for (const r of p.rels.values()) if (r.kind === "derived") this.derived.set(r.name, new TupleSet(r.arity));
     }
     this.tick = 0;
-    const violations = errors.length ? [] : [...this.keyViolations(this.derived, changes), ...this.runChecks(0, this.view(), this.derived, this.viewErrors, errors)];
+    const keys = errors.length ? [] : this.keyViolations(this.derived, changes);
+    this.brokenKeys = keys.length > 0;
+    const violations = errors.length ? [] : [...keys, ...this.runChecks(0, this.view(), this.derived, this.viewErrors, errors)];
     const effects: Effect[] = [];
     const failure = errors.find(blocks) ?? (work.spent ? errors[errors.length - 1] : undefined);
     this.allow();
@@ -542,6 +549,7 @@ export class Runtime {
       for (const e of again) if (!errors.some((x) => x.loc === e.loc && x.from === e.from)) errors.push(e);
       rejected = true;
     }
+    if (!rejected) this.brokenKeys = false;
     this.base = attempt.base;
     this.derived = attempt.derived;
     this.aggs = attempt.aggs;
@@ -685,16 +693,16 @@ export class Runtime {
 
   /**
    * A keyed relation that rules compute has at most one row per key, like a `never`
-   * check: only rows added this tick can break that.
+   * check: only rows added this tick can break that, unless it was broken already.
    */
   private keyViolations(derived: ReadonlyMap<string, TupleSet>, changes: ReadonlyMap<string, Delta>): Violation[] {
     const out: Violation[] = [];
-    for (const [rel, d] of changes) {
+    for (const rel of (this.brokenKeys ? derived : changes).keys()) {
       const info = this.prog.rels.get(rel);
-      if (!info?.keys || info.kind !== "derived" || !d.added.length) continue;
+      if (!info?.keys || info.kind !== "derived") continue;
       const set = derived.get(rel)!;
       const seen = new Set<string>();
-      for (const row of d.added) {
+      for (const row of this.brokenKeys ? set.sorted() : changes.get(rel)!.added) {
         const vals = info.keys.map((i) => row[i]);
         const k = vals.map(key).join("|");
         if (seen.has(k)) continue;

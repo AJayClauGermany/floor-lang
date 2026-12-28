@@ -1,0 +1,16 @@
+// Three spelling mistakes, and nobody says a word.
+// A 'fact' or an 'insert' makes a relation if there is none, and '@' can name nobody.
+
+relation parent(p, child)
+fact parnet("Ana", "Ben")              // a relation of its own now
+at 1 { insert paren("Ben", "Cy") }     // and another one
+show parent(p, child)                  // nothing
+
+actor Person() { pub on greet() { emit print("hello") } }
+spawn @ana is Person()
+at 2 { @anna <- greet() }              // to nobody
+
+test "nothing happened" {
+  expect always not parent(_, _)
+  expect always not emitted(_)
+}

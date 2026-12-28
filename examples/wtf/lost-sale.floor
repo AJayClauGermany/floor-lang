@@ -1,0 +1,16 @@
+// There are 10. 3 are sold, and then 4. Now there are 6.
+// Both read the 10 from before the tick, and the last one to write wins.
+
+relation stock(item key, n)
+fact stock("tea", 10)
+at 1 {
+  insert stock("tea", stock["tea"].getOr(0) - 3)
+  insert stock("tea", stock["tea"].getOr(0) - 4)
+}
+show stock("tea", n)          // 6
+
+// An actor would get this right: it sees what it has just written in a table of its own.
+
+test "the first sale is gone" {
+  expect stock("tea", 6)
+}

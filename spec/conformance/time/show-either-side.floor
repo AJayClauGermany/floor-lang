@@ -1,0 +1,14 @@
+relation price(item key, cents)
+fact price("tea", 3)
+show price["tea"] = Some(3)
+show Some(3) = price["tea"]
+show now = 1
+show 1 = now
+at 1 { insert price("tea", 4) }
+/* expect {
+  "about": "A 'show' is worked out at each tick if it reads facts or the clock on either side of '='.",
+  "rules": ["show.value"],
+  "at": {
+    "0": {"shown": [{"value": true}, {"value": true}, {"value": false}, {"value": false}]},
+    "1": {"shown": [{"value": false}, {"value": false}, {"value": true}, {"value": true}]}}
+} */

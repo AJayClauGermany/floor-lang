@@ -1,0 +1,15 @@
+// Every number is the limit.
+// In a query, 'limit' is the constant. In a 'match', it is a new name, which fits anything.
+
+let limit is 3
+fn at_limit(n) is match n { limit => true, _ => false }
+show at_limit(3)              // true
+show at_limit(500)            // true
+
+fact reading("hall", 3), reading("loft", 500)
+show reading(room, limit)     // only the hall
+
+test "the same word in two places" {
+  expect at_limit(3), at_limit(500)
+  expect [room for reading(room, limit)] = ["hall"]
+}

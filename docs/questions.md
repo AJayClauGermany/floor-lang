@@ -25,6 +25,8 @@ All that the [five examples](core.md#what-the-examples-lack) lacked is there: [a
 | 13 | **How many ticks should a host keep?** All of them today: [10 to 25 KB a tick](experiments.md#varying-one-input) in a small game | A number the host sets | A host that runs for long | M |
 | 14 | **Warn about `at` when a host drives the ticks**, where `at 3` means "after the third input" ([more](embedding.md#what-the-prototype-exposed)) | From the component builder | | S |
 | 15 | **How deep may a call that isn't a tail call go?** [Several hundred to 3,000](language.md#loops), depending on the host | Leave it to the host. Loops don't need it any more, and an interpreter with its own stack is slower | A second runtime | M |
+| 17 | **Is a text a list of characters?** What works on a list could then work on a text: `"abc".reverse()`, `for c in "abc"`. Today `.chars()` and `.join()` go from one to the other, and only `len`, `contains` and `++` take both | Yes for what gives back a part or a reordering of it (`reverse take drop first last nth`), and see about the rest. To settle first: what `map` and `filter` give, a text or a list; whether `"ab" = ["a", "b"]`; and that joining can make two characters one, as `"e"` and an accent do, so `len(a ++ b)` can be less than `len(a) + len(b)`, which no list does | | M |
+| 18 | **Should `_` keep every row in a list?** `sum([p for pay(_, p)])` counts equal pay once, since `_` isn't part of an answer ([decision 5](relation-roadmap.md#5-comprehensions-aggregation-and-evidence-identity)). With `unique()`, the other reading could be asked for by name: `[p for pay(_, p)].unique()` | Lean towards yes: the wrong total is the easy mistake, and the hint is there because of it. It changes what `len([y for edge(_, y)])` means, which decision 5 didn't want, so look at every list with a `_` in the examples first. Until then, the hint | | M |
 
 ### Before a second runtime
 
@@ -33,6 +35,10 @@ All that the [five examples](core.md#what-the-examples-lack) lacked is there: [a
 | | What | Suggestion | Size |
 |---|---|---|---|
 | 16 | **What is stable?** Nothing yet. 77 rules are [candidates](../spec/README.md#rules): they look settled, and nobody has gone through them one by one | A chapter at a time, starting with [values](../spec/2-values.md), as the others build on it | M |
+
+### Surprises
+
+[30 small programs](../examples/wtf/README.md) run without an error and do something else than they seem to. For each: is that right, should Floor say something, or should it change? 16 have a suggestion, and the other 14 are probably right.
 
 ## Not questions
 

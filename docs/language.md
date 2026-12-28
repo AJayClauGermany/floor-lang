@@ -145,7 +145,7 @@ test "a lookup that says what was missing" {
 
 ### Text
 
-Text is made of **characters as a reader sees them**. An accented letter, a flag or a family emoji is one, however many codes it is stored as. `len`, `chars`, `reverse`, `take`, `drop`, padding and `split("")` all count this way.
+Text is made of **characters as a reader sees them**. An accented letter, a flag or a family emoji is one, however many codes it is stored as. `len`, `chars`, padding and `split("")` all count this way. `reverse`, `take`, `drop` and the like are for lists, so ask for the characters first: `"abc".chars().reverse().join()` is `"cba"`. Whether a text should [be such a list itself](questions.md#later) is open.
 
 ```floor
 test "text" {
@@ -383,7 +383,7 @@ actor Cart() {
 - `key` after a column makes it part of the relation's key: the relation has at most one row per key. `key` is only a keyword there, so it can still be a name.
 - Inserting a row whose key is already there replaces the old row (an *upsert*). If one tick inserts the same key twice, the last insert wins. `delete` works as before.
 - `rel[k]` (with one value per key column, `rel[k1, k2]`) looks a row up: `Some(v)` if there is one, else `None`. `v` is the other column's value, or a record of the other columns when there are several (`Some({qty: 3, price: 1.5})`). Table lookups require `reads`; computed lookups inherit the effects of their definition.
-- Two facts in the program with the same key are an error. If rules give a keyed relation two rows with one key, that is a violation like a `never` check, and the tick is rolled back.
+- Two facts in the program with the same key are an error. If rules give a keyed relation two rows with one key, that is a violation like a `never` check, and the tick is rolled back. If it was so from the start, every tick is, until one mends it.
 - "Why not" says when a row was replaced, and by which row.
 
 ### Min and max columns
@@ -492,7 +492,7 @@ show win(x)       // win("b"); win("d") and win("e") are undefined
 - Such a group has no stratified answer, so Floor gives it the *well-founded* one (Van Gelder, Ross and Schlipf 1991): each fact is true, false, or **undefined** when it depends on itself through `not` and nothing settles it either way (here, a drawn position). Where a program is stratified, the answer is the same as before.
 - It is computed by the alternating fixpoint: an underestimate of what holds and an overestimate, each computed from the other, until they stop changing. It always terminates.
 - The relation holds its true facts. Undefined facts are kept apart: `--why` and the Why tab say a fact is undefined, the State and Shown tabs show them hatched, the CLI marks their rows `(undefined)`, and hosts read them with `rt.undefinedFacts(rel)` and `watchRows(w).undef`.
-- A rule that reads an undefined fact gives an undefined fact, through `not` as well: if `pacifist("nixon")` is undefined, so are `pacifist(x) or hawk(x)` and `not pacifist(x)`. Checks, reactions, watches and tests count only what is true, so `never`, `when` and `expect` treat an undefined fact as not holding. Handlers read only the true facts.
+- A rule that reads an undefined fact gives an undefined fact, through `not` as well: if `pacifist("nixon")` is undefined, so are `pacifist(x) or hawk(x)` and `not pacifist(x)`. Checks, reactions, watches and tests count only what is true, so `never`, `when` and `expect` treat an undefined fact as not holding, and so do queries from a host and `--ask`. That is about the whole question: `expect not hawk("nixon")` passes, as `hawk("nixon")` doesn't hold, and `expect quaker(x), not hawk(x)` fails, as `not hawk(x)` doesn't either. Handlers read only the true facts.
 - Only a plain `not rel(...)` may go through the cycle. `forall` and `not (...)` there must name a relation of their own (`rule contested(x) if attacks(y, x), not falls(y)` and then `not contested(x)`): inline, their double negation would read as positive, and a positive loop is false rather than undefined. Aggregates, lookups and functions that read can't go through a cycle, and neither can a min or max column.
 - Such groups, and everything that reads them, are evaluated from scratch when an input changes (or has undefined facts), not incrementally. Aggregates over undefined facts are approximate: they count the true facts for what is certain and the possibly-true ones for what is possible.
 - Stable models (answer-set programming), which would give a choice of answers instead of "undefined", are not supported. See [logics.md](logics.md).
@@ -1140,7 +1140,7 @@ Warnings don't stop the program:
 Hints are milder: they point out something legitimate that may not be what you meant.
 
 - a program's own definition of a library name: `'subset' is also the name of a library definition, subset(r, s). Here 'subset' means this program's own; rename it to use the library's.`;
-- a comprehension whose `_` merges rows before they are added or multiplied: `In [1 - q for cause(_, q)], rows of 'cause' that differ only at '_' give one element, so product combines equal values once. If each row should count, name that column: cause(source, q)`.
+- a comprehension whose `_` merges rows before they are added or multiplied: `In [1 - q for cause(_, q)], rows of 'cause' that differ only at '_' give one element, so product combines equal values once. If each row should count, name that column: cause(source, q). If each value should, say so: [1 - q for cause(_, q)].unique()`.
 
 The CLI prints hints with `(hint)`, and the playground shows them below the warnings.
 

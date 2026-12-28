@@ -1,0 +1,13 @@
+// Ask what time it is, and the alarm never stops.
+// 'when' runs for each new answer. With the tick in it, there is a new one every tick.
+
+fact hot()
+when hot() { emit print("hot") }                     // once
+when hot(), now(t) { emit print("hot at {t}") }      // at every tick
+at 3 {}
+
+test "one word more" {
+  expect emitted(print("hot")) at 0
+  expect forall t in [1, 2, 3] { not emitted(print("hot")) at t }
+  expect forall t in [0, 1, 2, 3] { emitted(print("hot at {t}")) at t }
+}
